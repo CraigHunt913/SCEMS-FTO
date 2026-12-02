@@ -666,6 +666,30 @@ function failSafely(call, err) {
   ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()), 'and the newer answer shows the desk');
 }
 {
+  // The same screen, but a different context: the person went somewhere and
+  // came back (review3 UI finding 5 - no check covered the S.ctx guard). An
+  // FTO files coaching, goes Back to Tonight, opens another trainee and goes
+  // back; then the refresh after the coaching fails.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.last('personDetailV1').ok(detailFor('Jamie Rivers'));
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(1)');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  ok(p.api.S.screen === 'main' && p.api.S.ctx && p.api.S.ctx.name === 'Alex Bramble',
+     'the person is back on Tonight, having opened another trainee since');
+  const alertsBefore = p.alerts.length;
+  failSafely(pending, { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'main' && !/could not refresh/i.test(p.html()) &&
+     p.alerts.slice(alertsBefore).some(a => /could not (be )?refresh/i.test(a)),
+     'a changed context on the same screen counts as moving on: the failure is said, the screen is not taken');
+  ok(p.api.S.stale === true, 'and the page is marked stale');
+}
+{
   // A write started (and failed) on the same screen after the refresh was asked for.
   const p = boot(divPersonBoot());
   p.api.run('refreshQueue(null)');
@@ -723,13 +747,21 @@ section('After a write that succeeded, a failed refresh says the change was save
 /* "Got it" and "Record it" show no message of their own, and approve/return
    show one only if the server sends text. A failed refresh after them used to
    say "the message you saw just before this still says what happened" when no
-   message was shown (review2 UI finding 3). The callers that know the write
-   succeeded now say so; the stale-refusal path stays neutral (tested above). */
+   message was shown (review2 UI finding 3). Those silent saves now say so; the
+   stale-refusal path stays neutral (tested above). Callers that showed the
+   server's own message keep the neutral wording: that message says what
+   happened, and it may be "Nothing added" (review3 UI finding 3). */
 const SAVED = /saved/i, REREAD_ONLY = /only the re-read/i;
 function refreshFailsAfter(p, label) {
   const html = p.html();
   ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(html), label + ': the failed refresh is said');
   ok(SAVED.test(html) && REREAD_ONLY.test(html), label + ': and that the change was saved - only the re-read failed');
+}
+function refreshFailsAfterMessage(p, label) {
+  const html = p.html();
+  ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(html), label + ': the failed refresh is said');
+  ok(!SAVED.test(html) && /message you saw just before this still says what happened/i.test(html),
+     label + ': and points to the message it showed, with no "saved" claim of its own');
 }
 {
   const p = boot(traineeBoot());
@@ -771,7 +803,7 @@ function refreshFailsAfter(p, label) {
   p.api.run("submitCoaching('Jamie Rivers')");
   p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
   p.last('refreshV1').fail({ message: 'Service unavailable' });
-  refreshFailsAfter(p, 'File coaching');
+  refreshFailsAfterMessage(p, 'File coaching');
 }
 {
   const p = boot(divPersonBoot());
@@ -781,14 +813,14 @@ function refreshFailsAfter(p, label) {
   p.api.run('submitAdvance()');
   p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
   p.last('refreshV1').fail({ message: 'Service unavailable' });
-  refreshFailsAfter(p, 'Advance');
+  refreshFailsAfterMessage(p, 'Advance');
 }
 {
   const p = boot(divDecideBoot());
   p.api.run('refreshQueue(null)');
   p.last('refreshValidationQueueV1').ok({ message: 'Done: 2 rows.' });
   p.last('refreshV1').fail({ message: 'Service unavailable' });
-  refreshFailsAfter(p, 'A menu tool');
+  refreshFailsAfterMessage(p, 'A menu tool');
 }
 {
   const p = boot(traineeBoot('STAGING'));

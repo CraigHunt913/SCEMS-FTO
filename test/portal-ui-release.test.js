@@ -58,7 +58,8 @@ function person(name, level, levelKey, clearance) {
            dayInPhase: 18, nextPhase: '', canAdvance: false, releaseReady: !!clearance.canClear, phase4: true,
            clearance: clearance, needs: '', forms: [], freshness: [], detailLoaded: true, skills: [] };
 }
-const PRIYA = person('Priya Okafor', 'Advanced EMT', 'aemt', {
+// Owner decision D-2: the two-key release is for a Paramedic only.
+const THEO = person('Theo Marsh', 'Paramedic', 'pmd', {
   phase4: true, canClear: true, signed: 3, total: 3, gaps: [],
   warnings: ['Never evaluated', 'Open urgent concern'],
   dualAuth: { required: true, division: true, medical: false } });
@@ -88,11 +89,11 @@ function divBoot(people) {
 section('The Decide list shows the cautions and the missing key');
 // ---------------------------------------------------------------- //
 {
-  const p = boot(divBoot([PRIYA, ROSA, KIM, NOAH, OLD]));
+  const p = boot(divBoot([THEO, ROSA, KIM, NOAH, OLD]));
   const html = p.html();
   ok(/Ready for the truck/.test(html), 'the Ready for the truck list is there');
-  const pri = cardFor(html, 'Priya Okafor');
-  ok(/Never evaluated/.test(pri) && /Open urgent concern/.test(pri), 'Priya\'s card carries both cautions');
+  const pri = cardFor(html, 'Theo Marsh');
+  ok(/Never evaluated/.test(pri) && /Open urgent concern/.test(pri), 'Theo\'s card carries both cautions');
   ok(/Medical Director/.test(pri) && /not on file/i.test(pri), 'and says the Medical Director\'s authorisation is not on file');
   ok(!/Division Chief of Training[^<]*not on file/.test(pri), 'and does not claim the Division key is missing');
   const rosa = cardFor(html, 'Rosa Quill');
@@ -107,7 +108,7 @@ section('The Decide list shows the cautions and the missing key');
 // ---------------------------------------------------------------- //
 section('The desk counts as ready only those who can be cleared now');
 // ---------------------------------------------------------------- //
-/* Review U5: the card no longer offered Priya, but the hero still said
+/* Review U5: the card no longer offered Priya (the two-key subject then), but the hero still said
    "Ready to clear for the truck" / "1 ready for the truck" and the blurb above
    her card said "Clear them as an independent partner". */
 function heroOf(html) {
@@ -120,62 +121,62 @@ function sectionAfter(html, title) {
   return html.slice(at, next < 0 ? html.length : next);
 }
 {
-  const p = boot(divBoot([PRIYA]));
+  const p = boot(divBoot([THEO]));
   const html = p.html(), h = heroOf(html);
-  ok(!/Ready to clear for the truck/.test(h), 'with only Priya (Medical Director key missing) the hero does not say ready to clear');
-  ok(!/ready for the truck/i.test(h), 'and does not count her as ready for the truck');
-  ok(/1 waiting on an authorisation/.test(h), 'it counts her as waiting on an authorisation');
-  ok(!/Clear them as an independent partner/.test(html), 'and nothing tells the reader to clear her');
+  ok(!/Ready to clear for the truck/.test(h), 'with only Theo (Medical Director key missing) the hero does not say ready to clear');
+  ok(!/ready for the truck/i.test(h), 'and does not count him as ready for the truck');
+  ok(/1 waiting on an authorisation/.test(h), 'it counts him as waiting on an authorisation');
+  ok(!/Clear them as an independent partner/.test(html), 'and nothing tells the reader to clear him');
   const held = sectionAfter(html, 'Waiting on an authorisation');
-  ok(/Priya Okafor/.test(held) && /Training Decision Record/.test(held),
-     'her card sits under "Waiting on an authorisation", which says where the key is filed');
-  ok(!/Priya Okafor/.test(sectionAfter(html, 'Ready for the truck')), 'not under "Ready for the truck"');
+  ok(/Theo Marsh/.test(held) && /Training Decision Record/.test(held),
+     'his card sits under "Waiting on an authorisation", which says where the key is filed');
+  ok(!/Theo Marsh/.test(sectionAfter(html, 'Ready for the truck')), 'not under "Ready for the truck"');
 }
 {
-  const p = boot(divBoot([PRIYA, ROSA, KIM, NOAH, OLD]));
+  const p = boot(divBoot([THEO, ROSA, KIM, NOAH, OLD]));
   const html = p.html(), h = heroOf(html);
   ok(/Ready to clear for the truck/.test(h), 'with some clearable, the hero says ready to clear');
   ok(/3 ready for the truck/.test(h), 'and counts the three who can be cleared now (Rosa, Kim, Lee)');
-  ok(/2 waiting on an authorisation/.test(h), 'and the two waiting on an authorisation (Priya, Noah)');
+  ok(/2 waiting on an authorisation/.test(h), 'and the two waiting on an authorisation (Theo, Noah)');
   const ready = sectionAfter(html, 'Ready for the truck');
   ok(/Rosa Quill/.test(ready) && /Kim Ashford/.test(ready) && /Lee Older/.test(ready) &&
-     !/Priya Okafor/.test(ready) && !/Noah Pell/.test(ready),
+     !/Theo Marsh/.test(ready) && !/Noah Pell/.test(ready),
      '"Ready for the truck" lists only those who can be cleared');
   ok(/Clear them as an independent partner/.test(ready), 'and only that list says to clear them');
   const held = sectionAfter(html, 'Waiting on an authorisation');
-  ok(/Priya Okafor/.test(held) && /Noah Pell/.test(held) && !/Rosa Quill/.test(held), 'the other two are listed as waiting');
+  ok(/Theo Marsh/.test(held) && /Noah Pell/.test(held) && !/Rosa Quill/.test(held), 'the other two are listed as waiting');
 }
 {
-  const b = divBoot([PRIYA]);
+  const b = divBoot([THEO]);
   b.data.queue = [{ row: 5, trainee: 'Jamie Rivers', skill: 'Intubation', evidence: '4 of 4', since: 'today',
                     requestId: 'QR-1', hoursLeft: 30, clockPct: 40 }];
   b.data.queueCount = 1;
   const h = heroOf(boot(b).html());
   ok(/1 sign-off waiting/.test(h) && !/ready for the truck/i.test(h) && /1 waiting on an authorisation/.test(h),
-     'with a sign-off waiting, the hero line still does not count her as ready');
+     'with a sign-off waiting, the hero line still does not count him as ready');
 }
 
 // ---------------------------------------------------------------- //
 section('The person sheet and the release screen');
 // ---------------------------------------------------------------- //
 function sheet(who, screen) {
-  const p = boot(divBoot([PRIYA, ROSA, KIM, NOAH, OLD]));
+  const p = boot(divBoot([THEO, ROSA, KIM, NOAH, OLD]));
   p.api.S.ctx = p.api.BOOT.data.people.filter(x => x.name === who)[0];
   p.api.S.screen = screen;
   p.api.render();
   return p;
 }
 {
-  const p = sheet('Priya Okafor', 'person');
+  const p = sheet('Theo Marsh', 'person');
   const html = p.html();
-  ok(/Never evaluated/.test(html) && /Open urgent concern/.test(html), 'Priya\'s sheet lists the cautions');
+  ok(/Never evaluated/.test(html) && /Open urgent concern/.test(html), 'Theo\'s sheet lists the cautions');
   ok(/Medical Director/.test(html) && /not on file/i.test(html), 'and the missing Medical Director authorisation');
   ok(!/onclick="openRelease\(\)"/.test(html), 'and does not offer a release the server will refuse');
-  ok(/cannot be cleared yet/i.test(html), 'it says she cannot be cleared yet');
+  ok(/cannot be cleared yet/i.test(html), 'it says he cannot be cleared yet');
   ok(/Training Decision Record/.test(html), 'and where the authorisation is filed');
 }
 {
-  const p = sheet('Priya Okafor', 'release');
+  const p = sheet('Theo Marsh', 'release');
   const html = p.html();
   ok(/Never evaluated/.test(html) && /Medical Director/.test(html), 'the release screen shows the cautions and the missing key');
   ok(!/id="rel-go"/.test(html) && !/id="rel-why"/.test(html), 'and has no reason box or clear button while a key is missing');
@@ -219,6 +220,31 @@ section('A refused release leaves the typed reason where it was');
      'the screen and the typed reason stay');
   ok(p.nodes['rel-go'].disabled === false, 'and the button can be pressed again');
   ok(!p.alerts.some(a => /cleared for independent/i.test(a)), 'nothing claims success');
+}
+
+// ---------------------------------------------------------------- //
+section('D-2  An Advanced EMT is offered release on the Training Division key alone');
+// ---------------------------------------------------------------- //
+/* The server decides `required` (false for an Advanced EMT under owner
+   decision D-2); the page shows no key line and offers the release. */
+const AEMT = person('Priya Okafor', 'Advanced EMT', 'aemt', {
+  phase4: true, canClear: true, signed: 1, total: 1, gaps: [], warnings: ['Never evaluated'],
+  dualAuth: { required: false, division: true, medical: false, complete: false, why: '' } });
+{
+  const p = boot(divBoot([AEMT, THEO]));
+  const html = p.html();
+  const ready = sectionAfter(html, 'Ready for the truck'), held = sectionAfter(html, 'Waiting on an authorisation');
+  ok(/Priya Okafor/.test(ready) && !/Priya Okafor/.test(held), 'she is listed as ready for the truck');
+  ok(/Never evaluated/.test(cardFor(html, 'Priya Okafor')) && !/authorisation/i.test(cardFor(html, 'Priya Okafor')),
+     'her card carries her caution and no key line');
+  ok(/1 ready for the truck/.test(heroOf(html)) && /1 waiting on an authorisation/.test(heroOf(html)),
+     'the hero counts her as ready and the Paramedic as waiting');
+  p.api.S.ctx = p.api.BOOT.data.people[0]; p.api.S.screen = 'person'; p.api.render();
+  ok(/onclick="openRelease\(\)"/.test(p.html()) && !/Two authorisations/.test(p.html()) && !/cannot be cleared yet/i.test(p.html()),
+     'her sheet offers the release, with no two-key panel');
+  p.api.S.screen = 'release'; p.api.render();
+  ok(/id="rel-go"/.test(p.html()) && /id="rel-why"/.test(p.html()) && !/Two authorisations/.test(p.html()),
+     'and the release screen has the reason box and the button');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

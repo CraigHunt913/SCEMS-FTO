@@ -57,7 +57,7 @@ function boot(bootObj) {
 
 function mdBoot(data, mode) {
   return { version: 'portal-test', mode: mode || 'LIVE',
-    viewer: { email: 'md@example.org', role: 'MEDICAL_DIRECTOR', name: 'Dr. Example', ok: true, why: '' },
+    viewer: { email: 'md@example.org', role: 'MEDICAL_DIRECTOR', name: 'Staging Medical Director', ok: true, why: '' },
     data: data, error: '', errorCode: '' };
 }
 

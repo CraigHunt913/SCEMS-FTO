@@ -56,9 +56,14 @@ report says what was expected and what the screen or the workbook showed.
 
 The seed is the portal's **own** `setUpStaging()`, run inside the emulator as if
 from the Apps Script editor by the Training Division test identity. It builds a
-book of invented people (five trainees, two FTOs) and points the portal at it
-in STAGING mode. The harness then does three things to that synthetic book,
-and nothing else:
+book of invented people (six trainees, two FTOs) and points the portal at it
+in STAGING mode. Owner decision D-2 (the two-key release is for a Paramedic
+only) is in the seed: Theo Marsh (Paramedic, Phase 4, every skill signed off)
+has the Division Chief's key on `16 DECISIONS RAW` and an Advancement review
+AWAITING MEDICAL DIRECTOR on `12 DECISION QUEUE`, so he cannot be cleared until
+the Medical Director's key is filed; Priya Okafor (Advanced EMT, Phase 4) is
+cleared on the Division key alone. The harness then does three things to that
+synthetic book, and nothing else:
 
 1. rewrites every `@example.org` address the portal's seed writes to `@staging.invalid`;
 2. sets the leadership script properties an operator would set
@@ -74,16 +79,21 @@ and nothing else:
      from E on one column to the right of its data (A-D04 / B-13), over data
      in the positions the tracker writes. Items, against the sandbox clock:
      a clinical disagreement for Jamie Rivers that is overdue, one for Alex
-     Bramble inside its 72 hours, Priya Okafor's Advancement review
-     (Advanced EMT, Phase 4) with the Division Chief's key filed and
+     Bramble inside its 72 hours, Theo Marsh's Advancement review
+     (Paramedic, Phase 4) with the Division Chief's key filed and
      AWAITING MEDICAL DIRECTOR, an NRT outcome for Sam Ledger (a Division
      item, not hers) and a closed item. `16 DECISIONS RAW` holds the
-     decision records those rows imply, and `02 FTO SHIFT EVAL RAW` gets the
-     production header (the seed's evaluations carried over column by
-     column) plus the three evaluations that raised the open items.
-   - `dual-keys` files both release authorisations for Priya Okafor (Division
+     decision records those rows imply, plus Priya Okafor's Division key
+     (Advanced EMT: nothing for the Medical Director), and `02 FTO SHIFT EVAL
+     RAW` gets the production header (the seed's evaluations, Theo's among
+     them, carried over column by column) plus the two evaluations that
+     raised the clinical items. It replaces all of 12 and 16, so the seed's
+     own rows there are written again.
+   - `dual-keys` files both release authorisations for Theo Marsh (Division
      Chief of Training and Medical Director, two different invented people,
-     after Phase 4 began) so a two-key release can be walked to the end.
+     after his Advancement review was raised) and closes that review on 12,
+     so a two-key release can be walked to the end. The walkthrough also
+     clears Priya Okafor, an Advanced EMT, on the Division key alone.
 
 ### Test identities
 
