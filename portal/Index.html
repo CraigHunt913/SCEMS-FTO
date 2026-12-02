@@ -1055,7 +1055,7 @@ function submitCoaching(name){
       clearCoachDraft_(name, sheet);
       alert((r && r.message) || 'Coaching filed.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1085,7 +1085,7 @@ function submitAssign(traineeName){
       S.busy = false;
       alert((r && r.message) || 'Assigned.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1738,7 +1738,7 @@ function submitAdvance(){
       S.busy = false;
       alert((r && r.message) || 'Advanced.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1835,7 +1835,7 @@ function submitRelease(){
       S.busy = false;
       alert((r && r.message) || 'Cleared for independent partner duty.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1877,7 +1877,7 @@ function submitCloseTrainee(){
       S.busy = false;
       alert((r && r.message) || 'Closed out of training.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1995,7 +1995,7 @@ function submitAcceptSkill(){
       S.busy = false;
       alert(msg || 'Accepted on the tracker.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2080,7 +2080,7 @@ function submitAddTrainee(){
       S.busy = false;
       alert((r && r.message) || (name + ' is in training.'));
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2144,7 +2144,7 @@ function submitAddFto(){
       alert((r && r.message) || (name + ' is on the roster.'));
       S.divTab = 'menu';
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2221,7 +2221,8 @@ function approve(){
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
       if (msg) alert(msg);
-      S.screen='main'; reload({saved:true});
+      // Saved without a word of its own only when the server sent none.
+      S.screen='main'; reload({saved: !msg});
     })
     .withFailureHandler(function(e){
       S.busy=false;
@@ -2240,7 +2241,8 @@ function returnSkill(){
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
       if (msg) alert(msg);
-      S.screen='main'; reload({saved:true});
+      // Saved without a word of its own only when the server sent none.
+      S.screen='main'; reload({saved: !msg});
     })
     .withFailureHandler(function(e){
       S.busy=false;
@@ -2458,7 +2460,7 @@ function refreshQueue(row){
       // stays up and the row must not sit on "Working…" (review3 UI 1).
       S.busy = false; done();
       alert((r && r.message) || 'Done.');
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .refreshValidationQueueV1();
@@ -2476,7 +2478,7 @@ function syncMatrixEvidence(row){
       // stays up and the row must not sit on "Working…" (review3 UI 1).
       S.busy = false; done();
       alert((r && r.message) || 'Done.');
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .syncMatrixFromEvidenceV1();
@@ -2556,7 +2558,7 @@ function clearFormWait(){
       S.busy = false;
       alert((r && r.message) || 'Cleared.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2702,7 +2704,7 @@ function doSettle(decision){
       S.busy = false;
       alert((r && r.message) || 'Settled.');
       S.screen = 'main';
-      reload({saved:true});
+      reload();
     })
     .withFailureHandler(function(e){
       S.busy = false; syncSettleBtns();
@@ -2800,10 +2802,14 @@ function recCard(s, isCurrent){
    and remembers the screen it was asked from, so its failure can tell
    whether the person has started anything since.
 
-   reload({saved:true}) is for callers that know a write has just succeeded:
-   if the re-read then fails, the person is told the change was saved and
-   only the re-read failed. A plain reload() - the stale-refusal path, where
-   nothing was written - makes no claim either way. */
+   reload({saved:true}) is only for a save that showed no message of its own
+   ("Got it", "Record it", approve/return when the server sent no text, Back
+   to my record after a filed reflection): if the re-read then fails, the
+   person is told the change was saved and only the re-read failed. Every
+   other caller has just shown the server's own message, which says what
+   happened - and it may be "Nothing added" - so it calls a plain reload(),
+   as does the stale-refusal path, where nothing was written: no claim
+   either way (review3 UI 3). */
 function reload(opt){
   var saved = !!(opt && opt.saved);
   var seq = ++S.act;
@@ -2831,8 +2837,11 @@ function reload(opt){
     // and in the strip under the bar.
     if (S.act !== seq || S.busy || S.screen !== screen0 || S.ctx !== ctx0){
       showNotice_(noticeHtml_());
+      // "Saved" is said only when nothing newer has started: over a write in
+      // flight, or one sent since, it would read as being about that one
+      // (review3 UI 2). With only navigation since, it names the earlier change.
       alert('The desk could not be refreshed: '+why+'\n\n'+
-            (saved ? 'Your change was saved; only the re-read after it failed. ' : '')+
+            (saved && S.act === seq && !S.busy ? 'Your earlier change was saved; only the re-read after it failed. ' : '')+
             'What is on screen may be out of date, so changes are paused until the desk can be read again '+
             '(Read the desk again, at the top of the screen).');
       return;

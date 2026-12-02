@@ -211,5 +211,137 @@ section('review3 UI 1  After an alert-only refresh failure the page is stale and
   ok(p.count('advanceTraineePhaseV1') === 1, 'and writes go through');
 }
 
+// ---------------------------------------------------------------- //
+section('review3 UI 2  The "saved" sentence is not said over a newer action');
+// ---------------------------------------------------------------- //
+const SAVED = /saved/i;
+function twoNotesBoot() {
+  const b = traineeBoot();
+  b.data.nextMoves = [
+    { title: 'Coaching from Dana Whitlock', blurb: 'Lead the radio report with the vitals.', urgency: 'soon', action: 'ack', row: 7 },
+    { title: 'Coaching from Dana Whitlock', blurb: 'Call for the second set of hands earlier.', urgency: 'soon', action: 'ack', row: 8 }];
+  return b;
+}
+{
+  // The reviewer's P8: a second "Got it" is in flight when the first one's refresh fails.
+  const p = boot(twoNotesBoot());
+  p.api.run('ack(7, this)', fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run('ack(8, this)', fakeButton('Got it'));
+  ok(p.count('ackCoachingV1') === 2 && p.api.S.busy, 'a second Got it is in flight');
+  const n = p.alerts.length;
+  pending.fail({ message: 'Service unavailable' });
+  const said = p.alerts.slice(n).join('\n');
+  ok(/could not be refreshed/i.test(said) && !SAVED.test(said),
+     'the first refresh failing says so, and does not say "saved" over the one still in flight');
+}
+{
+  // The reviewer's P3: after a menu tool, the person sends an Advance; then the tool's refresh fails.
+  const p = boot(divBoot());
+  p.api.run('reload({saved:true})');                // as a silent save asks for it
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  const n = p.alerts.length;
+  pending.fail({ message: 'Service unavailable' });
+  ok(!SAVED.test(p.alerts.slice(n).join('\n')), 'nor over an advance in flight');
+}
+{
+  // A write that started and has already finished since: still newer than the saved one.
+  const p = boot(divBoot());
+  p.api.run('reload({saved:true})');
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.last('advanceTraineePhaseV1').fail({ message: 'Sam Ledger has 2 open findings. Nothing was written.' });
+  const n = p.alerts.length;
+  pending.fail({ message: 'Service unavailable' });
+  ok(!SAVED.test(p.alerts.slice(n).join('\n')), 'nor after a newer write that was refused');
+}
+{
+  // The reviewer's P7b: only navigation since the silent save. It is said, as the earlier change.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  pending.fail({ message: 'Service unavailable' });
+  const said = p.alerts.join('\n');
+  ok(/earlier change was saved/i.test(said) && /only the re-read/i.test(said),
+     'with only navigation since, it says the earlier change was saved, so it cannot be read as the reflection being typed');
+}
+
+// ---------------------------------------------------------------- //
+section('review3 UI 3  "Saved" is said only after a save that showed no message of its own');
+// ---------------------------------------------------------------- //
+/* Callers that alert the server's own message (menu tools, coaching, advance,
+   approve/return with text, …) keep the neutral wording: that message says
+   what happened, and it may be "Nothing added". */
+function takeoverSays(p, label, savedExpected) {
+  const html = p.html();
+  ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(html), label + ': the failed refresh takes the screen');
+  if (savedExpected) ok(SAVED.test(html), label + ': and says the change was saved');
+  else ok(!SAVED.test(html) && /message you saw just before this still says what happened/i.test(html),
+          label + ': and makes no "saved" claim - the message it showed says what happened');
+}
+{
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Queue already has every READY skill. Nothing added.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  takeoverSays(p, 'a menu tool that added nothing', false);
+}
+{
+  const p = boot(divBoot());
+  p.api.run('syncMatrixEvidence(null)');
+  p.last('syncMatrixFromEvidenceV1').ok({ message: 'Matrix: 0 rows changed. Queue refresh skipped: busy.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  takeoverSays(p, 'Sync matrix', false);
+}
+{
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  takeoverSays(p, 'Advance', false);
+}
+{
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)');
+  p.node('asg-fto').value = 'Dana Whitlock';
+  p.api.run("submitAssign('Sam Ledger')");
+  p.last('assignFtoV1').ok({ message: 'Dana Whitlock now trains Sam Ledger.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  takeoverSays(p, 'Assignment', false);
+}
+[['approve()', 'approveSignoffV1'], ['returnSkill()', 'returnSignoffV1']].forEach(function (c) {
+  [['Signed off: Intubation for Jamie Rivers.', false], ['', true]].forEach(function (m) {
+    const p = boot(divBoot());
+    p.api.run(onclickFor(p.html(), /^Decide$/));
+    p.nodes.why.value = 'Evidence meets the bar on separate days.';
+    p.api.run(c[0]);
+    p.last(c[1]).ok(m[0]);
+    p.last('refreshV1').fail({ message: 'Service unavailable' });
+    takeoverSays(p, c[1] + (m[0] ? ' with a message' : ' with no message'), m[1]);
+  });
+});
+{
+  // The alert-only path follows the same rule: a tool's own message, no "saved".
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Queue already has every READY skill. Nothing added.' });
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  const n = p.alerts.length;
+  pending.fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'person' && !SAVED.test(p.alerts.slice(n).join('\n')),
+     'after a menu tool, the alert-only failure makes no "saved" claim either');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
