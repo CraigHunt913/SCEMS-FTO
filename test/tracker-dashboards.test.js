@@ -161,9 +161,12 @@ section('reconciliationPreviewV20_8  proposes, never applies');
 // ---------------------------------------------------------------- //
 book();
 resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: ['PROGRAM_DIRECTOR'], person: null });
-const t0 = daysAgo(30);
-prodTab(TAB.REFLECT, [{ 'Timestamp': t0, 'Trainee': 'Syn Alpha', 'Shift Date': daysAgo(31) }, { 'Timestamp': daysAgo(20), 'Trainee': 'Syn Bravo' },
-  { 'Timestamp': t0, 'Trainee': 'Syn  alpha', 'Shift Date': daysAgo(31) }]);
+// The echo is the SAME response twice: one timestamp and one shift date, each
+// taken once. Calling daysAgo(31) twice gave two dates a millisecond apart
+// whenever the clock ticked between the calls, and the echo was not an echo.
+const t0 = daysAgo(30), s0 = daysAgo(31);
+prodTab(TAB.REFLECT, [{ 'Timestamp': t0, 'Trainee': 'Syn Alpha', 'Shift Date': s0 }, { 'Timestamp': daysAgo(20), 'Trainee': 'Syn Bravo' },
+  { 'Timestamp': t0, 'Trainee': 'Syn  alpha', 'Shift Date': s0 }]);
 const d0 = daysAgo(50);
 prodTab(TAB.DECISIONS, [
   { 'TIMESTAMP': d0, 'FILED BY': 'Syn Chief', 'TRAINEE': 'Syn Charlie', 'ITEM TYPE': 'Advancement review', 'DECISION': 'Released', 'PHASE AT DECISION': 'Phase 4' },

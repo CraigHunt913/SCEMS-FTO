@@ -57,8 +57,8 @@ global.SpreadsheetApp = {
   newDataValidation: () => { const o = {}; ['requireValueInList','requireDate','setAllowInvalid','setHelpText'].forEach(m => o[m] = () => o); o.build = () => ({}); return o; },
   ProtectionType: { SHEET: 'SHEET' }, flush: () => {}
 };
-global.Session = { getActiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }),
-  getEffectiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }), getScriptTimeZone: () => 'America/New_York' };
+global.Session = { getActiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }),
+  getEffectiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }), getScriptTimeZone: () => 'America/New_York' };
 global.Utilities = { getUuid: () => 'stub', formatDate: () => '2026-08-19' };
 global.Logger = { log: () => {} };
 global.PropertiesService = { getScriptProperties: () => ({ getProperty: () => '', setProperty: () => {}, deleteProperty: () => {} }) };
@@ -109,9 +109,9 @@ section('Renaming a header does not break the lookups');
 SHEETS = {};
 sheet(TAB.MASTER, ['Trainee','Employee ID','Level','Entry Profile','Assigned FTO','Start Date',
   'Current Phase','Set Status','Trainee Email','PHASE START DATE','NRT Date','ENTRY PROFILE KEY','Clearance Date','Notes'],
-  [['Cassidy Bacci','EMS 70','EMT','A','Julieann Ward','2026-08-02','Phase 3','Closed / Released',
+  [['Syn Trainee Charlie','EMS 70','EMT','A','Staging FTO Delta','2026-08-02','Phase 3','Closed / Released',
     'c@example.org','8/2/2026','','C : Experienced transfer','','Accelerated'],
-   ['Christian Szretter','EMS 71','EMT','A','Justin Hale','2026-07-06','Phase 4','Cleared to Independent Practice',
+   ['Syn Trainee Delta','EMS 71','EMT','A','Staging FTO Echo','2026-07-06','Phase 4','Cleared to Independent Practice',
     's@example.org','7/6/2026','','A : New to the level','','']]);
 
 let before = readTableV20_1_(TAB.MASTER, 4);
@@ -140,7 +140,7 @@ section('The decision queue header is one column short — and gets named');
 // ---------------------------------------------------------------- //
 SHEETS = {};
 sheet(TAB.QUEUE, ['FILED','TRAINEE','ITEM','DECISION DUE','DECISION','DECIDED BY','DATED','STATUS'],
-  [['08/03/2026','Laken Atkinson','Advancement review','Division Chief of Training',
+  [['08/03/2026','Syn Trainee Echo','Advancement review','Division Chief of Training',
     '08/06/2026','Released','Division Chief of Training','08/03/2026','CLOSED']]);
 
 let q = readTableV20_1_(TAB.QUEUE, 4);
@@ -175,16 +175,16 @@ section('Entry profiles: report the contradiction, never guess it');
 SHEETS = {};
 sheet(TAB.MASTER, ['Trainee','Employee ID','Level','Entry Profile','Assigned FTO','Start Date',
   'Current Phase','Set Status','Trainee Email','PHASE START DATE','NRT Date','ENTRY PROFILE KEY','Clearance Date','Notes'],
-  [['Cassidy Bacci','EMS 70','EMT','A','J','2026-08-02','Phase 3','Active','c@example.org','','','C : Experienced transfer','',''],
-   ['Christian Szretter','EMS 71','EMT','A','J','2026-07-06','Phase 4','Active','s@example.org','','','A : New to the level','',''],
-   ['Annika Skye','EMS 30','AEMT','B','S','2026-07-31','Phase 4','Active','a@example.org','','','','',''],
+  [['Syn Trainee Charlie','EMS 70','EMT','A','J','2026-08-02','Phase 3','Active','c@example.org','','','C : Experienced transfer','',''],
+   ['Syn Trainee Delta','EMS 71','EMT','A','J','2026-07-06','Phase 4','Active','s@example.org','','','A : New to the level','',''],
+   ['Syn Trainee Foxtrot','EMS 30','AEMT','B','S','2026-07-31','Phase 4','Active','a@example.org','','','','',''],
    ['No Profile','EMS 40','EMT','','S','2026-07-31','Phase 1','Active','n@example.org','','','','','']]);
 
 const audit = auditEntryProfilesV20_4();
-ok(/Cassidy Bacci/.test(audit), 'the contradicting row is named');
+ok(/Syn Trainee Charlie/.test(audit), 'the contradicting row is named');
 ok(/profile says "A"/.test(audit) && /C : Experienced transfer/.test(audit),
    'both sides of the disagreement are quoted');
-ok(!/Christian Szretter/.test(audit.split('NO ENTRY PROFILE')[0]),
+ok(!/Syn Trainee Delta/.test(audit.split('NO ENTRY PROFILE')[0]),
    'a row whose profile and key agree is not flagged');
 ok(/No Profile/.test(audit), 'a row with no profile at all is listed separately');
 ok(/A  =  New to the level/.test(audit) && /C  =  Experienced transfer/.test(audit),
@@ -218,7 +218,7 @@ section('Machine columns are hidden, never removed');
 SHEETS = {};
 sheet(TAB.SKILL_SIGNOFF, ['DECISION ID','TIMESTAMP','TRAINEE','SKILL ID','SKILL','DECISION','DECIDED BY',
   'DECISION DATE','EXPIRATION','RATIONALE','SOURCE QUEUE ROW','STANDARD / CATALOG VERSION','REQUEST ID',
-  'SUPERSEDES','DECIDED BY PERSON ID','WRITER VERSION'], [['SD-1','t','Jamie','SK-1','IV','Approve','me','d','','why',5,'v1','QR-1','','','v20']]);
+  'SUPERSEDES','DECIDED BY PERSON ID','WRITER VERSION'], [['SD-1','t','Syn Trainee','SK-1','IV','Approve','me','d','','why',5,'v1','QR-1','','','v20']]);
 groupPlumbingColumnsV20_4();
 const hid = SHEETS[TAB.SKILL_SIGNOFF].hiddenCols;
 ok(hid[1] === true, 'DECISION ID is hidden');

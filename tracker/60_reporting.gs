@@ -903,15 +903,32 @@ function releaseKeyDecisionV20_8_(itemType, decision) {
   return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
 }
 
+/** v20.8 (rule B' R3). The 16 DECISIONS RAW column that holds the phase a
+ *  decision was made at: the one headed PHASE AT DECISION when there is one,
+ *  else one headed PHASE. `col` is readTableV20_1_(...).col. The release-key
+ *  reader and the stamp (stampDecisionPhaseV20_6_) both use it, so they never
+ *  read and write different columns. They used to prefer PHASE. */
+function decisionPhaseColumnV20_8_(col) {
+  if (!col) return undefined;
+  return col['PHASE AT DECISION'] !== undefined ? col['PHASE AT DECISION'] : col['PHASE'];
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
- *  TIMESTAMP is at or after sinceMs. That filing alone is the role's word: it
- *  is a key only if DECISION is Approved / Released (releaseKeyDecisionV20_8_)
- *  AND PHASE AT DECISION reads Phase 4. An earlier affirmative filing does not
- *  survive a later non-qualifying one from the same role. Then the two keys
- *  must come from two different FILED BY values; when they do not, or either
- *  is blank, the Medical Director key does not count.
+ *  TIMESTAMP is at or after sinceMs; on equal TIMESTAMPs the row lower on the
+ *  sheet is the newer. That filing alone is the role's word: it is a key only
+ *  if DECISION is Approved / Released (releaseKeyDecisionV20_8_), PHASE AT
+ *  DECISION reads Phase 4, and FILED BY is not blank. An earlier affirmative
+ *  filing does not survive a later non-qualifying one from the same role, and
+ *  a newest filing with a blank FILED BY is not a key in its own role (the
+ *  role whose filing it is must re-file with a name). Then the two keys must
+ *  come from two different FILED BY values; when they are the same person,
+ *  the Medical Director key does not count.
+ *
+ *  v20.8 (Phase 2d): a blank FILED BY used to void the Medical Director key
+ *  whichever role's filing was blank, so a blank Division filing sent the
+ *  Medical Director a request that no Medical Director filing could satisfy.
  *
  *  It used to take every affirmative filing since the queue row (or every
  *  filing ever, when there was no open row), skip the non-qualifying ones,
@@ -919,14 +936,14 @@ function releaseKeyDecisionV20_8_(itemType, decision) {
  *  same Division Chief's "Reviewed : No Action" still counted, and the Phase 3
  *  -> 4 entry approval could stand in for the release key.
  *
- *  Columns are found by header (PHASE first, then PHASE AT DECISION, exactly
+ *  Columns are found by header (PHASE AT DECISION first, then PHASE, exactly
  *  as stampDecisionPhaseV20_6_ writes it); a missing column fails closed.
  *  Returns { ok, problem, newest: {role: filing|null}, keys: {role: filing},
- *  sameFiler, blankFiler }. A filing is { row, ts, when, role, by, byNorm,
+ *  sameFiler }. A filing is { row, ts, when, role, by, byNorm,
  *  decision, rationale, effective, phaseAtDecision, key, whyNot }. */
 function signaturesOnFileV19_(trainee, sinceMs) {
   var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
-  var out = { ok: false, problem: '', newest: {}, keys: {}, sameFiler: false, blankFiler: false };
+  var out = { ok: false, problem: '', newest: {}, keys: {}, sameFiler: false };
   out.newest[TR] = null; out.newest[MDR] = null;
   if (typeof sinceMs !== 'number' || !isFinite(sinceMs)) {
     out.problem = 'No window was given, so no filing on ' + TAB.DECISIONS + ' can count (fail closed).';
@@ -941,7 +958,7 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   var col = {
     'TIMESTAMP': c['TIMESTAMP'], 'FILED BY': c['FILED BY'], 'ROLE': c['ROLE'], 'TRAINEE': c['TRAINEE'],
     'ITEM TYPE': c['ITEM TYPE'], 'DECISION': c['DECISION'],
-    'PHASE AT DECISION': c['PHASE'] !== undefined ? c['PHASE'] : c['PHASE AT DECISION']
+    'PHASE AT DECISION': decisionPhaseColumnV20_8_(c)
   };
   var missing = Object.keys(col).filter(function (k) { return col[k] === undefined; });
   if (missing.length) {
@@ -982,18 +999,16 @@ function signaturesOnFileV19_(trainee, sinceMs) {
         ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
         : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
     }
+    if (!f.byNorm) {
+      no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
+    }
     f.key = !no.length;
     f.whyNot = no.join(', and ');
     if (f.key) out.keys[role] = f;
   });
-  if (out.keys[TR] && out.keys[MDR]) {
-    if (!out.keys[TR].byNorm || !out.keys[MDR].byNorm) {
-      out.blankFiler = true;
-      delete out.keys[MDR];
-    } else if (out.keys[TR].byNorm === out.keys[MDR].byNorm) {
-      out.sameFiler = true;                // one person filed under both roles: one key, not two
-      delete out.keys[MDR];
-    }
+  if (out.keys[TR] && out.keys[MDR] && out.keys[TR].byNorm === out.keys[MDR].byNorm) {
+    out.sameFiler = true;                  // one person filed under both roles: one key, not two
+    delete out.keys[MDR];
   }
   return out;
 }
