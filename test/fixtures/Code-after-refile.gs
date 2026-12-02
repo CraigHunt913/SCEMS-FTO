@@ -1755,11 +1755,11 @@ function currentDeciderV19_() {
     try { email = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (e) {}
   }
   var map = {
-    'kstuckey@sumtercountysc.gov':  'K. Stuckey',
-    'craighunt913@gmail.com':       'C. Hunt',
-    'leeturnermd@gmail.com':        'Dr. J. Turner',
-    'kehall@sumtercountysc.gov':    'Chief K. Hall',
-    'jparnell@sumtercountysc.gov':  'A/C J. Parnell'
+    'syn.training.chief@staging.invalid':  'Syn Training Chief',
+    'syn.program.inbox@staging.invalid':       'Syn Program Director',
+    'syn.medical.director@staging.invalid':        'Syn Medical Director',
+    'syn.chief@staging.invalid':    'Syn Chief',
+    'syn.assistant.chief@staging.invalid':  'Syn Assistant Chief'
   };
   if (map[email]) return map[email];
   if (!email) return 'unidentified user';
@@ -3518,7 +3518,7 @@ function handoverHtmlV19_(traineeName, requestedBy, reason) {
     'Score what you actually saw. If a skill progressed, log it.<br><br>' +
     'You are covering, so you are not expected to judge their whole progression. ' +
     'Record the shift you had with them.<br><br>' +
-    'Anything unsafe is a call to Division Chief Stuckey the same shift, then the ' +
+    'Anything unsafe is a call to Division Staging Chief the same shift, then the ' +
     'Urgent Concern form.</div>' +
     '<div style="margin:12px 0 0 0;padding:10px 12px;background:#fdf3f1;' +
     'border-radius:5px;font:600 12px Arial,sans-serif;color:' + RED + ';">' +
@@ -5794,7 +5794,7 @@ function recordSkillDirectV20_1() {
     }
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  var decider = sessionEmailV20_1_() || 'Syn Program Director';
   var confirmMsg = rec.name + ' (' + rec.level + ')\n' + chosen.skill + '  [' + chosen.id + ']' +
     '\n\nApprove sign-off\nObserved : ' + dateKeyV20_1_(when) +
     '\nDecided by : ' + decider + '\nRationale : ' + rationale +
@@ -6768,7 +6768,7 @@ function advanceTraineeNow() {
   var rationale = String(r3.getResponseText() || '').trim() ||
     'Phase requirements met, FTO handover accepted';
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  var decider = sessionEmailV20_1_() || 'Syn Program Director';
   var confirmMsg = rec.name + '\n\n' + rec.phase + '  ->  ' + nextPhase +
     '\nEffective : ' + dateKeyV20_1_(eff) +
     '\nDecided by : ' + decider +
@@ -6826,7 +6826,7 @@ function workMyQueueV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  var decider = sessionEmailV20_1_() || 'Syn Program Director';
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
@@ -6962,7 +6962,7 @@ function approveTraineeOnViewV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  var decider = sessionEmailV20_1_() || 'Syn Program Director';
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
@@ -7162,7 +7162,7 @@ function handoverCardBodyV19_(traineeName) {
   L.push('  You are covering, so you are not expected to judge their whole');
   L.push('  progression. Record the shift you had with them.');
   L.push('');
-  L.push('  Anything unsafe is a call to Division Chief Stuckey the same');
+  L.push('  Anything unsafe is a call to Division Staging Chief the same');
   L.push('  shift, then the Urgent Concern form.');
   L.push('');
   L.push('No patient names, dates of birth, or addresses. Call numbers only.');
@@ -12971,13 +12971,13 @@ var SCEMS_WRITER_VERSION = 'SCEMS v20.5.0';
 var CONFIG = Object.freeze({
 
   // ---- Delivery recipients by role. Update here only. ----
-  TEST_INBOX:        'craighunt913@gmail.com',
-  TCO_EMAIL:         'kstuckey@sumtercountysc.gov',   // Division Chief of Training
-  CHIEF_EMAIL:       'kehall@sumtercountysc.gov',     // Chief
-  ACHIEF_EMAIL:      'jparnell@sumtercountysc.gov',   // Assistant Chief
-  MD_EMAIL:          'leeturnermd@gmail.com',         // Medical Director
-  SUPERVISOR_EMAILS: 'craighunt913@gmail.com',        // program copy
-  FTO_PROGRAM_DIRECTOR: 'craighunt913@gmail.com',        // final decision authority for the FTO program
+  TEST_INBOX:        'syn.program.inbox@staging.invalid',
+  TCO_EMAIL:         'syn.training.chief@staging.invalid',   // Division Chief of Training
+  CHIEF_EMAIL:       'syn.chief@staging.invalid',     // Chief
+  ACHIEF_EMAIL:      'syn.assistant.chief@staging.invalid',   // Assistant Chief
+  MD_EMAIL:          'syn.medical.director@staging.invalid',         // Medical Director
+  SUPERVISOR_EMAILS: 'syn.program.inbox@staging.invalid',        // program copy
+  FTO_PROGRAM_DIRECTOR: 'syn.program.inbox@staging.invalid',        // final decision authority for the FTO program
   BACKUP_EDITOR:     '',
 
   // ---- Human approvals recorded at v19 go-live. Historical record. ----
@@ -12987,7 +12987,7 @@ var CONFIG = Object.freeze({
 
   // ---- Governing authorities stamped onto decisions and exports. ----
   POLICY_VERSION:            'SCEMS FTO Guide, rev 1.0, effective 07/2026',
-  SKILL_STANDARD:            '2018 Sumter County EMS Protocols, Jimmy Lee Turner II, MD',
+  SKILL_STANDARD:            '2018 Sumter County EMS Protocols, Jimmy Lee Syn Medical Director II, MD',
   RECORD_RETENTION_STANDARD: 'SCEMS General Orders, personnel training records retention'
 });
 
@@ -12995,14 +12995,14 @@ var CONFIG = Object.freeze({
  * concern mail. Name kept from v19 for call-site compatibility; this is
  * the single copy. Every recipient in the system lives in this file. */
 var SHIFT_SUPERVISORS_V19 = {
-  A: { name: 'K. Moye',     email: 'kmoye@sumtercountysc.gov',
-       assistName: 'J. Head',   assist: 'jhead@sumtercountysc.gov' },
-  B: { name: 'A. Wise',     email: 'awise@sumtercountysc.gov',
+  A: { name: 'Syn Supervisor A',     email: 'syn.supervisor.a@staging.invalid',
+       assistName: 'Syn Assist A',   assist: 'syn.assist.a@staging.invalid' },
+  B: { name: 'Syn Supervisor B',     email: 'syn.supervisor.b@staging.invalid',
        assistName: '',          assist: '' },
-  C: { name: 'J. Watson',   email: 'jwatson@sumtercountysc.gov',
+  C: { name: 'Syn Supervisor C',   email: 'syn.supervisor.c@staging.invalid',
        assistName: '',          assist: '' },
-  D: { name: 'M. McLellan', email: 'mmclellan@sumtercountysc.gov',
-       assistName: 'E. Osteen', assist: 'ethanallenosteen@gmail.com' }
+  D: { name: 'Syn Supervisor D', email: 'syn.supervisor.d@staging.invalid',
+       assistName: 'Syn Assist D', assist: 'syn.assist.d@staging.invalid' }
 };
 
 /* ---- Canonical tab names. Never rename a live tab from code. ---- */

@@ -102,32 +102,32 @@ section('A decision is stamped on the right row, or on no row at all');
 // on another trainee's decision, and said nothing either way.
 reset();
 tab(TAB.DECISIONS, ['FILED', 'TRAINEE', 'ITEM', 'DECISION', 'PHASE'], [
-  ['2026-08-01', 'Jamie Rivers', 'Advancement review', '', ''],
-  ['2026-08-02', 'Alex Bramble', 'NRT outcome', '', '']
+  ['2026-08-01', 'Syn Trainee India', 'Advancement review', '', ''],
+  ['2026-08-02', 'Syn Trainee Juliet', 'NRT outcome', '', '']
 ]);
-let out = stampDecisionPhaseV20_6_('Jamie Rivers', 'Phase 3');
+let out = stampDecisionPhaseV20_6_('Syn Trainee India', 'Phase 3');
 ok(out === 'stamped', 'it writes when it can find the person');
 const dt = SHEETS[TAB.DECISIONS].g;
-ok(dt[4][4] === 'Phase 3', "and writes onto JAMIE's row, not the last one");
+ok(dt[4][4] === 'Phase 3', "and writes onto SYN TRAINEE INDIA's row, not the last one");
 ok(dt[5][4] === '', "leaving the row that happens to be last alone");
 ok(SYSLOG.length === 0, 'and says nothing, because nothing went wrong');
 
 reset();
-tab(TAB.DECISIONS, ['FILED', 'TRAINEE', 'ITEM', 'PHASE'], [['2026-08-01', 'Alex Bramble', 'x', '']]);
-out = stampDecisionPhaseV20_6_('Jamie Rivers', 'Phase 3');
+tab(TAB.DECISIONS, ['FILED', 'TRAINEE', 'ITEM', 'PHASE'], [['2026-08-01', 'Syn Trainee Juliet', 'x', '']]);
+out = stampDecisionPhaseV20_6_('Syn Trainee India', 'Phase 3');
 ok(out === 'no row', 'a person with no decision row is refused');
 ok(SHEETS[TAB.DECISIONS].g[4][3] === '', 'nothing is written to somebody else');
 ok(SYSLOG.some(l => /NOT STAMPED/.test(l.kind)), 'and the refusal is logged, not swallowed');
 
 reset();
-tab(TAB.DECISIONS, ['FILED', 'TRAINEE', 'ITEM'], [['2026-08-01', 'Jamie Rivers', 'x']]);
-out = stampDecisionPhaseV20_6_('Jamie Rivers', 'Phase 3');
+tab(TAB.DECISIONS, ['FILED', 'TRAINEE', 'ITEM'], [['2026-08-01', 'Syn Trainee India', 'x']]);
+out = stampDecisionPhaseV20_6_('Syn Trainee India', 'Phase 3');
 ok(out === 'no column', 'a missing PHASE column is refused');
 ok(SYSLOG.some(l => /no PHASE column/.test(l.detail)),
    'named exactly, rather than written to whatever column 9 happens to be');
 
 reset();
-out = stampDecisionPhaseV20_6_('Jamie Rivers', 'Phase 3');
+out = stampDecisionPhaseV20_6_('Syn Trainee India', 'Phase 3');
 ok(out === 'no tab', 'and a missing tab is refused');
 ok(SYSLOG.some(l => /NOT STAMPED/.test(l.kind)), 'with a line in the log saying so');
 
@@ -163,22 +163,22 @@ ok(EV.CS === 27 && EV.NRT === 29, 'between the two it used to be skipped between
 
 reset();
 const ev = new Array(35).fill('');
-ev[EV.FTO] = 'Dana Whitlock';
-ev[EV.TRAINEE] = 'Jamie Rivers';
+ev[EV.FTO] = 'Staging FTO Foxtrot';
+ev[EV.TRAINEE] = 'Syn Trainee India';
 ev[EV.SHIFTDATE] = '2026-08-20';
 ev[EV.DOCISSUE] = 'Yes';
 ev[EV.RFDETAIL] = 'Three ePCRs left unsigned at end of shift.';
 evalAlerts_(ev);
 ok(SENT.length === 1, 'ticking it now sends exactly one message');
 ok(/Documentation Issue Reported/.test(SENT[0][1]), 'which says what it is about');
-ok(/Jamie Rivers/.test(SENT[0][1]), 'and who');
+ok(/Syn Trainee India/.test(SENT[0][1]), 'and who');
 ok(/Three ePCRs left unsigned/.test(SENT[0][2]), 'and carries the detail the FTO typed');
 ok(SENT[0][0] === CONFIG.TCO_EMAIL,
    'to the training officer only — a documentation problem is a training matter, not a safety alert');
 
 reset();
 const clean = new Array(35).fill('');
-clean[EV.FTO] = 'Dana Whitlock'; clean[EV.TRAINEE] = 'Jamie Rivers'; clean[EV.SHIFTDATE] = '2026-08-20';
+clean[EV.FTO] = 'Staging FTO Foxtrot'; clean[EV.TRAINEE] = 'Syn Trainee India'; clean[EV.SHIFTDATE] = '2026-08-20';
 evalAlerts_(clean);
 ok(SENT.length === 0, 'and an evaluation with nothing flagged still sends nothing');
 
@@ -245,9 +245,9 @@ const good = n => "=IF('01 TRAINEE MASTER'!A" + n + '="","",\'01 TRAINEE MASTER\
 
 reset();
 tab(TAB.MASTER, ['TRAINEE', 'TRAINEE EMAIL', 'SET STATUS'], [
-  ['Anicia Scipp', 'a@example.org', 'Cleared'],
+  ['Syn Trainee Able', 'a@example.org', 'Cleared'],
   ['', 'nobody@example.org', 'Cleared to Independent Practice'],
-  ['Jamie More', 'j@example.org', 'Cleared']
+  ['Syn Trainee Alpha', 'j@example.org', 'Cleared']
 ]);
 let F = engineTab([good(5), good(6), '=IF(#REF!="","",#REF!)', good(8), good(10)]);
 

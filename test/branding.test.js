@@ -81,8 +81,8 @@ global.SpreadsheetApp = {
   newDataValidation: () => { const o = {}; ['requireValueInList','requireDate','setAllowInvalid','setHelpText'].forEach(m => o[m] = () => o); o.build = () => ({}); return o; },
   ProtectionType: { SHEET: 'SHEET' }, flush: () => {}
 };
-global.Session = { getActiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }),
-  getEffectiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }), getScriptTimeZone: () => 'America/New_York' };
+global.Session = { getActiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }),
+  getEffectiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }), getScriptTimeZone: () => 'America/New_York' };
 let DECODED = null;
 global.Utilities = { getUuid: () => 'stub', formatDate: () => '2026-08-19',
   base64Decode: b => { DECODED = b; return new Array(Math.floor(b.length * 0.75)); },
@@ -119,7 +119,7 @@ BADGE_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 ok(badgeIsRealV20_5_() === false, 'a 1x1 placeholder is correctly identified as NOT a badge');
 ok(badgeBlobV20_5_() === null, 'and no blob is made from it — better no shield than an invisible pixel');
 SHEETS = {}; SYSLOG = []; ALERTS = [];
-sheet(TAB.MASTER, ['Trainee','Level'], [['Jamie','EMT']]);
+sheet(TAB.MASTER, ['Trainee','Level'], [['Syn Trainee','EMT']]);
 brandAllSheetsV20_5();
 ok(SYSLOG.some(e => e.k === 'BADGE MISSING'), 'running with a placeholder warns loudly rather than silently');
 ok(ALERTS.some(a => /placeholder/.test(a)), 'and tells the operator what is wrong');
@@ -133,8 +133,8 @@ section('The masthead never touches data');
 SHEETS = {}; SYSLOG = [];
 const m = sheet(TAB.MASTER,
   ['Trainee','Employee ID','Level','Entry Profile','Assigned FTO','Start Date'],
-  [['Jamie More','EMS 70','Paramedic','A','K. Stuckey','2026-06-01'],
-   ['Alex Reed','EMS 71','EMT','B','Staging FTO Bravo','2026-05-01']]);
+  [['Syn Trainee Alpha','EMS 70','Paramedic','A','Staging FTO Charlie','2026-06-01'],
+   ['Syn Trainee Bravo','EMS 71','EMT','B','Staging FTO Bravo','2026-05-01']]);
 const headerBefore = m.g[3].slice();
 const row1Before = m.g[4].slice();
 const row2Before = m.g[5].slice();
@@ -194,8 +194,8 @@ Object.keys(purpose).forEach(k => {
 section('Branding the whole book');
 // ---------------------------------------------------------------- //
 SHEETS = {}; SYSLOG = [];
-sheet(TAB.MASTER, ['Trainee','Level'], [['Jamie','EMT']]);
-sheet(TAB.SKILL_VALIDATION, ['READY DATE','TRAINEE'], [['x','Jamie']]);
+sheet(TAB.MASTER, ['Trainee','Level'], [['Syn Trainee','EMT']]);
+sheet(TAB.SKILL_VALIDATION, ['READY DATE','TRAINEE'], [['x','Syn Trainee']]);
 sheet('SOMETHING CUSTOM', ['a'], [['b']]);
 const all = brandAllSheetsV20_5();
 ok(SHEETS[TAB.MASTER].images.length === 1, 'the master gets its badge');

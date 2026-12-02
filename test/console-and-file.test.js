@@ -67,8 +67,8 @@ global.SpreadsheetApp = {
   newDataValidation: () => { const o = {}; ['requireValueInList','requireDate','setAllowInvalid','setHelpText'].forEach(m => o[m] = () => o); o.build = () => ({}); return o; },
   ProtectionType: { SHEET: 'SHEET' }, flush: () => {}
 };
-global.Session = { getActiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }),
-                   getEffectiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }),
+global.Session = { getActiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }),
+                   getEffectiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }),
                    getScriptTimeZone: () => 'America/New_York' };
 global.Utilities = { getUuid: () => 'stub', formatDate: () => '2026-08-19' };
 global.Logger = { log: () => {} };
@@ -116,43 +116,43 @@ function world() {
   const MH = ['TRAINEE','EMPLOYEE ID','LEVEL','ENTRY PROFILE','ASSIGNED FTO','START DATE',
               'CURRENT PHASE','SET STATUS','TRAINEE EMAIL','PHASE START DATE'];
   sheet(TAB.MASTER, MH, [
-    ['Jamie More','E-1','Paramedic','New hire','K. Stuckey', new Date('2026-06-01'),'Phase 2','Active','j@example.org', new Date('2026-07-15')],
-    ['Alex Reed','E-2','EMT','Transfer','Staging FTO Bravo', new Date('2026-05-01'),'Phase 3','Active','a@example.org', new Date('2026-07-01')],
+    ['Syn Trainee Alpha','E-1','Paramedic','New hire','Staging FTO Charlie', new Date('2026-06-01'),'Phase 2','Active','j@example.org', new Date('2026-07-15')],
+    ['Syn Trainee Bravo','E-2','EMT','Transfer','Staging FTO Bravo', new Date('2026-05-01'),'Phase 3','Active','a@example.org', new Date('2026-07-01')],
     ['Old Timer','E-9','EMT','New hire','Staging FTO Bravo', new Date('2026-01-01'),'Phase 4','Closed / released','o@example.org', new Date('2026-02-01')]
   ]);
   sheet(TAB.EVAL, ['TIMESTAMP','FTO name','Trainee','Assessment','Documented Situation narrative','One clear strength'], [
-    [new Date('2026-08-10'),'K. Stuckey','Jamie More', 4, 'Ran a cardiac arrest with minimal prompting and kept the team calm throughout a long resuscitation.', 'Stayed composed'],
-    [new Date('2026-08-14'),'Staging FTO Bravo','Jamie More', 3, 'Struggled with scene control on a multi-patient MVC.', 'Good assessment']
+    [new Date('2026-08-10'),'Staging FTO Charlie','Syn Trainee Alpha', 4, 'Ran a cardiac arrest with minimal prompting and kept the team calm throughout a long resuscitation.', 'Stayed composed'],
+    [new Date('2026-08-14'),'Staging FTO Bravo','Syn Trainee Alpha', 3, 'Struggled with scene control on a multi-patient MVC.', 'Good assessment']
   ]);
   sheet(TAB.REFLECT, ['TIMESTAMP','Trainee','What went well','What was hard'], [
-    [new Date('2026-08-11'),'Jamie More','The arrest felt like it clicked.','Radio reports still rush me.']
+    [new Date('2026-08-11'),'Syn Trainee Alpha','The arrest felt like it clicked.','Radio reports still rush me.']
   ]);
   sheet(TAB.URGENT, ['TIMESTAMP','Called?','Your name','Trainee involved','What happened'], [
-    [new Date('2026-08-12'),'Yes','K. Stuckey','Alex Reed','Medication draw error caught before administration.']
+    [new Date('2026-08-12'),'Yes','Staging FTO Charlie','Syn Trainee Bravo','Medication draw error caught before administration.']
   ]);
   sheet(TAB.SKILLS, ['TRAINEE','SKILL','STAGE','LAST DATE','LAST FTO','LEVEL','READINESS','SIGN-OFF',
     'DOMAIN','SKILL ID','SUCCESSFUL REPS','INDEPENDENT REPS','DISTINCT DATES','DISTINCT FTOS',
     'LAST OUTCOME','LAST CONTEXT','SIGNED BY','SIGNED DATE','EXPIRATION','DECISION / EVIDENCE NOTE'], [
-    ['Jamie More','IV access','I', new Date('2026-08-10'),'K. Stuckey','Paramedic','SIGNED OFF','SIGNED OFF','Vascular','SK-1',5,3,3,2,'Successful','Road','Staging FTO Bravo', new Date(),'',''],
-    ['Jamie More','Intubation','A', new Date('2026-08-12'),'K. Stuckey','Paramedic','READY FOR VALIDATION','','Airway','SK-2',4,2,2,2,'Successful','Road','','','',''],
-    ['Alex Reed','IV access','I', new Date('2026-08-01'),'Staging FTO Bravo','EMT','IN PROGRESS','','Vascular','SK-1',1,0,1,1,'Successful','Road','','','','']
+    ['Syn Trainee Alpha','IV access','I', new Date('2026-08-10'),'Staging FTO Charlie','Paramedic','SIGNED OFF','SIGNED OFF','Vascular','SK-1',5,3,3,2,'Successful','Road','Staging FTO Bravo', new Date(),'',''],
+    ['Syn Trainee Alpha','Intubation','A', new Date('2026-08-12'),'Staging FTO Charlie','Paramedic','READY FOR VALIDATION','','Airway','SK-2',4,2,2,2,'Successful','Road','','','',''],
+    ['Syn Trainee Bravo','IV access','I', new Date('2026-08-01'),'Staging FTO Bravo','EMT','IN PROGRESS','','Vascular','SK-1',1,0,1,1,'Successful','Road','','','','']
   ]);
   sheet(TAB.SKILL_VALIDATION, ['READY DATE','TRAINEE','SKILL ID','DOMAIN','SKILL','EVIDENCE SUMMARY',
     'DECISION','DECIDED BY','DECISION DATE','EXPIRATION','RATIONALE','RECORD STATUS','LAST EVIDENCE DATE','REQUEST ID'], [
-    [new Date(),'Jamie More','SK-2','Airway','Intubation','4/2/2/2','','','','','','OPEN','', 'QR-1']
+    [new Date(),'Syn Trainee Alpha','SK-2','Airway','Intubation','4/2/2/2','','','','','','OPEN','', 'QR-1']
   ]);
   sheet(TAB.SKILL_EVIDENCE, ['EVENT ID','TIMESTAMP','SHIFT DATE','TRAINEE','LEVEL AT EVENT','PHASE','FTO',
     'SKILL ID','DOMAIN','SKILL','CONTEXT','STAGE','OUTCOME','PROMPTING','CALL / SCENARIO REF','EVIDENCE NOTE',
     'SOURCE FORM','SOURCE ROW','VALIDATION RESULT','ATTESTATION'], [
-    ['EV-1', new Date(), new Date('2026-08-10'),'Jamie More','Paramedic','Phase 2','K. Stuckey','SK-1','Vascular','IV access','Road','I','Successful','None','C-101','First stick on a difficult patient, no prompting needed.','Form','','ACCEPTED','Attested'],
-    ['EV-2', new Date(), new Date('2026-08-12'),'Jamie More','Paramedic','Phase 2','K. Stuckey','SK-2','Airway','Intubation','Road','A','Successful','Minimal verbal cue','C-102','Second attempt successful.','Form','','ACCEPTED','Attested']
+    ['EV-1', new Date(), new Date('2026-08-10'),'Syn Trainee Alpha','Paramedic','Phase 2','Staging FTO Charlie','SK-1','Vascular','IV access','Road','I','Successful','None','C-101','First stick on a difficult patient, no prompting needed.','Form','','ACCEPTED','Attested'],
+    ['EV-2', new Date(), new Date('2026-08-12'),'Syn Trainee Alpha','Paramedic','Phase 2','Staging FTO Charlie','SK-2','Airway','Intubation','Road','A','Successful','Minimal verbal cue','C-102','Second attempt successful.','Form','','ACCEPTED','Attested']
   ]);
   sheet(TAB.SKILL_SIGNOFF, ['DECISION ID','TIMESTAMP','TRAINEE','SKILL ID','SKILL','DECISION','DECIDED BY',
     'DECISION DATE','EXPIRATION','RATIONALE','SOURCE QUEUE ROW','STANDARD / CATALOG VERSION'], [
-    ['SD-1', new Date(),'Jamie More','SK-1','IV access','Approve sign-off','dalewhitlock913@example.org', new Date('2026-08-13'),'','Directly observed and verified.', 5,'v1']
+    ['SD-1', new Date(),'Syn Trainee Alpha','SK-1','IV access','Approve sign-off','syn.operator@example.org', new Date('2026-08-13'),'','Directly observed and verified.', 5,'v1']
   ]);
   sheet(TAB.DECISIONS, ['TIMESTAMP','Filed by','Trainee','Item type','Decision','Rationale'], [
-    [new Date('2026-07-15'),'Staging FTO Bravo','Jamie More','Advancement','Advance to Phase 2','Thresholds met.']
+    [new Date('2026-07-15'),'Staging FTO Bravo','Syn Trainee Alpha','Advancement','Advance to Phase 2','Thresholds met.']
   ]);
 }
 
@@ -172,7 +172,7 @@ ok(CONSOLE_HEADERS_V20_3.every(h => !/_|[A-Z]{4,}/.test(h)),
    'no SHOUTING_HEADERS anywhere in the console');
 
 const r1 = con.g[CONSOLE_FIRST_ROW_V20_3 - 1];
-ok(r1[0] === 'Jamie More', 'first trainee listed');
+ok(r1[0] === 'Syn Trainee Alpha', 'first trainee listed');
 ok(r1[CONSOLE_COL_V20_3.LEVEL - 1] === 'Paramedic', 'level shown');
 ok(r1[CONSOLE_COL_V20_3.PHASE - 1] === 'Phase 2', 'phase shown');
 ok(String(r1[CONSOLE_COL_V20_3.SIGNED - 1]) === '1 of 2', 'skills shown as "signed of applicable"');
@@ -182,7 +182,7 @@ ok(/days ago|today|yesterday/.test(String(r1[CONSOLE_COL_V20_3.LAST_EVAL - 1])),
    'last evaluation is in human time, not a raw date');
 
 const r2 = con.g[CONSOLE_FIRST_ROW_V20_3];
-ok(r2[0] === 'Alex Reed', 'second trainee listed');
+ok(r2[0] === 'Syn Trainee Bravo', 'second trainee listed');
 ok(String(r2[CONSOLE_COL_V20_3.CONCERNS - 1]) === '1', 'an urgent concern is surfaced against the right person');
 ok(r1[CONSOLE_COL_V20_3.OPEN - 1] === false && r1[CONSOLE_COL_V20_3.RELEASE - 1] === false,
    'both checkboxes start unticked');
@@ -193,11 +193,11 @@ ok(con.widths[1] >= 200, 'the name column is wide enough for a real name');
 section('The file: everything from day one, in full');
 // ---------------------------------------------------------------- //
 world();
-const built = buildTraineeFileV20_3('Jamie More');
+const built = buildTraineeFileV20_3('Syn Trainee Alpha');
 ok(DOCS.length === 1, 'a document is created');
 const text = DOCS[0].paras.map(p => p.t).join('\n');
 
-ok(/Jamie More/.test(text), 'it is about the right person');
+ok(/Syn Trainee Alpha/.test(text), 'it is about the right person');
 ok(/Field Training Record/.test(text), 'it is titled as a record');
 ok(/Paramedic/.test(text) && /Phase 2/.test(text), 'it carries their level and phase');
 
@@ -218,7 +218,7 @@ ok(SYSLOG.some(e => e.k === 'TRAINEE FILE BUILT'), 'building a file is logged');
 
 // other people's data must not leak into it
 ok(!/Medication draw error/.test(text), 'another trainee\'s urgent concern is NOT in this file');
-ok(!/Alex Reed/.test(text), 'another trainee is not named at all');
+ok(!/Syn Trainee Bravo/.test(text), 'another trainee is not named at all');
 
 // ---------------------------------------------------------------- //
 section('The checkboxes behave like buttons');

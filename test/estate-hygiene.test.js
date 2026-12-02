@@ -79,8 +79,8 @@ global.SpreadsheetApp = {
   flush: () => {}
 };
 global.Session = {
-  getActiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }),
-  getEffectiveUser: () => ({ getEmail: () => 'dalewhitlock913@example.org' }),
+  getActiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }),
+  getEffectiveUser: () => ({ getEmail: () => 'syn.operator@example.org' }),
   getScriptTimeZone: () => 'America/New_York'
 };
 global.Utilities = {
