@@ -520,8 +520,27 @@ ok(!!BOOKS['NEW-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE] && !!BOOKS['NEW-BOOK'].
 PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid';
 as('md@example.invalid');
 const stgMd = refreshV1().data;
-ok(stgMd.decisionsTotal === 1 && stgMd.decisions[0].trainee === 'Jamie Rivers' && stgMd.decisions[0].evidence.length === 1,
+const stgJamie = stgMd.decisions.filter(x => x.trainee === 'Jamie Rivers')[0];
+const stgTheo = stgMd.decisions.filter(x => x.trainee === 'Theo Marsh')[0];
+ok(stgJamie && stgJamie.evidence.length === 1,
    'and in it the Medical Director sees the open clinical item with the evaluation that raised it');
+// The sandbox's two-key demonstration is a Paramedic in Phase 4 (owner decision D-2).
+ok(stgMd.decisionsTotal === 2 && stgTheo && /AWAITING MEDICAL DIRECTOR/.test(stgTheo.status) &&
+   stgTheo.evidence.some(e => /Division Chief of Training/.test(e.label)) &&
+   stgTheo.evidence.some(e => /Advancement review marked Yes/.test(e.summary)),
+   'and the Paramedic release waiting on her, with the Division Chief\'s record and the evaluation that asked for it');
+ok(!/Priya Okafor/.test(JSON.stringify(stgMd.decisions)), 'the Advanced EMT is not routed to her (D-2)');
+asOwner();   // setUpStaging made the owner the Training Division in the sandbox
+const stgTheoC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Theo Marsh')[0]);
+ok(stgTheoC.canClear && stgTheoC.dualAuth.required && stgTheoC.dualAuth.division && !stgTheoC.dualAuth.medical,
+   'sandbox: the Paramedic in Phase 4 can clear, has the Division key and not the Medical Director\'s');
+msg = threw(() => releaseTraineeV1('Theo Marsh', 'synthetic: staging two-key demonstration'));
+ok(/two authorisations/.test(msg) && /Missing: the Medical Director key/.test(msg),
+   'sandbox: so his release is refused, naming the missing key (' + msg.replace(/\n/g, ' ').slice(0, 90) + ')');
+const stgPriyaC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Priya Okafor')[0]);
+ok(stgPriyaC.canClear && stgPriyaC.dualAuth.required === false, 'sandbox: the Advanced EMT in Phase 4 needs one key');
+const stgRel = releaseTraineeV1('Priya Okafor', 'synthetic: staging one-key demonstration');
+ok(stgRel && stgRel.ok, 'sandbox: and is released on the Division key alone (D-2)');
 
 /* ================================================================== */
 section('Names are normalised at the join boundaries');

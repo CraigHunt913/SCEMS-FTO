@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 42a6d96d
+ * Build 237ffc4b
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -6593,7 +6593,8 @@ function setUpStaging(forceNew) {
       ['Alex Bramble','STG-02','EMT','A','Dana Whitlock', d('2026-05-04'),'Phase 3','Active','alex.bramble@example.org', d('2026-07-01'),'A'],
       ['Priya Okafor','STG-03','Advanced EMT','B','Marcus Vane', d('2026-04-12'),'Phase 4','Active','priya.okafor@example.org', d('2026-08-01'),'B'],
       ['Sam Ledger','STG-04','EMT','A','', '', '','Active','sam.ledger@example.org','','A'],
-      ['Rosa Quill','STG-05','Paramedic','C','Marcus Vane', d('2026-01-06'),'Phase 4','Cleared / Independent','rosa.quill@example.org', d('2026-03-01'),'B']
+      ['Rosa Quill','STG-05','Paramedic','C','Marcus Vane', d('2026-01-06'),'Phase 4','Cleared / Independent','rosa.quill@example.org', d('2026-03-01'),'B'],
+      ['Theo Marsh','STG-06','Paramedic','A','Dana Whitlock', d('2026-02-02'),'Phase 4','Active','theo.marsh@example.org', d('2026-07-20'),'A']
     ]);
 
   tab(PORTAL.TAB.ROSTER, ['FTO','EMAIL','LEVEL','ACTIVE'],
@@ -6610,7 +6611,9 @@ function setUpStaging(forceNew) {
       ['Jamie Rivers','Needle decompression','','','','Paramedic','NOT STARTED','','Trauma','SK-4',0,0,0,0],
       ['Alex Bramble','Bag-valve-mask','I', d('2026-08-15'),'Dana Whitlock','EMT','SIGNED OFF','SIGNED OFF','Airway','SK-5',6,4,4,2],
       ['Alex Bramble','Tourniquet','A', d('2026-08-16'),'Dana Whitlock','EMT','READY FOR VALIDATION','','Trauma','SK-6',3,3,3,2],
-      ['Priya Okafor','Vascular access','I', d('2026-08-14'),'Marcus Vane','Advanced EMT','SIGNED OFF','SIGNED OFF','Vascular','SK-7',8,5,5,3]
+      ['Priya Okafor','Vascular access','I', d('2026-08-14'),'Marcus Vane','Advanced EMT','SIGNED OFF','SIGNED OFF','Vascular','SK-7',8,5,5,3],
+      ['Theo Marsh','IV access','I', d('2026-08-10'),'Dana Whitlock','Paramedic','SIGNED OFF','SIGNED OFF','Vascular','SK-1',6,4,3,2],
+      ['Theo Marsh','Intubation','I', d('2026-08-12'),'Dana Whitlock','Paramedic','SIGNED OFF','SIGNED OFF','Airway','SK-2',5,3,3,2]
     ]);
 
   tab(PORTAL.TAB.QUEUE,
@@ -6624,31 +6627,44 @@ function setUpStaging(forceNew) {
   tab(PORTAL.TAB.EVAL,
     ['TIMESTAMP','FTO','TRAINEE','LEVEL','PHASE','SHIFT DATE','ASSESSMENT','TREATMENT',
      'COMMUNICATION','DOCUMENTATION','SCENE LEADERSHIP','PROFESSIONALISM','STRENGTH','IMPROVE',
-     'CLINICAL DISAGREEMENT'],
+     'CLINICAL DISAGREEMENT','ADVANCEMENT REVIEW'],
     [
       [d('2026-08-18'),'Dana Whitlock','Jamie Rivers','Paramedic','Phase 2', d('2026-08-18'),4,4,3,3,4,5,
        'Ran the airway on a long resuscitation without prompting and kept the crew calm throughout.',
-       'Radio reports are still rushed. Practise the handover out loud before keying up.', 'Yes'],
+       'Radio reports are still rushed. Practise the handover out loud before keying up.', 'Yes', 'No'],
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,3,3,4,
        'Applied a tourniquet quickly and correctly on a chaotic scene.',
-       'Slow down the primary survey. Say the findings out loud.', 'No'],
+       'Slow down the primary survey. Say the findings out loud.', 'No', 'No'],
       // Deliberately the same day as the row above. The portal flags the pair
       // and keeps both, which is what it does with a real double submission.
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,4,3,4,
        'Second submission for the same shift. Documentation rating corrected after review.',
-       'Same as above. Filed again because the first had the wrong rating.', 'No']
+       'Same as above. Filed again because the first had the wrong rating.', 'No', 'No'],
+      // The evaluation that asked for Theo's release review (raised on 12 below).
+      [d('2026-08-16'),'Dana Whitlock','Theo Marsh','Paramedic','Phase 4', d('2026-08-16'),5,4,5,4,5,5,
+       'Ran a cardiac arrest start to finish without prompting.',
+       'Keep handovers to the receiving nurse this tight.', 'No', 'Yes']
     ]);
 
   // The tracker's 72-hour decision queue, in the layout the tracker writes,
   // with the item Jamie's 08-18 evaluation would have raised for the Medical
-  // Director. And the decision record tab, empty: Priya (Advanced EMT, Phase
-  // 4) cannot be cleared until both keys are filed there.
+  // Director, and the two-key release (owner decision D-2: Paramedic only).
+  // Theo (Paramedic, Phase 4) has every skill signed off and the Division
+  // Chief's key on 16, so the tracker marked his open review AWAITING MEDICAL
+  // DIRECTOR: he cannot be cleared until she files hers. Priya (Advanced EMT,
+  // Phase 4) is released on the Division key alone.
   tab(PORTAL.TAB.DECISION_QUEUE,
     ['Raised','TRAINEE','What it is','OWNER','Due','DECISION','DECIDED BY','Decided on','STATUS'],
     [[d('2026-08-18'),'Jamie Rivers','Clinical disagreement : Medical Director review',
-      'Division Chief of Training', d('2026-08-21'),'','','','']]);
+      'Division Chief of Training', d('2026-08-21'),'','','',''],
+     [d('2026-08-16'),'Theo Marsh','Advancement review',
+      'Division Chief of Training', d('2026-08-19'),'','AWAITING MEDICAL DIRECTOR','','']]);
   tab(PORTAL.TAB.DECISIONS,
-    ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'], []);
+    ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'],
+    [[d('2026-08-17'),'Staging Division Chief','Division Chief of Training','Theo Marsh','Advancement review','Released',
+      'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.','','Phase 4'],
+     [d('2026-08-17'),'Staging Division Chief','Division Chief of Training','Priya Okafor','Advancement review','Released',
+      'STAGING (invented): Phase 4 objectives met; an Advanced EMT needs the Division key only.','','Phase 4']]);
 
   // Skill minimums, shaped like the live catalog (every live row is 1/1/1/1).
   tab(PORTAL_CATALOG_TAB,
@@ -6723,7 +6739,7 @@ function setUpStaging(forceNew) {
     'Spreadsheet : ' + book.getName() + '\n' +
     'Link        : ' + book.getUrl() + '\n\n' +
     (archivedUrl ? 'Previous sandbox archived (not deleted):\n  ' + archivedUrl + '\n\n' : '') +
-    'The portal now points at this sandbox. Five invented trainees, two\n' +
+    'The portal now points at this sandbox. Six invented trainees, two\n' +
     'invented FTOs. Nothing here is a personnel record and nothing of yours\n' +
     'was opened to build it.\n\n' +
     (me ? 'You (' + me + ') are set as Training Division so you can see that view.\n' +
@@ -14919,7 +14935,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '42a6d96d';
+var PORTAL_BUILD = '237ffc4b';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
