@@ -144,7 +144,57 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  trigger), so identity inside a job resolves exactly as it did before. */
 function clockTriggerOnlyV20_8_(handler, e) {
   if (triggerEventIsGenuineV20_8_(handler, e)) return '';
-  return editorOnlyV20_8_(handler);
+  var deny = editorOnlyV20_8_(handler);
+  // v20.8 (C3). A refused event that carried a triggerUid looks like a real
+  // time-driven trigger whose id this project does not recognise for this job
+  // (a stale or re-created trigger, or one bound to another handler). If that
+  // ever happens live, every scheduled run of the job is refused, the
+  // heartbeat included, so say so loudly: an ERROR row that the health check
+  // and the HOME status line report as a BLOCKER. The check above is NOT
+  // relaxed, and nothing is mailed from here.
+  if (deny && e && typeof e === 'object' && e.triggerUid !== undefined && e.triggerUid !== null &&
+      String(e.triggerUid) !== '') {
+    var mine = 0, total = 0;
+    try {
+      (ScriptApp.getProjectTriggers() || []).forEach(function (t) {
+        total++;
+        try { if (t.getHandlerFunction() === handler) mine++; } catch (e2) {}
+      });
+    } catch (e3) {}
+    systemLog_('ERROR', CLOCK_JOB_REFUSED_V20_8,
+      handler + ' | refused: its event carried a trigger id that is not one of this project\'s ' + handler +
+      ' triggers (' + mine + ' installed for it, ' + total + ' in all), so the job did not run. ' +
+      'Fix: run repairAllTriggersNow() from the script editor, then confirm the next run on ' + TAB.LOG + '.');
+  }
+  return deny;
+}
+
+/** The 18 SYSTEM LOG event a refused scheduled job writes (C3). */
+var CLOCK_JOB_REFUSED_V20_8 = 'CLOCK JOB REFUSED';
+
+/** v20.8 (C3). READ-ONLY. CLOCK JOB REFUSED rows on 18 SYSTEM LOG in the last
+ *  `hours` (default 48), one entry per job: [{ job, count, last }], newest
+ *  first. Reads the log from the bottom up and stops at the first older row. */
+function recentClockRefusalsV20_8_(hours) {
+  var out = [], seen = {};
+  var sh = getSheetOrNullV20_1_(TAB.LOG);
+  if (!sh) return out;
+  var cutoff = new Date().getTime() - (hours || 48) * 3600000;
+  var end = sh.getLastRow();
+  while (end >= 5) {
+    var start = Math.max(5, end - 499);
+    var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var when = parseDateSafeV20_1_(rows[i][0]);
+      if (when && when.getTime() < cutoff) return out;
+      if (!when || String(rows[i][2] || '').trim() !== CLOCK_JOB_REFUSED_V20_8) continue;
+      var job = String(rows[i][3] || '').split('|')[0].trim() || '(job not named)';
+      if (!seen[job]) { seen[job] = { job: job, count: 0, last: when }; out.push(seen[job]); }
+      seen[job].count++;
+    }
+    end = start - 1;
+  }
+  return out;
 }
 
 /** v20.8 (TRK-SEC). First statement of the form-submit and edit handlers
@@ -291,7 +341,14 @@ function homeStatusLineV20_8_(lastForm) {
   var was = lastForm;
   if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
-  var line = (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
+  // v20.8 (C3): a scheduled job that refused its own trigger in the last 48
+  // hours leads the line, with the fix.
+  var refused = [];
+  try { refused = recentClockRefusalsV20_8_(48).map(function (r) { return r.job; }); } catch (e) {}
+  var line = (refused.length
+      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : run repairAllTriggersNow() from the editor   |   '
+      : '') +
+    (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
     '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
   cell.setValue(line);
   return line;
@@ -770,6 +827,18 @@ function healthCheckV20_2() {
       add('BLOCKER', n + ' trainees on the master, but most readers only see the first 40. ' +
         'Trainee 41 onward gets no reminder, no status card, no digest line and no skill matrix.', '');
     }
+  });
+
+  // v20.8 (C3): a scheduled job refused its own trigger. Nothing else reports
+  // it, and while it lasts the job never runs.
+  guard(function () {
+    recentClockRefusalsV20_8_(48).forEach(function (r) {
+      add('BLOCKER', 'Scheduled job ' + r.job + ' refused its own trigger ' + r.count + ' time(s) in the ' +
+        'last 48 hours (latest ' + dateKeyV20_1_(r.last) + '), so it did not run: the trigger id it was fired ' +
+        'with is not one this project recognises for ' + r.job + '. Run repairAllTriggersNow() from the ' +
+        'script editor, then confirm its next run on ' + TAB.LOG + ' (' + CLOCK_JOB_REFUSED_V20_8 + ' rows).',
+        'repairAllTriggersNow');
+    });
   });
 
   guard(function () {
