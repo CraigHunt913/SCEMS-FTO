@@ -331,7 +331,7 @@ to show it happened.
 Set `PORTAL_RENAME`:
 
 ```
-Harley Pack -> Harley Simms
+Syn Renamed Bravo -> Syn Renamed Alpha
 ```
 
 Then run **`applyRename()`**. One step. It changes every cell whose whole value
@@ -400,7 +400,7 @@ a separate section, sorted into **matched with confidence**, **probable** and
 **guesswork**, each saying *why* it matched.
 
 That split is the whole point. `jhead@` looks exactly as much like Jane Head as
-Justin Head, and there is a test that asserts both score identically. An
+Syn Example Charlie, and there is a test that asserts both score identically. An
 address someone actually submitted from is evidence; an address that merely
 looks right is not.
 
