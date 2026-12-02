@@ -622,10 +622,11 @@ function clockHtml(hoursLeft, pct){
 }
 
 function paintTrainee(d){
-  if (d.error) return paint(hero('', 'No record', '')+
+  if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+
     '<div class="note n-stop"><b>Not found</b>'+esc(d.error)+'</div>');
   var h = hero('My Line', d.name,
     lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));
+  h += noticeRow(d.warnings);
 
   h += '<div class="panel">'+
        '<div class="lab">Where you are</div>'+
@@ -836,6 +837,7 @@ function paintFto(d){
     hot ? (hot === 1 ? 'One file due' : hot + ' files due') : 'Shift quiet',
     (d.trainees||[]).length+(d.trainees.length===1?' person':' people')+' on your line'+
     (hot ? ' &middot; <span style="color:var(--gold)">start with the one below</span>' : ''));
+  h += noticeRow(d.warnings);
   if (!d.trainees.length){
     h += '<div class="note n-info"><b>Nobody on your line</b>When Training assigns someone to you, they land here after the shift.</div>';
     paint(h);
@@ -2219,6 +2221,7 @@ function paintSupervisor(d){
   var h = hero('My shift', d.shift,
     (d.trainees||[]).length+' on the line'+
     (hot ? ' &middot; <span style="color:var(--gold)">'+hot+' hot tonight</span>' : ' &middot; all quiet'));
+  h += noticeRow(d.warnings);
   if (!d.trainees.length){
     h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
   } else {
@@ -2366,6 +2369,20 @@ function warnRow(list){
   var h = '';
   (list||[]).forEach(function(w){
     h += '<div class="note n-stop"><b>Cannot read the record</b>'+esc(w)+'</div>';
+  });
+  return h;
+}
+
+/* The server's non-blocking notices (data.warnings) on the trainee, FTO and
+   supervisor screens, said plainly as a note. What reaches these screens is
+   a caution beside data that was read - today, that Drive would not say
+   whether the tracker is in the trash - not a missing column, so it does not
+   go under warnRow's red "Cannot read the record". The words are the
+   server's own. */
+function noticeRow(list){
+  var h = '';
+  (list||[]).forEach(function(w){
+    if (w) h += '<div class="note n-info"><b>Note</b>'+esc(w)+'</div>';
   });
   return h;
 }

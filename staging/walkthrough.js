@@ -1054,6 +1054,31 @@ async function main() {
         await api(ctx, '/__staging/book', { state: 'available' });
       });
     }
+    /* The book opens but Drive will not say whether it is in the trash: the
+       server adds a non-blocking warning to every role's payload. Each role's
+       own screen is shown, with the warning on it - the trainee, FTO and
+       supervisor screens plainly, not as "Cannot read the record". */
+    await step('book-unconfirmed', async () => {
+      // innerText carries the CSS uppercase of the eyebrow, hence /i.
+      const OWN = { trainee: /My Line/i, fto: /Tonight/i, supervisor: /My shift/i, division: /Division desk/i,
+                    medical: /Clinical review/i };
+      await api(ctx, '/__staging/book', { state: 'unconfirmed' });
+      for (const who of Object.keys(OWN)) {
+        CUR.role = who;
+        await as(ctx, page, who);
+        const t = await viewText(page);
+        check('book-unconfirmed-own-screen-shown', OWN[who].test(t) && !/How to fix it/i.test(t),
+              t.slice(0, 120).replace(/\n/g, ' '));
+        check('book-unconfirmed-notice-shown', /could not confirm the tracker is not in the Drive trash/i.test(t),
+              t.slice(0, 200).replace(/\n/g, ' '));
+        if (who === 'trainee' || who === 'fto' || who === 'supervisor') {
+          check('book-unconfirmed-notice-plain', !/Cannot read the record/i.test(t), '');
+        }
+        check('book-unconfirmed-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'book-unconfirmed');
+      }
+      await api(ctx, '/__staging/book', { state: 'available' });
+    });
     CUR.role = 'division';
     await step('book-restored-try-again', async () => {
       await api(ctx, '/__staging/book', { state: 'trashed' });

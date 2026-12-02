@@ -117,7 +117,9 @@ Under **Staging controls** in the bar:
 - **Tracker book**: makes the portal's target book unreadable the ways production's can be: **In the Drive trash**
   (it still opens, as Google allows until the purge, and `DriveApp` reports `isTrashed()`), **Cannot be opened**
   (`openById` and `DriveApp` refuse it, as for a deleted or unshared file) or **Not configured** (the target script
-  property removed; **Available** puts it back). Only ever the sandbox book; never a tripwire;
+  property removed; **Available** puts it back). **Opens; Drive not answering** leaves the book readable but makes
+  `DriveApp.getFileById` fail with a service error, so the portal cannot confirm the book is not in the trash and
+  every role's screen carries that as a non-blocking note. Only ever the sandbox book; never a tripwire;
 - **Reset sandbox**: runs the seed again;
 - **Inspector**: tabs and row counts, the captured outbox, tripwires, fidelity notes and the last executions with
   their sheet-read counts.
@@ -132,7 +134,7 @@ refresh, a new browser, or a server restart sees what was written.
 
 Server endpoints (all under `/__staging/`, localhost only, POSTs need
 `x-staging: 1` and a JSON body): `doget`, `rpc`, `identity`, `reset`, `mode`,
-`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured"}`),
+`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured" | "unconfirmed"}`),
 `sandbox` (`{"remembered": false}` makes the portal forget which book is the sandbox, so STAGING is
 pointed at a book that is not the remembered sandbox and the server treats it as read only;
 `{"remembered": true}` puts it back), `summary`, `outbox`, `state`.
@@ -196,8 +198,8 @@ walkthrough.js          Playwright walk of every role on three devices.
   is not reproduced.
 - **Tracker book states**: whether a real trashed spreadsheet still opens with `openById` until it is purged, and
   the exact error text Google gives for a deleted or unshared one, are assumptions (inferred, not re-checked from
-  here). The production tracker really is in the Drive trash (verified from Drive metadata, 2026-12-02); its
-  behaviour through the deployed portal is BLOCKED.
+  here); so is the shape of a Drive service error (the "unconfirmed" state). The production tracker really is in
+  the Drive trash (verified from Drive metadata, 2026-12-02); its behaviour through the deployed portal is BLOCKED.
 - **The Training Decision Record link**: form links are off in staging and the production forms are unreachable,
   so the Medical Director's "Record your decision" button is never shown here; only its absence and the plain
   explanation are walked. The button itself is covered by `test/portal-ui-medical.test.js` with a fixture URL.

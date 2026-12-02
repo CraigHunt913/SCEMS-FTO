@@ -1293,6 +1293,10 @@
           throw gasError('No item with the given ID could be found. Or you do not have permission to access it. ' +
             '[STAGING: the harness made this sandbox file unavailable.]');
         }
+        if (f && f.driveSilent) {
+          // Drive itself not answering (the book still opens through SpreadsheetApp).
+          throw gasError('Service error: Drive [STAGING: the harness made Drive stop answering about this sandbox file.]');
+        }
         if (!f) {
           ctx.tripwire('DriveApp.getFileById', key);
           throw gasError('No item with the given ID could be found. Or you do not have permission to access it. ' +

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build bbb1a2ee
+ * Build c0fddb5b
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12388,10 +12388,11 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "\n",
   "function paintTrainee(d){\n",
-  "  if (d.error) return paint(hero('', 'No record', '')+\n",
+  "  if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+\n",
   "    '<div class=\"note n-stop\"><b>Not found</b>'+esc(d.error)+'</div>');\n",
   "  var h = hero('My Line', d.name,\n",
   "    lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));\n",
+  "  h += noticeRow(d.warnings);\n",
   "\n",
   "  h += '<div class=\"panel\">'+\n",
   "       '<div class=\"lab\">Where you are</div>'+\n",
@@ -12632,6 +12633,7 @@ var PORTAL_PAGE_HTML = [
   "    (d.trainees||[]).length+(d.trainees.length===1?' person':' people')+' on your line'+\n",
   "    (hot ? ' &middot; <span style=\"color:var(--gold)\">start with the one below</span>' : '",
   "'));\n",
+  "  h += noticeRow(d.warnings);\n",
   "  if (!d.trainees.length){\n",
   "    h += '<div class=\"note n-info\"><b>Nobody on your line</b>When Training assigns someone",
   " to you, they land here after the shift.</div>';\n",
@@ -14176,6 +14178,7 @@ var PORTAL_PAGE_HTML = [
   "    (d.trainees||[]).length+' on the line'+\n",
   "    (hot ? ' &middot; <span style=\"color:var(--gold)\">'+hot+' hot tonight</span>' : ' &mid",
   "dot; all quiet'));\n",
+  "  h += noticeRow(d.warnings);\n",
   "  if (!d.trainees.length){\n",
   "    h += '<div class=\"note n-ok\"><b>Nobody on shift</b>No active trainees are assigned to ",
   "this shift.</div>';\n",
@@ -14356,6 +14359,20 @@ var PORTAL_PAGE_HTML = [
   "  var h = '';\n",
   "  (list||[]).forEach(function(w){\n",
   "    h += '<div class=\"note n-stop\"><b>Cannot read the record</b>'+esc(w)+'</div>';\n",
+  "  });\n",
+  "  return h;\n",
+  "}\n",
+  "\n",
+  "/* The server's non-blocking notices (data.warnings) on the trainee, FTO and\n",
+  "   supervisor screens, said plainly as a note. What reaches these screens is\n",
+  "   a caution beside data that was read - today, that Drive would not say\n",
+  "   whether the tracker is in the trash - not a missing column, so it does not\n",
+  "   go under warnRow's red \"Cannot read the record\". The words are the\n",
+  "   server's own. */\n",
+  "function noticeRow(list){\n",
+  "  var h = '';\n",
+  "  (list||[]).forEach(function(w){\n",
+  "    if (w) h += '<div class=\"note n-info\"><b>Note</b>'+esc(w)+'</div>';\n",
   "  });\n",
   "  return h;\n",
   "}\n",
@@ -14900,7 +14917,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'bbb1a2ee';
+var PORTAL_BUILD = 'c0fddb5b';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
