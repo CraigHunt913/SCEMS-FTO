@@ -217,9 +217,18 @@ var STRAY_V19 = 'Â';
 
 function stripStrayV19_(s) { return String(s).split(STRAY_V19).join(''); }
 
-/** Display cleanup: trims and collapses interior whitespace. */
+/** Display cleanup: trims and collapses interior whitespace.
+ *  v20.8 (review5 finding 1): also removes the invisible zero-width characters
+ *  U+200B, U+200C, U+200D and U+FEFF before the collapse. JS \s includes
+ *  U+FEFF, so a U+FEFF between two letters became a space here while
+ *  normalizeNameV20_1_ deletes it, and a caller that cleaned a name before
+ *  normalising it built a different key from one that normalised the raw
+ *  cell. normalizeNameV20_1_(cleanNameV20_1_(x)) === normalizeNameV20_1_(x)
+ *  now holds for every x. */
 function cleanNameV20_1_(s) {
-  return stripStrayV19_(String(s == null ? '' : s)).replace(/\s+/g, ' ').trim();
+  // the regex is inline (not a top-level var) so no load order can leave it undefined
+  return stripStrayV19_(String(s == null ? '' : s)).replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ').trim();
 }
 
 /** Join key: cleaned, case-folded. Names are for people; keys are for code.
@@ -228,8 +237,9 @@ function cleanNameV20_1_(s) {
  *  (invisible, so a key drops them); U+00A0 is a space; collapse internal
  *  whitespace; trim; lower-case. The zero-width characters used to survive
  *  (U+200B..U+200D) or become a space (U+FEFF), so a CURRENT PHASE pasted with
- *  a leading U+200B did not read as Phase 4. Display text (cleanNameV20_1_) is
- *  unchanged. */
+ *  a leading U+200B did not read as Phase 4. cleanNameV20_1_ removes the same
+ *  zero-width characters (review5 finding 1), so cleaning first gives the
+ *  same key. */
 function normalizeNameV20_1_(s) {
   // the regex is inline (not a top-level var) so no load order can leave it undefined
   return cleanNameV20_1_(String(s == null ? '' : s).replace(/[\u200B\u200C\u200D\uFEFF]/g, '')).toLowerCase();
@@ -9429,7 +9439,9 @@ function signaturesOnFileV19_(trainee, sinceMs) {
           TAB.MASTER + ' when the filing arrived)'
         : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
           DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
-          'row on ' + TAB.MASTER + ' or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+          // review5 finding 3: a blank CURRENT PHASE is stamped '' and writes no log row
+          'row on ' + TAB.MASTER + ', or CURRENT PHASE was blank on ' + TAB.MASTER + ' when the filing arrived, ' +
+          'or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
       fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {

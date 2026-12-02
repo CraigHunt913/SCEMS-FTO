@@ -103,6 +103,10 @@ r = releaseKeysV20_8_('Syn Medic');
 ok(/has a blank PHASE AT DECISION \(16 DECISIONS RAW row 5\)/.test(r.why) && /DECISION PHASE NOT STAMPED/.test(r.why) &&
    /To correct it: make sure the TRAINEE name on the filing matches 01 TRAINEE MASTER and CURRENT PHASE there reads Phase 4, then the Division Chief of Training must file the Advancement review again/.test(r.why),
    'V07: a blank stamp says why it can be blank and what to correct before the Division Chief files again');
+// review5:TRACKER finding 3: a trainee on the master with a blank CURRENT PHASE is
+// stamped '' with no log row, so the reason must list that cause as well.
+ok(/matched no row on 01 TRAINEE MASTER, or CURRENT PHASE was blank on 01 TRAINEE MASTER when the filing arrived, or the stamp failed: see DECISION PHASE NOT STAMPED/.test(r.why),
+   'V07: the blank-stamp reason also lists a blank CURRENT PHASE on the master when the filing arrived (that cause writes no log row)');
 build(byId('V05'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(/same person/i.test(r.why), 'V05: one person supplying both keys is given as the reason');
@@ -195,6 +199,36 @@ ok(normalizeNameV20_1_('\u200bSyn\u00a0 \u00c2Medic\ufeff ') === 'syn medic' && 
 ok(releaseKeyDecisionV20_8_('Advancement\u00a0review', '\u200bApproved') && releaseKeyDecisionV20_8_('ADVANCEMENT  REVIEW', ' released\ufeff') &&
    !releaseKeyDecisionV20_8_('Advancement review', 'Reviewed : No Action'),
    'Normalise: ITEM TYPE and DECISION are normalised by the same rule before R3 reads them');
+// review5:TRACKER finding 1: about 25 callers clean a name first (cleanNameV20_1_)
+// and then normalise it; the rest normalise the raw cell. Both must build the
+// same key, or a name with U+FEFF between two letters joins on one side only.
+{
+  const ALPHA = ['a', 'B', '-', ' ', '\t', '\n', '\u00a0', '\u00c2', '\u200b', '\u200c', '\u200d', '\ufeff', '\u2003', '\u3000'];
+  const gen = [null, undefined, '', 4, 0];
+  ALPHA.forEach(a => ALPHA.forEach(b => ALPHA.forEach(c => gen.push(a + b + c))));   // every string of length 3
+  let seed = 20261202;
+  const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 16) % n; };   // 32-bit LCG
+  for (let i = 0; i < 4000; i++) {                                                     // longer strings, seeded
+    let s = ''; const len = 4 + rnd(14);
+    for (let j = 0; j < len; j++) s += ALPHA[rnd(ALPHA.length)];
+    gen.push(s);
+  }
+  const bad = gen.filter(x => normalizeNameV20_1_(cleanNameV20_1_(x)) !== normalizeNameV20_1_(x));
+  ok(bad.length === 0, 'Normalise: normalizeNameV20_1_(cleanNameV20_1_(x)) === normalizeNameV20_1_(x) for all ' + gen.length +
+     ' generated values (letters, spaces, tab, newline, U+00A0, U+00C2, U+200B-D, U+FEFF, U+2003, U+3000)' +
+     (bad.length ? '   ' + bad.length + ' differ, e.g. ' + JSON.stringify(bad[0]) : ''));
+  ok(cleanNameV20_1_('Syn\ufeffMedic') === 'SynMedic' && cleanNameV20_1_('\u200bSyn \u200c\u200d Medic\ufeff') === 'Syn Medic',
+     'cleanNameV20_1_ removes U+200B, U+200C, U+200D and U+FEFF (they are invisible) before it collapses whitespace');
+  const feff = 'Syn\ufeffMedic';
+  build(Object.assign({}, byId('V01'), { trainee: feff }), byId('V01').filings.map(f => Object.assign({}, f, { trainee: feff })));
+  const res = resolveTraineeV20_1_(feff);
+  ok(res.ok === true && res.record && res.record.row === 5,
+     'resolveTraineeV20_1_ finds a master trainee whose name has U+FEFF between two letters' +
+     (res.ok ? '' : '   got ' + JSON.stringify(res.reason)));
+  const k = releaseKeysV20_8_(feff);
+  ok(k.found === true && k.complete === true,
+     'and the release reads that trainee\'s filings (master, filings and the call all hold the same U+FEFF name)');
+}
 
 // ---------------------------------------------------------------- //
 section('Rule B\'  PHASE AT DECISION is read and stamped in the same column');
