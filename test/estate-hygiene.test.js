@@ -376,7 +376,7 @@ ok(/deferred:\s*true/.test(fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/30_WebApp
 // ---------------------------------------------------------------- //
 section('Version stamp');
 // ---------------------------------------------------------------- //
-ok(SCEMS_VERSION === 'v20.7.1', 'tracker version is v20.7.1');
+ok(SCEMS_VERSION === 'v20.8.0', 'tracker version is v20.8.0');
 ok(/WORK_AUDIT_FLAGS/.test(onOpen.toString()), 'main menu has Work audit flags');
 ok(/Work audit flags/.test(MAKE_IT_SIMPLE.toString()), 'MAKE_IT_SIMPLE points at Work audit flags');
 ok(/Banner rows|AUDIT — live conditions/.test(redoAuditTabV20_1.toString()),
