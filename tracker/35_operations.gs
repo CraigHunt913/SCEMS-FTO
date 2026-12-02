@@ -137,8 +137,15 @@ function decisionAlerts_(v) {
       notKeyWhy = 'the role "' + role + '" is not one of the two release roles (' + TR + ', ' + MDR + ')';
     } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
-    } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
-      notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
+    } else if (!dualSignoffPhaseV20_8_(phaseNow)) {          // the R1 reading (rule B' R3)
+      // v20.8 (review4 finding 3): say what to correct. It read 'it was made at
+      // an unknown phase, not Phase 4'.
+      notKeyWhy = phaseNow
+        ? 'it was stamped PHASE AT DECISION "' + phaseNow + '" from CURRENT PHASE on ' + TAB.MASTER +
+          ', which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + '. ' + phaseStampFixV20_8_(trainee, roleOf, false)
+        : 'no phase could be stamped on it (PHASE AT DECISION is blank): "' + trainee + '" matches no trainee on ' +
+          TAB.MASTER + '. To correct it: make sure the name on the filing is the trainee\'s name as it is on ' +
+          TAB.MASTER + ', then the ' + roleOf + ' must file the Advancement review again';
     } else if (!cleanNameV20_1_(filedBy)) {
       notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
     }
@@ -188,8 +195,39 @@ function decisionAlerts_(v) {
     if (!haveTraining) stillNeeded.push(TR);
     if (!haveMedical) stillNeeded.push(MDR);
     var missingMail = haveTraining ? CONFIG.MD_EMAIL : CONFIG.TCO_EMAIL;
+
+    // v20.8 (review4 finding 2). When no window can be set - the open row's
+    // Raised date (column A) or, with no open row, the PHASE START DATE cannot
+    // be read - no filing can count, whoever files. That is the blocker, not a
+    // missing key: say so on the queue row and to the Division Chief of
+    // Training, who keeps the queue. Nothing re-checks the release when the
+    // cell is corrected, so the mail says a new filing is needed. Nothing is
+    // closed here. It used to read 'AWAITING DIVISION CHIEF OF TRAINING' even
+    // with both affirmative keys on file, and never said to file again.
+    var blocker = '';
+    if (rk.windowBlocked === 'raised') {
+      var cellA = 'column A of ' + TAB.QUEUE + ' row ' + qRow;
+      blocker =
+        'BLOCKER: the open Advancement review on ' + TAB.QUEUE + ' row ' + qRow + ' has no Raised date the tracker ' +
+        'can read (column A). Until column A holds one, no filing can count, whatever has been filed.\n' +
+        'DO THIS: enter the date the review was raised in ' + cellA + ' (a date, or text such as 2026-11-10 ' +
+        'or 2026-11-10T09:00).\nNothing re-checks the release when column A changes: after column A is corrected, ' +
+        'either role (the ' + TR + ' or the ' + MDR + ') must file the Advancement review again, and the tracker ' +
+        'then re-checks both keys. The item is never closed without that new filing.\n';
+      missingMail = CONFIG.TCO_EMAIL;
+    } else if (rk.windowBlocked === 'phaseStart') {
+      blocker =
+        'BLOCKER: the PHASE START DATE on ' + TAB.MASTER + ' (column J) is blank or unreadable, and there is no ' +
+        'open Advancement review on ' + TAB.QUEUE + '. Until one of them gives a date, no filing can count.\n' +
+        'DO THIS: enter the date ' + DUAL_SIGNOFF_PHASE_V19 + ' began in column J for this trainee (a date, or text ' +
+        'such as 2026-10-01).\nNothing re-checks the release when it changes: after it is corrected, either role ' +
+        '(the ' + TR + ' or the ' + MDR + ') must file the Advancement review again, and the tracker then ' +
+        're-checks both keys.\n';
+      missingMail = CONFIG.TCO_EMAIL;
+    }
     if (qRow > 0) {
-      S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue('AWAITING ' + missingRole.toUpperCase());
+      S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue(
+        rk.windowBlocked === 'raised' ? 'AWAITING RAISED DATE (column A)' : 'AWAITING ' + missingRole.toUpperCase());
     }
 
     var link = '';
@@ -206,6 +244,7 @@ function decisionAlerts_(v) {
       'Their decision: ' + decision + '\n' +
       'Their rationale: ' + String(v[6] || '') + '\n' +
       (thisIsKey ? '' : 'This filing is NOT A RELEASE KEY: ' + notKeyWhy + '. It is kept on 16 DECISIONS RAW.\n') +
+      (blocker ? '\n' + blocker : '') +
       '\nStill needed: ' + stillNeeded.join(' and ') + '.\n' +
       'Why: ' + rk.why + '\n\n' +
       'Releasing a Paramedic to independent practice requires both the ' + TR + ' and the ' + MDR + ':\n' +
@@ -217,8 +256,11 @@ function decisionAlerts_(v) {
       '\n\nSelect Item type: Advancement review. Select your role. Your rationale\n' +
       'is recorded permanently and separately from theirs.');
 
-    systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
-      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + ') +
+    systemLog_('WARN', rk.windowBlocked === 'raised' ? 'PARAMEDIC RELEASE : AWAITING RAISED DATE'
+                                                       : 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
+      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | ' +
+      (rk.windowBlocked === 'raised' ? 'correct column A of ' + TAB.QUEUE + ' row ' + qRow + ', then either role files again'
+                                     : 'need ' + stillNeeded.join(' + ')) +
       ' | ' + rk.why);
     return;
   }

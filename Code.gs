@@ -222,9 +222,17 @@ function cleanNameV20_1_(s) {
   return stripStrayV19_(String(s == null ? '' : s)).replace(/\s+/g, ' ').trim();
 }
 
-/** Join key: cleaned, case-folded. Names are for people; keys are for code. */
+/** Join key: cleaned, case-folded. Names are for people; keys are for code.
+ *  v20.8 (rule B' Normalise, shared with the portal): String; remove the stray
+ *  U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF
+ *  (invisible, so a key drops them); U+00A0 is a space; collapse internal
+ *  whitespace; trim; lower-case. The zero-width characters used to survive
+ *  (U+200B..U+200D) or become a space (U+FEFF), so a CURRENT PHASE pasted with
+ *  a leading U+200B did not read as Phase 4. Display text (cleanNameV20_1_) is
+ *  unchanged. */
 function normalizeNameV20_1_(s) {
-  return cleanNameV20_1_(s).toLowerCase();
+  // the regex is inline (not a top-level var) so no load order can leave it undefined
+  return cleanNameV20_1_(String(s == null ? '' : s).replace(/[\u200B\u200C\u200D\uFEFF]/g, '')).toLowerCase();
 }
 
 /** Formula-injection guard. A leading = + - @ or tab becomes a literal. */
@@ -253,6 +261,30 @@ function parseDateSafeV20_1_(v) {
   }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
+}
+
+/** v20.8 (rule B' R6, shared with the portal). The release rule's date reader,
+ *  deliberately stricter than parseDateSafeV20_1_. A cell is readable as a date
+ *  only when it holds a valid Date, or text in ISO form - yyyy-mm-dd,
+ *  yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss, local (script time zone) time -
+ *  that names a real calendar date and time. Anything else returns null: other
+ *  text ('11/10', '10/01/2026', a date with a space before the time), a plain
+ *  number, an invalid Date, or an impossible date such as '2026-13-01' or
+ *  '2026-10-00' (no roll-over). parseDateSafeV20_1_ reads '11/10' as
+ *  2001-11-10 and 46000 as a moment in 1970, which opened the release window
+ *  years early (fail open). It is used for the 12 DECISION QUEUE Raised time,
+ *  PHASE START DATE and the 16 DECISIONS RAW TIMESTAMP; every other caller
+ *  keeps parseDateSafeV20_1_. */
+function readableDateV20_8_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v !== 'string') return null;
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(v);
+  if (!m) return null;
+  var p = [1, 2, 3, 4, 5, 6].map(function (i) { return m[i] === undefined ? 0 : Number(m[i]); });
+  var d = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5]);
+  if (isNaN(d.getTime()) || d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2] ||
+      d.getHours() !== p[3] || d.getMinutes() !== p[4] || d.getSeconds() !== p[5]) return null;
+  return d;
 }
 
 function dateKeyV20_1_(d) {
@@ -832,13 +864,21 @@ function clockTriggerOnlyV20_8_(handler, e) {
     systemLog_('ERROR', CLOCK_JOB_REFUSED_V20_8,
       handler + ' | refused: its event carried a trigger id that is not one of this project\'s ' + handler +
       ' triggers (' + mine + ' installed for it, ' + total + ' in all), so the job did not run. ' +
-      'Fix: run repairAllTriggersNow() from the script editor, then confirm the next run on ' + TAB.LOG + '.');
+      CLOCK_REFUSED_ADVICE_V20_8 + '.');
   }
   return deny;
 }
 
 /** The 18 SYSTEM LOG event a refused scheduled job writes (C3). */
 var CLOCK_JOB_REFUSED_V20_8 = 'CLOCK JOB REFUSED';
+
+/** v20.8 (C3). What the refusal row, the HOME status line and the health check
+ *  tell the operator to do. A refused genuine-looking trigger means this
+ *  Code.gs does not recognise the project's own triggers: recreating them
+ *  (repairAllTriggersNow, a setup action) does not fix that, so the advice is
+ *  to go back to the code that worked and report it. They used to say run
+ *  repairAllTriggersNow(). */
+var CLOCK_REFUSED_ADVICE_V20_8 = 'Roll back to the previous Code.gs (see the release notes) and report it';
 
 /** v20.8 (C3). READ-ONLY. CLOCK JOB REFUSED rows on 18 SYSTEM LOG in the last
  *  `hours` (default 48), one entry per job: [{ job, count, last }], newest
@@ -1010,11 +1050,11 @@ function homeStatusLineV20_8_(lastForm) {
   if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
   // v20.8 (C3): a scheduled job that refused its own trigger in the last 48
-  // hours leads the line, with the fix.
+  // hours leads the line, with the advice (CLOCK_REFUSED_ADVICE_V20_8).
   var refused = [];
   try { refused = recentClockRefusalsV20_8_(48).map(function (r) { return r.job; }); } catch (e) {}
   var line = (refused.length
-      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : run repairAllTriggersNow() from the editor   |   '
+      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : ' + CLOCK_REFUSED_ADVICE_V20_8 + '   |   '
       : '') +
     (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
     '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
@@ -1530,9 +1570,7 @@ function healthCheckV20_2() {
     recentClockRefusalsV20_8_(48).forEach(function (r) {
       add('BLOCKER', 'Scheduled job ' + r.job + ' refused its own trigger ' + r.count + ' time(s) in the ' +
         'last 48 hours (latest ' + dateKeyV20_1_(r.last) + '), so it did not run: the trigger id it was fired ' +
-        'with is not one this project recognises for ' + r.job + '. Run repairAllTriggersNow() from the ' +
-        'script editor, then confirm its next run on ' + TAB.LOG + ' (' + CLOCK_JOB_REFUSED_V20_8 + ' rows).',
-        'repairAllTriggersNow');
+        'with is not one this project recognises for ' + r.job + '. ' + CLOCK_REFUSED_ADVICE_V20_8 + '.', '');
     });
   });
 
@@ -2373,8 +2411,9 @@ function traineeRecordV19_(name) {
         phase: String(rows[i][6] || '').trim(),
         status: String(rows[i][7] || '').trim(),
         email: String(rows[i][8] || '').trim(),
-        // v20.8 (rule B' R2): column J, PHASE START DATE; null when blank or unreadable
-        phaseStart: parseDateSafeV20_1_(rows[i][9])
+        // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
+        // unreadable. Read strictly: its only reader is the release rule.
+        phaseStart: readableDateV20_8_(rows[i][9])
       };
     }
   }
@@ -3627,8 +3666,15 @@ function decisionAlerts_(v) {
       notKeyWhy = 'the role "' + role + '" is not one of the two release roles (' + TR + ', ' + MDR + ')';
     } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
-    } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
-      notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
+    } else if (!dualSignoffPhaseV20_8_(phaseNow)) {          // the R1 reading (rule B' R3)
+      // v20.8 (review4 finding 3): say what to correct. It read 'it was made at
+      // an unknown phase, not Phase 4'.
+      notKeyWhy = phaseNow
+        ? 'it was stamped PHASE AT DECISION "' + phaseNow + '" from CURRENT PHASE on ' + TAB.MASTER +
+          ', which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + '. ' + phaseStampFixV20_8_(trainee, roleOf, false)
+        : 'no phase could be stamped on it (PHASE AT DECISION is blank): "' + trainee + '" matches no trainee on ' +
+          TAB.MASTER + '. To correct it: make sure the name on the filing is the trainee\'s name as it is on ' +
+          TAB.MASTER + ', then the ' + roleOf + ' must file the Advancement review again';
     } else if (!cleanNameV20_1_(filedBy)) {
       notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
     }
@@ -3678,8 +3724,39 @@ function decisionAlerts_(v) {
     if (!haveTraining) stillNeeded.push(TR);
     if (!haveMedical) stillNeeded.push(MDR);
     var missingMail = haveTraining ? CONFIG.MD_EMAIL : CONFIG.TCO_EMAIL;
+
+    // v20.8 (review4 finding 2). When no window can be set - the open row's
+    // Raised date (column A) or, with no open row, the PHASE START DATE cannot
+    // be read - no filing can count, whoever files. That is the blocker, not a
+    // missing key: say so on the queue row and to the Division Chief of
+    // Training, who keeps the queue. Nothing re-checks the release when the
+    // cell is corrected, so the mail says a new filing is needed. Nothing is
+    // closed here. It used to read 'AWAITING DIVISION CHIEF OF TRAINING' even
+    // with both affirmative keys on file, and never said to file again.
+    var blocker = '';
+    if (rk.windowBlocked === 'raised') {
+      var cellA = 'column A of ' + TAB.QUEUE + ' row ' + qRow;
+      blocker =
+        'BLOCKER: the open Advancement review on ' + TAB.QUEUE + ' row ' + qRow + ' has no Raised date the tracker ' +
+        'can read (column A). Until column A holds one, no filing can count, whatever has been filed.\n' +
+        'DO THIS: enter the date the review was raised in ' + cellA + ' (a date, or text such as 2026-11-10 ' +
+        'or 2026-11-10T09:00).\nNothing re-checks the release when column A changes: after column A is corrected, ' +
+        'either role (the ' + TR + ' or the ' + MDR + ') must file the Advancement review again, and the tracker ' +
+        'then re-checks both keys. The item is never closed without that new filing.\n';
+      missingMail = CONFIG.TCO_EMAIL;
+    } else if (rk.windowBlocked === 'phaseStart') {
+      blocker =
+        'BLOCKER: the PHASE START DATE on ' + TAB.MASTER + ' (column J) is blank or unreadable, and there is no ' +
+        'open Advancement review on ' + TAB.QUEUE + '. Until one of them gives a date, no filing can count.\n' +
+        'DO THIS: enter the date ' + DUAL_SIGNOFF_PHASE_V19 + ' began in column J for this trainee (a date, or text ' +
+        'such as 2026-10-01).\nNothing re-checks the release when it changes: after it is corrected, either role ' +
+        '(the ' + TR + ' or the ' + MDR + ') must file the Advancement review again, and the tracker then ' +
+        're-checks both keys.\n';
+      missingMail = CONFIG.TCO_EMAIL;
+    }
     if (qRow > 0) {
-      S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue('AWAITING ' + missingRole.toUpperCase());
+      S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue(
+        rk.windowBlocked === 'raised' ? 'AWAITING RAISED DATE (column A)' : 'AWAITING ' + missingRole.toUpperCase());
     }
 
     var link = '';
@@ -3696,6 +3773,7 @@ function decisionAlerts_(v) {
       'Their decision: ' + decision + '\n' +
       'Their rationale: ' + String(v[6] || '') + '\n' +
       (thisIsKey ? '' : 'This filing is NOT A RELEASE KEY: ' + notKeyWhy + '. It is kept on 16 DECISIONS RAW.\n') +
+      (blocker ? '\n' + blocker : '') +
       '\nStill needed: ' + stillNeeded.join(' and ') + '.\n' +
       'Why: ' + rk.why + '\n\n' +
       'Releasing a Paramedic to independent practice requires both the ' + TR + ' and the ' + MDR + ':\n' +
@@ -3707,8 +3785,11 @@ function decisionAlerts_(v) {
       '\n\nSelect Item type: Advancement review. Select your role. Your rationale\n' +
       'is recorded permanently and separately from theirs.');
 
-    systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
-      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + ') +
+    systemLog_('WARN', rk.windowBlocked === 'raised' ? 'PARAMEDIC RELEASE : AWAITING RAISED DATE'
+                                                       : 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
+      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | ' +
+      (rk.windowBlocked === 'raised' ? 'correct column A of ' + TAB.QUEUE + ' row ' + qRow + ', then either role files again'
+                                     : 'need ' + stillNeeded.join(' + ')) +
       ' | ' + rk.why);
     return;
   }
@@ -6975,28 +7056,37 @@ function openQueueRowV19_(trainee, key) {
   return -1;
 }
 
-/** v20.8 (rule B' R1). Does this CURRENT PHASE read as the release phase?
- *  The normalised text must match /^(phase\s*)?4\b/: 'Phase 4', '4', 'phase4'
- *  and 'Phase 4 (extended)' do; 'Phase 14' and 'Phase 3' do not. The number
- *  comes from DUAL_SIGNOFF_PHASE_V19. It used to be an exact match with
- *  'phase 4', so a master cell reading '4' released on one key. */
+/** v20.8 (rule B' R1). Does this phase text read as the release phase? The
+ *  normalised text must match /^(p|phase)?\s*0*4\b/: 'Phase 4', '4', 'phase4',
+ *  'P4', 'Phase 04' and 'Phase 4 (extended)' do; 'Phase 14', 'Phase 3' and
+ *  '4th' do not. The number comes from DUAL_SIGNOFF_PHASE_V19. It is the one
+ *  reading for CURRENT PHASE (R1) and for PHASE AT DECISION (R3). It used to be
+ *  an exact match with 'phase 4', so a master cell reading '4' released on one
+ *  key; in Phase 2d it read /^(phase\s*)?4\b/ for CURRENT PHASE only, so a
+ *  stamp copied as '4' could never be a key. */
 function dualSignoffPhaseV20_8_(phase) {
-  var num = String(DUAL_SIGNOFF_PHASE_V19).replace(/\D+/g, '');
+  var num = String(DUAL_SIGNOFF_PHASE_V19).replace(/\D+/g, '').replace(/^0+/, '');
   if (!num) return false;
-  return new RegExp('^(phase\\s*)?' + num + '\\b').test(normalizeNameV20_1_(phase));
+  return new RegExp('^(p|phase)?\\s*0*' + num + '\\b').test(normalizeNameV20_1_(phase));
 }
 
+/** v20.8 (rule B' R1; owner decision D-2, 2026-12-02). The LEVEL values,
+ *  normalised, that are released on the Training Division key alone. Every
+ *  other LEVEL - Paramedic, blank, unreadable or unrecognised (e.g. 'EMT-P') -
+ *  needs two keys (fail closed). */
+var ONE_KEY_RELEASE_LEVELS_V20_8 = ['emt', 'advanced emt', 'aemt'];
+
 /** v20.8 (rule B' R1; owner decision D-2). Does a trainee at this LEVEL and
- *  CURRENT PHASE need two release keys? Only a Paramedic whose phase reads as
- *  Phase 4 (dualSignoffPhaseV20_8_). A blank or unrecognised LEVEL in Phase 4
- *  is treated as needing them (fail closed); EMT and Advanced EMT do not.
- *  Every comparison is normalised. */
+ *  CURRENT PHASE need two release keys? Only when the phase reads as Phase 4
+ *  (dualSignoffPhaseV20_8_) and LEVEL is not a one-key level (EMT, Advanced
+ *  EMT, AEMT). A blank or unrecognised LEVEL in Phase 4 needs them (fail
+ *  closed). Every comparison is normalised. 'AEMT' used to count as
+ *  unrecognised and so needed two keys. */
 function dualSignoffRequiredV20_8_(level, phase) {
   if (!dualSignoffPhaseV20_8_(phase)) return false;
   var lvl = normalizeNameV20_1_(level);
-  var same = function (l) { return normalizeNameV20_1_(l) === lvl; };
-  if (DUAL_SIGNOFF_LEVELS_V19.some(same)) return true;
-  return !SKILL_LEVELS_V20.some(same);
+  if (DUAL_SIGNOFF_LEVELS_V19.some(function (l) { return normalizeNameV20_1_(l) === lvl; })) return true;
+  return ONE_KEY_RELEASE_LEVELS_V20_8.indexOf(lvl) < 0;
 }
 
 function needsDualSignoffV19_(trainee, itemType) {
@@ -7022,31 +7112,35 @@ function releaseWhenV20_8_(d) {
  *  16 DECISIONS RAW. READ-ONLY. test/fixtures/release-key-vectors.json is the
  *  normative statement of the rule; the portal implements the same rule.
  *
- *    R1 required: LEVEL Paramedic (or blank / unrecognised) and CURRENT PHASE
- *       reading as Phase 4 (/^(phase\s*)?4\b/ on the normalised text). A
- *       trainee who cannot be found stays required (fail closed) and never
- *       completes.
+ *    R1 required: LEVEL not a one-key level (EMT, Advanced EMT, AEMT) and
+ *       CURRENT PHASE reading as Phase 4 (/^(p|phase)?\s*0*4\b/ on the
+ *       normalised text). A trainee who cannot be found stays required (fail
+ *       closed) and never completes.
  *    R2 window: Raised time of the FIRST open Advancement row on the queue
  *       (the row decisionAlerts_ closes); if that row's Raised time cannot be
  *       read, nothing counts. With no open row, local midnight of PHASE START
  *       DATE; else nothing counts. Inclusive.
  *    R3 per role, the NEWEST Advancement review filing in the window decides
  *       (on equal TIMESTAMPs the lower row): a key only if DECISION is
- *       Approved / Released, PHASE AT DECISION reads Phase 4 and FILED BY is
- *       not blank.
+ *       Approved / Released, PHASE AT DECISION reads as Phase 4 (the R1
+ *       reading) and FILED BY is not blank.
  *    R4 the two keys' FILED BY values must differ; if they are the same
  *       person, the Medical Director key does not count.
  *    R5 complete = required && division && medical.
+ *    R6 Raised, PHASE START DATE and TIMESTAMP are read by readableDateV20_8_
+ *       (a Date, or ISO text naming a real date and time); anything else is
+ *       unreadable.
  *
  *  Returns { required, division, medical, complete, why } plus, for the
  *  release messages: found, level, phase, queueRow, windowStart, windowFrom,
+ *  windowBlocked ('' | 'raised' | 'phaseStart': why no window could be set),
  *  filings (newest per role, each with key / whyNot), keys (role -> filing),
  *  sameFiler. `why` names each missing key and the reason. */
 function releaseKeysV20_8_(trainee) {
   var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
   var out = { required: true, division: false, medical: false, complete: false, why: '',
               found: false, level: '', phase: '', queueRow: -1, windowStart: null, windowFrom: '',
-              filings: {}, keys: {}, sameFiler: false };
+              windowBlocked: '', filings: {}, keys: {}, sameFiler: false };
   out.filings[TR] = null; out.filings[MDR] = null;
   var name = cleanNameV20_1_(trainee);
   out.queueRow = name ? openQueueRowV19_(name, 'Advancement') : -1;
@@ -7066,28 +7160,35 @@ function releaseKeysV20_8_(trainee) {
   // Raised time cannot be read is not "no row": nothing counts (fail closed).
   // v20.8 (Phase 2d): it used to fall back to PHASE START DATE here, which
   // could let keys filed before the review was raised complete the release.
+  // v20.8 (rule B' R6): Raised and PHASE START DATE are read strictly
+  // (readableDateV20_8_). The lenient reader took '11/10' as 2001-11-10 and a
+  // plain number as a moment in 1970, which opened the window years early.
   var start = null, from = '';
   if (out.queueRow > 0) {
-    var raised = parseDateSafeV20_1_(ss().getSheetByName(TAB.QUEUE).getRange(out.queueRow, 1).getValue());
+    var raised = readableDateV20_8_(ss().getSheetByName(TAB.QUEUE).getRange(out.queueRow, 1).getValue());
     if (!raised) {
+      out.windowBlocked = 'raised';
       out.why = 'No filing can count: the open Advancement review for ' + rec.name + ' on ' + TAB.QUEUE + ' row ' +
         out.queueRow + ' has no Raised time (column A) the tracker can read, so it cannot tell which filings belong ' +
-        'to this review. Enter the date it was raised in column A of that row (fail closed).';
+        'to this review. Enter the date it was raised in column A of that row, as a date or as text such as ' +
+        '2026-11-10 or 2026-11-10T09:00 (fail closed).';
       return out;
     }
     start = new Date(raised.getTime());
     from = 'the open Advancement review on ' + TAB.QUEUE + ' row ' + out.queueRow + ' was raised (' + releaseWhenV20_8_(start) + ')';
   } else if (rec.phaseStart) {
-    // a date-only text cell is already that local day (parseDateSafeV20_1_);
+    // a date-only text cell is already that local day (readableDateV20_8_);
     // a value with a time of day starts at local midnight of its day
     start = new Date(rec.phaseStart.getTime());
     start.setHours(0, 0, 0, 0);
     from = 'the PHASE START DATE on ' + TAB.MASTER + ' (' + releaseWhenV20_8_(start) + ')';
   }
   if (!start) {
+    out.windowBlocked = 'phaseStart';
     out.why = 'No filing can count: there is no open Advancement review on ' + TAB.QUEUE +
       ' and the PHASE START DATE on ' + TAB.MASTER + ' is blank or unreadable for ' + rec.name +
-      ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + ' (fail closed).';
+      ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + '. Enter it in ' +
+      'column J as a date or as text such as 2026-10-01 (fail closed).';
     return out;
   }
   out.windowStart = start; out.windowFrom = from;
@@ -9198,14 +9299,16 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
 var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
 
 /** v20.8 (rule B'). True only when a filing's DECISION can make it a release
- *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised (trimmed,
- *  inner whitespace collapsed, case-folded), is exactly 'approved' or
+ *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised by the
+ *  rule's Normalise (normalizeNameV20_1_), is exactly 'approved' or
  *  'released'. Anything else (e.g. 'Reviewed : No Action', blank, unknown) is
- *  not a key. Rule B' also requires PHASE AT DECISION Phase 4 and that the
- *  filing be its role's newest in the window: see signaturesOnFileV19_. */
+ *  not a key. Rule B' also requires PHASE AT DECISION to read as Phase 4 and
+ *  the filing to be its role's newest in the window: see signaturesOnFileV19_.
+ *  It used its own trim / collapse / lower-case, which kept U+00C2 and the
+ *  zero-width characters the rule removes. */
 function releaseKeyDecisionV20_8_(itemType, decision) {
-  var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
-  return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
+  return normalizeNameV20_1_(itemType) === 'advancement review' &&
+    RELEASE_KEY_DECISIONS_V20_8.indexOf(normalizeNameV20_1_(decision)) >= 0;
 }
 
 /** v20.8 (rule B' R3). The 16 DECISIONS RAW column that holds the phase a
@@ -9218,13 +9321,30 @@ function decisionPhaseColumnV20_8_(col) {
   return col['PHASE AT DECISION'] !== undefined ? col['PHASE AT DECISION'] : col['PHASE'];
 }
 
+/** v20.8 (review4 finding 3). What to correct when the newest filing of a role
+ *  is not a key because its PHASE AT DECISION does not read as Phase 4 (R3).
+ *  decisionAlerts_ stamps that cell from CURRENT PHASE on 01 TRAINEE MASTER
+ *  when the filing arrives, so the fix is never the old row: it is the master,
+ *  then a new filing by that role (which is stamped afresh). The text used to
+ *  stop at 'not Phase 4' and did not say what to change. */
+function phaseStampFixV20_8_(trainee, role, blank) {
+  var phase = DUAL_SIGNOFF_PHASE_V19;
+  return 'To correct it: make sure ' +
+    (blank ? 'the TRAINEE name on the filing matches ' + TAB.MASTER + ' and CURRENT PHASE there reads ' + phase
+           : 'CURRENT PHASE for ' + trainee + ' on ' + TAB.MASTER + ' reads ' + phase + ' (for example "' + phase + '")') +
+    ', then the ' + role + ' must file the Advancement review again. The new filing is stamped from the master, ' +
+    'and the old row stays on ' + TAB.DECISIONS + ' as the record';
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
  *  TIMESTAMP is at or after sinceMs; on equal TIMESTAMPs the row lower on the
  *  sheet is the newer. That filing alone is the role's word: it is a key only
  *  if DECISION is Approved / Released (releaseKeyDecisionV20_8_), PHASE AT
- *  DECISION reads Phase 4, and FILED BY is not blank. An earlier affirmative
+ *  DECISION reads as Phase 4 (dualSignoffPhaseV20_8_, the R1 reading), and
+ *  FILED BY is not blank. A TIMESTAMP that readableDateV20_8_ cannot read
+ *  leaves the filing out (R6). An earlier affirmative
  *  filing does not survive a later non-qualifying one from the same role, and
  *  a newest filing with a blank FILED BY is not a key in its own role (the
  *  role whose filing it is must re-file with a name). Then the two keys must
@@ -9279,7 +9399,8 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   t.rows.forEach(function (r, i) {
     if (normalizeNameV20_1_(r[col['TRAINEE']]) !== want) return;
     if (normalizeNameV20_1_(r[col['ITEM TYPE']]) !== 'advancement review') return;
-    var when = parseDateSafeV20_1_(r[col['TIMESTAMP']]);
+    // v20.8 (rule B' R6): a filing whose TIMESTAMP is not readable is ignored
+    var when = readableDateV20_8_(r[col['TIMESTAMP']]);
     if (!when || when.getTime() < sinceMs) return;
     var role = roleByNorm[normalizeNameV20_1_(r[col['ROLE']])];
     if (!role) return;
@@ -9291,24 +9412,31 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     var prev = out.newest[role];
     if (!prev || f.ts >= prev.ts) out.newest[role] = f;        // a tie goes to the later row
   });
+  var who = cleanNameV20_1_(trainee);
   [TR, MDR].forEach(function (role) {
     var f = out.newest[role];
     if (!f) return;
-    var no = [];
+    var no = [], fix = '';
     if (!releaseKeyDecisionV20_8_('Advancement review', f.decision)) {
       no.push('reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') +
         ', which is not a release key: only Approved or Released counts');
     }
-    if (normalizeNameV20_1_(f.phaseAtDecision) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+    // v20.8 (rule B' R3): the R1 reading, so a stamp copied as '4' or 'P4' counts
+    if (!dualSignoffPhaseV20_8_(f.phaseAtDecision)) {
       no.push(f.phaseAtDecision
-        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
-        : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
+        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '" (' + TAB.DECISIONS + ' row ' + f.row +
+          '), which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + ' (the stamp is CURRENT PHASE as it stood on ' +
+          TAB.MASTER + ' when the filing arrived)'
+        : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
+          DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
+          'row on ' + TAB.MASTER + ' or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+      fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {
       no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
     }
     f.key = !no.length;
-    f.whyNot = no.join(', and ');
+    f.whyNot = no.join(', and ') + (fix ? '. ' + fix : '');
     if (f.key) out.keys[role] = f;
   });
   if (out.keys[TR] && out.keys[MDR] && out.keys[TR].byNorm === out.keys[MDR].byNorm) {

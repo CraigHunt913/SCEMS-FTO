@@ -893,14 +893,16 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
 var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
 
 /** v20.8 (rule B'). True only when a filing's DECISION can make it a release
- *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised (trimmed,
- *  inner whitespace collapsed, case-folded), is exactly 'approved' or
+ *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised by the
+ *  rule's Normalise (normalizeNameV20_1_), is exactly 'approved' or
  *  'released'. Anything else (e.g. 'Reviewed : No Action', blank, unknown) is
- *  not a key. Rule B' also requires PHASE AT DECISION Phase 4 and that the
- *  filing be its role's newest in the window: see signaturesOnFileV19_. */
+ *  not a key. Rule B' also requires PHASE AT DECISION to read as Phase 4 and
+ *  the filing to be its role's newest in the window: see signaturesOnFileV19_.
+ *  It used its own trim / collapse / lower-case, which kept U+00C2 and the
+ *  zero-width characters the rule removes. */
 function releaseKeyDecisionV20_8_(itemType, decision) {
-  var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
-  return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
+  return normalizeNameV20_1_(itemType) === 'advancement review' &&
+    RELEASE_KEY_DECISIONS_V20_8.indexOf(normalizeNameV20_1_(decision)) >= 0;
 }
 
 /** v20.8 (rule B' R3). The 16 DECISIONS RAW column that holds the phase a
@@ -913,13 +915,30 @@ function decisionPhaseColumnV20_8_(col) {
   return col['PHASE AT DECISION'] !== undefined ? col['PHASE AT DECISION'] : col['PHASE'];
 }
 
+/** v20.8 (review4 finding 3). What to correct when the newest filing of a role
+ *  is not a key because its PHASE AT DECISION does not read as Phase 4 (R3).
+ *  decisionAlerts_ stamps that cell from CURRENT PHASE on 01 TRAINEE MASTER
+ *  when the filing arrives, so the fix is never the old row: it is the master,
+ *  then a new filing by that role (which is stamped afresh). The text used to
+ *  stop at 'not Phase 4' and did not say what to change. */
+function phaseStampFixV20_8_(trainee, role, blank) {
+  var phase = DUAL_SIGNOFF_PHASE_V19;
+  return 'To correct it: make sure ' +
+    (blank ? 'the TRAINEE name on the filing matches ' + TAB.MASTER + ' and CURRENT PHASE there reads ' + phase
+           : 'CURRENT PHASE for ' + trainee + ' on ' + TAB.MASTER + ' reads ' + phase + ' (for example "' + phase + '")') +
+    ', then the ' + role + ' must file the Advancement review again. The new filing is stamped from the master, ' +
+    'and the old row stays on ' + TAB.DECISIONS + ' as the record';
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
  *  TIMESTAMP is at or after sinceMs; on equal TIMESTAMPs the row lower on the
  *  sheet is the newer. That filing alone is the role's word: it is a key only
  *  if DECISION is Approved / Released (releaseKeyDecisionV20_8_), PHASE AT
- *  DECISION reads Phase 4, and FILED BY is not blank. An earlier affirmative
+ *  DECISION reads as Phase 4 (dualSignoffPhaseV20_8_, the R1 reading), and
+ *  FILED BY is not blank. A TIMESTAMP that readableDateV20_8_ cannot read
+ *  leaves the filing out (R6). An earlier affirmative
  *  filing does not survive a later non-qualifying one from the same role, and
  *  a newest filing with a blank FILED BY is not a key in its own role (the
  *  role whose filing it is must re-file with a name). Then the two keys must
@@ -974,7 +993,8 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   t.rows.forEach(function (r, i) {
     if (normalizeNameV20_1_(r[col['TRAINEE']]) !== want) return;
     if (normalizeNameV20_1_(r[col['ITEM TYPE']]) !== 'advancement review') return;
-    var when = parseDateSafeV20_1_(r[col['TIMESTAMP']]);
+    // v20.8 (rule B' R6): a filing whose TIMESTAMP is not readable is ignored
+    var when = readableDateV20_8_(r[col['TIMESTAMP']]);
     if (!when || when.getTime() < sinceMs) return;
     var role = roleByNorm[normalizeNameV20_1_(r[col['ROLE']])];
     if (!role) return;
@@ -986,24 +1006,31 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     var prev = out.newest[role];
     if (!prev || f.ts >= prev.ts) out.newest[role] = f;        // a tie goes to the later row
   });
+  var who = cleanNameV20_1_(trainee);
   [TR, MDR].forEach(function (role) {
     var f = out.newest[role];
     if (!f) return;
-    var no = [];
+    var no = [], fix = '';
     if (!releaseKeyDecisionV20_8_('Advancement review', f.decision)) {
       no.push('reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') +
         ', which is not a release key: only Approved or Released counts');
     }
-    if (normalizeNameV20_1_(f.phaseAtDecision) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+    // v20.8 (rule B' R3): the R1 reading, so a stamp copied as '4' or 'P4' counts
+    if (!dualSignoffPhaseV20_8_(f.phaseAtDecision)) {
       no.push(f.phaseAtDecision
-        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
-        : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
+        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '" (' + TAB.DECISIONS + ' row ' + f.row +
+          '), which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + ' (the stamp is CURRENT PHASE as it stood on ' +
+          TAB.MASTER + ' when the filing arrived)'
+        : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
+          DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
+          'row on ' + TAB.MASTER + ' or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+      fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {
       no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
     }
     f.key = !no.length;
-    f.whyNot = no.join(', and ');
+    f.whyNot = no.join(', and ') + (fix ? '. ' + fix : '');
     if (f.key) out.keys[role] = f;
   });
   if (out.keys[TR] && out.keys[MDR] && out.keys[TR].byNorm === out.keys[MDR].byNorm) {

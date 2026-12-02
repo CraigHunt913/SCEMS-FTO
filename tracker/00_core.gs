@@ -209,9 +209,17 @@ function cleanNameV20_1_(s) {
   return stripStrayV19_(String(s == null ? '' : s)).replace(/\s+/g, ' ').trim();
 }
 
-/** Join key: cleaned, case-folded. Names are for people; keys are for code. */
+/** Join key: cleaned, case-folded. Names are for people; keys are for code.
+ *  v20.8 (rule B' Normalise, shared with the portal): String; remove the stray
+ *  U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF
+ *  (invisible, so a key drops them); U+00A0 is a space; collapse internal
+ *  whitespace; trim; lower-case. The zero-width characters used to survive
+ *  (U+200B..U+200D) or become a space (U+FEFF), so a CURRENT PHASE pasted with
+ *  a leading U+200B did not read as Phase 4. Display text (cleanNameV20_1_) is
+ *  unchanged. */
 function normalizeNameV20_1_(s) {
-  return cleanNameV20_1_(s).toLowerCase();
+  // the regex is inline (not a top-level var) so no load order can leave it undefined
+  return cleanNameV20_1_(String(s == null ? '' : s).replace(/[\u200B\u200C\u200D\uFEFF]/g, '')).toLowerCase();
 }
 
 /** Formula-injection guard. A leading = + - @ or tab becomes a literal. */
@@ -240,6 +248,30 @@ function parseDateSafeV20_1_(v) {
   }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
+}
+
+/** v20.8 (rule B' R6, shared with the portal). The release rule's date reader,
+ *  deliberately stricter than parseDateSafeV20_1_. A cell is readable as a date
+ *  only when it holds a valid Date, or text in ISO form - yyyy-mm-dd,
+ *  yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss, local (script time zone) time -
+ *  that names a real calendar date and time. Anything else returns null: other
+ *  text ('11/10', '10/01/2026', a date with a space before the time), a plain
+ *  number, an invalid Date, or an impossible date such as '2026-13-01' or
+ *  '2026-10-00' (no roll-over). parseDateSafeV20_1_ reads '11/10' as
+ *  2001-11-10 and 46000 as a moment in 1970, which opened the release window
+ *  years early (fail open). It is used for the 12 DECISION QUEUE Raised time,
+ *  PHASE START DATE and the 16 DECISIONS RAW TIMESTAMP; every other caller
+ *  keeps parseDateSafeV20_1_. */
+function readableDateV20_8_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v !== 'string') return null;
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(v);
+  if (!m) return null;
+  var p = [1, 2, 3, 4, 5, 6].map(function (i) { return m[i] === undefined ? 0 : Number(m[i]); });
+  var d = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5]);
+  if (isNaN(d.getTime()) || d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2] ||
+      d.getHours() !== p[3] || d.getMinutes() !== p[4] || d.getSeconds() !== p[5]) return null;
+  return d;
 }
 
 function dateKeyV20_1_(d) {
