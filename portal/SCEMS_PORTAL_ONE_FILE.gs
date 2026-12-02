@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build de8b63f0
+ * Build 8594af26
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12426,15 +12426,20 @@ var PORTAL_PAGE_HTML = [
   "   navigated, so whatever the person typed stays where it is (review4 UI 1).\n",
   "   The \"Out of date\" note at the top says that this was not sent, and offers\n",
   "   Read the desk again, which reads the desk underneath without touching the\n",
-  "   screen (readDeskAgain); once that succeeds the same press sends it. */\n",
+  "   screen (readDeskAgain); once that succeeds the same press sends it.\n",
+  "\n",
+  "   The held write remembers where it was held (S.blockedTry = here_()): the\n",
+  "   note says what was typed is still here only while that screen is up. A\n",
+  "   form left, or opened again, keeps nothing typed (review5 UI 4). */\n",
   "function writeBlocked_(){\n",
   "  if (S.busy) return true;\n",
   "  if (!S.stale) return false;\n",
-  "  S.blockedTry = true;\n",
+  "  S.blockedTry = here_();\n",
   "  showNotice_(stripHtml_());\n",
   "  window.scrollTo(0, 0);   // the note sits at the top; scrolling loses nothing typed\n",
   "  return true;\n",
   "}\n",
+  "function heldHere_(){ return !!S.blockedTry && !movedOn_(S.blockedTry); }\n",
   "\n",
   "window.onerror = function (msg, src, line) {\n",
   "  try {\n",
@@ -12607,19 +12612,20 @@ var PORTAL_PAGE_HTML = [
   "     other change - not this press - or, after Read the desk again was\n",
   "     pressed and did not work either, as just now. Once a write has been\n",
   "     held (writeBlocked_) the note says it was not sent and that what was\n",
-  "     typed is still there. The note names the button it offers, as that\n",
-  "     button is labelled (review4 UI 5). */\n",
+  "     typed is still there, while the screen it was held on is up\n",
+  "     (heldHere_, review5 UI 4). The note names the button it offers, as\n",
+  "     that button is labelled (review4 UI 5). */\n",
   "  var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\\s]+$/, ''))+')' : '';\n",
   "  var failed = S.staleNow ? 'Reading the desk again did not work'+why\n",
   "                          : 'Earlier, the desk could not be read again'+why;\n",
-  "  var reading = readingDesk_();\n",
+  "  var reading = readingDesk_(), held = heldHere_();\n",
   "  var act = reading ? 'Reading the desk again now…'\n",
   "    : S.busy ? 'A change is still being sent; the desk is read again when it is answered.'",
   "\n",
-  "    : 'Press Read the desk again'+(S.blockedTry ? ', then send it again if it is still nee",
-  "ded.' : '.');\n",
+  "    : 'Press Read the desk again'+(held ? ', then send it again if it is still needed.' : ",
+  "'.');\n",
   "  return '<div class=\"note n-warn\"><b>Out of date</b>'+\n",
-  "    (S.blockedTry\n",
+  "    (held\n",
   "      ? 'What you just asked for was not sent, and what you typed is still here. '+failed+",
   "\n",
   "        ', so this screen may be out of date. '\n",
@@ -15284,7 +15290,7 @@ var PORTAL_PAGE_HTML = [
   "  BOOT.deferred = false;\n",
   "  S.stale = false;\n",
   "  S.staleNow = false;\n",
-  "  S.blockedTry = false;\n",
+  "  S.blockedTry = null;\n",
   "  S.updatedOn = '';   // the screen about to be painted is read as it is now\n",
   "}\n",
   "\n",
@@ -15500,7 +15506,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'de8b63f0';
+var PORTAL_BUILD = '8594af26';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

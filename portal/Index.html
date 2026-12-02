@@ -447,15 +447,20 @@ function syncSendButtons_(){
    navigated, so whatever the person typed stays where it is (review4 UI 1).
    The "Out of date" note at the top says that this was not sent, and offers
    Read the desk again, which reads the desk underneath without touching the
-   screen (readDeskAgain); once that succeeds the same press sends it. */
+   screen (readDeskAgain); once that succeeds the same press sends it.
+
+   The held write remembers where it was held (S.blockedTry = here_()): the
+   note says what was typed is still here only while that screen is up. A
+   form left, or opened again, keeps nothing typed (review5 UI 4). */
 function writeBlocked_(){
   if (S.busy) return true;
   if (!S.stale) return false;
-  S.blockedTry = true;
+  S.blockedTry = here_();
   showNotice_(stripHtml_());
   window.scrollTo(0, 0);   // the note sits at the top; scrolling loses nothing typed
   return true;
 }
+function heldHere_(){ return !!S.blockedTry && !movedOn_(S.blockedTry); }
 
 window.onerror = function (msg, src, line) {
   try {
@@ -618,17 +623,18 @@ function noticeHtml_(){
      other change - not this press - or, after Read the desk again was
      pressed and did not work either, as just now. Once a write has been
      held (writeBlocked_) the note says it was not sent and that what was
-     typed is still there. The note names the button it offers, as that
-     button is labelled (review4 UI 5). */
+     typed is still there, while the screen it was held on is up
+     (heldHere_, review5 UI 4). The note names the button it offers, as
+     that button is labelled (review4 UI 5). */
   var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\s]+$/, ''))+')' : '';
   var failed = S.staleNow ? 'Reading the desk again did not work'+why
                           : 'Earlier, the desk could not be read again'+why;
-  var reading = readingDesk_();
+  var reading = readingDesk_(), held = heldHere_();
   var act = reading ? 'Reading the desk again now…'
     : S.busy ? 'A change is still being sent; the desk is read again when it is answered.'
-    : 'Press Read the desk again'+(S.blockedTry ? ', then send it again if it is still needed.' : '.');
+    : 'Press Read the desk again'+(held ? ', then send it again if it is still needed.' : '.');
   return '<div class="note n-warn"><b>Out of date</b>'+
-    (S.blockedTry
+    (held
       ? 'What you just asked for was not sent, and what you typed is still here. '+failed+
         ', so this screen may be out of date. '
       : failed+'. What is on screen may be out of date, so changes are paused until the desk has been '+
@@ -2998,7 +3004,7 @@ function takeRefresh_(r){
   BOOT.deferred = false;
   S.stale = false;
   S.staleNow = false;
-  S.blockedTry = false;
+  S.blockedTry = null;
   S.updatedOn = '';   // the screen about to be painted is read as it is now
 }
 

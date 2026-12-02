@@ -538,5 +538,81 @@ guard(function () {
      'and Add an FTO opened again keeps the next one being typed');
 });
 
+// ---------------------------------------------------------------- //
+section('review5 UI 4  "Not sent, what you typed is still here" is said only on the screen it was held on');
+// ---------------------------------------------------------------- //
+/* The reviewer's q3: a write is held on an out of date page, and the person
+   leaves the form. Advance, Release, Close, sign-off, reflection and Add a
+   trainee keep no draft, so what was typed there is gone. */
+function heldNote(n) { return /not sent/i.test(n) || /still here/i.test(n) || /send it again/i.test(n); }
+guard(function () {
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  r1.fail({ message: 'Service unavailable' });
+  p.api.run('openAdvance()');
+  p.nodes['adv-why'].value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  ok(p.count('advanceTraineePhaseV1') === 0 && /not sent/i.test(noteText(p)) && /still here/i.test(noteText(p)),
+     'q3: held on the Advance form, the note says it was not sent and the reason is still here');
+  p.api.run(onclickFor(p.html(), /Back/));
+  ok(p.api.S.screen === 'person' && !heldNote(noteText(p)) && /changes are paused/i.test(noteText(p)) &&
+     /Press Read the desk again\./.test(noteText(p)) && noteButton(p).text === 'Read the desk again',
+     'q3: Back on the person sheet the note says only that changes are paused, with Read the desk again');
+  p.api.run("S.screen='main';render()");
+  ok(p.api.S.screen === 'main' && !heldNote(noteText(p)) && /changes are paused/i.test(noteText(p)),
+     'q3: and so on the desk');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  ok(p.nodes['adv-why'].value === '' && !heldNote(noteText(p)) && /changes are paused/i.test(noteText(p)),
+     'q3: and on the Advance form opened again, whose box is empty - it says nothing is still there');
+  p.nodes['adv-why'].value = 'Typed again on the reopened form.';
+  p.api.run('submitAdvance()');
+  ok(p.count('advanceTraineePhaseV1') === 0 && /not sent/i.test(noteText(p)) && /still here/i.test(noteText(p)),
+     'q3: a write held on that form is said there, as before');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(!p.api.S.blockedTry && !heldNote(noteText(p)) && p.api.S.screen === 'advance' &&
+     p.nodes['adv-why'].value === 'Typed again on the reopened form.',
+     'q3: a successful read forgets the held write; the form and its reason stay');
+});
+guard(function () {
+  // A reflection held, then Back: the desk does not say it is still there.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q2.value = 'Radio report timing.';
+  pending.fail({ message: 'Service unavailable' });
+  p.api.run('sendReflection()');
+  ok(p.count('submitReflectionV1') === 0 && /still here/i.test(noteText(p)), 'a reflection held on its form is said there');
+  p.api.run(onclickFor(p.html(), /Back/));
+  ok(p.api.S.screen === 'main' && !heldNote(noteText(p)) && /changes are paused/i.test(noteText(p)),
+     'and not on the desk the trainee went back to');
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  ok(!heldNote(noteText(p)), 'nor on a reflection form opened again, which is empty');
+});
+guard(function () {
+  // On the desk, a menu tool held stays said while the desk is up - switching tabs is not leaving it.
+  const p = boot(divBoot());
+  staleOnTheDesk(p);
+  p.api.run("setDivTab('menu')");
+  p.api.run('refreshQueue(this)', menuRow('READY skills missing from OPEN'));
+  ok(p.count('refreshValidationQueueV1') === 0 && /not sent/i.test(noteText(p)), 'a menu tool held on the desk is said');
+  p.api.run("setDivTab('waiting')");
+  ok(/not sent/i.test(noteText(p)), 'and still said on another tab of the same desk');
+  p.api.run('openPerson(0)');
+  ok(!heldNote(noteText(p)), 'but not on a person sheet opened from it');
+});
+function staleOnTheDesk(p) {
+  p.api.run('reload()');
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  p.api.run("S.screen='main';render()");
+  pending.fail({ message: 'Service unavailable' });
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
