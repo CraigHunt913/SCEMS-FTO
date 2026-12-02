@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 3371facc
+ * Build 15a7803a
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -14094,10 +14094,10 @@ var PORTAL_PAGE_HTML = [
   "\n",
   "  h += '<div class=\"panel\">'+\n",
   "    '<div class=\"field\"><div class=\"lab\">Full name</div>'+\n",
-  "    '<input id=\"at-name\" autocomplete=\"name\" placeholder=\"Casey Holt\" /></div>'+\n",
+  "    '<input id=\"at-name\" autocomplete=\"name\" placeholder=\"Jordan Example\" /></div>'+\n",
   "    '<div class=\"field\"><div class=\"lab\">Work email</div>'+\n",
-  "    '<input id=\"at-email\" type=\"email\" autocomplete=\"email\" placeholder=\"casey.holt@exampl",
-  "e.org\" />'+\n",
+  "    '<input id=\"at-email\" type=\"email\" autocomplete=\"email\" placeholder=\"jordan.example@ex",
+  "ample.org\" />'+\n",
   "    '<div class=\"hint\">How they sign into Field Training.</div></div>'+\n",
   "    '<div class=\"field\"><div class=\"lab\">Level</div>'+\n",
   "    '<select id=\"at-level\">'+\n",
@@ -14183,10 +14183,10 @@ var PORTAL_PAGE_HTML = [
   "ck</button>';\n",
   "  h += '<div class=\"panel\">'+\n",
   "    '<div class=\"field\"><div class=\"lab\">Full name</div>'+\n",
-  "    '<input id=\"af-name\" autocomplete=\"name\" placeholder=\"Chyna Gray\" /></div>'+\n",
+  "    '<input id=\"af-name\" autocomplete=\"name\" placeholder=\"Pat Example\" /></div>'+\n",
   "    '<div class=\"field\"><div class=\"lab\">Work email</div>'+\n",
-  "    '<input id=\"af-email\" type=\"email\" autocomplete=\"email\" placeholder=\"chyna.gray@exampl",
-  "e.org\" />'+\n",
+  "    '<input id=\"af-email\" type=\"email\" autocomplete=\"email\" placeholder=\"pat.example@examp",
+  "le.org\" />'+\n",
   "    '<div class=\"hint\">How they sign into Field Training.</div></div>'+\n",
   "    '<div class=\"field\"><div class=\"lab\">Shift</div>'+\n",
   "    '<select id=\"af-shift\">'+\n",
@@ -15161,7 +15161,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '3371facc';
+var PORTAL_BUILD = '15a7803a';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
