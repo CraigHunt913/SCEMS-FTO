@@ -87,8 +87,11 @@ ok(/No missing downstream responses detected/.test(rec), 'after which reconcile 
 section('B-04  normal processing is unchanged; a repeat delivery is not an alarm');
 // ---------------------------------------------------------------- //
 resp = urgentWorld();
+tab('HOME', null, [], 1);
 const ev2 = submitUrgent(resp, daysAgo(0));
 onHubFormSubmit(ev2);
+ok(/^DELIVERY : TEST MODE .*LAST FORM RECEIVED : /.test(String(S.SHEETS.HOME.g[2][7])),
+   'the HOME status line a form submission writes keeps the delivery mode in front (A-R10)');
 lr = ledgerRows();
 ok(lr.length === 1 && lr[0][ledgerCol('STATE')] === 'PROCESSED' && S.SHEETS[TAB.URGENT].getLastRow() === 5,
    'with the lock free: mirrored once, ledger PROCESSED');

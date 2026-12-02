@@ -1109,6 +1109,9 @@ function refreshHomeNowV20_1_() {
   catch (e1) { out.push('Action panel refresh failed: ' + e1); }
   try { out.push(String(homeCountersV20_1_())); }
   catch (e2) { out.push('Counter tiles refresh failed: ' + e2); }
+  // v20.8 (A-R10): the status line says where alerts are going (read only).
+  try { out.push('HOME status line: ' + homeStatusLineV20_8_()); }
+  catch (e4) { out.push('HOME status line not written: ' + e4); }
   try {
     if (PropertiesService.getScriptProperties().getProperty('QUEUE_LIVE_VIEW') === '1') {
       queueLiveFilterApplyV20_1_();

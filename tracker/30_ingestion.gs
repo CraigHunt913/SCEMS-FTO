@@ -236,7 +236,8 @@ function onHubFormSubmit(e) {
       }
 
       var home = getSheetOrNullV20_1_('HOME');
-      if (home) home.getRange('H3:J3').setValue('LAST FORM RECEIVED : ' +
+      // v20.8 (A-R10): the delivery mode stays in front of the time.
+      if (home) homeStatusLineV20_8_('LAST FORM RECEIVED : ' +
         Utilities.formatDate(new Date(), 'America/New_York', 'MM/dd h:mm a'));
 
       // Stage-aware retry: if a prior attempt already mirrored this

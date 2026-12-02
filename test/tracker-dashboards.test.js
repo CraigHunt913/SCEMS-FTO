@@ -141,6 +141,21 @@ S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
 hc = healthCheckV20_2();
 ok(/^DELIVERY MODE : LIVE/.test(hc.split('\n')[1]) && S.PROPS[LIVE_FLAG_KEY] === 'LIVE', 'LIVE is reported as LIVE, unchanged');
 
+// A-R10 asks for the mode on HOME too: the status line (H3:J3) that the HOME
+// refresh writes now leads with it. It reads the mode; it never sets it.
+book();
+refreshActionPanelV19_ = () => 'ok';
+refreshHomeNowV20_1_();
+const h3 = () => String((S.SHEETS.HOME.g[2] || [])[7] || '');
+ok(/^DELIVERY : TEST MODE/.test(h3()) && /LAST FORM RECEIVED : none yet$/.test(h3()), 'HOME status line shows TEST MODE: ' + h3());
+ok(S.PROPS[LIVE_FLAG_KEY] === undefined, 'and refreshing HOME did not change the mode');
+(S.SHEETS.HOME.g[2] = S.SHEETS.HOME.g[2] || [])[7] = 'LAST FORM RECEIVED : 12/01 3:04 PM';
+S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
+refreshHomeNowV20_1_();
+ok(/^DELIVERY : LIVE/.test(h3()) && /LAST FORM RECEIVED : 12\/01 3:04 PM$/.test(h3()) && S.PROPS[LIVE_FLAG_KEY] === 'LIVE',
+   'in LIVE it says LIVE, keeps the last-form time, and leaves the stored flag alone: ' + h3());
+refreshActionPanelV19_ = realPanel;
+
 // ---------------------------------------------------------------- //
 section('reconciliationPreviewV20_8  proposes, never applies');
 // ---------------------------------------------------------------- //

@@ -948,6 +948,23 @@ function deliveryModeBannerV20_8_() {
   return 'DELIVERY MODE : LIVE. Alerts go to the real recipients (stored flag: ' + stored + ').';
 }
 
+/** v20.8 (A-R10). The HOME status line (H3:J3) leads with the delivery mode
+ *  and keeps the "LAST FORM RECEIVED" text it already showed (or the one
+ *  passed in). The mode is READ here, never changed. Returns the line, or ''
+ *  when there is no HOME tab. */
+function homeStatusLineV20_8_(lastForm) {
+  var home = getSheetOrNullV20_1_('HOME');
+  if (!home) return '';
+  var cell = home.getRange('H3:J3');
+  var was = lastForm;
+  if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
+  var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
+  var line = (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
+    '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
+  cell.setValue(line);
+  return line;
+}
+
 /** Writes one row to the access log, and always to the system log. The access
  *  log may not exist before migration; that must never lose the entry. */
 function logAccessV20_2_(action, email, authorized, detail) {
@@ -2925,7 +2942,8 @@ function onHubFormSubmit(e) {
       }
 
       var home = getSheetOrNullV20_1_('HOME');
-      if (home) home.getRange('H3:J3').setValue('LAST FORM RECEIVED : ' +
+      // v20.8 (A-R10): the delivery mode stays in front of the time.
+      if (home) homeStatusLineV20_8_('LAST FORM RECEIVED : ' +
         Utilities.formatDate(new Date(), 'America/New_York', 'MM/dd h:mm a'));
 
       // Stage-aware retry: if a prior attempt already mirrored this
@@ -7873,6 +7891,9 @@ function refreshHomeNowV20_1_() {
   catch (e1) { out.push('Action panel refresh failed: ' + e1); }
   try { out.push(String(homeCountersV20_1_())); }
   catch (e2) { out.push('Counter tiles refresh failed: ' + e2); }
+  // v20.8 (A-R10): the status line says where alerts are going (read only).
+  try { out.push('HOME status line: ' + homeStatusLineV20_8_()); }
+  catch (e4) { out.push('HOME status line not written: ' + e4); }
   try {
     if (PropertiesService.getScriptProperties().getProperty('QUEUE_LIVE_VIEW') === '1') {
       queueLiveFilterApplyV20_1_();
