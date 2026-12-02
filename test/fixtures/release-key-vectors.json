@@ -1,152 +1,1144 @@
 {
-  "about": "Shared test vectors for the two-key release rule (rule B'). The tracker (signaturesOnFileV19_ / needsDualSignoffV19_) and the portal (dualReleaseRequiredV1_ / dualAuthForV1_) must both produce `expect` for every vector. All people are synthetic. Timestamps are America/New_York.",
-  "rule": [
-    "R1 Two keys are required only when the trainee's LEVEL normalises to 'paramedic' AND CURRENT PHASE normalises to 'phase 4'. A blank or unreadable LEVEL with Phase 4 is treated as requiring two keys (fail closed). Advanced EMT and EMT do not require two keys (owner decision D-2, 2026-12-02).",
-    "R2 Window start = the Raised time (column A) of the FIRST open 12 DECISION QUEUE row, scanning from row 5 down, whose TRAINEE matches (normalised) and whose ITEM contains 'Advancement'. Open means DECISION (F) is blank and STATUS (I) does not read CLOSED. If there is no open row, window start = local midnight of the trainee's PHASE START DATE. If neither is known, no filing counts (fail closed) and `why` says so.",
-    "R3 For each role (Division Chief of Training, Medical Director), take that role's filings on 16 DECISIONS RAW whose TRAINEE matches (normalised), whose ITEM TYPE normalises to 'advancement review', and whose TIMESTAMP is at or after the window start. Only the NEWEST such filing of each role counts: it is that role's key only if DECISION normalises to 'approved' or 'released' AND PHASE AT DECISION normalises to 'phase 4'. Anything else (e.g. 'Reviewed : No Action', a Phase 3 stamp, a blank stamp) means that role has no key.",
-    "R4 If both roles have a key and the two FILED BY values normalise to the same text, the Medical Director key does not count (one person cannot supply both keys).",
-    "R5 complete = required && division && medical. When required is false, division/medical are not asserted (null in expect).",
-    "Normalise = String, collapse internal whitespace to one space, trim, lower-case."
-  ],
-  "roles": { "division": "Division Chief of Training", "medical": "Medical Director" },
-  "vectors": [
-    { "id": "V01", "title": "both keys, affirmative, Phase 4 stamps, distinct filers, no queue row",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V02", "title": "Medical Director files Reviewed : No Action -> no medical key",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Reviewed : No Action", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": false, "complete": false } },
-
-    { "id": "V03", "title": "newest word: Division Released, then Division No Action, Medical Released -> no division key",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-14T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Reviewed : No Action", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-15T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } },
-
-    { "id": "V04", "title": "newest word: Division No Action, then Division Approved -> division key",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Reviewed : No Action", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-14T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-15T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V05", "title": "one person files under both roles -> medical key does not count",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "  staging   division chief ", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": false, "complete": false } },
-
-    { "id": "V06", "title": "the Phase 3 -> 4 entry approval is not a release key",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-10-01T09:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 3" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } },
-
-    { "id": "V07", "title": "blank PHASE AT DECISION is not a key (fail closed)",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } },
-
-    { "id": "V08", "title": "a key filed before the open review row was raised does not count",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01",
-      "queue": [ { "raised": "2026-11-10T09:00:00", "trainee": "Syn Medic", "item": "Advancement review", "decision": "", "status": "" } ],
-      "filings": [
-        { "ts": "2026-11-05T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } },
-
-    { "id": "V09", "title": "both keys after the open review row was raised",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01",
-      "queue": [ { "raised": "2026-11-10T09:00:00", "trainee": "Syn Medic", "item": "Advancement review", "decision": "", "status": "" } ],
-      "filings": [
-        { "ts": "2026-11-11T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V10", "title": "Advanced EMT in Phase 4 does not require two keys (D-2)",
-      "trainee": "Syn Aemt", "level": "Advanced EMT", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [], "filings": [],
-      "expect": { "required": false, "division": null, "medical": null, "complete": false } },
-
-    { "id": "V11", "title": "Paramedic in Phase 3 does not require two keys",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 3", "phaseStart": "2026-10-01", "queue": [], "filings": [],
-      "expect": { "required": false, "division": null, "medical": null, "complete": false } },
-
-    { "id": "V12", "title": "trainee name spacing and case differ on the filings",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": " syn   MEDIC", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "SYN MEDIC ", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V13", "title": "decision and phase text with odd spacing and case still count",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": " APPROVED ", "phaseAtDecision": "phase  4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "released", "phaseAtDecision": " Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V14", "title": "an approval on another item type is not a release key",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "NRT outcome", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } },
-
-    { "id": "V15", "title": "no open review row and no PHASE START DATE -> nothing counts (fail closed)",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": false, "complete": false } },
-
-    { "id": "V16", "title": "a Phase 4 key from before the current Phase 4 start does not count",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-09-20T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } },
-
-    { "id": "V17", "title": "a closed review row is ignored; window falls back to PHASE START DATE",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01",
-      "queue": [ { "raised": "2026-11-20T09:00:00", "trainee": "Syn Medic", "item": "Advancement review", "decision": "Released", "status": "" } ],
-      "filings": [
-        { "ts": "2026-11-11T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V18", "title": "a row whose STATUS reads CLOSED (blank DECISION) is closed too",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01",
-      "queue": [ { "raised": "2026-11-20T09:00:00", "trainee": "Syn Medic", "item": "Advancement review", "decision": "", "status": "CLOSED" } ],
-      "filings": [
-        { "ts": "2026-11-11T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": true, "complete": true } },
-
-    { "id": "V19", "title": "blank LEVEL in Phase 4 requires two keys (fail closed)",
-      "trainee": "Syn Unknown", "level": "", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Unknown", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": true, "medical": false, "complete": false } },
-
-    { "id": "V20", "title": "another trainee's keys never count",
-      "trainee": "Syn Medic", "level": "Paramedic", "phase": "Phase 4", "phaseStart": "2026-10-01", "queue": [],
-      "filings": [
-        { "ts": "2026-11-12T10:00:00", "filedBy": "Staging Division Chief", "role": "Division Chief of Training", "trainee": "Syn Other", "itemType": "Advancement review", "decision": "Approved", "phaseAtDecision": "Phase 4" },
-        { "ts": "2026-11-13T10:00:00", "filedBy": "Staging Medical Director", "role": "Medical Director", "trainee": "Syn Medic", "itemType": "Advancement review", "decision": "Released", "phaseAtDecision": "Phase 4" } ],
-      "expect": { "required": true, "division": false, "medical": true, "complete": false } }
-  ]
+ "about": "Shared test vectors for the two-key release rule (rule B'). The tracker (signaturesOnFileV19_ / needsDualSignoffV19_) and the portal (dualReleaseRequiredV1_ / dualAuthForV1_) must both produce `expect` for every vector. All people are synthetic. Timestamps are America/New_York.",
+ "rule": [
+  "R1 Two keys are required only when the trainee's LEVEL normalises to 'paramedic' AND CURRENT PHASE reads as Phase 4: the normalised CURRENT PHASE matches /^(phase\\s*)?4\\b/ (so 'Phase 4', '4', 'phase4', 'Phase 4 (extended)' count; 'Phase 14' and 'Phase 3' do not). A blank or unreadable LEVEL with a Phase 4 reading is treated as requiring two keys (fail closed). Advanced EMT and EMT do not require two keys (owner decision D-2, 2026-12-02).",
+  "R2 Window start = the Raised time (column A) of the FIRST open 12 DECISION QUEUE row, scanning from row 5 down, whose TRAINEE matches (normalised) and whose ITEM contains 'Advancement'. Open means DECISION (F) is blank and STATUS (I) does not read CLOSED. If that first open row exists but its Raised time cannot be read, no filing counts (fail closed). If there is no open row, window start = local (America/New_York) midnight of the trainee's PHASE START DATE; a date-only text value such as '2026-10-01' is that local calendar day, and a value with a time of day still starts at local midnight of its day. If neither is known, no filing counts (fail closed). The window is inclusive: a filing at exactly the start counts.",
+  "R3 For each role (Division Chief of Training, Medical Director), take that role's filings on 16 DECISIONS RAW whose TRAINEE matches (normalised), whose ITEM TYPE normalises to 'advancement review', and whose TIMESTAMP is at or after the window start. Only the NEWEST such filing of each role counts (on equal TIMESTAMPs the row lower on the sheet is newer). It is that role's key only if DECISION normalises to 'approved' or 'released' AND PHASE AT DECISION normalises to 'phase 4' AND its FILED BY is not blank. Anything else (e.g. 'Reviewed : No Action', a Phase 3 stamp, a blank stamp, a blank FILED BY) means that role has no key. Read the phase from a column headed 'PHASE AT DECISION' when present, else one headed 'PHASE'.",
+  "R4 If both roles have a key and the two FILED BY values normalise to the same text, the Medical Director key does not count (one person cannot supply both keys).",
+  "R5 complete = required && division && medical. When required is false, division/medical are not asserted (null in expect).",
+  "Normalise = String, collapse internal whitespace to one space, trim, lower-case.",
+  "Fixture notes: a vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given, not a Date; otherwise store it as a Date for local midnight of that day (or the given local date-time). A queue row with \"raised\": \"\" has an empty Raised cell. Filings are written to 16 DECISIONS RAW in the listed order."
+ ],
+ "roles": {
+  "division": "Division Chief of Training",
+  "medical": "Medical Director"
+ },
+ "vectors": [
+  {
+   "id": "V01",
+   "title": "both keys, affirmative, Phase 4 stamps, distinct filers, no queue row",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V02",
+   "title": "Medical Director files Reviewed : No Action -> no medical key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Reviewed : No Action",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "id": "V03",
+   "title": "newest word: Division Released, then Division No Action, Medical Released -> no division key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-14T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Reviewed : No Action",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-15T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "id": "V04",
+   "title": "newest word: Division No Action, then Division Approved -> division key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Reviewed : No Action",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-14T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-15T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V05",
+   "title": "one person files under both roles -> medical key does not count",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "  staging   division chief ",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "id": "V06",
+   "title": "the Phase 3 -> 4 entry approval is not a release key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-10-01T09:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 3"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "id": "V07",
+   "title": "blank PHASE AT DECISION is not a key (fail closed)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": ""
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "id": "V08",
+   "title": "a key filed before the open review row was raised does not count",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "2026-11-10T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    }
+   ],
+   "filings": [
+    {
+     "ts": "2026-11-05T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "id": "V09",
+   "title": "both keys after the open review row was raised",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "2026-11-10T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    }
+   ],
+   "filings": [
+    {
+     "ts": "2026-11-11T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V10",
+   "title": "Advanced EMT in Phase 4 does not require two keys (D-2)",
+   "trainee": "Syn Aemt",
+   "level": "Advanced EMT",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [],
+   "expect": {
+    "required": false,
+    "division": null,
+    "medical": null,
+    "complete": false
+   }
+  },
+  {
+   "id": "V11",
+   "title": "Paramedic in Phase 3 does not require two keys",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 3",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [],
+   "expect": {
+    "required": false,
+    "division": null,
+    "medical": null,
+    "complete": false
+   }
+  },
+  {
+   "id": "V12",
+   "title": "trainee name spacing and case differ on the filings",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": " syn   MEDIC",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "SYN MEDIC ",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V13",
+   "title": "decision and phase text with odd spacing and case still count",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": " APPROVED ",
+     "phaseAtDecision": "phase  4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "released",
+     "phaseAtDecision": " Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V14",
+   "title": "an approval on another item type is not a release key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "NRT outcome",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "id": "V15",
+   "title": "no open review row and no PHASE START DATE -> nothing counts (fail closed)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "id": "V16",
+   "title": "a Phase 4 key from before the current Phase 4 start does not count",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-09-20T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "id": "V17",
+   "title": "a closed review row is ignored; window falls back to PHASE START DATE",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "2026-11-20T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "Released",
+     "status": ""
+    }
+   ],
+   "filings": [
+    {
+     "ts": "2026-11-11T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V18",
+   "title": "a row whose STATUS reads CLOSED (blank DECISION) is closed too",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "2026-11-20T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": "CLOSED"
+    }
+   ],
+   "filings": [
+    {
+     "ts": "2026-11-11T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V19",
+   "title": "blank LEVEL in Phase 4 requires two keys (fail closed)",
+   "trainee": "Syn Unknown",
+   "level": "",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Unknown",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "id": "V20",
+   "title": "another trainee's keys never count",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Other",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V21",
+   "title": "CURRENT PHASE '4' reads as Phase 4",
+   "filings": [],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4 (extended)",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V22",
+   "title": "CURRENT PHASE 'Phase 4 (extended)' reads as Phase 4",
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 14",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V23",
+   "title": "CURRENT PHASE 'Phase 14' is not Phase 4",
+   "filings": [],
+   "expect": {
+    "required": false,
+    "division": null,
+    "medical": null,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V24",
+   "title": "equal timestamps: the lower row is newer (No Action after Approved)",
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Reviewed : No Action",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "2026-11-10T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    }
+   ],
+   "id": "V25",
+   "title": "a filing exactly at the open row's Raised time counts",
+   "filings": [
+    {
+     "ts": "2026-11-10T09:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V26",
+   "title": "ITEM TYPE with odd spacing and case still matches",
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": " advancement   REVIEW ",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V27",
+   "title": "newest Medical Director filing with a blank FILED BY is not a key",
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V28",
+   "title": "newest Division filing with a blank FILED BY is not a key",
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "  ",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    }
+   ],
+   "id": "V29",
+   "title": "first open row has an unreadable Raised time -> nothing counts",
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "id": "V30",
+   "title": "PHASE START DATE as date-only text is the local day (key the evening before does not count)",
+   "phaseStartAsText": true,
+   "filings": [
+    {
+     "ts": "2026-09-30T22:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01T15:00:00",
+   "queue": [],
+   "id": "V31",
+   "title": "PHASE START DATE with a time of day starts at local midnight of that day",
+   "filings": [
+    {
+     "ts": "2026-10-01T09:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [
+    {
+     "raised": "2026-11-10T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    },
+    {
+     "raised": "2026-11-01T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    }
+   ],
+   "id": "V32",
+   "title": "two open rows: the first (top) one sets the window",
+   "filings": [
+    {
+     "ts": "2026-11-05T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   }
+  }
+ ]
 }
