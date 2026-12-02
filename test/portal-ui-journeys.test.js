@@ -33,7 +33,7 @@ function boot(bootObj) {
   const nodes = {}, alerts = [], calls = [];
   const doc = { getElementById: id => (nodes[id] = nodes[id] ||
     { id: id, textContent: '', innerHTML: '', value: '', disabled: false, style: {} }) };
-  const win = { scrollTo() {}, open() { return null; } };
+  const win = { opened: 0, scrollTo() {}, open() { win.opened++; return null; } };
   function chain(st) {
     return new Proxy({}, { get(_, prop) {
       if (prop === 'withSuccessHandler') return f => chain(Object.assign({}, st, { ok: f }));
@@ -48,7 +48,7 @@ function boot(bootObj) {
     '\nreturn { S: S, BOOT: BOOT, render: render,' +
     ' run: function (c, self) { return (function () { return eval(c); }).call(self); } };');
   const api = fn(doc, win, m => alerts.push(String(m)), () => true, google);
-  return { api, nodes, alerts, calls, html: () => nodes.view.innerHTML, node: id => doc.getElementById(id),
+  return { api, nodes, alerts, calls, win, html: () => nodes.view.innerHTML, node: id => doc.getElementById(id),
            last: name => calls.filter(c => c.fn === name).pop(),
            count: name => calls.filter(c => c.fn === name).length };
 }
@@ -310,6 +310,46 @@ function divDecideBoot() {
   ok(p.nodes.why.value === 'Evidence meets the bar on separate days.', 'with the typed reason');
   ok(p.nodes.ap.disabled === false && p.nodes.ap.textContent === 'Approve sign-off', 'and the buttons usable');
 }
+// The stale messages are matched as the server words them, case and all. The
+// ordinary write failure "Could not open or create 21 SKILL SIGN-OFF LOG" has
+// "not open" in it in lower case: it is not a stale row, nothing about the
+// queue changed, and the person's typed reason must stay (review U2).
+[['approve()', 'approveSignoffV1', 'ap', 'Approve sign-off'],
+ ['returnSkill()', 'returnSignoffV1', 'ret', 'Return for more evidence']].forEach(function (c) {
+  const msg = 'Could not open or create 21 SKILL SIGN-OFF LOG, so nothing was written. ' +
+              'A decision with nowhere permanent to live is worse than none.';
+  const p = boot(divDecideBoot());
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run(c[0]);
+  p.last(c[1]).fail({ message: msg });
+  ok(p.alerts.some(a => a.indexOf('Could not open or create') === 0), c[1] + ': "Could not open or create…" is shown');
+  ok(!p.alerts.some(a => /reload/i.test(a)), c[1] + ': and is not called a stale row (no "the desk will now reload")');
+  ok(p.api.S.screen === 'signoff' && p.count('refreshV1') === 0, c[1] + ': the decision screen stays');
+  ok(p.nodes.why.value === 'Evidence meets the bar on separate days.', c[1] + ': with the typed reason');
+  ok(p.nodes[c[2]].disabled === false && p.nodes[c[2]].textContent === c[3], c[1] + ': and a usable button');
+});
+{
+  // Every stale refusal the server words (portal/91_Record.gs), and near misses.
+  const p = boot(divDecideBoot());
+  const stale = [
+    'That row is RECORDED, not OPEN. Nothing was written.',
+    'That row is blank, not OPEN. Nothing was written.',
+    'A decision is already on that row (Return for more evidence). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.',
+    'Request SVQ-20260818-7 already has a permanent sign-off on 21 SKILL SIGN-OFF LOG (SD-P-1). Nothing was written. Reload to see the queue as it is now.',
+    'That is not the row you were looking at any more — the queue moved underneath you. Nothing was written. Reload and try again.',
+    'That skill is already SIGNED OFF on the matrix. Nothing was written.'];
+  const notStale = [
+    'Could not open or create 21 SKILL SIGN-OFF LOG, so nothing was written. A decision with nowhere permanent to live is worse than none.',
+    'Could not open or create PORTAL COACHING. Nothing was written.',
+    'That row is recorded, not open. Nothing was written.',
+    'The queue is missing RECORD STATUS. Nothing was written. Fix the header row in the tracker first.',
+    'Approve needs the evidence on the matrix or a typed [THRESHOLD OVERRIDE].'];
+  ok(stale.every(m => p.api.run('staleRefusal_(' + JSON.stringify(m) + ')') === true),
+     'each stale-row refusal the server sends is recognised');
+  ok(notStale.every(m => p.api.run('staleRefusal_(' + JSON.stringify(m) + ')') === false),
+     'an ordinary write failure, or the same words in another case, is not');
+}
 
 // ---------------------------------------------------------------- //
 section('D7  The Division tabs fit a 390 px phone');
@@ -369,6 +409,164 @@ section('Assignment says it is saving and keeps the pick on failure');
   ok(p.api.S.screen === 'person' && p.nodes['asg-fto'].value === 'Dana Whitlock' && p.nodes['asg-go'].disabled === false,
      'a failure keeps the sheet, the pick and a usable button');
   ok(!p.alerts.some(a => /assigned/i.test(a) && !/not/.test(a)), 'and claims nothing');
+}
+
+// ---------------------------------------------------------------- //
+section('A refresh that fails after a stale refusal is said, with Try again');
+// ---------------------------------------------------------------- //
+{
+  const p = boot(divDecideBoot());
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run('approve()');
+  p.last('approveSignoffV1').fail({ message: 'That row is RECORDED, not OPEN. Nothing was written.' });
+  ok(/Refreshing/.test(p.html()) && p.count('refreshV1') === 1, 'the stale refusal starts a refresh');
+  const alertsBefore = p.alerts.length;
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  const html = p.html();
+  ok(!/Refreshing/.test(html), 'a failed refresh does not leave "Refreshing…" up');
+  ok(/could not refresh/i.test(html) && /Service unavailable/.test(html), 'it says the refresh failed, and why');
+  ok(onclickFor(html, /^Try again$/) === 'startLine()', 'with a Try again that opens the desk afresh');
+  ok(!/saved/i.test(html) && !p.alerts.slice(alertsBefore).some(a => /saved/i.test(a)),
+     'and claims nothing was saved - after a refusal nothing was');
+  p.api.run(onclickFor(html, /^Try again$/));
+  ok(p.count('refreshV1') === 2, 'Try again reads the desk again');
+  const fresh = divDecideBoot();
+  fresh.data.queue = []; fresh.data.queueCount = 0;
+  p.last('refreshV1').ok({ viewer: fresh.viewer, data: fresh.data, mode: 'LIVE', error: '', errorCode: '' });
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && /Nothing waiting/.test(p.html()),
+     'and shows it as it is now');
+}
+
+// ---------------------------------------------------------------- //
+section('Menu tools say Working, restore on failure, and run once per double tap');
+// ---------------------------------------------------------------- //
+function menuRow(text) {
+  const m = { textContent: text };
+  return { m: m, disabled: false, querySelector: sel => (sel === '.m' ? m : null) };
+}
+[['refreshQueue', 'refreshValidationQueueV1', 'READY skills missing from OPEN'],
+ ['syncMatrixEvidence', 'syncMatrixFromEvidenceV1', 'Logged skills stuck IN PROGRESS']].forEach(function (c) {
+  const b = divDecideBoot();
+  const p = boot(b);
+  p.api.run("setDivTab('menu')");
+  ok(new RegExp(c[0] + '\\(this\\)').test(p.html()), c[0] + ': the tool is on the Menu tab');
+  const row = menuRow(c[2]);
+  p.api.run(c[0] + '(this)', row);
+  p.api.run(c[0] + '(this)', row);                // the second tap of a double tap
+  ok(p.count(c[1]) === 1, c[0] + ': a double tap runs it once');
+  ok(row.disabled === true && /Working/.test(row.m.textContent), c[0] + ': the row says Working while it runs');
+  ok(!p.alerts.length, c[0] + ': nothing is reported before the server answers');
+  p.last(c[1]).fail({ message: 'The sign-off queue tab could not be opened.' });
+  ok(p.alerts.some(a => /could not be opened/.test(a)), c[0] + ': a failure is shown');
+  ok(row.disabled === false && row.m.textContent === c[2], c[0] + ': and the row is restored');
+  p.api.run(c[0] + '(this)', row);
+  ok(p.count(c[1]) === 2, c[0] + ': so it can be run again');
+  p.last(c[1]).ok({ message: 'Done: 2 rows.' });
+  ok(p.count('refreshV1') === 1, c[0] + ': success refreshes the desk');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  const html = p.html();
+  ok(!/Working/.test(html) && /could not refresh/i.test(html) && onclickFor(html, /^Try again$/) === 'startLine()',
+     c[0] + ': a failed refresh after it does not leave the tool on "Working…"; it says so, with Try again');
+  p.api.run('startLine()');
+  p.last('refreshV1').ok({ viewer: b.viewer, data: divDecideBoot().data, mode: 'LIVE', error: '', errorCode: '' });
+  p.api.run("setDivTab('menu')");
+  ok(new RegExp(c[0] + '\\(this\\)').test(p.html()) && !/Working/.test(p.html()), c[0] + ': Try again brings the menu back, usable');
+});
+
+// ---------------------------------------------------------------- //
+section('Clearing a form response says Saving and keeps the reason on failure');
+// ---------------------------------------------------------------- //
+{
+  const b = divDecideBoot();
+  b.data.formWaiting = { waiting: 1, skillsWaiting: 1,
+    list: [{ kind: 'skills', trainee: 'Jamie Rivers', when: 'Tue Aug 18 2026', tab: 'Form Responses 21', row: 9 }] };
+  const p = boot(b);
+  p.api.run('openFormWait(0)');
+  ok(p.api.S.screen === 'formWait' && p.count('formResponseDetailV1') === 1, 'the waiting response opens');
+  p.last('formResponseDetailV1').ok({ kind: 'skills', trainee: 'Jamie Rivers', when: 'Tue Aug 18 2026', tab: 'Form Responses 21',
+    row: 9, fields: [{ label: 'Skill', value: 'Intubation' }], note: 'Waiting on tracker ingest.', inLog: false });
+  const html = p.html();
+  ok(/id="fw-go"/.test(html) && /formReviewWhy/.test(html), 'with a reason box and Clear');
+  p.node('formReviewWhy').value = 'Duplicate of the response filed the same shift.';
+  p.api.run(onclickFor(html, /Clear from Waiting on you/));
+  p.api.run(onclickFor(html, /Clear from Waiting on you/));   // a double tap
+  ok(p.count('reviewFormResponseV1') === 1, 'a double tap clears it once');
+  ok(p.nodes['fw-go'].disabled === true && /Saving/.test(p.nodes['fw-go'].textContent), 'the button says Saving while it goes');
+  ok(!p.alerts.length && p.count('refreshV1') === 0, 'nothing is reported until the server answers');
+  p.last('reviewFormResponseV1').fail({ message: 'Could not open or create PORTAL FORM REVIEWS. Nothing was written.' });
+  ok(p.alerts.some(a => /Nothing was written/.test(a)), 'a failure is shown');
+  ok(p.api.S.screen === 'formWait' && p.nodes.formReviewWhy.value === 'Duplicate of the response filed the same shift.',
+     'the screen and the typed reason stay');
+  ok(p.nodes['fw-go'].disabled === false && p.nodes['fw-go'].textContent === 'Clear from Waiting on you',
+     'and the button is restored');
+  ok(!p.alerts.some(a => /^Cleared/.test(a)), 'and claims nothing');
+  p.api.run(onclickFor(html, /Clear from Waiting on you/));
+  ok(p.count('reviewFormResponseV1') === 2, 'it can be tried again');
+  const call = p.last('reviewFormResponseV1');
+  ok(call.args[0] === 'Form Responses 21' && call.args[1] === 9 && /Duplicate/.test(call.args[2]), 'for the same row, with the reason');
+  call.ok({ message: 'Cleared from Waiting on you.' });
+  ok(p.count('refreshV1') === 1, 'success refreshes the desk');
+}
+
+// ---------------------------------------------------------------- //
+section('The printable report is asked for once per double tap');
+// ---------------------------------------------------------------- //
+{
+  const p = boot(divDecideBoot());
+  p.api.run("openTraineeReport('Jamie Rivers')");
+  p.api.run("openTraineeReport('Jamie Rivers')");
+  ok(p.count('traineeReportHtmlV1') === 1, 'a double tap asks the server for one report');
+  p.last('traineeReportHtmlV1').ok('<html><body>report</body></html>');
+  ok(p.win.opened === 1, 'and opens one window for it');
+  p.api.run("openTraineeReport('Jamie Rivers')");
+  ok(p.count('traineeReportHtmlV1') === 2, 'a later tap asks again');
+  p.last('traineeReportHtmlV1').fail({ message: 'The report could not be built.' });
+  ok(p.alerts.some(a => /could not be built/.test(a)), 'a failure is shown');
+  p.api.run("openTraineeReport('Jamie Rivers')");
+  ok(p.count('traineeReportHtmlV1') === 3, 'and does not leave the report stuck');
+}
+
+// ---------------------------------------------------------------- //
+section('A filed coaching note is not left on the sheet to be filed again');
+// ---------------------------------------------------------------- //
+/* The browser re-creates the textarea from the markup on every paint; this
+   fake DOM does not, so copy the painted text into it the way the browser would. */
+function textareaFromHtml(p, id) {
+  const m = p.html().match(new RegExp('<textarea id="' + id + '"[^>]*>([\\s\\S]*?)</textarea>'));
+  p.node(id).value = m ? unescapeHtml(m[1]) : '';
+  return p.node(id).value;
+}
+{
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.last('personDetailV1').ok(detailFor('Jamie Rivers'));
+  textareaFromHtml(p, 'coach-note');
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run('syncCoachBtn()');
+  ok(p.nodes['coach-go'].disabled === false, 'a typed note enables File coaching');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  ok(p.count('createCoachingV1') === 1 && /Saving/.test(p.nodes['coach-go'].textContent), 'it is sent, and says Saving');
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(!p.api.BOOT.data.trainees[0].coachDraft, 'once it is filed the draft is gone from the trainee list');
+  ok(!(p.api.S.ctx && p.api.S.ctx.coachDraft), 'and from the open sheet');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  p.api.run('openTrainee(0)');                    // the old list is still in memory
+  ok(textareaFromHtml(p, 'coach-note') === '', 'reopening the trainee does not pre-fill the note already filed');
+  p.api.run('syncCoachBtn()');
+  ok(p.nodes['coach-go'].disabled === true, 'and File coaching stays off until something new is typed');
+}
+{
+  // A failed filing keeps the draft (the existing promise) - only success clears it.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.last('personDetailV1').ok(detailFor('Jamie Rivers'));
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').fail({ message: 'Could not open or create PORTAL COACHING. Nothing was written.' });
+  ok(p.api.BOOT.data.trainees[0].coachDraft === 'Lead the radio report with the vitals, then the story.',
+     'a failed filing keeps the draft');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
