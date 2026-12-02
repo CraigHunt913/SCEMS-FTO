@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 32ac03f1
+ * Build ca85f52e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -6825,9 +6825,14 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
       '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
   }
 
-  // One request, one permanent sign-off. The tracker's own writer refuses a
-  // REQUEST ID already on the log (byRequestId); so does this one now, so the
-  // two writers agree whichever gets there first.
+  // One request, one permanent sign-off from the portal. Any row already on
+  // the log for this REQUEST ID, whatever its decision, refuses the write.
+  // This is STRICTER than the tracker's own writer (recordDecisionForRow,
+  // byRequestId), which refuses only the SAME decision again and records a
+  // contradicting one (e.g. a Return after an Approve on a reopened row) with
+  // SUPERSEDES naming the earlier decision. A correction of that kind is
+  // therefore made in the tracker, not here. Whether the portal should also
+  // write superseding decisions is an open policy question.
   var rid = have || want || '';
   if (rid) {
     var already = signoffForRequestV1_(rid);
@@ -14738,7 +14743,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '32ac03f1';
+var PORTAL_BUILD = 'ca85f52e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
