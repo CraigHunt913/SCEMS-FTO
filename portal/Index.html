@@ -382,8 +382,8 @@ var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0, sta
    has started, so its failure leaves the screen alone (see reload).
 
    Returned: the screen and context the write is sent from. The person may
-   go on to something else while it is in flight; its refresh is handed this
-   (reload({from: w})) and compares it with where they are when it answers,
+   open another screen during the write; its refresh is given this
+   (reload({from: w})) and checks it against the screen up when it answers,
    and the write's own handlers use it (movedOn_) instead of sending the
    page to the desk, so a form opened and typed into meanwhile is never
    repainted or taken over (review4 UI 3). */

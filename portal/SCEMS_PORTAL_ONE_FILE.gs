@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build f96c5266
+ * Build b400cff9
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12270,8 +12270,8 @@ var PORTAL_PAGE_HTML = [
   "   has started, so its failure leaves the screen alone (see reload).\n",
   "\n",
   "   Returned: the screen and context the write is sent from. The person may\n",
-  "   go on to something else while it is in flight; its refresh is handed this\n",
-  "   (reload({from: w})) and compares it with where they are when it answers,\n",
+  "   open another screen during the write; its refresh is given this\n",
+  "   (reload({from: w})) and checks it against the screen up when it answers,\n",
   "   and the write's own handlers use it (movedOn_) instead of sending the\n",
   "   page to the desk, so a form opened and typed into meanwhile is never\n",
   "   repainted or taken over (review4 UI 3). */\n",
@@ -15359,7 +15359,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'f96c5266';
+var PORTAL_BUILD = 'b400cff9';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
