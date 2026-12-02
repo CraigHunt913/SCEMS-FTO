@@ -1772,13 +1772,20 @@ function syncLifeBtns(kind){
   if (el(btn)) el(btn).disabled = why.length < 8 || S.busy;
 }
 function openAck(name, finding){
-  S.ctx = { name:name, finding:finding, from:S.screen };
+  // The person sheet keeps its own context in `prev`; Back puts it back (as for the record).
+  S.ctx = { name:name, finding:finding, from:S.screen, prev:S.ctx };
   S.screen = 'ack'; render();
+}
+function backFromAck(){
+  var c = S.ctx || {};
+  S.ctx = c.prev || null;
+  S.screen = (c.from && c.from !== 'ack') ? c.from : 'main';
+  render();
 }
 function paintAck(){
   var c = S.ctx || {};
   paint(hero('Seen by you', c.name, esc(cap(c.finding||'')))+
-    '<button class="back" onclick="S.screen=\''+(c.from||'main')+'\';render()">&larr; Back</button>'+
+    '<button class="back" onclick="backFromAck()">&larr; Back</button>'+
     '<div class="note n-info"><b>Does not clear the finding</b>Records that you saw it and holds it off the list for the days you choose. When that ends, it returns unchanged.</div>'+
     '<div class="panel"><div class="lab">What are you doing about it</div>'+
     '<textarea id="ackwhy" placeholder="Goes on the record in your name."></textarea></div>'+

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build ffbcb10d
+ * Build 5faa1898
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12561,14 +12561,21 @@ var PORTAL_PAGE_HTML = [
   "  if (el(btn)) el(btn).disabled = why.length < 8 || S.busy;\n",
   "}\n",
   "function openAck(name, finding){\n",
-  "  S.ctx = { name:name, finding:finding, from:S.screen };\n",
+  "  // The person sheet keeps its own context in `prev`; Back puts it back (as for the recor",
+  "d).\n",
+  "  S.ctx = { name:name, finding:finding, from:S.screen, prev:S.ctx };\n",
   "  S.screen = 'ack'; render();\n",
+  "}\n",
+  "function backFromAck(){\n",
+  "  var c = S.ctx || {};\n",
+  "  S.ctx = c.prev || null;\n",
+  "  S.screen = (c.from && c.from !== 'ack') ? c.from : 'main';\n",
+  "  render();\n",
   "}\n",
   "function paintAck(){\n",
   "  var c = S.ctx || {};\n",
   "  paint(hero('Seen by you', c.name, esc(cap(c.finding||'')))+\n",
-  "    '<button class=\"back\" onclick=\"S.screen=\\''+(c.from||'main')+'\\';render()\">&larr; Back",
-  "</button>'+\n",
+  "    '<button class=\"back\" onclick=\"backFromAck()\">&larr; Back</button>'+\n",
   "    '<div class=\"note n-info\"><b>Does not clear the finding</b>Records that you saw it and",
   " holds it off the list for the days you choose. When that ends, it returns unchanged.</div",
   ">'+\n",
@@ -13610,7 +13617,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'ffbcb10d';
+var PORTAL_BUILD = '5faa1898';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

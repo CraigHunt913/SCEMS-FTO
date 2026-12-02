@@ -149,6 +149,27 @@ section('D3  Their whole record -> Back returns to the sheet as it was');
   ok(/Save assignment/.test(after) && /End-of-shift evaluation/.test(after), 'and its controls and forms');
 }
 
+{
+  // "I have seen this" -> Back: the same defect as D3, on the acknowledgement screen.
+  const P = { name: 'Sam Ledger', level: 'EMT', levelKey: 'emt', phase: 'Phase 1', fto: '', shift: 'A',
+              dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false, phase4: false,
+              clearance: {}, needs: 'no training officer is named', forms: [], freshness: [] };
+  const p = boot({ version: 'portal-test', mode: 'LIVE',
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    data: { mode: 'LIVE', activeCount: 1, closedCount: 0, queue: [], queueCount: 0, people: [P],
+            incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: true, inboxLoaded: true,
+            formWaiting: { waiting: 0, list: [] }, duplicateSubs: [], officers: [{ name: 'Dana Whitlock' }] },
+    error: '', errorCode: '' });
+  p.api.run('openPerson(0)');
+  p.last('personDetailV1').ok(detailFor('Sam Ledger'));
+  p.api.run(onclickFor(p.html(), /I have seen this/));
+  ok(p.api.S.screen === 'ack', 'the acknowledgement screen opens from the person sheet');
+  p.api.run(onclickFor(p.html(), /Back/));
+  const after = p.html();
+  ok(p.api.S.screen === 'person' && /Advance to Phase 2/.test(after) && /End-of-shift evaluation/.test(after) &&
+     !/Loading record/.test(after), 'Back returns to the person sheet as it was');
+}
+
 // ---------------------------------------------------------------- //
 section('Detail loads: a failure is said, and every trainee gets asked for');
 // ---------------------------------------------------------------- //
