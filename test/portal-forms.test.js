@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS Portal — the form registry and the production read-only posture.
 //
 // The claim this layer makes is that the nine forms already in service keep
@@ -125,7 +126,7 @@ global.FormApp = { openById: id => {
 
 // one eval at module scope; eval inside a callback scopes the declarations away
 eval(['00_Config','01_Start','10_Identity','20_Data','30_WebApp','40_Forms','50_Production','60_History','70_Backfill','80_Import','85_Merge','87_Settle','88_Report','90_Staging','91_Record','92_Lifecycle','93_Acknowledge','94_Assign','95_Unprocessed','96_Roster','97_Rename','98_Retire','99_AddFto','99_AddTrainee']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8'))
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8'))
   .join('\n'));
 
 const HR = PORTAL.HEADER_ROW;
@@ -236,9 +237,9 @@ ok(new Set(PORTAL_FORMS.map(f => f.key)).size === 9, 'no key appears twice');
 ok(ids.every(i => /^[A-Za-z0-9_-]{20,}$/.test(i)), 'every id looks like a real Drive id');
 
 const srcFiles = ['00_Config','10_Identity','20_Data','30_WebApp','50_Production','90_Staging','91_Record','92_Lifecycle','93_Acknowledge','94_Assign']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8')).join('\n');
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8')).join('\n');
 ok(!ids.some(i => srcFiles.indexOf(i) >= 0), 'no form id is hard-coded anywhere outside the registry');
-const pageSrc = fs.readFileSync('/home/user/SCEMS-FTO/portal/Index.html', 'utf8');
+const pageSrc = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/Index.html', 'utf8');
 ok(!ids.some(i => pageSrc.indexOf(i) >= 0), 'and none is baked into the page the browser receives');
 ok(!/docs\.google\.com\/forms/.test(pageSrc), 'the page contains no form URL of its own');
 
@@ -735,7 +736,7 @@ ok(SUBMITS === 0, 'no form response was ever submitted by anything in this file'
 // ---------------------------------------------------------------- //
 section('The page renders what the payload gives it');
 // ---------------------------------------------------------------- //
-const page = fs.readFileSync('/home/user/SCEMS-FTO/portal/Index.html', 'utf8');
+const page = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/Index.html', 'utf8');
 const body = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'));
 
 world();

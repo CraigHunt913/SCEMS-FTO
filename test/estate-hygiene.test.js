@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.6 — estate hygiene.
 //
 // The "too many Google Sheets" problem had three sources:
@@ -147,7 +148,7 @@ global.DriveApp = {
   }
 };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (lvl, kind, detail) { SYSLOG.push({ lvl, kind, detail }); };
 gateV20_2_ = function () { return GATE; };
 storedFormIdsV20_1_ = function () { return Object.keys(FORM_BY_ID).filter(id => FORM_BY_ID[id]._live); };
@@ -345,14 +346,14 @@ ok(/freshStartReport/.test(finishSrc), 'part 2 reports orphan tabs without delet
 ok(/healthCheckV20_2/.test(finishSrc), 'part 2 ends on the health check');
 ok(/title contains "Copy of SCEMS"/.test(formCopyInventoryV20_6_.toString()),
    'Drive search is narrowed so it cannot scan every form in the account');
-ok(/neutralizeBackupFormClonesV20_6_/.test(fs.readFileSync('/home/user/SCEMS-FTO/tracker/70_admin_health.gs', 'utf8')) ||
+ok(/neutralizeBackupFormClonesV20_6_/.test(fs.readFileSync(SCEMS_REPO_ROOT_ + '/tracker/70_admin_health.gs', 'utf8')) ||
    /neutralizeBackupFormClonesV20_6_/.test(backupSrc),
    'backup path stays hooked');
 
 // ---------------------------------------------------------------- //
 section('Portal staging reuses one sandbox');
 // ---------------------------------------------------------------- //
-const stagingSrc = fs.readFileSync('/home/user/SCEMS-FTO/portal/90_Staging.gs', 'utf8');
+const stagingSrc = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/90_Staging.gs', 'utf8');
 ok(/STAGING REUSED/.test(stagingSrc), 'reuses an existing sandbox instead of minting another');
 ok(/setUpStaging\("NEW"\)/.test(stagingSrc) || /forceNew/.test(stagingSrc),
    'creating another book requires an explicit NEW');
@@ -360,13 +361,16 @@ ok(/PORTAL_STAGING_ARCHIVE_FOLDER|SCEMS Portal Staging — ARCHIVE/.test(staging
    'old sandboxes are archived, not deleted');
 ok(/Sheet1/.test(stagingSrc), 'drops Google\'s default Sheet1 from a new sandbox');
 
-const portalCfg = fs.readFileSync('/home/user/SCEMS-FTO/portal/00_Config.gs', 'utf8');
-ok(/portal-2\.2\.1/.test(portalCfg), 'portal version is Field Training 2.2.1');
-ok(/max-width:920px|max-width:1080px/.test(fs.readFileSync('/home/user/SCEMS-FTO/portal/Index.html', 'utf8')),
+const portalCfg = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/00_Config.gs', 'utf8');
+const portalVer_ = (portalCfg.match(/VERSION:\s*'([^']+)'/) || [])[1] || '';
+ok(/^portal-2\.\d+\.\d+$/.test(portalVer_), 'portal version is a Field Training 2.x build (' + portalVer_ + ')');
+ok(fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/SCEMS_PORTAL_ONE_FILE.gs', 'utf8').indexOf("VERSION: '" + portalVer_ + "'") >= 0,
+   'the one-file paste carries the same version as 00_Config.gs');
+ok(/max-width:920px|max-width:1080px/.test(fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/Index.html', 'utf8')),
    'desktop layout is a wide desk, not a 520px phone stub');
-ok(/authorizePortalNow/.test(fs.readFileSync('/home/user/SCEMS-FTO/portal/30_WebApp.gs', 'utf8')),
+ok(/authorizePortalNow/.test(fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/30_WebApp.gs', 'utf8')),
    'authorizePortalNow forces OAuth from the editor');
-ok(/deferred:\s*true/.test(fs.readFileSync('/home/user/SCEMS-FTO/portal/30_WebApp.gs', 'utf8')),
+ok(/deferred:\s*true/.test(fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/30_WebApp.gs', 'utf8')),
    'doGet defers spreadsheet work so the grey OAuth iframe cannot blank the page');
 
 // ---------------------------------------------------------------- //

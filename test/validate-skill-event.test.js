@@ -1,7 +1,8 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 const fs = require('fs');
 // Code.gs has no top-level executable code, so it evaluates cleanly with no
 // Google service stubs. Load it and exercise the real functions.
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 
 let pass = 0; const fails = [];
 function check(label, actual, expected) {

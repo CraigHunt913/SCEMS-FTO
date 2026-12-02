@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS Portal — bringing in responses that never reached a tab.
 //
 // A form with no submit trigger still holds every answer anyone gave it. The
@@ -127,7 +128,7 @@ global.FormApp = { openById: id => {
 
 // one eval at module scope; eval inside a callback scopes the declarations away
 eval(['00_Config','01_Start','10_Identity','20_Data','30_WebApp','40_Forms','50_Production','60_History','70_Backfill','80_Import','85_Merge','87_Settle','88_Report','90_Staging','91_Record','92_Lifecycle','93_Acknowledge','94_Assign','95_Unprocessed','96_Roster','97_Rename','98_Retire','99_AddFto','99_AddTrainee']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8'))
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8'))
   .join('\n'));
 
 
@@ -553,7 +554,7 @@ ok(/Nothing to import/.test(runBackfillForReal()),
 // ---------------------------------------------------------------- //
 section('The gate is the only way through');
 // ---------------------------------------------------------------- //
-const importSrc = fs.readFileSync('/home/user/SCEMS-FTO/portal/80_Import.gs', 'utf8');
+const importSrc = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/80_Import.gs', 'utf8');
 const writers = importSrc.match(/function (runBackfillForReal|undoLastBackfill)\b/g) || [];
 ok(writers.length === 2, 'exactly two functions in this file can change a live sheet');
 // What matters is not which line asks the gate. It is that nothing is
@@ -591,7 +592,7 @@ ok(!/setValue\(|appendRow\(|deleteRow\(/.test(
 
 const otherPortalFiles = ['00_Config','10_Identity','20_Data','30_WebApp','40_Forms',
   '50_Production','60_History','70_Backfill']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8')).join('\n');
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8')).join('\n');
 ok(otherPortalFiles.indexOf('deleteRow') < 0,
    'no other file in the portal deletes a row at all');
 // Other files may READ the confirmation - the settings screen shows it, and
@@ -601,7 +602,7 @@ ok(!/requireImportAuthorityV1_\s*\(\)\s*\{/.test(otherPortalFiles),
    'the gate is defined in exactly one file');
 const allPortal = ['00_Config','10_Identity','20_Data','30_WebApp','40_Forms',
   '50_Production','60_History','70_Backfill','80_Import','85_Merge','87_Settle','88_Report','90_Staging','91_Record','92_Lifecycle','93_Acknowledge','94_Assign','95_Unprocessed','96_Roster','97_Rename','98_Retire','99_AddFto','99_AddTrainee']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8')).join('\n');
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8')).join('\n');
 ok(!new RegExp('setProperty\\(\\s*' + PORTAL_BACKFILL_CONFIRM).test(allPortal) &&
    allPortal.indexOf("setProperty('" + PORTAL_BACKFILL_CONFIRM + "'") < 0,
    'and nothing in the portal ever sets it - only a person does, by hand');

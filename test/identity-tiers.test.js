@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.2 — identity tiers and deployability.
 //
 // v20.2 removed the fallback that let anyone who typed "Medical Director"
@@ -45,7 +46,7 @@ global.PropertiesService = {
 global.MailApp = { sendEmail: () => {}, getRemainingDailyQuota: () => 100 };
 global.ScriptApp = { getProjectTriggers: () => [] };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (l, k, d) { SYSLOG.push({ l, k, d }); };
 const realAppend = appendRowsHeaderMappedV20_1_;
 appendRowsHeaderMappedV20_1_ = function (tab, hr, objs) {

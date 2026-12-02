@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 const fs = require('fs');
 // SCEMS Portal — writing addresses onto the roster.
 //
@@ -171,7 +172,7 @@ global.FormApp = { openById: id => {
 
 // one eval at module scope; eval inside a callback scopes the declarations away
 eval(['00_Config','01_Start','10_Identity','20_Data','30_WebApp','40_Forms','50_Production','60_History','70_Backfill','80_Import','85_Merge','87_Settle','88_Report','90_Staging','91_Record','92_Lifecycle','93_Acknowledge','94_Assign','95_Unprocessed','96_Roster','97_Rename','98_Retire','99_AddFto','99_AddTrainee']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8'))
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8'))
   .join('\n'));
 
 
@@ -345,14 +346,14 @@ ok(threw(() => undoRosterEmails()) === '', 'the undo needs nothing set either');
 ok(emailAt('Kent Harlow') === '', 'and it undoes');
 
 // What replaces the handshake is that the file cannot do the dangerous things.
-const rosterSrc = fs.readFileSync('/home/user/SCEMS-FTO/portal/96_Roster.gs', 'utf8');
+const rosterSrc = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/96_Roster.gs', 'utf8');
 ok(rosterSrc.indexOf('requireImportAuthorityV1_') < 0,
    'the gate is gone from this file entirely, not merely bypassed');
 ok(/var now = String\(sh\.getRange\(s\.row, col\)\.getValue/.test(rosterSrc),
    'it re-reads the cell immediately before writing, every time');
 
 // The bulk row-adding writers keep theirs, because that is a different act.
-const importSrc2 = fs.readFileSync('/home/user/SCEMS-FTO/portal/80_Import.gs', 'utf8');
+const importSrc2 = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/80_Import.gs', 'utf8');
 ok(/requireImportAuthorityV1_\(code\)/.test(importSrc2),
    'adding rows to an evidence log still asks for a code');
 

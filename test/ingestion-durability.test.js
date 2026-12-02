@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.2 — ingestion durability.
 //
 // Three defects, all of which lost or duplicated records without saying so:
@@ -64,7 +65,7 @@ global.MailApp = {
 };
 global.ScriptApp = { getProjectTriggers: () => [] };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (lvl, kind, detail) { SYSLOG.push({ lvl, kind, detail }); };
 
 // ---------------------------------------------------------------- //

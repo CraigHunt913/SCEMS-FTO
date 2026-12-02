@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS Portal — the single file you actually paste.
 //
 // Eleven files was the friction. One file is the fix, and a built file that
@@ -18,7 +19,7 @@ let PASS = 0, FAIL = 0;
 function ok(c, w) { if (c) { PASS++; console.log('  PASS  ' + w); } else { FAIL++; console.log('  FAIL  ' + w); } }
 function section(t) { console.log('\n' + t); }
 
-const ROOT = '/home/user/SCEMS-FTO';
+const ROOT = SCEMS_REPO_ROOT_ + '';
 const ONE = path.join(ROOT, 'portal', 'SCEMS_PORTAL_ONE_FILE.gs');
 
 // ---------------------------------------------------------------- //

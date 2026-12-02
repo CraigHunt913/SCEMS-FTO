@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.2 — post-upgrade sheet repair.
 //
 // The live system has 24 queue rows reading "CANCELLED : CRITERIA CHANGED".
@@ -76,7 +77,7 @@ global.PropertiesService = { getScriptProperties: () => ({ getProperty: () => ''
 global.MailApp = { sendEmail: () => {}, getRemainingDailyQuota: () => 100 };
 global.ScriptApp = { getProjectTriggers: () => [] };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (l, k, d) { SYSLOG.push({ l, k, d }); };
 gateV20_2_ = function () { return GATE; };
 

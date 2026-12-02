@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS Portal v1 — role isolation and write safety.
 //
 // The claim this portal makes is that a person receives ONLY their own
@@ -73,7 +74,7 @@ global.HtmlService = { createTemplateFromFile: () => ({ evaluate: () => ({
 global.FormApp = { openById: () => { throw new Error('Forms scope not granted'); } };
 
 eval(['00_Config','01_Start','10_Identity','20_Data','30_WebApp','40_Forms','50_Production','60_History','70_Backfill','80_Import','85_Merge','87_Settle','88_Report','90_Staging','91_Record','92_Lifecycle','93_Acknowledge','94_Assign','95_Unprocessed','96_Roster','97_Rename','98_Retire','99_AddFto','99_AddTrainee']
-  .map(f => fs.readFileSync('/home/user/SCEMS-FTO/portal/' + f + '.gs', 'utf8'))
+  .map(f => fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/' + f + '.gs', 'utf8'))
   .join('\n'));
 
 const HR = PORTAL.HEADER_ROW;
@@ -499,7 +500,7 @@ world(); delete PROPS[PORTAL.PROPERTY_TARGET];
 threw = false;
 try { targetIdV1_(); } catch (e) { threw = /not pointed at a spreadsheet/.test(e.message); }
 ok(threw, 'with no target configured the portal refuses to run at all');
-ok(!/1YL-9Er9|1q7OnZox/.test(fs.readFileSync('/home/user/SCEMS-FTO/portal/00_Config.gs','utf8')),
+ok(!/1YL-9Er9|1q7OnZox/.test(fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/00_Config.gs','utf8')),
    'and no production spreadsheet id is hard-coded anywhere in config');
 
 // ---------------------------------------------------------------- //
@@ -512,7 +513,7 @@ ok(clean_('Normal text') === 'Normal text', 'ordinary text is untouched');
 // ---------------------------------------------------------------- //
 section('The page cannot be framed, and carries no secrets');
 // ---------------------------------------------------------------- //
-const web = fs.readFileSync('/home/user/SCEMS-FTO/portal/30_WebApp.gs','utf8');
+const web = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/30_WebApp.gs','utf8');
 ok(/XFrameOptionsMode\.DEFAULT/.test(web), 'framing is set to DEFAULT, which sends SAMEORIGIN');
 // match the CALL, not the word - the comment above it explains ALLOWALL
 ok(!/setXFrameOptionsMode\([^)]*ALLOWALL/.test(web),
@@ -521,7 +522,7 @@ ok(!/setXFrameOptionsMode\([^)]*ALLOWALL/.test(web),
 var rendered = false;
 try { as('chief@example.org'); doGet({}); rendered = true; } catch (e) { rendered = 'threw: ' + e.message; }
 ok(rendered === true, 'doGet actually renders without a null-mode error');
-const idx = fs.readFileSync('/home/user/SCEMS-FTO/portal/Index.html','utf8');
+const idx = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/Index.html','utf8');
 ok(!/AKfycb|1YL-9Er9|@gmail\.com|@sumtercountysc/.test(idx),
    'the page embeds no deployment id, spreadsheet id or real address');
 ok(/google\.script\.run/.test(idx), 'and every action goes back to the server');
@@ -536,7 +537,7 @@ section('The boot payload survives templating');
 // Injecting JSON with the escaping one turns every " into &quot; and the page
 // dies before it renders - which looks like "Loading" forever, not an error.
 // This reproduces both and requires the result to be parseable JavaScript.
-const tpl = fs.readFileSync('/home/user/SCEMS-FTO/portal/Index.html', 'utf8');
+const tpl = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/Index.html', 'utf8');
 const bootLine = (tpl.match(/var BOOT = <\?!?=\s*boot\s*\?>;/) || [''])[0];
 ok(!!bootLine, 'the page injects a boot payload');
 ok(/<\?!=/.test(bootLine), 'using the NON-escaping scriptlet <?!= ?>');
@@ -596,7 +597,7 @@ ok(outsideMarkers.indexOf(CLOSE) < 0,
    'and no closer either');
 
 // the same guard on the built single file, which is what actually gets pasted
-const oneFile = fs.readFileSync('/home/user/SCEMS-FTO/portal/SCEMS_PORTAL_ONE_FILE.gs', 'utf8');
+const oneFile = fs.readFileSync(SCEMS_REPO_ROOT_ + '/portal/SCEMS_PORTAL_ONE_FILE.gs', 'utf8');
 const pageInOne = (oneFile.match(/var PORTAL_PAGE_HTML = \[([\s\S]*?)\]\.join\(''\);/) || [])[1];
 if (pageInOne) {
   const rebuilt = JSON.parse('[' + pageInOne + ']').join('');

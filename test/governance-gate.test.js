@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.2 — the governance gate.
 //
 // These run the REAL Code.gs. The only stubs are the Google platform objects
@@ -90,7 +91,7 @@ global.PropertiesService = {
 global.MailApp = { sendEmail: () => {}, getRemainingDailyQuota: () => 100 };
 global.ScriptApp = { getProjectTriggers: () => [] };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 
 // Capture the log and the access-log writes without changing the code paths.
 const realSystemLog = systemLog_;
@@ -203,7 +204,7 @@ ok(evidenceGateProblemV20_2_('Approve sign-off', 'Boyd', 'IV-01',
 // ---------------------------------------------------------------- //
 section('No canned assertions  (spec #3, check 4)');
 // ---------------------------------------------------------------- //
-const SRC = fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8');
+const SRC = fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8');
 const canned = 'Evidence thresholds met, FTO recommendation accepted';
 const assigned = SRC.split('\n').filter(l =>
   l.includes(canned) && /rationale\s*=/.test(l));

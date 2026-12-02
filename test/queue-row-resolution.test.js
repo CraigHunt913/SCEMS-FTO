@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 const fs = require('fs');
 
 // ---- minimal fake Sheets, enough for readTableV20_1_ and setValue ----
@@ -22,7 +23,7 @@ let SHEET;
 global.SpreadsheetApp = { getActiveSpreadsheet: () => ({ getSheetByName: n => (n === SHEET.name ? SHEET : null) }) };
 global.Utilities = { getUuid: () => 'stub-uuid-0000000000000000' };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 
 const HEAD = ['READY DATE','TRAINEE','SKILL ID','DOMAIN','SKILL','EVIDENCE SUMMARY',
   'DECISION','DECIDED BY','DECISION DATE','EXPIRATION','RATIONALE',

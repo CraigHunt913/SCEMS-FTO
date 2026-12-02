@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // Four defects found by reading the tracker against the live spreadsheet's
 // real header rows, and what each fix has to hold true.
 //
@@ -77,7 +78,7 @@ global.MailApp = {
 global.ScriptApp = { getProjectTriggers: () => [] };
 global.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (lvl, kind, detail) { SYSLOG.push({ lvl, kind, detail }); };
 sendMail = function () { SENT.push([].slice.call(arguments)); };
 

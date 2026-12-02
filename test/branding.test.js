@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.5 — the badge and the masthead.
 //
 // Two things these guard. First, the badge: this repo once shipped a 1x1
@@ -93,7 +94,7 @@ global.ScriptApp = { getProjectTriggers: () => [] };
 global.DriveApp = { getFileById: () => ({ getParents: () => ({ hasNext: () => false }) }) };
 global.DocumentApp = { create: () => ({ getBody: () => ({ appendParagraph: () => ({ setHeading: () => ({}) }) }), saveAndClose: () => {}, getUrl: () => '', getId: () => '' }), ParagraphHeading: {} };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (l, k, d) { SYSLOG.push({ l, k, d }); };
 gateV20_2_ = function () { return GATE; };
 

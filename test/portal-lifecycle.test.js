@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS Portal — phase advance and release from Field Training.
 //
 //   node test/portal-lifecycle.test.js
@@ -120,7 +121,7 @@ global.FormApp = {
   }
 };
 
-const ROOT = fs.existsSync('/workspace/portal/00_Config.gs') ? '/workspace' : '/home/user/SCEMS-FTO';
+const ROOT = fs.existsSync('/workspace/portal/00_Config.gs') ? '/workspace' : SCEMS_REPO_ROOT_ + '';
 eval(['00_Config','01_Start','10_Identity','20_Data','30_WebApp','40_Forms','50_Production',
   '60_History','70_Backfill','80_Import','85_Merge','87_Settle','88_Report','90_Staging','91_Record','92_Lifecycle','93_Acknowledge',
   '94_Assign','95_Unprocessed','96_Roster','97_Rename','98_Retire','99_AddFto','99_AddTrainee']

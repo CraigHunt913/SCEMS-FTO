@@ -1,3 +1,4 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 // SCEMS v20.3 — the trainee console, the release file, and readability.
 //
 // Built to a plain-language brief: one row per trainee, a button to get
@@ -95,7 +96,7 @@ global.DocumentApp = {
   ParagraphHeading: { TITLE: 'T', HEADING1: 'H1', HEADING2: 'H2' }
 };
 
-eval(fs.readFileSync('/home/user/SCEMS-FTO/Code.gs', 'utf8'));
+eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (l, k, d) { SYSLOG.push({ l, k, d }); };
 gateV20_2_ = function () { return GATE; };
 
