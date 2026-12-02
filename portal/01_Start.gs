@@ -19,6 +19,7 @@
  */
 
 function START() {
+  requireOwnerRunV1_('START');
   var L = [];
   function say(s) { L.push(s === undefined ? '' : s); }
   function rule() { say('---------------------------------------------------------'); }
@@ -391,25 +392,25 @@ function START() {
  * ---------------------------------------------------------------- */
 
 /** What is set, what it is pointed at, whether it can write. */
-function WHERE_AM_I() { return showSettings(); }
+function WHERE_AM_I() { requireOwnerRunV1_('WHERE_AM_I'); return showSettings(); }
 
 /** Short portal link for the crew (and how to set one). */
-function PORTAL_ADDRESS() { return portalAddress(); }
+function PORTAL_ADDRESS() { requireOwnerRunV1_('PORTAL_ADDRESS'); return portalAddress(); }
 
 /** Everything that is wrong, in one report. */
-function CHECK_EVERYTHING() { return productionReadinessCheck(); }
+function CHECK_EVERYTHING() { requireOwnerRunV1_('CHECK_EVERYTHING'); return productionReadinessCheck(); }
 
 /** Put the addresses on the roster so training officers can sign in. */
-function FIX_THE_ROSTER() { return applyRosterEmails(); }
+function FIX_THE_ROSTER() { requireOwnerRunV1_('FIX_THE_ROSTER'); return applyRosterEmails(); }
 
 /** Undo the last thing FIX_THE_ROSTER did. */
-function UNDO_THE_ROSTER() { return undoRosterEmails(); }
+function UNDO_THE_ROSTER() { requireOwnerRunV1_('UNDO_THE_ROSTER'); return undoRosterEmails(); }
 
 /** What has been submitted that nothing has read. */
-function WHAT_IS_WAITING() { return unprocessedResponses(); }
+function WHAT_IS_WAITING() { requireOwnerRunV1_('WHAT_IS_WAITING'); return unprocessedResponses(); }
 
 /** Somebody changed their name. Set PORTAL_RENAME first. */
-function FIX_A_NAME_EVERYWHERE() { return applyRename(); }
+function FIX_A_NAME_EVERYWHERE() { requireOwnerRunV1_('FIX_A_NAME_EVERYWHERE'); return applyRename(); }
 
 /** Everything left, in one go.
  *
@@ -425,6 +426,7 @@ function FIX_A_NAME_EVERYWHERE() { return applyRename(); }
  *  It does NOT touch the tracker's own script, and it does NOT deploy - a
  *  deployment is a click in a menu no code can reach. */
 function FINISH() {
+  requireOwnerRunV1_('FINISH');
   var L = [];
   function say(s) { L.push(s === undefined ? '' : s); }
   function rule() { say('---------------------------------------------------------'); }
@@ -542,10 +544,10 @@ function FINISH() {
 }
 
 /** The deployment settings, and how to check it actually worked. */
-function GO_LIVE() { return START(); }
+function GO_LIVE() { requireOwnerRunV1_('GO_LIVE'); return START(); }
 
 /** Somebody left the service. Set PORTAL_RETIRE first. Nothing is deleted. */
-function SOMEBODY_LEFT_THE_SERVICE() { return retireFto(); }
+function SOMEBODY_LEFT_THE_SERVICE() { requireOwnerRunV1_('SOMEBODY_LEFT_THE_SERVICE'); return retireFto(); }
 
 /** Undo the last thing SOMEBODY_LEFT_THE_SERVICE did. */
-function UNDO_SOMEBODY_LEAVING() { return unretireFto(); }
+function UNDO_SOMEBODY_LEAVING() { requireOwnerRunV1_('UNDO_SOMEBODY_LEAVING'); return unretireFto(); }

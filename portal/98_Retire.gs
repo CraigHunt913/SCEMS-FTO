@@ -154,6 +154,7 @@ function retirePlanV1_() {
 
 /** The before picture. Writes nothing. */
 function retireBeforeAndAfter() {
+  requireOwnerRunV1_('retireBeforeAndAfter');
   var p = retirePlanV1_();
   var L = ['RETIRING SOMEBODY OFF THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -227,6 +228,7 @@ function retireBodyV1_(p, L, done) {
 
 /** Marks them as no longer here. One step. Undoable. */
 function retireFto() {
+  requireOwnerRunV1_('retireFto');
   var p = retirePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -340,6 +342,7 @@ function writeRetireManifestV1_(rows) {
 
 /** Puts the ACTIVE column back to what it held, where nobody has touched it. */
 function unretireFto() {
+  requireOwnerRunV1_('unretireFto');
   var t = readTabV1_(PORTAL_RETIRE_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('Nobody has been retired off the roster by this portal.');
@@ -407,5 +410,5 @@ function unretireFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_LEFT() { return retireFto(); }
-function UNDO_SOMEBODY_LEFT() { return unretireFto(); }
+function SOMEBODY_LEFT() { requireOwnerRunV1_('SOMEBODY_LEFT'); return retireFto(); }
+function UNDO_SOMEBODY_LEFT() { requireOwnerRunV1_('UNDO_SOMEBODY_LEFT'); return unretireFto(); }

@@ -20,7 +20,9 @@ function threw(fn) { try { fn(); return ''; } catch (e) { return String(e.messag
 
 /* ---------------- platform stubs ---------------- */
 
-let PROPS = {}, SHEETS = {}, ACTIVE = '', EFFECTIVE = '', LOGS = [];
+// The script's owner, running editor tools from the Apps Script editor, unless a
+// check says otherwise (editor tools refuse anyone else - requireOwnerRunV1_).
+let PROPS = {}, SHEETS = {}, ACTIVE = 'owner@example.org', EFFECTIVE = 'owner@example.org', LOGS = [];
 
 function FakeSheet(name, grid) { this.name = name; this.g = grid; }
 FakeSheet.prototype.getName = function () { return this.name; };

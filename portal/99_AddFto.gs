@@ -160,6 +160,7 @@ function addFtoPlanV1_(requests) {
 
 /** The before picture. Writes nothing. */
 function addFtoBeforeAndAfter() {
+  requireOwnerRunV1_('addFtoBeforeAndAfter');
   var p = addFtoPlanV1_();
   var L = ['ADDING SOMEBODY TO THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -225,6 +226,7 @@ function addFtoBodyV1_(p, L, done) {
 
 /** Puts them on the roster. Appends; touches no existing row. */
 function addFto() {
+  requireOwnerRunV1_('addFto');
   var p = addFtoPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -400,6 +402,7 @@ function writeAddFtoManifestV1_(rows) {
  *  their own in it - a note, a qualification, an employee number - it is
  *  theirs and it stays. */
 function undoAddFto() {
+  requireOwnerRunV1_('undoAddFto');
   var t = readTabV1_(PORTAL_ADD_FTO_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added anybody to the roster.');
@@ -469,5 +472,5 @@ function undoAddFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_JOINED() { return addFto(); }
-function UNDO_SOMEBODY_JOINING() { return undoAddFto(); }
+function SOMEBODY_JOINED() { requireOwnerRunV1_('SOMEBODY_JOINED'); return addFto(); }
+function UNDO_SOMEBODY_JOINING() { requireOwnerRunV1_('UNDO_SOMEBODY_JOINING'); return undoAddFto(); }

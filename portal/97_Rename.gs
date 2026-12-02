@@ -161,6 +161,7 @@ function validationReasonV1_(sh, row, col) {
 
 /** Changes the name everywhere it stands alone. One step. Undoable. */
 function applyRename() {
+  requireOwnerRunV1_('applyRename');
   var p = renamePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -294,6 +295,7 @@ function writeRenameManifestV1_(rows) {
 
 /** Puts every cell back, where it still holds what the rename wrote. */
 function undoRename() {
+  requireOwnerRunV1_('undoRename');
   var t = readTabV1_(PORTAL_RENAME_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No rename has been run against this spreadsheet.');
 
@@ -358,5 +360,5 @@ function undoRename() {
 }
 
 /** Named for the job. */
-function FIX_A_NAME() { return applyRename(); }
-function UNDO_A_NAME() { return undoRename(); }
+function FIX_A_NAME() { requireOwnerRunV1_('FIX_A_NAME'); return applyRename(); }
+function UNDO_A_NAME() { requireOwnerRunV1_('UNDO_A_NAME'); return undoRename(); }

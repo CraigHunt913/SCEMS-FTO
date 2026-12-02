@@ -46,6 +46,7 @@ function archiveStagingBookV1_(id, reason) {
 }
 
 function setUpStaging(forceNew) {
+  requireOwnerRunV1_('setUpStaging');
   var wantNew = String(forceNew || '').trim().toUpperCase() === 'NEW';
   var props = PropertiesService.getScriptProperties();
   var existingId = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
@@ -230,6 +231,7 @@ function setUpStaging(forceNew) {
 /** Lets one account preview another role while testing in staging.
  *  Refuses outside staging, so it can never become a production backdoor. */
 function switchRoleForTestingV1(role) {
+  requireOwnerRunV1_('switchRoleForTestingV1');
   requireStagingV1_('switch role');
   var r = String(role || '').toUpperCase();
   var props = PropertiesService.getScriptProperties();
@@ -263,6 +265,7 @@ function switchRoleForTestingV1(role) {
 
 /** Where is this portal pointed, and can it write. Read-only. */
 function portalStatusV1() {
+  requireOwnerRunV1_('portalStatusV1');
   var id = '';
   try { id = targetIdV1_(); } catch (e) { id = '(not set)'; }
   var msg = 'PORTAL STATUS\n\n' +
@@ -283,8 +286,8 @@ function portalStatusV1() {
  *  All of them refuse outside staging.
  * ---------------------------------------------------------------- */
 
-function viewAsTrainee()    { return switchRoleForTestingV1('TRAINEE'); }
-function viewAsFTO()        { return switchRoleForTestingV1('FTO'); }
-function viewAsDivision()   { return switchRoleForTestingV1('DIVISION'); }
-function viewAsSupervisor() { return switchRoleForTestingV1('SUPERVISOR'); }
-function viewAsMedical()    { return switchRoleForTestingV1('MEDICAL'); }
+function viewAsTrainee()    { requireOwnerRunV1_('viewAsTrainee'); return switchRoleForTestingV1('TRAINEE'); }
+function viewAsFTO()        { requireOwnerRunV1_('viewAsFTO'); return switchRoleForTestingV1('FTO'); }
+function viewAsDivision()   { requireOwnerRunV1_('viewAsDivision'); return switchRoleForTestingV1('DIVISION'); }
+function viewAsSupervisor() { requireOwnerRunV1_('viewAsSupervisor'); return switchRoleForTestingV1('SUPERVISOR'); }
+function viewAsMedical()    { requireOwnerRunV1_('viewAsMedical'); return switchRoleForTestingV1('MEDICAL'); }

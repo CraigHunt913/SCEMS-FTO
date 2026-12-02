@@ -358,6 +358,7 @@ function duplicateSubmissionsV1_() {
 /** The same thing as a report you can read in the script editor, for when the
  *  question is "where do I need to make a call" rather than "show me Jamie". */
 function duplicateSubmissionsReport() {
+  requireOwnerRunV1_('duplicateSubmissionsReport');
   var dupes = duplicateSubmissionsV1_();
   if (!dupes.length) {
     return noteV1_('No two submissions of the same kind landed on the same day ' +

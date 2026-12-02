@@ -425,11 +425,13 @@ function syncRegisteredFormChoicesV1_() {
 /** Turn the real form links on. Deliberate, because in staging this points
  *  sandbox users at production forms. */
 function enableFormLinks() {
+  requireOwnerRunV1_('enableFormLinks');
   PropertiesService.getScriptProperties().setProperty('PORTAL_FORM_LINKS', 'ON');
   return noteV1_('Form links are ON. In ' + safeModeV1_() + ' mode, cards now open the real forms.');
 }
 
 function disableFormLinks() {
+  requireOwnerRunV1_('disableFormLinks');
   PropertiesService.getScriptProperties().setProperty('PORTAL_FORM_LINKS', 'OFF');
   return noteV1_('Form links are OFF. Cards render but do not open anything.');
 }
@@ -437,6 +439,7 @@ function disableFormLinks() {
 /** Reads all nine forms once and caches their URLs and field ids, so the
  *  first person to open the portal does not pay for discovery. Read-only. */
 function warmFormCache() {
+  requireOwnerRunV1_('warmFormCache');
   var lines = [];
   PORTAL_FORMS.forEach(function (f) {
     var url = '', fields = {}, err = '';
@@ -452,6 +455,7 @@ function warmFormCache() {
 
 /** Forgets the cached URLs and field ids. Run after a form is edited. */
 function clearFormCache() {
+  requireOwnerRunV1_('clearFormCache');
   var props = PropertiesService.getScriptProperties();
   PORTAL_FORMS.forEach(function (f) {
     props.deleteProperty('PORTAL_FORM_URL_' + f.key);

@@ -158,6 +158,32 @@ function requireWritableV1_(what) {
     'or pointAtStaging() to practise first.');
 }
 
+/** Refuses unless the script's OWNER is running this from the editor.
+ *
+ *  Apps Script lets a browser call every top-level function whose name does
+ *  not end in "_" through google.script.run, and this web app executes as
+ *  the owner. So a function that switches mode, repoints the portal, edits
+ *  the roster or undoes a run is, without this line, a button any signed-in
+ *  visitor can press from the browser console - and it runs with the
+ *  owner's authority.
+ *
+ *  The web actions the page actually calls are listed in Index.html and each
+ *  re-checks the visitor's role. Everything else public is an editor tool,
+ *  and its first line is this. In the editor the person running the function
+ *  IS the effective user; on the web app the effective user is the owner
+ *  whoever is looking, and the active user is the visitor (or nobody). */
+function requireOwnerRunV1_(what) {
+  var active = activeUserV1_();
+  var effective = '';
+  try {
+    effective = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+  } catch (e) { effective = ''; }
+  if (active && effective && active === effective) return active;
+  throw new Error('Refusing to run ' + (what || 'that') + '. It is an editor tool: only ' +
+    'the owner of this script may run it, from the Apps Script editor. It cannot be ' +
+    'called from the web page. Nothing was changed.');
+}
+
 /** Refuses anything that must only ever touch made-up data.
  *
  *  Separate from requireWritableV1_ on purpose. A bulk import and a trainee

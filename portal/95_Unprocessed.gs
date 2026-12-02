@@ -70,6 +70,7 @@ function responseColV1_(tab, patterns) {
 
 /** What has arrived and never been turned into anything. Read only. */
 function unprocessedResponses() {
+  requireOwnerRunV1_('unprocessedResponses');
   var report = waitingFormResponsesV1_();
   var lines = ['UNPROCESSED FORM RESPONSES  (read only, nothing was written)', '',
     'In : ' + safeTargetNameV1_(), ''];
@@ -499,6 +500,7 @@ function nameShapeScoreV1_(name, address) {
  *
  *  Read only. It suggests; it does not write to the roster. */
 function suggestFtoEmails() {
+  requireOwnerRunV1_('suggestFtoEmails');
   var pairs = {};                       // normalised name -> { name, emails{} }
   function note(name, email) {
     var n = normNameV1_(name), e = String(email || '').trim().toLowerCase();

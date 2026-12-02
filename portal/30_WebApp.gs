@@ -65,6 +65,7 @@ function payloadForV1_(viewer) {
  * web app is not stuck on a grey OAuth iframe.
  */
 function authorizePortalNow() {
+  requireOwnerRunV1_('authorizePortalNow');
   var L = ['Field Training — authorizePortalNow', ''];
   try {
     var email = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();

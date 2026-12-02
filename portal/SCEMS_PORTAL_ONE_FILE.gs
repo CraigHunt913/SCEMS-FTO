@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build def8f587
+ * Build d0f0efe9
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -179,6 +179,32 @@ function requireWritableV1_(what) {
     'or pointAtStaging() to practise first.');
 }
 
+/** Refuses unless the script's OWNER is running this from the editor.
+ *
+ *  Apps Script lets a browser call every top-level function whose name does
+ *  not end in "_" through google.script.run, and this web app executes as
+ *  the owner. So a function that switches mode, repoints the portal, edits
+ *  the roster or undoes a run is, without this line, a button any signed-in
+ *  visitor can press from the browser console - and it runs with the
+ *  owner's authority.
+ *
+ *  The web actions the page actually calls are listed in Index.html and each
+ *  re-checks the visitor's role. Everything else public is an editor tool,
+ *  and its first line is this. In the editor the person running the function
+ *  IS the effective user; on the web app the effective user is the owner
+ *  whoever is looking, and the active user is the visitor (or nobody). */
+function requireOwnerRunV1_(what) {
+  var active = activeUserV1_();
+  var effective = '';
+  try {
+    effective = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+  } catch (e) { effective = ''; }
+  if (active && effective && active === effective) return active;
+  throw new Error('Refusing to run ' + (what || 'that') + '. It is an editor tool: only ' +
+    'the owner of this script may run it, from the Apps Script editor. It cannot be ' +
+    'called from the web page. Nothing was changed.');
+}
+
 /** Refuses anything that must only ever touch made-up data.
  *
  *  Separate from requireWritableV1_ on purpose. A bulk import and a trainee
@@ -218,6 +244,7 @@ function requireStagingV1_(what) {
  */
 
 function START() {
+  requireOwnerRunV1_('START');
   var L = [];
   function say(s) { L.push(s === undefined ? '' : s); }
   function rule() { say('---------------------------------------------------------'); }
@@ -590,25 +617,25 @@ function START() {
  * ---------------------------------------------------------------- */
 
 /** What is set, what it is pointed at, whether it can write. */
-function WHERE_AM_I() { return showSettings(); }
+function WHERE_AM_I() { requireOwnerRunV1_('WHERE_AM_I'); return showSettings(); }
 
 /** Short portal link for the crew (and how to set one). */
-function PORTAL_ADDRESS() { return portalAddress(); }
+function PORTAL_ADDRESS() { requireOwnerRunV1_('PORTAL_ADDRESS'); return portalAddress(); }
 
 /** Everything that is wrong, in one report. */
-function CHECK_EVERYTHING() { return productionReadinessCheck(); }
+function CHECK_EVERYTHING() { requireOwnerRunV1_('CHECK_EVERYTHING'); return productionReadinessCheck(); }
 
 /** Put the addresses on the roster so training officers can sign in. */
-function FIX_THE_ROSTER() { return applyRosterEmails(); }
+function FIX_THE_ROSTER() { requireOwnerRunV1_('FIX_THE_ROSTER'); return applyRosterEmails(); }
 
 /** Undo the last thing FIX_THE_ROSTER did. */
-function UNDO_THE_ROSTER() { return undoRosterEmails(); }
+function UNDO_THE_ROSTER() { requireOwnerRunV1_('UNDO_THE_ROSTER'); return undoRosterEmails(); }
 
 /** What has been submitted that nothing has read. */
-function WHAT_IS_WAITING() { return unprocessedResponses(); }
+function WHAT_IS_WAITING() { requireOwnerRunV1_('WHAT_IS_WAITING'); return unprocessedResponses(); }
 
 /** Somebody changed their name. Set PORTAL_RENAME first. */
-function FIX_A_NAME_EVERYWHERE() { return applyRename(); }
+function FIX_A_NAME_EVERYWHERE() { requireOwnerRunV1_('FIX_A_NAME_EVERYWHERE'); return applyRename(); }
 
 /** Everything left, in one go.
  *
@@ -624,6 +651,7 @@ function FIX_A_NAME_EVERYWHERE() { return applyRename(); }
  *  It does NOT touch the tracker's own script, and it does NOT deploy - a
  *  deployment is a click in a menu no code can reach. */
 function FINISH() {
+  requireOwnerRunV1_('FINISH');
   var L = [];
   function say(s) { L.push(s === undefined ? '' : s); }
   function rule() { say('---------------------------------------------------------'); }
@@ -741,13 +769,13 @@ function FINISH() {
 }
 
 /** The deployment settings, and how to check it actually worked. */
-function GO_LIVE() { return START(); }
+function GO_LIVE() { requireOwnerRunV1_('GO_LIVE'); return START(); }
 
 /** Somebody left the service. Set PORTAL_RETIRE first. Nothing is deleted. */
-function SOMEBODY_LEFT_THE_SERVICE() { return retireFto(); }
+function SOMEBODY_LEFT_THE_SERVICE() { requireOwnerRunV1_('SOMEBODY_LEFT_THE_SERVICE'); return retireFto(); }
 
 /** Undo the last thing SOMEBODY_LEFT_THE_SERVICE did. */
-function UNDO_SOMEBODY_LEAVING() { return unretireFto(); }
+function UNDO_SOMEBODY_LEAVING() { requireOwnerRunV1_('UNDO_SOMEBODY_LEAVING'); return unretireFto(); }
 
 
 /* ======================================================================
@@ -2233,6 +2261,7 @@ function payloadForV1_(viewer) {
  * web app is not stuck on a grey OAuth iframe.
  */
 function authorizePortalNow() {
+  requireOwnerRunV1_('authorizePortalNow');
   var L = ['Field Training — authorizePortalNow', ''];
   try {
     var email = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();
@@ -2974,11 +3003,13 @@ function syncRegisteredFormChoicesV1_() {
 /** Turn the real form links on. Deliberate, because in staging this points
  *  sandbox users at production forms. */
 function enableFormLinks() {
+  requireOwnerRunV1_('enableFormLinks');
   PropertiesService.getScriptProperties().setProperty('PORTAL_FORM_LINKS', 'ON');
   return noteV1_('Form links are ON. In ' + safeModeV1_() + ' mode, cards now open the real forms.');
 }
 
 function disableFormLinks() {
+  requireOwnerRunV1_('disableFormLinks');
   PropertiesService.getScriptProperties().setProperty('PORTAL_FORM_LINKS', 'OFF');
   return noteV1_('Form links are OFF. Cards render but do not open anything.');
 }
@@ -2986,6 +3017,7 @@ function disableFormLinks() {
 /** Reads all nine forms once and caches their URLs and field ids, so the
  *  first person to open the portal does not pay for discovery. Read-only. */
 function warmFormCache() {
+  requireOwnerRunV1_('warmFormCache');
   var lines = [];
   PORTAL_FORMS.forEach(function (f) {
     var url = '', fields = {}, err = '';
@@ -3001,6 +3033,7 @@ function warmFormCache() {
 
 /** Forgets the cached URLs and field ids. Run after a form is edited. */
 function clearFormCache() {
+  requireOwnerRunV1_('clearFormCache');
   var props = PropertiesService.getScriptProperties();
   PORTAL_FORMS.forEach(function (f) {
     props.deleteProperty('PORTAL_FORM_URL_' + f.key);
@@ -3050,6 +3083,7 @@ var PORTAL_PROD_ID_PROPERTY = 'PORTAL_PRODUCTION_SPREADSHEET_ID';
  *  It is not stored in this file, so a copy of this code cannot reach your
  *  production data on its own. */
 function pointAtProductionReadOnly() {
+  requireOwnerRunV1_('pointAtProductionReadOnly');
   var props = PropertiesService.getScriptProperties();
   var raw = String(props.getProperty(PORTAL_PROD_ID_PROPERTY) || '').trim();
   if (!raw) {
@@ -3120,6 +3154,7 @@ function pointAtProductionReadOnly() {
  *
  *  It refuses if going live would only mean a live empty portal. */
 function goLive() {
+  requireOwnerRunV1_('goLive');
   var props = PropertiesService.getScriptProperties();
   var mode = safeModeV1_();
 
@@ -3270,6 +3305,7 @@ function ensureAuditLogV1_() {
 
 /** Back to look-but-do-not-touch, on the same spreadsheet. */
 function goReadOnly() {
+  requireOwnerRunV1_('goReadOnly');
   var props = PropertiesService.getScriptProperties();
   if (safeModeV1_() === PORTAL.MODE_STAGING) {
     return noteV1_('This portal is on the practice spreadsheet. Nothing here ' +
@@ -3287,6 +3323,7 @@ function goReadOnly() {
 
 /** Go back to the sandbox. */
 function pointAtStaging() {
+  requireOwnerRunV1_('pointAtStaging');
   var props = PropertiesService.getScriptProperties();
   var id = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
   if (!id) {
@@ -3303,6 +3340,7 @@ function pointAtStaging() {
 /** A read-only report on whether the portal can serve the target it is
  *  pointed at. It opens tabs and forms and reports. It changes nothing. */
 function productionReadinessCheck() {
+  requireOwnerRunV1_('productionReadinessCheck');
   var lines = [];
   function say(s) { lines.push(s); }
 
@@ -3423,7 +3461,7 @@ function productionReadinessCheck() {
 }
 
 /** Where is this portal pointed and what can it do. Safe to run any time. */
-function whereAmI() { return portalStatusV1(); }
+function whereAmI() { requireOwnerRunV1_('whereAmI'); return portalStatusV1(); }
 
 /** Every setting this portal reads, what it holds, and what it means.
  *
@@ -3432,6 +3470,7 @@ function whereAmI() { return portalStatusV1(); }
  *  written to. This is the screen that makes that visible instead of leaving
  *  it to be remembered. Read only. */
 function showSettings() {
+  requireOwnerRunV1_('showSettings');
   var props = PropertiesService.getScriptProperties();
   function get(k) { return String(props.getProperty(k) || ''); }
   function nameOf(id) {
@@ -3549,6 +3588,7 @@ function portalPublicUrlV1_() {
  * Example: setPortalShortAddress('https://sites.google.com/view/scemsfieldtraininghub/home')
  */
 function setPortalShortAddress(url) {
+  requireOwnerRunV1_('setPortalShortAddress');
   var u = String(url == null ? '' : url).trim();
   if (!u) {
     throw new Error('Paste the short https address (Sites page or county link). ' +
@@ -3570,6 +3610,7 @@ function setPortalShortAddress(url) {
 
 /** Forget the short address; portalAddress() falls back to the deployment URL. */
 function clearPortalShortAddress() {
+  requireOwnerRunV1_('clearPortalShortAddress');
   PropertiesService.getScriptProperties().deleteProperty(PORTAL.PROPERTY_PUBLIC_URL);
   return noteV1_('Short portal address cleared.\n\n' +
     'People will see the long deployment URL until you set another with ' +
@@ -3581,6 +3622,7 @@ function clearPortalShortAddress() {
  * Safe to run any time. Writes nothing.
  */
 function portalAddress() {
+  requireOwnerRunV1_('portalAddress');
   var shortAddr = '';
   try {
     shortAddr = String(PropertiesService.getScriptProperties()
@@ -3983,6 +4025,7 @@ function duplicateSubmissionsV1_() {
 /** The same thing as a report you can read in the script editor, for when the
  *  question is "where do I need to make a call" rather than "show me Jamie". */
 function duplicateSubmissionsReport() {
+  requireOwnerRunV1_('duplicateSubmissionsReport');
   var dupes = duplicateSubmissionsV1_();
   if (!dupes.length) {
     return noteV1_('No two submissions of the same kind landed on the same day ' +
@@ -4201,6 +4244,7 @@ function backfillPlanAllV1_() {
 /** What would be imported, and what would not. Writes nothing, in any mode,
  *  so this is safe to run against the live tracker. */
 function backfillPreview() {
+  requireOwnerRunV1_('backfillPreview');
   var plans = backfillPlanAllV1_();
   var lines = ['BACKFILL PREVIEW  (read only, nothing was written)', '',
                'Target : ' + safeTargetNameV1_(),
@@ -4249,6 +4293,7 @@ function safeTargetNameV1_() {
  *  Idempotent: a response already carrying its id in the destination tab is
  *  skipped, so running this twice adds nothing the second time. */
 function backfillIntoStaging() {
+  requireOwnerRunV1_('backfillIntoStaging');
   requireStagingV1_('import historical form responses');
 
   var plans = backfillPlanAllV1_();
@@ -4318,6 +4363,7 @@ var PORTAL_BACKFILL_LOG = 'PORTAL BACKFILL LOG';
 /** The before picture. Writes nothing, in any mode, against any book.
  *  This is the thing to run first and to keep. */
 function backfillBeforeAndAfter() {
+  requireOwnerRunV1_('backfillBeforeAndAfter');
   var plans = backfillPlanAllV1_().filter(function (p) {
     return p.missing.length || p.blocked.length || p.problem; });
 
@@ -4479,6 +4525,7 @@ function requireImportAuthorityV1_(expectedCode) {
  *  any response cannot be placed in full, because a half-imported record is
  *  worse than one still sitting in the form. */
 function runBackfillForReal() {
+  requireOwnerRunV1_('runBackfillForReal');
   // What would happen is worked out FIRST. It writes nothing, and it means
   // "there is nothing to do" never arrives dressed up as a problem with the
   // confirmation.
@@ -4562,6 +4609,7 @@ function writeManifestV1_(rows) {
  *  nothing is deleted, because a shifted row means the manifest no longer
  *  describes the sheet and guessing is how records get destroyed. */
 function undoLastBackfill() {
+  requireOwnerRunV1_('undoLastBackfill');
   var t = readTabV1_(PORTAL_BACKFILL_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No import has been run against this spreadsheet.');
 
@@ -4620,6 +4668,7 @@ function undoLastBackfill() {
 
 /** Clears the confirmation, so the gate closes behind you. */
 function lockBackfill() {
+  requireOwnerRunV1_('lockBackfill');
   PropertiesService.getScriptProperties().deleteProperty(PORTAL_BACKFILL_CONFIRM);
   return noteV1_('Import is locked again. ' + PORTAL_BACKFILL_CONFIRM +
     ' has been cleared and nothing can be written until it is set once more.');
@@ -4906,6 +4955,7 @@ function mergePlanAllV1_() {
 /** What is in the other spreadsheets. Opens them read only, writes nothing,
  *  in any mode. This is the one to run first. */
 function whatElseIsOutThere() {
+  requireOwnerRunV1_('whatElseIsOutThere');
   var ids = otherBookIdsV1_();
   if (!ids.length) {
     return noteV1_('No other spreadsheets are listed.\n\n' +
@@ -4951,6 +5001,7 @@ function whatElseIsOutThere() {
 
 /** Every row that would come across, in full. Writes nothing, in any mode. */
 function mergeBeforeAndAfter() {
+  requireOwnerRunV1_('mergeBeforeAndAfter');
   var plans = mergePlanAllV1_();
   var lines = ['BEFORE AND AFTER  (nothing has been written)', '',
     'Into   : ' + safeTargetNameV1_(),
@@ -5027,6 +5078,7 @@ function mergeBeforeAndAfter() {
 /** Brings them across, for real. Same gate as the form import, same manifest,
  *  and undoLastBackfill reverses it the same way. */
 function runMergeForReal() {
+  requireOwnerRunV1_('runMergeForReal');
   // Worked out first, so "nothing to do" and "no spreadsheets listed" never
   // arrive dressed up as a problem with the confirmation.
   if (!otherBookIdsV1_().length) {
@@ -5589,6 +5641,7 @@ function archiveStagingBookV1_(id, reason) {
 }
 
 function setUpStaging(forceNew) {
+  requireOwnerRunV1_('setUpStaging');
   var wantNew = String(forceNew || '').trim().toUpperCase() === 'NEW';
   var props = PropertiesService.getScriptProperties();
   var existingId = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
@@ -5773,6 +5826,7 @@ function setUpStaging(forceNew) {
 /** Lets one account preview another role while testing in staging.
  *  Refuses outside staging, so it can never become a production backdoor. */
 function switchRoleForTestingV1(role) {
+  requireOwnerRunV1_('switchRoleForTestingV1');
   requireStagingV1_('switch role');
   var r = String(role || '').toUpperCase();
   var props = PropertiesService.getScriptProperties();
@@ -5806,6 +5860,7 @@ function switchRoleForTestingV1(role) {
 
 /** Where is this portal pointed, and can it write. Read-only. */
 function portalStatusV1() {
+  requireOwnerRunV1_('portalStatusV1');
   var id = '';
   try { id = targetIdV1_(); } catch (e) { id = '(not set)'; }
   var msg = 'PORTAL STATUS\n\n' +
@@ -5826,11 +5881,11 @@ function portalStatusV1() {
  *  All of them refuse outside staging.
  * ---------------------------------------------------------------- */
 
-function viewAsTrainee()    { return switchRoleForTestingV1('TRAINEE'); }
-function viewAsFTO()        { return switchRoleForTestingV1('FTO'); }
-function viewAsDivision()   { return switchRoleForTestingV1('DIVISION'); }
-function viewAsSupervisor() { return switchRoleForTestingV1('SUPERVISOR'); }
-function viewAsMedical()    { return switchRoleForTestingV1('MEDICAL'); }
+function viewAsTrainee()    { requireOwnerRunV1_('viewAsTrainee'); return switchRoleForTestingV1('TRAINEE'); }
+function viewAsFTO()        { requireOwnerRunV1_('viewAsFTO'); return switchRoleForTestingV1('FTO'); }
+function viewAsDivision()   { requireOwnerRunV1_('viewAsDivision'); return switchRoleForTestingV1('DIVISION'); }
+function viewAsSupervisor() { requireOwnerRunV1_('viewAsSupervisor'); return switchRoleForTestingV1('SUPERVISOR'); }
+function viewAsMedical()    { requireOwnerRunV1_('viewAsMedical'); return switchRoleForTestingV1('MEDICAL'); }
 
 
 /* ======================================================================
@@ -7321,6 +7376,7 @@ function rebuildFtoDropdownV1_() {
 
 /** Rebuilds it and says what happened, on its own. */
 function fixFtoDropdown() {
+  requireOwnerRunV1_('fixFtoDropdown');
   var r = rebuildFtoDropdownV1_();
   if (!r.ok) {
     return noteV1_('Could not rebuild the ASSIGNED FTO dropdown: ' + r.why +
@@ -7441,6 +7497,7 @@ function assignPlanV1_() {
 
 /** The before picture. Writes nothing. */
 function assignBeforeAndAfter() {
+  requireOwnerRunV1_('assignBeforeAndAfter');
   var p = assignPlanV1_();
   var L = ['ASSIGNING TRAINEES  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -7493,6 +7550,7 @@ function assignBodyV1_(p, L, done) {
 
 /** Rebuilds the dropdown from the roster, then writes the assignments. */
 function assignFto() {
+  requireOwnerRunV1_('assignFto');
   var p = assignPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -7582,6 +7640,7 @@ function writeAssignManifestV1_(rows) {
 
 /** Puts the last run's assignments back to what they were. */
 function undoAssign() {
+  requireOwnerRunV1_('undoAssign');
   var t = readTabV1_(PORTAL_ASSIGN_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('This portal has written no assignments.');
   var runs = t.rows.map(function (r) { return String(r[t.col['RUN']] || ''); })
@@ -7631,8 +7690,8 @@ function undoAssign() {
 }
 
 /** Named for the job. */
-function WHO_TRAINS_WHOM() { return assignFto(); }
-function FIX_THE_FTO_DROPDOWN() { return fixFtoDropdown(); }
+function WHO_TRAINS_WHOM() { requireOwnerRunV1_('WHO_TRAINS_WHOM'); return assignFto(); }
+function FIX_THE_FTO_DROPDOWN() { requireOwnerRunV1_('FIX_THE_FTO_DROPDOWN'); return fixFtoDropdown(); }
 
 
 /* ======================================================================
@@ -7711,6 +7770,7 @@ function responseColV1_(tab, patterns) {
 
 /** What has arrived and never been turned into anything. Read only. */
 function unprocessedResponses() {
+  requireOwnerRunV1_('unprocessedResponses');
   var report = waitingFormResponsesV1_();
   var lines = ['UNPROCESSED FORM RESPONSES  (read only, nothing was written)', '',
     'In : ' + safeTargetNameV1_(), ''];
@@ -8140,6 +8200,7 @@ function nameShapeScoreV1_(name, address) {
  *
  *  Read only. It suggests; it does not write to the roster. */
 function suggestFtoEmails() {
+  requireOwnerRunV1_('suggestFtoEmails');
   var pairs = {};                       // normalised name -> { name, emails{} }
   function note(name, email) {
     var n = normNameV1_(name), e = String(email || '').trim().toLowerCase();
@@ -8470,6 +8531,7 @@ function rosterEmailPlanV1_() {
 
 /** The before picture, and the code that authorises it. Writes nothing. */
 function rosterEmailsBeforeAndAfter() {
+  requireOwnerRunV1_('rosterEmailsBeforeAndAfter');
   var p = rosterEmailPlanV1_();
   var lines = ['ROSTER ADDRESSES, BEFORE AND AFTER  (nothing has been written)', '',
     'In : ' + safeTargetNameV1_(),
@@ -8561,6 +8623,7 @@ function rosterConfirmCodeV1_(plan) {
 
 /** Fills in the blank EMAIL cells. Refuses without the code for this plan. */
 function applyRosterEmails() {
+  requireOwnerRunV1_('applyRosterEmails');
   var p = rosterEmailPlanV1_();
   if (p.problem) return noteV1_(p.problem);
   if (!p.set.length) {
@@ -8660,6 +8723,7 @@ function writeRosterManifestV1_(rows) {
  *  what was put there. One that has been edited since is left alone and
  *  reported, because someone changing it by hand outranks this. */
 function undoRosterEmails() {
+  requireOwnerRunV1_('undoRosterEmails');
   // No code either. Undoing is the safe direction, and a person reaching for
   // it is usually in a hurry.
   var t = readTabV1_(PORTAL_ROSTER_LOG);
@@ -8880,6 +8944,7 @@ function validationReasonV1_(sh, row, col) {
 
 /** Changes the name everywhere it stands alone. One step. Undoable. */
 function applyRename() {
+  requireOwnerRunV1_('applyRename');
   var p = renamePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -9013,6 +9078,7 @@ function writeRenameManifestV1_(rows) {
 
 /** Puts every cell back, where it still holds what the rename wrote. */
 function undoRename() {
+  requireOwnerRunV1_('undoRename');
   var t = readTabV1_(PORTAL_RENAME_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No rename has been run against this spreadsheet.');
 
@@ -9077,8 +9143,8 @@ function undoRename() {
 }
 
 /** Named for the job. */
-function FIX_A_NAME() { return applyRename(); }
-function UNDO_A_NAME() { return undoRename(); }
+function FIX_A_NAME() { requireOwnerRunV1_('FIX_A_NAME'); return applyRename(); }
+function UNDO_A_NAME() { requireOwnerRunV1_('UNDO_A_NAME'); return undoRename(); }
 
 
 /* ======================================================================
@@ -9241,6 +9307,7 @@ function retirePlanV1_() {
 
 /** The before picture. Writes nothing. */
 function retireBeforeAndAfter() {
+  requireOwnerRunV1_('retireBeforeAndAfter');
   var p = retirePlanV1_();
   var L = ['RETIRING SOMEBODY OFF THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -9314,6 +9381,7 @@ function retireBodyV1_(p, L, done) {
 
 /** Marks them as no longer here. One step. Undoable. */
 function retireFto() {
+  requireOwnerRunV1_('retireFto');
   var p = retirePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -9427,6 +9495,7 @@ function writeRetireManifestV1_(rows) {
 
 /** Puts the ACTIVE column back to what it held, where nobody has touched it. */
 function unretireFto() {
+  requireOwnerRunV1_('unretireFto');
   var t = readTabV1_(PORTAL_RETIRE_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('Nobody has been retired off the roster by this portal.');
@@ -9494,8 +9563,8 @@ function unretireFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_LEFT() { return retireFto(); }
-function UNDO_SOMEBODY_LEFT() { return unretireFto(); }
+function SOMEBODY_LEFT() { requireOwnerRunV1_('SOMEBODY_LEFT'); return retireFto(); }
+function UNDO_SOMEBODY_LEFT() { requireOwnerRunV1_('UNDO_SOMEBODY_LEFT'); return unretireFto(); }
 
 
 /* ======================================================================
@@ -9664,6 +9733,7 @@ function addFtoPlanV1_(requests) {
 
 /** The before picture. Writes nothing. */
 function addFtoBeforeAndAfter() {
+  requireOwnerRunV1_('addFtoBeforeAndAfter');
   var p = addFtoPlanV1_();
   var L = ['ADDING SOMEBODY TO THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -9729,6 +9799,7 @@ function addFtoBodyV1_(p, L, done) {
 
 /** Puts them on the roster. Appends; touches no existing row. */
 function addFto() {
+  requireOwnerRunV1_('addFto');
   var p = addFtoPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -9904,6 +9975,7 @@ function writeAddFtoManifestV1_(rows) {
  *  their own in it - a note, a qualification, an employee number - it is
  *  theirs and it stays. */
 function undoAddFto() {
+  requireOwnerRunV1_('undoAddFto');
   var t = readTabV1_(PORTAL_ADD_FTO_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added anybody to the roster.');
@@ -9973,8 +10045,8 @@ function undoAddFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_JOINED() { return addFto(); }
-function UNDO_SOMEBODY_JOINING() { return undoAddFto(); }
+function SOMEBODY_JOINED() { requireOwnerRunV1_('SOMEBODY_JOINED'); return addFto(); }
+function UNDO_SOMEBODY_JOINING() { requireOwnerRunV1_('UNDO_SOMEBODY_JOINING'); return undoAddFto(); }
 
 
 /* ======================================================================
@@ -10185,6 +10257,7 @@ function addTraineePlanV1_(explicit) {
 
 /** Read-only preview for the editor. */
 function addTraineeBeforeAndAfter() {
+  requireOwnerRunV1_('addTraineeBeforeAndAfter');
   var p = addTraineePlanV1_();
   var L = ['ADDING A TRAINEE  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -10272,6 +10345,7 @@ function setMasterCellV1_(sh, row, t, header, value) {
 
 /** Editor entry: apply PORTAL_ADD_TRAINEE. */
 function addTrainee() {
+  requireOwnerRunV1_('addTrainee');
   return applyAddTraineePlanV1_(addTraineePlanV1_());
 }
 
@@ -10421,6 +10495,7 @@ function writeAddTraineeManifestV1_(rows) {
 
 /** Remove blank-slate rows from the last add run only. */
 function undoAddTrainee() {
+  requireOwnerRunV1_('undoAddTrainee');
   var t = readTabV1_(PORTAL_ADD_TRAINEE_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added any trainees.');
@@ -13169,7 +13244,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'def8f587';
+var PORTAL_BUILD = 'd0f0efe9';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

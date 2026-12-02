@@ -202,6 +202,7 @@ function addTraineePlanV1_(explicit) {
 
 /** Read-only preview for the editor. */
 function addTraineeBeforeAndAfter() {
+  requireOwnerRunV1_('addTraineeBeforeAndAfter');
   var p = addTraineePlanV1_();
   var L = ['ADDING A TRAINEE  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -289,6 +290,7 @@ function setMasterCellV1_(sh, row, t, header, value) {
 
 /** Editor entry: apply PORTAL_ADD_TRAINEE. */
 function addTrainee() {
+  requireOwnerRunV1_('addTrainee');
   return applyAddTraineePlanV1_(addTraineePlanV1_());
 }
 
@@ -438,6 +440,7 @@ function writeAddTraineeManifestV1_(rows) {
 
 /** Remove blank-slate rows from the last add run only. */
 function undoAddTrainee() {
+  requireOwnerRunV1_('undoAddTrainee');
   var t = readTabV1_(PORTAL_ADD_TRAINEE_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added any trainees.');
