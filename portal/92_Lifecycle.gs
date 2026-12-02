@@ -187,7 +187,9 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
     throw new Error(rec.name + ' (' + (rec.level || 'level not recorded') + ') cannot be cleared ' +
       'yet. Releasing an Advanced EMT or a Paramedic needs two authorisations on file: the ' +
       DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ', each filing ' +
-      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ') after Phase 4 began, ' +
+      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ', Decision: ' +
+      DUAL_RELEASE_DECISIONS_V1.join(' or ') + ') after the current ' + DUAL_RELEASE_ITEM_V1 +
+      ' was raised on 12 DECISION QUEUE, or after Phase 4 began when none was, ' +
       'as two different people.\n\nNot satisfied: ' + (dual.why || 'an authorisation is missing') +
       '.\n\nNothing was written.');
   }
