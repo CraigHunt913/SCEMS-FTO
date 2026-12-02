@@ -892,6 +892,21 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
     .setFontColor(TV.MUTE).setWrap(true);
 }
 
+/** v20.8 (CONTRACT Phase 2b rule B; the portal applies the same rule).
+ *  The DECISION values that make a 16 DECISIONS RAW filing a release key.
+ *  Values seen in production: Approved, Released, Reviewed : No Action. Only
+ *  the affirmative two count; adding to this list is a policy decision. */
+var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
+
+/** v20.8 (rule B). True only when a filing is a release key: ITEM TYPE is
+ *  'Advancement review' and DECISION, normalised (trimmed, inner whitespace
+ *  collapsed, case-folded), is exactly 'approved' or 'released'. Anything
+ *  else (e.g. 'Reviewed : No Action', blank, unknown) is not a key. */
+function releaseKeyDecisionV20_8_(itemType, decision) {
+  var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
+  return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
+}
+
 function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var out = {};
   var dec = ss().getSheetByName(TAB.DECISIONS);
@@ -899,6 +914,7 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var want = normalizeNameV20_1_(trainee);
   var byRole = {};
   byRole[DUAL_ROLE_TRAINING_V19] = []; byRole[DUAL_ROLE_MEDICAL_V19] = [];
+  out.nonQualifying = [];
   dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues().forEach(function (r) {
     if (!want || normalizeNameV20_1_(r[3]) !== want) return;
     if (String(r[4]).trim() !== String(itemType).trim()) return;
@@ -906,6 +922,12 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
     if (sinceMs && ts < sinceMs) return;
     var role = String(r[2] || '').trim();
     if (!byRole[role]) return;
+    // v20.8 (rule B): a filing that does not approve or release is kept on
+    // 16 DECISIONS RAW but is not a key. Fail closed; the caller logs it.
+    if (!releaseKeyDecisionV20_8_(r[4], r[5])) {
+      out.nonQualifying.push({ ts: ts, role: role, by: String(r[1] || '').trim(), decision: String(r[5] || '').trim() });
+      return;
+    }
     byRole[role].push({ ts: ts, by: String(r[1] || '').trim(), byNorm: normalizeNameV20_1_(r[1]),
       decision: String(r[5] || '').trim(), rationale: String(r[6] || '').trim(), effective: r[7] });
   });

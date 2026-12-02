@@ -3363,6 +3363,17 @@ function decisionAlerts_(v) {
     var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
     var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
     var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
+    // v20.8 (CONTRACT rule B): this filing counts as a key only if it approves
+    // or releases. Anything else is kept on 16 DECISIONS RAW and logged; the
+    // release stays refused until a qualifying filing arrives.
+    var thisIsKey = releaseKeyDecisionV20_8_(itemType, decision);
+    var notKeyWhy = thisIsKey ? '' :
+      'The filing by ' + filedBy + ' (' + role + ') with decision "' + decision + '" is NOT A RELEASE KEY: ' +
+      'only Approved or Released on an Advancement review counts. It is kept on 16 DECISIONS RAW.';
+    if (!thisIsKey) {
+      systemLog_('WARN', 'PARAMEDIC RELEASE : FILING NOT A RELEASE KEY',
+        trainee + ' | ' + filedBy + ' (' + role + ') | decision "' + decision + '" | release stays refused');
+    }
     if (sigs.sameFiler) {
       // v20.8: one person filed under both roles. That is one key, not two.
       systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
@@ -3373,7 +3384,8 @@ function decisionAlerts_(v) {
     if (haveTraining && haveMedical) {
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
-        q.getRange(qRow, 6).setValue(decision);
+        // the closing decision is a key's own decision, never a non-qualifying one
+        q.getRange(qRow, 6).setValue(thisIsKey ? decision : sigs[DUAL_ROLE_MEDICAL_V19].decision);
         q.getRange(qRow, 7).setValue('Training + Medical Director');
         q.getRange(qRow, 8).setValue(new Date());
       }
@@ -3396,6 +3408,9 @@ function decisionAlerts_(v) {
     }
 
     var missingRole = haveTraining ? DUAL_ROLE_MEDICAL_V19 : DUAL_ROLE_TRAINING_V19;
+    var stillNeeded = [];
+    if (!haveTraining) stillNeeded.push(DUAL_ROLE_TRAINING_V19);
+    if (!haveMedical) stillNeeded.push(DUAL_ROLE_MEDICAL_V19);
     var missingMail = haveTraining ? CONFIG.MD_EMAIL : CONFIG.TCO_EMAIL;
     if (qRow > 0) {
       S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue('AWAITING ' + missingRole.toUpperCase());
@@ -3414,6 +3429,7 @@ function decisionAlerts_(v) {
       'Already filed by: ' + filedBy + ' (' + role + ')\n' +
       'Their decision: ' + decision + '\n' +
       'Their rationale: ' + String(v[6] || '') + '\n\n' +
+      (notKeyWhy ? notKeyWhy + '\nStill needed: ' + stillNeeded.join(' and ') + '.\n\n' : '') +
       'Releasing a paramedic to independent practice requires both the ' +
       DUAL_ROLE_TRAINING_V19 + ' and the ' + DUAL_ROLE_MEDICAL_V19 + '.\n' +
       'The 72-hour queue item stays open until you file.\n\n' +
@@ -3422,7 +3438,7 @@ function decisionAlerts_(v) {
       'is recorded permanently and separately from theirs.');
 
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
-      trainee + ' | have ' + role + ' | need ' + missingRole);
+      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + '));
     return;
   }
 
@@ -8762,6 +8778,21 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
     .setFontColor(TV.MUTE).setWrap(true);
 }
 
+/** v20.8 (CONTRACT Phase 2b rule B; the portal applies the same rule).
+ *  The DECISION values that make a 16 DECISIONS RAW filing a release key.
+ *  Values seen in production: Approved, Released, Reviewed : No Action. Only
+ *  the affirmative two count; adding to this list is a policy decision. */
+var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
+
+/** v20.8 (rule B). True only when a filing is a release key: ITEM TYPE is
+ *  'Advancement review' and DECISION, normalised (trimmed, inner whitespace
+ *  collapsed, case-folded), is exactly 'approved' or 'released'. Anything
+ *  else (e.g. 'Reviewed : No Action', blank, unknown) is not a key. */
+function releaseKeyDecisionV20_8_(itemType, decision) {
+  var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
+  return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
+}
+
 function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var out = {};
   var dec = ss().getSheetByName(TAB.DECISIONS);
@@ -8769,6 +8800,7 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var want = normalizeNameV20_1_(trainee);
   var byRole = {};
   byRole[DUAL_ROLE_TRAINING_V19] = []; byRole[DUAL_ROLE_MEDICAL_V19] = [];
+  out.nonQualifying = [];
   dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues().forEach(function (r) {
     if (!want || normalizeNameV20_1_(r[3]) !== want) return;
     if (String(r[4]).trim() !== String(itemType).trim()) return;
@@ -8776,6 +8808,12 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
     if (sinceMs && ts < sinceMs) return;
     var role = String(r[2] || '').trim();
     if (!byRole[role]) return;
+    // v20.8 (rule B): a filing that does not approve or release is kept on
+    // 16 DECISIONS RAW but is not a key. Fail closed; the caller logs it.
+    if (!releaseKeyDecisionV20_8_(r[4], r[5])) {
+      out.nonQualifying.push({ ts: ts, role: role, by: String(r[1] || '').trim(), decision: String(r[5] || '').trim() });
+      return;
+    }
     byRole[role].push({ ts: ts, by: String(r[1] || '').trim(), byNorm: normalizeNameV20_1_(r[1]),
       decision: String(r[5] || '').trim(), rationale: String(r[6] || '').trim(), effective: r[7] });
   });

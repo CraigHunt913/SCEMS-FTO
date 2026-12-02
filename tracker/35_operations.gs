@@ -122,6 +122,17 @@ function decisionAlerts_(v) {
     var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
     var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
     var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
+    // v20.8 (CONTRACT rule B): this filing counts as a key only if it approves
+    // or releases. Anything else is kept on 16 DECISIONS RAW and logged; the
+    // release stays refused until a qualifying filing arrives.
+    var thisIsKey = releaseKeyDecisionV20_8_(itemType, decision);
+    var notKeyWhy = thisIsKey ? '' :
+      'The filing by ' + filedBy + ' (' + role + ') with decision "' + decision + '" is NOT A RELEASE KEY: ' +
+      'only Approved or Released on an Advancement review counts. It is kept on 16 DECISIONS RAW.';
+    if (!thisIsKey) {
+      systemLog_('WARN', 'PARAMEDIC RELEASE : FILING NOT A RELEASE KEY',
+        trainee + ' | ' + filedBy + ' (' + role + ') | decision "' + decision + '" | release stays refused');
+    }
     if (sigs.sameFiler) {
       // v20.8: one person filed under both roles. That is one key, not two.
       systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
@@ -132,7 +143,8 @@ function decisionAlerts_(v) {
     if (haveTraining && haveMedical) {
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
-        q.getRange(qRow, 6).setValue(decision);
+        // the closing decision is a key's own decision, never a non-qualifying one
+        q.getRange(qRow, 6).setValue(thisIsKey ? decision : sigs[DUAL_ROLE_MEDICAL_V19].decision);
         q.getRange(qRow, 7).setValue('Training + Medical Director');
         q.getRange(qRow, 8).setValue(new Date());
       }
@@ -155,6 +167,9 @@ function decisionAlerts_(v) {
     }
 
     var missingRole = haveTraining ? DUAL_ROLE_MEDICAL_V19 : DUAL_ROLE_TRAINING_V19;
+    var stillNeeded = [];
+    if (!haveTraining) stillNeeded.push(DUAL_ROLE_TRAINING_V19);
+    if (!haveMedical) stillNeeded.push(DUAL_ROLE_MEDICAL_V19);
     var missingMail = haveTraining ? CONFIG.MD_EMAIL : CONFIG.TCO_EMAIL;
     if (qRow > 0) {
       S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue('AWAITING ' + missingRole.toUpperCase());
@@ -173,6 +188,7 @@ function decisionAlerts_(v) {
       'Already filed by: ' + filedBy + ' (' + role + ')\n' +
       'Their decision: ' + decision + '\n' +
       'Their rationale: ' + String(v[6] || '') + '\n\n' +
+      (notKeyWhy ? notKeyWhy + '\nStill needed: ' + stillNeeded.join(' and ') + '.\n\n' : '') +
       'Releasing a paramedic to independent practice requires both the ' +
       DUAL_ROLE_TRAINING_V19 + ' and the ' + DUAL_ROLE_MEDICAL_V19 + '.\n' +
       'The 72-hour queue item stays open until you file.\n\n' +
@@ -181,7 +197,7 @@ function decisionAlerts_(v) {
       'is recorded permanently and separately from theirs.');
 
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
-      trainee + ' | have ' + role + ' | need ' + missingRole);
+      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + '));
     return;
   }
 

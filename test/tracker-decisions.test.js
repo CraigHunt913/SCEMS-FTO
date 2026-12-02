@@ -57,6 +57,38 @@ file(' chief synthetic', 'Medical Director', 'Released');
 ok(!q()[5], 'the same filer is recognised through spacing and case differences');
 
 // ---------------------------------------------------------------- //
+section('Rule B  only an affirmative Advancement-review decision is a release key');
+// ---------------------------------------------------------------- //
+// CONTRACT Phase 2b rule B: a 16 DECISIONS RAW filing is a key only when ITEM
+// TYPE is 'Advancement review' and DECISION, normalised, is exactly
+// 'approved' or 'released'. Anything else is a non-qualifying filing.
+world('Syn Paramedic');
+file('Chief Synthetic', 'Division Chief of Training', 'Released');
+file('Doctor Synthetic', 'Medical Director', 'Reviewed : No Action');
+ok(!q()[5] && q()[6] !== 'Training + Medical Director',
+   'a Medical Director "Reviewed : No Action" filing does NOT complete a Paramedic Phase-4 release');
+ok(/AWAITING MEDICAL DIRECTOR/.test(String(q()[6])), 'the item stays AWAITING MEDICAL DIRECTOR (fail closed)');
+ok(S.SYSLOG.some(l => /NOT A RELEASE KEY/.test(l.kind) && /Reviewed : No Action/.test(l.detail)),
+   'and the non-qualifying filing is logged with its decision');
+ok(!S.SENT.some(m => /Release Authorised/.test(m.subject)), 'no release-authorised mail goes out');
+ok(S.SENT.some(m => /not a release key/i.test(m.body) && /Reviewed : No Action/.test(m.body)),
+   'the people asked to act are told why that filing did not count');
+file('Doctor Synthetic', 'Medical Director', '  approved ');
+ok(/^approved$/i.test(String(q()[5])),
+   'a later affirmative Medical Director filing (spacing and case normalised) completes it');
+ok(q()[6] === 'Training + Medical Director', 'with both keys recorded');
+
+world('Syn Paramedic');
+file('Chief Synthetic', 'Division Chief of Training', 'Reviewed : No Action');
+file('Doctor Synthetic', 'Medical Director', 'Released');
+ok(!q()[5] && /AWAITING DIVISION CHIEF OF TRAINING/.test(String(q()[6])),
+   'a training "Reviewed : No Action" is not the training key either; the item waits for the Division Chief of Training');
+ok(releaseKeyDecisionV20_8_('Advancement review', 'Released') && releaseKeyDecisionV20_8_(' advancement  REVIEW', ' APPROVED ') &&
+   !releaseKeyDecisionV20_8_('Advancement review', 'Reviewed : No Action') && !releaseKeyDecisionV20_8_('Advancement review', '') &&
+   !releaseKeyDecisionV20_8_('Advancement review', 'Approved with conditions') && !releaseKeyDecisionV20_8_('NRT outcome', 'Released'),
+   'the accepted set is exactly approved / released on an Advancement review; nothing else is added');
+
+// ---------------------------------------------------------------- //
 section('B-08  the check fails closed when the trainee lookup misses');
 // ---------------------------------------------------------------- //
 world('Syn  Paramedic');                       // interior double space on the master
