@@ -371,6 +371,7 @@ function reconcileIngestionV20_1() {
 /** Replays one form response through its owning handler. Idempotent:
  *  the ledger key prevents double-writing if it already processed. */
 function replayResponseV20_1(formId, responseId) {
+  var deny8 = editorOnlyV20_8_('replayResponseV20_1'); if (deny8) return deny8;
   var f = FormApp.openById(formId);
   var title = String(f.getTitle() || '').trim();
   var resp = f.getResponse(responseId);

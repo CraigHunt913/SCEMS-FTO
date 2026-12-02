@@ -62,6 +62,7 @@ function isTestMode_() {
 
 /** Turns live delivery on. Confirmation dialog when a UI is present. */
 function goLive() {
+  var deny8 = editorOnlyV20_8_('goLive'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('CHANGE DELIVERY MODE');
   if (denyV20_2) return denyV20_2;
   var ui = null;
@@ -95,6 +96,7 @@ function goLive() {
 
 /** Reverses go-live. Everything reroutes to the test inbox. */
 function backToTestMode() {
+  var deny8 = editorOnlyV20_8_('backToTestMode'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('CHANGE DELIVERY MODE');
   if (denyV20_2) return denyV20_2;
   PropertiesService.getScriptProperties().setProperty(LIVE_FLAG_KEY, 'TEST');

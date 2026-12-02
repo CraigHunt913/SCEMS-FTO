@@ -268,6 +268,7 @@ function weeklyRollup() {
 
 /* ---- ported from zz (effective winner) ---- */
 function modernHome() {
+  var deny8 = editorOnlyV20_8_('modernHome'); if (deny8) return deny8;
   var S = ss();
   var old = S.getSheetByName('HOME');
   if (old) {
@@ -421,6 +422,7 @@ function modernHome() {
 
 /* ---- ported from zz (effective winner) ---- */
 function installRosterBoard() {
+  var deny8 = editorOnlyV20_8_('installRosterBoard'); if (deny8) return deny8;
   var S = ss();
   var h = S.getSheetByName('HOME');
   if (!h) return;
@@ -1694,6 +1696,7 @@ function skillAuditFindingsV20_() {
 /* ---- ported from zz (effective winner) ---- */
 /** Adds the REVIEW column. Run once. */
 function setupQueueReviewV20() {
+  var deny8 = editorOnlyV20_8_('setupQueueReviewV20'); if (deny8) return deny8;
   var q = ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q) return 'Validation queue not found.';
 

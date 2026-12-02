@@ -79,6 +79,7 @@ function previewPhantomRepairV20_1() {
 /** APPLY: reopen the phantoms, then record them through the validated
  *  stranded-decision path (closed trainees included). Token-gated. */
 function fixPhantomsNowV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('fixPhantomsNowV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'FIX PHANTOMS') {
     return 'Not run. Review previewPhantomRepairV20_1(), then call fixPhantomsNowV20_1("FIX PHANTOMS").';
   }
@@ -112,10 +113,16 @@ function fixPhantomsNowV20_1(confirmToken) {
 }
 
 /** One-click runner for the phantom repair (token baked in). */
-function stepD_fixPhantoms() { Logger.log(fixPhantomsNowV20_1('FIX PHANTOMS')); }
+function stepD_fixPhantoms() {
+  var deny8 = editorOnlyV20_8_('stepD_fixPhantoms'); if (deny8) return deny8;
+  Logger.log(fixPhantomsNowV20_1('FIX PHANTOMS'));
+}
 
 /** One-click runner: replay everything lost since the restore point. */
-function stepE_replayLostResponses() { Logger.log(replayMissingSinceV20_1_('8/5/2026')); }
+function stepE_replayLostResponses() {
+  var deny8 = editorOnlyV20_8_('stepE_replayLostResponses'); if (deny8) return deny8;
+  Logger.log(replayMissingSinceV20_1_('8/5/2026'));
+}
 
 /** Recovers form submissions that never reached the evidence log.
  *
@@ -260,6 +267,7 @@ function replayMissingSinceV20_1_(cutoffText) {
 /** One-click: backfill the recovered shift evals. Auto-finds the largest
  *  eval-classified response tab, so relink renumbering never breaks it. */
 function stepF_backfillEvals() {
+  var deny8 = editorOnlyV20_8_('stepF_backfillEvals'); if (deny8) return deny8;
   var best = null, bestRows = 0;
   ss().getSheets().forEach(function (sh) {
     if (sh.getName().replace(/[_\s]/g, ' ').toLowerCase().indexOf('form responses') !== 0 &&
@@ -277,6 +285,7 @@ function stepF_backfillEvals() {
 
 /** Auto-find the fullest eval response tab and backfill it. */
 function stepH_backfillNewestEvals() {
+  var deny8 = editorOnlyV20_8_('stepH_backfillNewestEvals'); if (deny8) return deny8;
   var best = null, bestRows = 0;
   ss().getSheets().forEach(function (sh) {
     var kind = '';
@@ -294,6 +303,7 @@ function stepH_backfillNewestEvals() {
 
 /** Diagnose and force-fix the eval form's spreadsheet link. */
 function stepG_fixEvalLink() {
+  var deny8 = editorOnlyV20_8_('stepG_fixEvalLink'); if (deny8) return deny8;
   var out = [];
   var evalId = '';
   storedFormIdsV20_1_().forEach(function (id) {
@@ -331,6 +341,7 @@ function stepG_fixEvalLink() {
 
 /** Check and fix every stored form's delivery address. */
 function stepI_fixAllFormLinks() {
+  var deny8 = editorOnlyV20_8_('stepI_fixAllFormLinks'); if (deny8) return deny8;
   var liveId = ss().getId();
   var out = [], relinked = 0;
   storedFormIdsV20_1_().forEach(function (id) {
@@ -368,6 +379,7 @@ function stepI_fixAllFormLinks() {
 
 /** Backfill every hub form kind from its fullest response tab. */
 function stepJ_backfillAllHubTabs() {
+  var deny8 = editorOnlyV20_8_('stepJ_backfillAllHubTabs'); if (deny8) return deny8;
   var mirrors = [TAB.EVAL, TAB.REFLECT, TAB.URGENT, TAB.DECISIONS];
   var best = { eval: null, reflect: null, urgent: null, decision: null };
   ss().getSheets().forEach(function (sh) {
@@ -399,6 +411,7 @@ function backfillRowKeysV20_1_(ts, a, b) {
 
 /** INTENTIONAL OVERRIDE : hub backfill with the minute-tolerant matcher. */
 function backfillHubTabV20_1(tabName) {
+  var deny8 = editorOnlyV20_8_('backfillHubTabV20_1'); if (deny8) return deny8;
   var S = ss();
   var src = S.getSheetByName(tabName);
   if (!src) {
@@ -546,6 +559,7 @@ function previewBackfillCleanupV20_1() {
 
 /** APPLY the cleanup. Token baked into the stepK runner. */
 function applyBackfillCleanupV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyBackfillCleanupV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'CLEAN BACKFILL') {
     return 'Not run. Review previewBackfillCleanupV20_1(), then use stepK_cleanBackfill.';
   }
@@ -579,10 +593,14 @@ function applyBackfillCleanupV20_1(confirmToken) {
 }
 
 /** One-click runner, token baked in. */
-function stepK_cleanBackfill() { Logger.log(applyBackfillCleanupV20_1('CLEAN BACKFILL')); }
+function stepK_cleanBackfill() {
+  var deny8 = editorOnlyV20_8_('stepK_cleanBackfill'); if (deny8) return deny8;
+  Logger.log(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+}
 
 /** One-click: acknowledge historical form responses in the ledger. */
 function stepL_acknowledgeHistorical() {
+  var deny8 = editorOnlyV20_8_('stepL_acknowledgeHistorical'); if (deny8) return deny8;
   var cutoff = parseDateSafeV20_1_('8/5/2026');
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
   if (!ledger.ok) { Logger.log('Ledger not present.'); return; }
@@ -631,7 +649,10 @@ function stepL_acknowledgeHistorical() {
  *  One response failing does not stop the rest. Each is reported by name.
  *
  *  catchUpUnprocessedPreview() shows what it would do and writes nothing. */
-function catchUpUnprocessed() { return catchUpUnprocessedV20_2_(false); }
+function catchUpUnprocessed() {
+  var deny8 = editorOnlyV20_8_('catchUpUnprocessed'); if (deny8) return deny8;
+  return catchUpUnprocessedV20_2_(false);
+}
 
 function catchUpUnprocessedPreview() { return catchUpUnprocessedV20_2_(true); }
 

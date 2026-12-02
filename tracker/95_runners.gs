@@ -93,7 +93,10 @@ function MAKE_IT_SIMPLE() {
 }
 
 /** Alias kept so older instructions that say SIMPLIFY_EVERYTHING still work. */
-function SIMPLIFY_EVERYTHING() { return MAKE_IT_SIMPLE(); }
+function SIMPLIFY_EVERYTHING() {
+  var deny8 = editorOnlyV20_8_('SIMPLIFY_EVERYTHING'); if (deny8) return deny8;
+  return MAKE_IT_SIMPLE();
+}
 
 /**
  * Correctness of the estate — not cosmetics.
@@ -208,6 +211,7 @@ function ELITE_ESTATE_FINISH() {
 
 /** Menu wrapper: archive form copies with the required token after confirm. */
 function archiveFormCopiesPrompt() {
+  var deny8 = editorOnlyV20_8_('archiveFormCopiesPrompt'); if (deny8) return deny8;
   var ui = SpreadsheetApp.getUi();
   var n = formCopyInventoryV20_6_(true).length;
   var conf = ui.alert(
@@ -221,6 +225,7 @@ function archiveFormCopiesPrompt() {
 
 /** Menu wrapper: apply engine repair after confirm. */
 function applyEngineRepairPrompt() {
+  var deny8 = editorOnlyV20_8_('applyEngineRepairPrompt'); if (deny8) return deny8;
   var ui = SpreadsheetApp.getUi();
   var preview = previewEngineRepairV20_6();
   var conf = ui.alert(
@@ -339,6 +344,7 @@ function FIX_MY_SHEETS() {
  *  Safe to run again at any time. It writes no records and deletes nothing.
  */
 function START_HERE() {
+  var deny8 = editorOnlyV20_8_('START_HERE'); if (deny8) return deny8;
   var who = '';
   try { who = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   if (!who) {
@@ -374,6 +380,7 @@ function START_HERE() {
  *  It stops at the first step that fails and tells you which one, because a
  *  later step run against a broken earlier one is how you get a mess. */
 function goLiveChecklistV20_2(operatorEmail) {
+  var deny8 = editorOnlyV20_8_('goLiveChecklistV20_2'); if (deny8) return deny8;
   var L = ['SCEMS ' + SCEMS_VERSION + ' — DEPLOYMENT CHECKLIST', ''];
   var failed = '';
 
@@ -504,6 +511,7 @@ function deploymentStatusV20_2() {
  * Division Chief of Training present and run this function again.
  */
 function deploymentPreflight() {
+  var deny8 = editorOnlyV20_8_('deploymentPreflight'); if (deny8) return deny8;
   var S = ss();
   var blockers = [];
   var warnings = [];
@@ -718,10 +726,14 @@ function engineRows() {
 }
 
 /** Alias — same as repairAllTriggersNow. Portal docs say installTriggers. */
-function installTriggers() { return repairAllTriggersNow(); }
+function installTriggers() {
+  var deny8 = editorOnlyV20_8_('installTriggers'); if (deny8) return deny8;
+  return repairAllTriggersNow();
+}
 
 /** Rebuilds every SCEMS trigger from scratch. Run after any trigger loss. */
 function repairAllTriggersNow() {
+  var deny8 = editorOnlyV20_8_('repairAllTriggersNow'); if (deny8) return deny8;
   var managed = MANAGED_TRIGGER_HANDLERS.concat(['onSkillsGridSubmitV20', 'onHandoverSubmitV19']);
   var removed = 0;
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -756,6 +768,7 @@ function repairAllTriggersNow() {
 /** Rebuilds the stored form-ID list by scanning Drive for the nine SCEMS
  *  forms, preferring copies linked to this spreadsheet. */
 function rebuildFormIdsNow() {
+  var deny8 = editorOnlyV20_8_('rebuildFormIdsNow'); if (deny8) return deny8;
   var wanted = Object.keys(FORM_TITLES).map(function (k) { return FORM_TITLES[k]; });
   var byTitle = {};
   var it = DriveApp.searchFiles("mimeType = 'application/vnd.google-apps.form' and title contains 'SCEMS'");
@@ -784,13 +797,22 @@ function rebuildFormIdsNow() {
 }
 
 /** Links pre-v20.1 sign-off records to their queue request IDs. */
-function stepA_linkLegacy() { Logger.log(applyLinkDecisionsV20_1('LINK LEGACY')); }
+function stepA_linkLegacy() {
+  var deny8 = editorOnlyV20_8_('stepA_linkLegacy'); if (deny8) return deny8;
+  Logger.log(applyLinkDecisionsV20_1('LINK LEGACY'));
+}
 
 /** Records the stranded decisions, including closed-trainee rows. */
-function stepB_recordStranded() { Logger.log(applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED')); }
+function stepB_recordStranded() {
+  var deny8 = editorOnlyV20_8_('stepB_recordStranded'); if (deny8) return deny8;
+  Logger.log(applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED'));
+}
 
 /** Re-runs the additive migration (safe to repeat any time). */
-function stepC_migrationTopUp() { Logger.log(applyMigrationV20_1('APPLY V20_1')); }
+function stepC_migrationTopUp() {
+  var deny8 = editorOnlyV20_8_('stepC_migrationTopUp'); if (deny8) return deny8;
+  Logger.log(applyMigrationV20_1('APPLY V20_1'));
+}
 
 /** The two safe tracker jobs, in one go.
  *
@@ -800,6 +822,7 @@ function stepC_migrationTopUp() { Logger.log(applyMigrationV20_1('APPLY V20_1'))
  *  Turning mail on stays a separate, deliberate act: run whichMode() to read
  *  who starts receiving, then goLive() when you mean it. */
 function FINISH_TRACKER() {
+  var deny8 = editorOnlyV20_8_('FINISH_TRACKER'); if (deny8) return deny8;
   var L = ['FINISHING THE TRACKER', ''];
 
   L.push('1. The responses nothing was listening for');

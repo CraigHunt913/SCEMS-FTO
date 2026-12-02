@@ -56,7 +56,10 @@ function freshStartReport() { return freshStartV20_6_(''); }
 
 /** Do it. The token names the spreadsheet so it cannot be run on the wrong one
  *  by pasting a command from somewhere else. */
-function freshStartClean(confirmToken) { return freshStartV20_6_(confirmToken); }
+function freshStartClean(confirmToken) {
+  var deny8 = editorOnlyV20_8_('freshStartClean'); if (deny8) return deny8;
+  return freshStartV20_6_(confirmToken);
+}
 
 function freshStartV20_6_(confirmToken) {
   var book = ss();

@@ -218,6 +218,8 @@ function deciderAuthorityV20_1_(decidedByText) {
 function onSheetEdit(e) {
   try {
     var sh = e.range.getSheet();
+    // v20.8: a real edit event carries a Range; google.script.run cannot send one.
+    TRIGGER_CONTEXT_V20_8_ = 'onSheetEdit';
     var name = sh.getName();
 
     // v20.3: the TRAINEES console owns its own ticks.
@@ -305,6 +307,8 @@ function onSheetEdit(e) {
     }
   } catch (err) {
     systemLog_('ERROR', 'EDIT HANDLER FAILED', String(err));
+  } finally {
+    TRIGGER_CONTEXT_V20_8_ = '';
   }
 }
 
@@ -441,6 +445,7 @@ function statusForDecisionV20_1_(decision) {
 /** Menu action: records every OPEN row whose four fields are complete.
  *  One lock for the batch; sequential, no per-cell storms; per-row report. */
 function recordPendingDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('recordPendingDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   var candidates = [];
@@ -605,6 +610,7 @@ function previewStrandedDecisionsV20_1() {
  *  the validated path, preserving the original decider/date/rationale.
  *  Closed-trainee rows are skipped unless explicitly included. */
 function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
+  var deny8 = editorOnlyV20_8_('applyStrandedDecisionsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'RECORD STRANDED') {
     return 'Not run. Call applyStrandedDecisionsV20_1("RECORD STRANDED") after reviewing the preview.';
   }
@@ -660,6 +666,7 @@ var PHASES_V20_1 = ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4'];
 /** Applies an approved advancement atomically: master phase + phase-start
  *  date + assignment history + audit + notification, under one lock. */
 function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale) {
+  var deny8 = editorOnlyV20_8_('applyAdvancementV20_1'); if (deny8) return deny8;
   return withScriptLockV20_1_('applyAdvancement', 30000, function () {
     var resolved = resolveTraineeV20_1_(traineeName);
     if (!resolved.ok || !resolved.record) {
@@ -853,6 +860,7 @@ function previewLinkDecisionsV20_1() {
 /** APPLY: writes each REQUEST ID into its matched legacy sign-off row's
  *  empty REQUEST ID cell. Nothing else changes. */
 function applyLinkDecisionsV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyLinkDecisionsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'LINK LEGACY') {
     return 'Not run. Review previewLinkDecisionsV20_1(), then call applyLinkDecisionsV20_1("LINK LEGACY").';
   }

@@ -124,6 +124,7 @@ function previewMigrationV20_1() {
 /** THE APPLY STEP. Requires the literal confirmation token. Additive
  *  only; verifies each step and reports it. */
 function applyMigrationV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyMigrationV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'APPLY V20_1') {
     return 'Not run. Review previewMigrationV20_1(), then call applyMigrationV20_1("APPLY V20_1").';
   }
@@ -271,6 +272,7 @@ function migrationRollbackNotesV20_1() {
 /** Removes ONLY the four migration-created sheets, ONLY when marked and
  *  ONLY when they contain no data rows. */
 function removeMigrationSheetsV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('removeMigrationSheetsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'REMOVE EMPTY V20_1 SHEETS') {
     return 'Not run. Call removeMigrationSheetsV20_1("REMOVE EMPTY V20_1 SHEETS").';
   }

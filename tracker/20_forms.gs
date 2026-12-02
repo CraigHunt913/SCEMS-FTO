@@ -311,6 +311,7 @@ function onHandoverSubmitV19(e) {
  *  within the domain OR verified collected email. Updates IN PLACE.
  *  Reports what it changed; never recreates the form. */
 function hardenHandoverFormV20_1() {
+  var deny8 = editorOnlyV20_8_('hardenHandoverFormV20_1'); if (deny8) return deny8;
   var f = getStoredFormV19_(FORM_TITLES.HANDOVER);
   if (!f) return 'Handover form not found in FORM_IDS.';
   var notes = [];
@@ -333,6 +334,7 @@ function hardenHandoverFormV20_1() {
 /** Ensures the three level forms verify identity and deliver responses to
  *  this spreadsheet. In place; never recreates. */
 function hardenLevelFormsV20_1() {
+  var deny8 = editorOnlyV20_8_('hardenLevelFormsV20_1'); if (deny8) return deny8;
   var L = [];
   SKILL_LEVELS_V20.forEach(function (level) {
     var f = getStoredFormV19_(levelFormTitleV20_(level));

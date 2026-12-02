@@ -1358,6 +1358,7 @@ function makeQueueReadableV20_1() {
 
 /** Run once. Makes tab 20 explain itself and stop blocking honest dates. */
 function fixQueueEntryUxV20_1() {
+  var deny8 = editorOnlyV20_8_('fixQueueEntryUxV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) {
     try { SpreadsheetApp.getUi().alert('Queue tab not found; nothing changed.'); } catch (e0) {}
@@ -1619,6 +1620,7 @@ function ackFlagStyleV20_1(optSilent) {
 }
 
 function fixAllFlagsNowV20_1() {
+  var deny8 = editorOnlyV20_8_('fixAllFlagsNowV20_1'); if (deny8) return deny8;
   var ui = null;
   try { ui = SpreadsheetApp.getUi(); } catch (e0) {}
   var au = getSheetOrNullV20_1_(TAB.AUDIT);
@@ -1773,6 +1775,7 @@ function simplifyFlagsV20_1() {
 
 /** Reversal: strips the ACK wrapper, restoring the original formulas. */
 function unwrapAuditFormulasV20_1() {
+  var deny8 = editorOnlyV20_8_('unwrapAuditFormulasV20_1'); if (deny8) return deny8;
   var au = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!au) return 'Tab 13 not found.';
   var fmls = au.getRange(5, 2, 40, 6).getFormulas();

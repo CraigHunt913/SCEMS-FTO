@@ -177,6 +177,7 @@ function formEstateReport() {
  * Never trashes. Never touches a live FORM_IDS form. Safe to run twice.
  */
 function archiveFormCopies(confirmToken) {
+  var deny8 = editorOnlyV20_8_('archiveFormCopies'); if (deny8) return deny8;
   return archiveFormCopiesV20_6_(confirmToken);
 }
 

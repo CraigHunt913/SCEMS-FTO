@@ -75,6 +75,7 @@ function isTestMode_() {
 
 /** Turns live delivery on. Confirmation dialog when a UI is present. */
 function goLive() {
+  var deny8 = editorOnlyV20_8_('goLive'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('CHANGE DELIVERY MODE');
   if (denyV20_2) return denyV20_2;
   var ui = null;
@@ -108,6 +109,7 @@ function goLive() {
 
 /** Reverses go-live. Everything reroutes to the test inbox. */
 function backToTestMode() {
+  var deny8 = editorOnlyV20_8_('backToTestMode'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('CHANGE DELIVERY MODE');
   if (denyV20_2) return denyV20_2;
   PropertiesService.getScriptProperties().setProperty(LIVE_FLAG_KEY, 'TEST');
@@ -616,13 +618,88 @@ var OPERATOR_PROP_V20_2 = 'SCEMS_OPERATOR_EMAIL';
  *  at decision time and treating it as authority. */
 var IDENTITY_TIERS_V20_2 = ['ACTIVE', 'EFFECTIVE', 'OPERATOR'];
 
+/* ---------------------------------------------------------------- *
+ *  Execution context  (v20.8)
+ *
+ *  The tracker is also deployed as a web app (doGet). Every HtmlService
+ *  page a web app serves carries google.script.run, and google.script.run
+ *  can call ANY function in this project whose name does not end in an
+ *  underscore: goLive, setOperatorAccountV20_2, the apply/repair runners,
+ *  all of them. When that deployment executes as its owner, a visitor the
+ *  platform does not name has an empty active user and the owner as the
+ *  effective user, so the EFFECTIVE tier used to answer "the owner" and
+ *  every role gate passed.
+ *
+ *  Apps Script has no call that says "this execution came from
+ *  google.script.run", so trust is established positively instead:
+ *    UI       SpreadsheetApp.getUi() answers only inside the spreadsheet
+ *             (a menu click or dialog). Only an editor of the spreadsheet
+ *             gets there, and an editor can already open the script.
+ *    TRIGGER  set for the length of an installable-trigger execution whose
+ *             event carried real platform objects (google.script.run can
+ *             only send plain data, never a Range).
+ *    EDITOR   the platform names the person and it is the account the
+ *             script runs as (active user non-empty and equal to the
+ *             effective user): the owner in the script editor, or anyone
+ *             running under their own authority.
+ *  A web request is none of these, so it can never borrow the owner.
+ * ---------------------------------------------------------------- */
+
+/** Set by a genuine installable-trigger entry point for its own execution
+ *  only (each Apps Script execution starts with fresh globals). '' otherwise. */
+var TRIGGER_CONTEXT_V20_8_ = '';
+
+/** True when a spreadsheet UI is present (menu, dialog, sidebar). */
+function uiContextV20_8_() {
+  try { return !!SpreadsheetApp.getUi(); } catch (e) { return false; }
+}
+
+/** The attested tiers (EFFECTIVE, OPERATOR) may be used only where the
+ *  platform puts a human or a genuine trigger behind the call. */
+function attestedTiersAllowedV20_8_() {
+  return !!TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_();
+}
+
+/** Editor-only / destructive entry points call this first.
+ *  Returns '' when the caller is trusted, else the refusal (logged).
+ *  Allowed: the owner in the script editor (active user non-empty and equal
+ *  to the effective user), a menu click inside the spreadsheet, or a
+ *  genuine trigger execution. Refused: everything else, which includes any
+ *  web-app visitor calling the function through google.script.run. */
+function editorOnlyV20_8_(fnName) {
+  var a = '', f = '';
+  try { a = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
+  try { f = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e2) {}
+  if (a && f && a === f) return '';
+  if (TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_()) return '';
+  var msg = 'REFUSED : ' + fnName + '\n\n' +
+    'This is an editor-only action. Run it from the script editor as the\n' +
+    'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
+    'from the web app or by an unnamed caller. Nothing was changed.';
+  try {
+    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', fnName + ' | active ' + (a || '(none)') +
+      ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
+      ' | no spreadsheet UI, no trigger');
+  } catch (e3) {}
+  Logger.log(msg);
+  return msg;
+}
+
 /** Resolves who is acting. Returns { email, tier, verified, note }.
- *  email is '' only when nothing could identify the session at all. */
+ *  email is '' only when nothing could identify the session at all.
+ *  v20.8: the attested tiers are not consulted outside a spreadsheet UI or
+ *  a genuine trigger, so a web request can never resolve to the owner. */
 function identityV20_2_() {
   var e1 = '';
   try { e1 = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   if (e1) {
     return { email: e1, tier: 'ACTIVE', verified: true, note: '' };
+  }
+
+  if (!attestedTiersAllowedV20_8_()) {
+    return { email: '', tier: '', verified: false,
+      note: 'the platform named nobody, and this is not a spreadsheet menu or a trigger ' +
+            '(for example a web-app request), so the script owner is not used as the actor' };
   }
 
   var e2 = '';
@@ -665,6 +742,7 @@ function identityStampV20_2_(id) {
  *  does not restore the v20.1 hole, which let anyone who typed "Medical
  *  Director" into a cell sign off a clinical competency. */
 function setOperatorAccountV20_2(email) {
+  var deny8 = editorOnlyV20_8_('setOperatorAccountV20_2'); if (deny8) return deny8;
   var e = String(email || '').trim().toLowerCase();
   if (!e) {
     var cur = PropertiesService.getScriptProperties().getProperty(OPERATOR_PROP_V20_2) || '(none)';
@@ -2289,6 +2367,7 @@ function onHandoverSubmitV19(e) {
  *  within the domain OR verified collected email. Updates IN PLACE.
  *  Reports what it changed; never recreates the form. */
 function hardenHandoverFormV20_1() {
+  var deny8 = editorOnlyV20_8_('hardenHandoverFormV20_1'); if (deny8) return deny8;
   var f = getStoredFormV19_(FORM_TITLES.HANDOVER);
   if (!f) return 'Handover form not found in FORM_IDS.';
   var notes = [];
@@ -2311,6 +2390,7 @@ function hardenHandoverFormV20_1() {
 /** Ensures the three level forms verify identity and deliver responses to
  *  this spreadsheet. In place; never recreates. */
 function hardenLevelFormsV20_1() {
+  var deny8 = editorOnlyV20_8_('hardenLevelFormsV20_1'); if (deny8) return deny8;
   var L = [];
   SKILL_LEVELS_V20.forEach(function (level) {
     var f = getStoredFormV19_(levelFormTitleV20_(level));
@@ -2706,6 +2786,7 @@ function reconcileIngestionV20_1() {
 /** Replays one form response through its owning handler. Idempotent:
  *  the ledger key prevents double-writing if it already processed. */
 function replayResponseV20_1(formId, responseId) {
+  var deny8 = editorOnlyV20_8_('replayResponseV20_1'); if (deny8) return deny8;
   var f = FormApp.openById(formId);
   var title = String(f.getTitle() || '').trim();
   var resp = f.getResponse(responseId);
@@ -3026,6 +3107,7 @@ function weeklyRollup() {
 
 /* ---- ported from zz (effective winner) ---- */
 function modernHome() {
+  var deny8 = editorOnlyV20_8_('modernHome'); if (deny8) return deny8;
   var S = ss();
   var old = S.getSheetByName('HOME');
   if (old) {
@@ -3179,6 +3261,7 @@ function modernHome() {
 
 /* ---- ported from zz (effective winner) ---- */
 function installRosterBoard() {
+  var deny8 = editorOnlyV20_8_('installRosterBoard'); if (deny8) return deny8;
   var S = ss();
   var h = S.getSheetByName('HOME');
   if (!h) return;
@@ -4452,6 +4535,7 @@ function skillAuditFindingsV20_() {
 /* ---- ported from zz (effective winner) ---- */
 /** Adds the REVIEW column. Run once. */
 function setupQueueReviewV20() {
+  var deny8 = editorOnlyV20_8_('setupQueueReviewV20'); if (deny8) return deny8;
   var q = ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q) return 'Validation queue not found.';
 
@@ -6258,6 +6342,8 @@ function deciderAuthorityV20_1_(decidedByText) {
 function onSheetEdit(e) {
   try {
     var sh = e.range.getSheet();
+    // v20.8: a real edit event carries a Range; google.script.run cannot send one.
+    TRIGGER_CONTEXT_V20_8_ = 'onSheetEdit';
     var name = sh.getName();
 
     // v20.3: the TRAINEES console owns its own ticks.
@@ -6345,6 +6431,8 @@ function onSheetEdit(e) {
     }
   } catch (err) {
     systemLog_('ERROR', 'EDIT HANDLER FAILED', String(err));
+  } finally {
+    TRIGGER_CONTEXT_V20_8_ = '';
   }
 }
 
@@ -6481,6 +6569,7 @@ function statusForDecisionV20_1_(decision) {
 /** Menu action: records every OPEN row whose four fields are complete.
  *  One lock for the batch; sequential, no per-cell storms; per-row report. */
 function recordPendingDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('recordPendingDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   var candidates = [];
@@ -6645,6 +6734,7 @@ function previewStrandedDecisionsV20_1() {
  *  the validated path, preserving the original decider/date/rationale.
  *  Closed-trainee rows are skipped unless explicitly included. */
 function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
+  var deny8 = editorOnlyV20_8_('applyStrandedDecisionsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'RECORD STRANDED') {
     return 'Not run. Call applyStrandedDecisionsV20_1("RECORD STRANDED") after reviewing the preview.';
   }
@@ -6700,6 +6790,7 @@ var PHASES_V20_1 = ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4'];
 /** Applies an approved advancement atomically: master phase + phase-start
  *  date + assignment history + audit + notification, under one lock. */
 function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale) {
+  var deny8 = editorOnlyV20_8_('applyAdvancementV20_1'); if (deny8) return deny8;
   return withScriptLockV20_1_('applyAdvancement', 30000, function () {
     var resolved = resolveTraineeV20_1_(traineeName);
     if (!resolved.ok || !resolved.record) {
@@ -6893,6 +6984,7 @@ function previewLinkDecisionsV20_1() {
 /** APPLY: writes each REQUEST ID into its matched legacy sign-off row's
  *  empty REQUEST ID cell. Nothing else changes. */
 function applyLinkDecisionsV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyLinkDecisionsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'LINK LEGACY') {
     return 'Not run. Review previewLinkDecisionsV20_1(), then call applyLinkDecisionsV20_1("LINK LEGACY").';
   }
@@ -9021,6 +9113,7 @@ function buildSkillValidationQueueV19_() {
 /** Safe install: ensures the three system sheets and layouts exist.
  *  Contains no purge step and no destructive path. */
 function installSkillsV19() {
+  var deny8 = editorOnlyV20_8_('installSkillsV19'); if (deny8) return deny8;
   return withScriptLockV20_1_('installSkillsV19', 30000, function () {
     buildSkillEvidenceLogV19_();
     buildSkillSignoffLogV19_();
@@ -9060,6 +9153,7 @@ function purgeExamples() {
 /** ZZ TEST cleanup: preview first; delete only rows whose trainee/name
  *  field begins with the ZZ TEST prefix. Never touches other rows. */
 function purgeTestRows(confirmToken) {
+  var deny8 = editorOnlyV20_8_('purgeTestRows'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('DELETE TEST ROWS');
   if (denyV20_2) return denyV20_2;
   var targets = [
@@ -9211,6 +9305,7 @@ function verifyPortalV20_1() {
  *  leadership surfaces visible. Hiding is usability, not security —
  *  security is the editor list, reported by permissionsAuditV20_1(). */
 function applyOperationalTabsV20_1() {
+  var deny8 = editorOnlyV20_8_('applyOperationalTabsV20_1'); if (deny8) return deny8;
   var S = ss();
   var visible = ['HOME', TAB.MASTER, TAB.SKILL_VALIDATION, TAB.TRAINEE_SKILLS,
                  TAB.CATALOG, TAB.QUEUE, TAB.AUDIT];
@@ -9807,7 +9902,10 @@ function previewEngineRepairV20_6() { return engineRepairV20_6_(''); }
  *  near a record, a name, or an address — the twenty-three columns beside it
  *  recalculate on their own once the key is right, and so do the seven tabs
  *  downstream. */
-function applyEngineRepairV20_6(confirmToken) { return engineRepairV20_6_(confirmToken); }
+function applyEngineRepairV20_6(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyEngineRepairV20_6'); if (deny8) return deny8;
+  return engineRepairV20_6_(confirmToken);
+}
 
 function engineRepairV20_6_(confirmToken) {
   var TOKEN = 'REPAIR THE ENGINE KEY COLUMN';
@@ -11234,6 +11332,7 @@ function makeQueueReadableV20_1() {
 
 /** Run once. Makes tab 20 explain itself and stop blocking honest dates. */
 function fixQueueEntryUxV20_1() {
+  var deny8 = editorOnlyV20_8_('fixQueueEntryUxV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) {
     try { SpreadsheetApp.getUi().alert('Queue tab not found; nothing changed.'); } catch (e0) {}
@@ -11495,6 +11594,7 @@ function ackFlagStyleV20_1(optSilent) {
 }
 
 function fixAllFlagsNowV20_1() {
+  var deny8 = editorOnlyV20_8_('fixAllFlagsNowV20_1'); if (deny8) return deny8;
   var ui = null;
   try { ui = SpreadsheetApp.getUi(); } catch (e0) {}
   var au = getSheetOrNullV20_1_(TAB.AUDIT);
@@ -11649,6 +11749,7 @@ function simplifyFlagsV20_1() {
 
 /** Reversal: strips the ACK wrapper, restoring the original formulas. */
 function unwrapAuditFormulasV20_1() {
+  var deny8 = editorOnlyV20_8_('unwrapAuditFormulasV20_1'); if (deny8) return deny8;
   var au = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!au) return 'Tab 13 not found.';
   var fmls = au.getRange(5, 2, 40, 6).getFormulas();
@@ -11797,6 +11898,7 @@ function previewMigrationV20_1() {
 /** THE APPLY STEP. Requires the literal confirmation token. Additive
  *  only; verifies each step and reports it. */
 function applyMigrationV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyMigrationV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'APPLY V20_1') {
     return 'Not run. Review previewMigrationV20_1(), then call applyMigrationV20_1("APPLY V20_1").';
   }
@@ -11944,6 +12046,7 @@ function migrationRollbackNotesV20_1() {
 /** Removes ONLY the four migration-created sheets, ONLY when marked and
  *  ONLY when they contain no data rows. */
 function removeMigrationSheetsV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('removeMigrationSheetsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'REMOVE EMPTY V20_1 SHEETS') {
     return 'Not run. Call removeMigrationSheetsV20_1("REMOVE EMPTY V20_1 SHEETS").';
   }
@@ -12025,7 +12128,10 @@ function freshStartReport() { return freshStartV20_6_(''); }
 
 /** Do it. The token names the spreadsheet so it cannot be run on the wrong one
  *  by pasting a command from somewhere else. */
-function freshStartClean(confirmToken) { return freshStartV20_6_(confirmToken); }
+function freshStartClean(confirmToken) {
+  var deny8 = editorOnlyV20_8_('freshStartClean'); if (deny8) return deny8;
+  return freshStartV20_6_(confirmToken);
+}
 
 function freshStartV20_6_(confirmToken) {
   var book = ss();
@@ -12318,6 +12424,7 @@ function formEstateReport() {
  * Never trashes. Never touches a live FORM_IDS form. Safe to run twice.
  */
 function archiveFormCopies(confirmToken) {
+  var deny8 = editorOnlyV20_8_('archiveFormCopies'); if (deny8) return deny8;
   return archiveFormCopiesV20_6_(confirmToken);
 }
 
@@ -12685,6 +12792,7 @@ function previewPhantomRepairV20_1() {
 /** APPLY: reopen the phantoms, then record them through the validated
  *  stranded-decision path (closed trainees included). Token-gated. */
 function fixPhantomsNowV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('fixPhantomsNowV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'FIX PHANTOMS') {
     return 'Not run. Review previewPhantomRepairV20_1(), then call fixPhantomsNowV20_1("FIX PHANTOMS").';
   }
@@ -12718,10 +12826,16 @@ function fixPhantomsNowV20_1(confirmToken) {
 }
 
 /** One-click runner for the phantom repair (token baked in). */
-function stepD_fixPhantoms() { Logger.log(fixPhantomsNowV20_1('FIX PHANTOMS')); }
+function stepD_fixPhantoms() {
+  var deny8 = editorOnlyV20_8_('stepD_fixPhantoms'); if (deny8) return deny8;
+  Logger.log(fixPhantomsNowV20_1('FIX PHANTOMS'));
+}
 
 /** One-click runner: replay everything lost since the restore point. */
-function stepE_replayLostResponses() { Logger.log(replayMissingSinceV20_1_('8/5/2026')); }
+function stepE_replayLostResponses() {
+  var deny8 = editorOnlyV20_8_('stepE_replayLostResponses'); if (deny8) return deny8;
+  Logger.log(replayMissingSinceV20_1_('8/5/2026'));
+}
 
 /** Recovers form submissions that never reached the evidence log.
  *
@@ -12866,6 +12980,7 @@ function replayMissingSinceV20_1_(cutoffText) {
 /** One-click: backfill the recovered shift evals. Auto-finds the largest
  *  eval-classified response tab, so relink renumbering never breaks it. */
 function stepF_backfillEvals() {
+  var deny8 = editorOnlyV20_8_('stepF_backfillEvals'); if (deny8) return deny8;
   var best = null, bestRows = 0;
   ss().getSheets().forEach(function (sh) {
     if (sh.getName().replace(/[_\s]/g, ' ').toLowerCase().indexOf('form responses') !== 0 &&
@@ -12883,6 +12998,7 @@ function stepF_backfillEvals() {
 
 /** Auto-find the fullest eval response tab and backfill it. */
 function stepH_backfillNewestEvals() {
+  var deny8 = editorOnlyV20_8_('stepH_backfillNewestEvals'); if (deny8) return deny8;
   var best = null, bestRows = 0;
   ss().getSheets().forEach(function (sh) {
     var kind = '';
@@ -12900,6 +13016,7 @@ function stepH_backfillNewestEvals() {
 
 /** Diagnose and force-fix the eval form's spreadsheet link. */
 function stepG_fixEvalLink() {
+  var deny8 = editorOnlyV20_8_('stepG_fixEvalLink'); if (deny8) return deny8;
   var out = [];
   var evalId = '';
   storedFormIdsV20_1_().forEach(function (id) {
@@ -12937,6 +13054,7 @@ function stepG_fixEvalLink() {
 
 /** Check and fix every stored form's delivery address. */
 function stepI_fixAllFormLinks() {
+  var deny8 = editorOnlyV20_8_('stepI_fixAllFormLinks'); if (deny8) return deny8;
   var liveId = ss().getId();
   var out = [], relinked = 0;
   storedFormIdsV20_1_().forEach(function (id) {
@@ -12974,6 +13092,7 @@ function stepI_fixAllFormLinks() {
 
 /** Backfill every hub form kind from its fullest response tab. */
 function stepJ_backfillAllHubTabs() {
+  var deny8 = editorOnlyV20_8_('stepJ_backfillAllHubTabs'); if (deny8) return deny8;
   var mirrors = [TAB.EVAL, TAB.REFLECT, TAB.URGENT, TAB.DECISIONS];
   var best = { eval: null, reflect: null, urgent: null, decision: null };
   ss().getSheets().forEach(function (sh) {
@@ -13005,6 +13124,7 @@ function backfillRowKeysV20_1_(ts, a, b) {
 
 /** INTENTIONAL OVERRIDE : hub backfill with the minute-tolerant matcher. */
 function backfillHubTabV20_1(tabName) {
+  var deny8 = editorOnlyV20_8_('backfillHubTabV20_1'); if (deny8) return deny8;
   var S = ss();
   var src = S.getSheetByName(tabName);
   if (!src) {
@@ -13152,6 +13272,7 @@ function previewBackfillCleanupV20_1() {
 
 /** APPLY the cleanup. Token baked into the stepK runner. */
 function applyBackfillCleanupV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyBackfillCleanupV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'CLEAN BACKFILL') {
     return 'Not run. Review previewBackfillCleanupV20_1(), then use stepK_cleanBackfill.';
   }
@@ -13185,10 +13306,14 @@ function applyBackfillCleanupV20_1(confirmToken) {
 }
 
 /** One-click runner, token baked in. */
-function stepK_cleanBackfill() { Logger.log(applyBackfillCleanupV20_1('CLEAN BACKFILL')); }
+function stepK_cleanBackfill() {
+  var deny8 = editorOnlyV20_8_('stepK_cleanBackfill'); if (deny8) return deny8;
+  Logger.log(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+}
 
 /** One-click: acknowledge historical form responses in the ledger. */
 function stepL_acknowledgeHistorical() {
+  var deny8 = editorOnlyV20_8_('stepL_acknowledgeHistorical'); if (deny8) return deny8;
   var cutoff = parseDateSafeV20_1_('8/5/2026');
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
   if (!ledger.ok) { Logger.log('Ledger not present.'); return; }
@@ -13237,7 +13362,10 @@ function stepL_acknowledgeHistorical() {
  *  One response failing does not stop the rest. Each is reported by name.
  *
  *  catchUpUnprocessedPreview() shows what it would do and writes nothing. */
-function catchUpUnprocessed() { return catchUpUnprocessedV20_2_(false); }
+function catchUpUnprocessed() {
+  var deny8 = editorOnlyV20_8_('catchUpUnprocessed'); if (deny8) return deny8;
+  return catchUpUnprocessedV20_2_(false);
+}
 
 function catchUpUnprocessedPreview() { return catchUpUnprocessedV20_2_(true); }
 
@@ -13428,7 +13556,10 @@ function MAKE_IT_SIMPLE() {
 }
 
 /** Alias kept so older instructions that say SIMPLIFY_EVERYTHING still work. */
-function SIMPLIFY_EVERYTHING() { return MAKE_IT_SIMPLE(); }
+function SIMPLIFY_EVERYTHING() {
+  var deny8 = editorOnlyV20_8_('SIMPLIFY_EVERYTHING'); if (deny8) return deny8;
+  return MAKE_IT_SIMPLE();
+}
 
 /**
  * Correctness of the estate — not cosmetics.
@@ -13543,6 +13674,7 @@ function ELITE_ESTATE_FINISH() {
 
 /** Menu wrapper: archive form copies with the required token after confirm. */
 function archiveFormCopiesPrompt() {
+  var deny8 = editorOnlyV20_8_('archiveFormCopiesPrompt'); if (deny8) return deny8;
   var ui = SpreadsheetApp.getUi();
   var n = formCopyInventoryV20_6_(true).length;
   var conf = ui.alert(
@@ -13556,6 +13688,7 @@ function archiveFormCopiesPrompt() {
 
 /** Menu wrapper: apply engine repair after confirm. */
 function applyEngineRepairPrompt() {
+  var deny8 = editorOnlyV20_8_('applyEngineRepairPrompt'); if (deny8) return deny8;
   var ui = SpreadsheetApp.getUi();
   var preview = previewEngineRepairV20_6();
   var conf = ui.alert(
@@ -13674,6 +13807,7 @@ function FIX_MY_SHEETS() {
  *  Safe to run again at any time. It writes no records and deletes nothing.
  */
 function START_HERE() {
+  var deny8 = editorOnlyV20_8_('START_HERE'); if (deny8) return deny8;
   var who = '';
   try { who = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   if (!who) {
@@ -13709,6 +13843,7 @@ function START_HERE() {
  *  It stops at the first step that fails and tells you which one, because a
  *  later step run against a broken earlier one is how you get a mess. */
 function goLiveChecklistV20_2(operatorEmail) {
+  var deny8 = editorOnlyV20_8_('goLiveChecklistV20_2'); if (deny8) return deny8;
   var L = ['SCEMS ' + SCEMS_VERSION + ' — DEPLOYMENT CHECKLIST', ''];
   var failed = '';
 
@@ -13839,6 +13974,7 @@ function deploymentStatusV20_2() {
  * Division Chief of Training present and run this function again.
  */
 function deploymentPreflight() {
+  var deny8 = editorOnlyV20_8_('deploymentPreflight'); if (deny8) return deny8;
   var S = ss();
   var blockers = [];
   var warnings = [];
@@ -14053,10 +14189,14 @@ function engineRows() {
 }
 
 /** Alias — same as repairAllTriggersNow. Portal docs say installTriggers. */
-function installTriggers() { return repairAllTriggersNow(); }
+function installTriggers() {
+  var deny8 = editorOnlyV20_8_('installTriggers'); if (deny8) return deny8;
+  return repairAllTriggersNow();
+}
 
 /** Rebuilds every SCEMS trigger from scratch. Run after any trigger loss. */
 function repairAllTriggersNow() {
+  var deny8 = editorOnlyV20_8_('repairAllTriggersNow'); if (deny8) return deny8;
   var managed = MANAGED_TRIGGER_HANDLERS.concat(['onSkillsGridSubmitV20', 'onHandoverSubmitV19']);
   var removed = 0;
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -14091,6 +14231,7 @@ function repairAllTriggersNow() {
 /** Rebuilds the stored form-ID list by scanning Drive for the nine SCEMS
  *  forms, preferring copies linked to this spreadsheet. */
 function rebuildFormIdsNow() {
+  var deny8 = editorOnlyV20_8_('rebuildFormIdsNow'); if (deny8) return deny8;
   var wanted = Object.keys(FORM_TITLES).map(function (k) { return FORM_TITLES[k]; });
   var byTitle = {};
   var it = DriveApp.searchFiles("mimeType = 'application/vnd.google-apps.form' and title contains 'SCEMS'");
@@ -14119,13 +14260,22 @@ function rebuildFormIdsNow() {
 }
 
 /** Links pre-v20.1 sign-off records to their queue request IDs. */
-function stepA_linkLegacy() { Logger.log(applyLinkDecisionsV20_1('LINK LEGACY')); }
+function stepA_linkLegacy() {
+  var deny8 = editorOnlyV20_8_('stepA_linkLegacy'); if (deny8) return deny8;
+  Logger.log(applyLinkDecisionsV20_1('LINK LEGACY'));
+}
 
 /** Records the stranded decisions, including closed-trainee rows. */
-function stepB_recordStranded() { Logger.log(applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED')); }
+function stepB_recordStranded() {
+  var deny8 = editorOnlyV20_8_('stepB_recordStranded'); if (deny8) return deny8;
+  Logger.log(applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED'));
+}
 
 /** Re-runs the additive migration (safe to repeat any time). */
-function stepC_migrationTopUp() { Logger.log(applyMigrationV20_1('APPLY V20_1')); }
+function stepC_migrationTopUp() {
+  var deny8 = editorOnlyV20_8_('stepC_migrationTopUp'); if (deny8) return deny8;
+  Logger.log(applyMigrationV20_1('APPLY V20_1'));
+}
 
 /** The two safe tracker jobs, in one go.
  *
@@ -14135,6 +14285,7 @@ function stepC_migrationTopUp() { Logger.log(applyMigrationV20_1('APPLY V20_1'))
  *  Turning mail on stays a separate, deliberate act: run whichMode() to read
  *  who starts receiving, then goLive() when you mean it. */
 function FINISH_TRACKER() {
+  var deny8 = editorOnlyV20_8_('FINISH_TRACKER'); if (deny8) return deny8;
   var L = ['FINISHING THE TRACKER', ''];
 
   L.push('1. The responses nothing was listening for');
