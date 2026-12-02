@@ -121,6 +121,7 @@ function formCopyInventoryV20_6_(light) {
 
 /** Read-only: every "Copy of" SCEMS form still sitting in Drive. */
 function formEstateReport() {
+  var deny8 = editorOnlyV20_8_('formEstateReport'); if (deny8) return deny8;
   var L = ['FORM ESTATE REPORT — READ ONLY, nothing was moved', ''];
   var liveIds = [];
   try { liveIds = storedFormIdsV20_1_(); } catch (e) {}

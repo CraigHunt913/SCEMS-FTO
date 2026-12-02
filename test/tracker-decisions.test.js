@@ -28,7 +28,7 @@ function world(masterName, opts) {
 function file(filedBy, role, decision, item) {
   const v = [new Date(), filedBy, role, 'Syn Paramedic', item || 'Advancement review', decision, 'synthetic rationale', new Date()];
   S.SHEETS[DEC].g.push(v.concat(['']));
-  decisionAlerts(v.slice());
+  decisionAlerts_(v.slice());
 }
 const q = () => S.SHEETS[QUEUE].g[4];
 // TEST delivery mode (the default) reroutes mail to the test inbox and names the
@@ -100,18 +100,29 @@ section('B-10  ownership and the 72-hour breach notice');
 // ---------------------------------------------------------------- //
 F.reset();
 tab(QUEUE, F.PROD_HEADERS[QUEUE], []).maxRows = 300;
-queueAdd('Syn Paramedic', 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
+queueAdd_('Syn Paramedic', 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
 ok(S.SHEETS[QUEUE].g[4][3] === 'Medical Director', 'queueAdd records the Medical Director as owner when told to');
-queueAdd('Syn Paramedic', 'Advancement review');
+queueAdd_('Syn Paramedic', 'Advancement review');
 ok(S.SHEETS[QUEUE].g[5][3] === 'Division Chief of Training', 'other items keep the Division Chief of Training as owner');
-ok(/queueAdd\(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19\)/.test(evalAlerts.toString()),
-   'evalAlerts raises the clinical-disagreement item with the Medical Director as owner');
+// Behavioural (was a match on evalAlerts' source text): an evaluation that
+// reports a clinical-readiness disagreement raises the item for the MD.
+F.reset();
+tab(QUEUE, F.PROD_HEADERS[QUEUE], []).maxRows = 300;
+const evalRow = new Array(40).fill('');
+evalRow[EV.TRAINEE] = 'Syn Paramedic'; evalRow[EV.FTO] = 'Syn Fto'; evalRow[EV.SHIFTDATE] = '8/6/2026'; evalRow[EV.CLIN] = 'Yes';
+evalAlerts_(evalRow);
+const raised = S.SHEETS[QUEUE].g.slice(4).filter(r => r && r[1]);
+ok(raised.length === 1 && raised[0][1] === 'Syn Paramedic' && /^Clinical disagreement : Medical Director review$/.test(raised[0][2]) &&
+   raised[0][3] === 'Medical Director',
+   'an evaluation reporting a clinical disagreement raises one "Medical Director review" item owned by the Medical Director');
+ok(S.SENT.some(m => intended(m).indexOf(MD) >= 0 && /Clinical Readiness Disagreement/.test(m.subject)),
+   'and tells the Medical Director');
 
 F.reset();
 tab(TAB.CONTROL, null, [], 1); S.SHEETS[TAB.CONTROL].g[4] = ['', 14];
 prodTab(MASTER, []); prodTab(TAB.EVAL, []); prodTab(TAB.URGENT, []); tab('13 AUDIT - EXCEPTION LOG', ['x'], []); prodTab(DEC, []);
 tab(QUEUE, F.PROD_HEADERS[QUEUE], [[daysAgo(6), 'Syn Paramedic', 'Clinical disagreement : Medical Director review', 'Medical Director', daysAgo(3), '']]);
-engineRows = () => []; refreshAnalyticsV20_1 = () => {}; homeCountersV20_1 = () => {};
+engineRows_ = () => []; refreshAnalyticsV20_1_ = () => {}; homeCountersV20_1_ = () => {};
 dailyChecks();
 const breach = S.SENT.filter(m => /72-Hour/.test(m.subject));
 ok(breach.length > 0 && breach.some(m => intended(m).indexOf(MD) >= 0),

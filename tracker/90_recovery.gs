@@ -48,6 +48,7 @@ function phantomRowsV20_1_() {
 
 /** READ-ONLY preview: what would be repaired, trainee by trainee. */
 function previewPhantomRepairV20_1() {
+  var deny8 = editorOnlyV20_8_('previewPhantomRepairV20_1'); if (deny8) return deny8;
   var list = phantomRowsV20_1_();
   var L = ['PHANTOM REPAIR PREVIEW — READ ONLY. Nothing was written.', ''];
   if (!list.length) {
@@ -106,7 +107,7 @@ function fixPhantomsNowV20_1(confirmToken) {
     '\nPhantoms remaining after repair : ' + after.length +
     '\n\n' + recordResult +
     '\n\nRun reconcileDecisionsV20() to confirm PHANTOM : 0.';
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
@@ -247,7 +248,7 @@ function replayMissingSinceV20_1_(cutoffText) {
     });
   });
 
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   var msg = 'LOST-RESPONSE REPLAY — skills + handover forms, ' +
     (cutoff ? 'submitted on/after ' + dateKeyV20_1_(cutoff) : 'ALL responses, no date cutoff') + '\n\n' +
     'Replayed : ' + replayed +
@@ -457,7 +458,7 @@ function backfillHubTabV20_1(tabName) {
       out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][1] || '').slice(0, 30));
     } catch (e2) { failed++; out.push('FAILED source row ' + (2 + i) + ' : ' + e2); }
   }
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   var msg = 'HUB BACKFILL — "' + src.getName() + '" (' + kind + ')\n\n' +
     'Processed : ' + processed + '\nAlready mirrored (skipped) : ' + skipped +
     '\nFailed : ' + failed + (out.length ? '\n\n' + out.join('\n') : '');
@@ -539,6 +540,7 @@ function backfillCleanupPlanV20_1_() {
 
 /** READ-ONLY preview of the cleanup. */
 function previewBackfillCleanupV20_1() {
+  var deny8 = editorOnlyV20_8_('previewBackfillCleanupV20_1'); if (deny8) return deny8;
   var p = backfillCleanupPlanV20_1_();
   var L = ['BACKFILL CLEANUP PREVIEW — READ ONLY. Nothing was written.', ''];
   L.push('Tab 02 echo rows to delete : ' + p.mirrorDeletes.length + '  (original row kept in every pair)');
@@ -582,7 +584,7 @@ function applyBackfillCleanupV20_1(confirmToken) {
         closedN++;
       });
     }
-    try { refreshHomeNowV20_1(); } catch (eH) {}
+    try { refreshHomeNowV20_1_(); } catch (eH) {}
     var msg = 'BACKFILL CLEANUP COMPLETE\n\nEcho rows deleted from tab 02 : ' + deleted +
       '\nTab 12 items closed : ' + closedN +
       '\n\nRun previewBackfillCleanupV20_1 again — it should report 0 and 0.';
@@ -654,7 +656,10 @@ function catchUpUnprocessed() {
   return catchUpUnprocessedV20_2_(false);
 }
 
-function catchUpUnprocessedPreview() { return catchUpUnprocessedV20_2_(true); }
+function catchUpUnprocessedPreview() {
+  var deny8 = editorOnlyV20_8_('catchUpUnprocessedPreview'); if (deny8) return deny8;
+  return catchUpUnprocessedV20_2_(true);
+}
 
 function catchUpUnprocessedV20_2_(previewOnly) {
   var L = ['CATCHING UP UNPROCESSED RESPONSES' + (previewOnly ? '  — PREVIEW, nothing written' : ''), ''];

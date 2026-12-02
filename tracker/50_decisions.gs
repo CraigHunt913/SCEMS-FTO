@@ -222,6 +222,7 @@ function deciderAuthorityV20_1_(decidedByText) {
  * ---------------------------------------------------------------- */
 
 function onSheetEdit(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onSheetEdit', e); if (deny8) return deny8;
   try {
     var sh = e.range.getSheet();
     // v20.8: a real edit event carries a Range; google.script.run cannot send one.
@@ -265,7 +266,7 @@ function onSheetEdit(e) {
 
     if (name === TAB.TRAINEE_SKILLS && e.range.getRow() === 4 &&
         (e.range.getColumn() === 3 || e.range.getColumn() === 5)) {
-      refreshTraineeSkillsViewV19(
+      refreshTraineeSkillsViewV19_(
         String(sh.getRange('C4').getValue() || ''),
         String(sh.getRange('E4').getValue() || ''));
       return;
@@ -287,7 +288,7 @@ function onSheetEdit(e) {
     if (name === 'HOME') {
       var r = e.range.getRow(), c = e.range.getColumn();
       if (r === 10 && c === 11 && e.value === 'TRUE') {
-        e.range.setValue(false); remindOverdue(); return;
+        e.range.setValue(false); remindOverdue_(); return;
       }
       if (r < 26 || r > 27 || e.value !== 'TRUE') return;
       var idx = (r - 26) * 3 + (c - 2) / 3;
@@ -433,7 +434,7 @@ function recordDecisionForRowV20_1_(row) {
       (supersedes ? ' | supersedes ' + supersedes : '') +
       (authority.verified ? '' : ' | IDENTITY UNVERIFIED'));
     if (!authority.verified) {
-      sendMail(CONFIG.TCO_EMAIL, 'Decision recorded without verified identity : ' + decisionId,
+      sendMail_(CONFIG.TCO_EMAIL, 'Decision recorded without verified identity : ' + decisionId,
         trainee + ' / ' + skill + ' / ' + decision + ' recorded with DECIDED BY "' + decidedBy +
         '".\nThe platform did not reveal the editing account, so identity is attested, not verified.\n' +
         'If this was not you or your designee, run the revocation workflow.');
@@ -486,6 +487,7 @@ function recordPendingDecisionsV20_1() {
  *  type. Reports phantom RECORDED rows, status lag, stranded rows, and
  *  type contradictions. Never "fixes" anything itself. */
 function reconcileDecisionsV20() {
+  var deny8 = editorOnlyV20_8_('reconcileDecisionsV20'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   var idx = signoffIndexV20_1_();
   var L = ['QUEUE ↔ SIGN-OFF RECONCILIATION (ID-matched) — READ ONLY', ''];
@@ -568,6 +570,7 @@ function reconcileDecisionsV20() {
 /** READ-ONLY preview of every stranded decision with its proposed
  *  disposition and every governance flag (e.g. closed trainee). */
 function previewStrandedDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('previewStrandedDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   var closed = {}, onMaster = {};
@@ -708,7 +711,7 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
     }
     systemLog_('INFO', 'ADVANCEMENT APPLIED',
       rec.name + ' : ' + rec.phase + ' → ' + newPhase + ' effective ' + dateKeyV20_1_(eff) + ' by ' + decidedBy);
-    sendMail(CONFIG.TCO_EMAIL, 'Advancement applied : ' + rec.name + ' → ' + newPhase,
+    sendMail_(CONFIG.TCO_EMAIL, 'Advancement applied : ' + rec.name + ' → ' + newPhase,
       rec.name + ' advanced from ' + rec.phase + ' to ' + newPhase + ' effective ' +
       dateKeyV20_1_(eff) + '.\nDecided by: ' + decidedBy + '\nRationale: ' + (rationale || '(none)') +
       '\n\nMaster, phase-start date, and assignment history were updated together.');
@@ -798,7 +801,10 @@ function closeTraineeV20_1() {
 }
 
 /** Legacy menu name preserved; same safe implementation. */
-function archiveTrainee() { return closeTraineeV20_1(); }
+function archiveTrainee() {
+  var deny8 = editorOnlyV20_8_('archiveTrainee'); if (deny8) return deny8;
+  return closeTraineeV20_1();
+}
 
 /* ---------------------------------------------------------------- *
  *  Legacy decision linker : labels pre-v20.1 sign-off rows with the
@@ -845,6 +851,7 @@ function legacyLinkPlanV20_1_() {
 
 /** READ-ONLY preview of the legacy linkage. */
 function previewLinkDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('previewLinkDecisionsV20_1'); if (deny8) return deny8;
   var plan = legacyLinkPlanV20_1_();
   var L = ['LEGACY DECISION LINK PREVIEW — READ ONLY. Nothing was written.', ''];
   L.push('Will link : ' + plan.links.length);
@@ -899,6 +906,7 @@ function applyLinkDecisionsV20_1(confirmToken) {
  *  Closed-trainee rows are left alone (they go through the stranded
  *  workflow). Shows a count and asks once before doing anything. */
 function approveAllReadyV20_1() {
+  var deny8 = editorOnlyV20_8_('approveAllReadyV20_1'); if (deny8) return deny8;
   // SPEC-v20.2.md #4 — bulk approval of permanent clinical records cannot
   // survive the rule this release exists to draw. It wrote "Evidence
   // thresholds met, FTO recommendation accepted" under a named decider,
@@ -1074,7 +1082,7 @@ function workMyQueueV20_1() {
 
   var homeNote = '';
   if (approved + returned > 0) {
-    try { refreshHomeNowV20_1(); homeNote = '\nHOME page updated.'; } catch (eH) {}
+    try { refreshHomeNowV20_1_(); homeNote = '\nHOME page updated.'; } catch (eH) {}
   }
 
   var summary = 'DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
@@ -1088,10 +1096,17 @@ function workMyQueueV20_1() {
 
 /** Rebuild the HOME action panel + counter tiles right now. */
 function refreshHomeNowV20_1() {
+  var deny8 = editorOnlyV20_8_('refreshHomeNowV20_1'); if (deny8) return deny8;
+  return refreshHomeNowV20_1_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. refreshHomeNowV20_1() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function refreshHomeNowV20_1_() {
   var out = [];
-  try { out.push(String(refreshActionPanelV19())); }
+  try { out.push(String(refreshActionPanelV19_())); }
   catch (e1) { out.push('Action panel refresh failed: ' + e1); }
-  try { out.push(String(homeCountersV20_1())); }
+  try { out.push(String(homeCountersV20_1_())); }
   catch (e2) { out.push('Counter tiles refresh failed: ' + e2); }
   try {
     if (PropertiesService.getScriptProperties().getProperty('QUEUE_LIVE_VIEW') === '1') {
@@ -1210,10 +1225,10 @@ function approveTraineeOnViewV20_1() {
 
   var homeNote = '';
   if (approved + returned > 0) {
-    try { refreshHomeNowV20_1(); homeNote = '\nTab 20 live view and HOME updated.'; } catch (eH) {}
+    try { refreshHomeNowV20_1_(); homeNote = '\nTab 20 live view and HOME updated.'; } catch (eH) {}
   }
   try {
-    refreshTraineeSkillsViewV19(picked, String(view.getRange('E4').getValue() || ''));
+    refreshTraineeSkillsViewV19_(picked, String(view.getRange('E4').getValue() || ''));
     if (approved + returned > 0) homeNote += '\nTab 23 repainted.';
   } catch (eV) {}
 

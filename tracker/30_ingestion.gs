@@ -192,6 +192,7 @@ function classifySheetEventV20_1_(sheet) {
  *  idempotency. Mirror and downstream work run inside one lock; the
  *  ledger row is marked PROCESSED only when every required step finished. */
 function onHubFormSubmit(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onHubFormSubmit', e); if (deny8) return deny8;
   if (!e || !e.range) throw new Error('onHubFormSubmit requires a spreadsheet form-submit event.');
   var key = ledgerKeyForSheetEventV20_1_(e);
   try {
@@ -250,23 +251,23 @@ function onHubFormSubmit(e) {
       var vals = e.values || [];
       var mirroredThisAttempt = false;
       if (kind === 'eval') {
-        if (!alreadyMirrored) { mirror(TAB.EVAL, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        evalAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.EVAL, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        evalAlerts_(vals);
       } else if (kind === 'reflect') {
-        if (!alreadyMirrored) { mirror(TAB.REFLECT, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        reflectAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.REFLECT, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        reflectAlerts_(vals);
       } else if (kind === 'urgent') {
         if (!alreadyMirrored) {
-          mirror(TAB.URGENT, vals);
+          mirror_(TAB.URGENT, vals);
           mirroredThisAttempt = true;
           var urgentSheet = requireSheetV20_1_(TAB.URGENT);
           urgentSheet.getRange(urgentSheet.getLastRow(), 14).setValue('Division Chief of Training');
           if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored');
         }
-        urgentAlerts(vals);
+        urgentAlerts_(vals);
       } else if (kind === 'decision') {
-        if (!alreadyMirrored) { mirror(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        decisionAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        decisionAlerts_(vals);
       }
 
       if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', kind + ' mirrored and routed', '');
@@ -349,11 +350,11 @@ function hubLockBusyV20_8_(e, key, err) {
   systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', (kind || 'unknown') + ' | ' + where + ' | ' + key + ' | ' + err);
 
   if (kind === 'urgent') {
-    try { urgentAlerts(e.values || []); }
+    try { urgentAlerts_(e.values || []); }
     catch (e6) { systemLog_('ERROR', 'URGENT ALERT FAILED (LOCK BUSY PATH)', String(e6)); }
   }
   try {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'ACTION REQUIRED : Form Submission Not Processed : ' + (title || kind || sheetName),
       'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
       'Form        : ' + (title || '(unknown)') + '  [' + (kind || 'unclassified') + ']\n' +
@@ -369,7 +370,7 @@ function hubLockBusyV20_8_(e, key, err) {
 /** Mirrors a raw values row into a RAW tab. Non-transactional dual write
  *  in v19; in v20.1 it is called only inside the routed, ledgered path.
  *  Values are sanitized against formula injection. */
-function mirror(tabName, vals) {
+function mirror_(tabName, vals) {
   var sh = requireSheetV20_1_(tabName);
   sh.appendRow((vals || []).map(sanitizeCellV20_1_));
 }
@@ -383,6 +384,7 @@ function mirror(tabName, vals) {
  *  records, and reports missing / duplicate / rejected / partial items.
  *  READ-ONLY: it writes nothing and sends nothing by itself. */
 function reconcileIngestionV20_1() {
+  var deny8 = editorOnlyV20_8_('reconcileIngestionV20_1'); if (deny8) return deny8;
   var L = ['INGESTION RECONCILIATION — READ ONLY', ''];
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
   var ledgerByResp = {}, ledgerStates = {};
@@ -572,6 +574,7 @@ function replayResponseV20_1(formId, responseId) {
 /** Exception report: every ledger row not in a success state, plus
  *  quarantined and failed items, grouped for the Training Division. */
 function ingestionExceptionReportV20_1() {
+  var deny8 = editorOnlyV20_8_('ingestionExceptionReportV20_1'); if (deny8) return deny8;
   var t = readTableV20_1_(TAB.LEDGER, 4);
   if (!t.ok) return 'Ledger not present yet. Run applyMigrationV20_1() first.';
   var groups = {};

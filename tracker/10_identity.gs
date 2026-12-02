@@ -180,7 +180,7 @@ function rosterFtoRecordsV20_1_() {
 
 /** Active FTO display names. Name and behavior preserved from v19/v20 —
  *  this remains the single effective definition. */
-function ftoList() {
+function ftoList_() {
   var out = [];
   rosterFtoRecordsV20_1_().forEach(function (f) {
     if (f.active && out.indexOf(f.name) < 0) out.push(f.name);
@@ -441,6 +441,7 @@ function identityIssuesV20_1_() {
  *  Ambiguous people are marked NEEDS HUMAN REVIEW and are excluded from
  *  any later apply step until resolved. */
 function previewIdentityMigrationV20_1() {
+  var deny8 = editorOnlyV20_8_('previewIdentityMigrationV20_1'); if (deny8) return deny8;
   var trainees = masterTraineeRowsV20_1_();
   var ftos = rosterFtoRecordsV20_1_();
   var issues = identityIssuesV20_1_();

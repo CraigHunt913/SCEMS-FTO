@@ -20,9 +20,15 @@
  */
 
 /* Muscle-memory aliases. Same single implementations. */
-function goLiveV19() { return goLive(); }
+function goLiveV19() {
+  var deny8 = editorOnlyV20_8_('goLiveV19'); if (deny8) return deny8;
+  return goLive();
+}
 
-function backToTestModeV19() { return backToTestMode(); }
+function backToTestModeV19() {
+  var deny8 = editorOnlyV20_8_('backToTestModeV19'); if (deny8) return deny8;
+  return backToTestMode();
+}
 
 /* ---------------------------------------------------------------- *
  *  Stored form access
@@ -106,7 +112,7 @@ function syncOneLevelFormChoicesV20_1_(level) {
 }
 
 /** Syncs all three level forms. Safe to run any time. */
-function syncLevelFormChoicesV20_1() {
+function syncLevelFormChoicesV20_1_() {
   var report = SKILL_LEVELS_V20.map(syncOneLevelFormChoicesV20_1_);
   systemLog_('INFO', 'LEVEL FORM SYNC', report.join(' | '));
   Logger.log(report.join('\n'));
@@ -118,10 +124,11 @@ function syncLevelFormChoicesV20_1() {
  *  scoped sync and are excluded from the generic pass. This is the v20.1
  *  fix for the full-roster-clobber defect. */
 function refreshDropdowns() {
+  var deny8 = editorOnlyV20_8_('refreshDropdowns'); if (deny8) return deny8;
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
-  var ftos = ftoList().sort();
+  var ftos = ftoList_().sort();
   var levelTitles = SKILL_LEVELS_V20.map(levelFormTitleV20_);
   var skipTitles = levelTitles.concat([FORM_TITLES.HANDOVER]);
   var notes = [];
@@ -139,7 +146,7 @@ function refreshDropdowns() {
     });
     notes.push(title + ' refreshed');
   });
-  var levelReport = syncLevelFormChoicesV20_1();
+  var levelReport = syncLevelFormChoicesV20_1_();
   var msg = 'Hub forms: ' + notes.join('; ') + '\nLevel forms:\n' + levelReport;
   systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length);
   Logger.log(msg);
@@ -149,6 +156,7 @@ function refreshDropdowns() {
 /** READ-ONLY test: compares every form's choices against the master
  *  roster, lifecycle state, certification level, and FTO scope. */
 function verifyLevelFormsV20_1() {
+  var deny8 = editorOnlyV20_8_('verifyLevelFormsV20_1'); if (deny8) return deny8;
   var L = ['LEVEL FORM SCOPE CHECK — READ ONLY', ''];
   var problems = 0;
   SKILL_LEVELS_V20.forEach(function (level) {
@@ -208,6 +216,7 @@ function verifyLevelFormsV20_1() {
  *   5. A denial NEVER discloses whether the named trainee exists.
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onHandoverSubmitV19', e); if (deny8) return deny8;
   // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
   // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
   // can see a delivered card and a replay of one is skipped, not re-sent.
@@ -253,7 +262,7 @@ function onHandoverSubmitV19(e) {
     }
     function denyToDivision(why) {
       logAccess(false, '', why);
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Handover request needs review : ' + accessId,
         'A handover card request could not be authorized automatically.\n\n' +
         'Requested by (typed) : ' + claimedName + '\n' +
@@ -288,7 +297,7 @@ function onHandoverSubmitV19(e) {
     if (!resolved.ok || !mayView) {
       // Uniform response: requester learns nothing about who exists.
       var rosterEmail = (actor.person && actor.person.email) || verifiedEmail;
-      sendMail(rosterEmail,
+      sendMail_(rosterEmail,
         'Handover Card request received : ' + accessId,
         'Your handover card request (' + accessId + ') could not be completed\n' +
         'automatically and has been routed to the Training Division for review.\n\n' +
@@ -318,7 +327,7 @@ function onHandoverSubmitV19(e) {
     hoMailed = true;
     logAccess(true, deliverTo, 'card delivered');
     hoDone('card delivered (' + accessId + ')');
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Handover Card issued : ' + resolved.record.name + ' to ' + (actor.person ? actor.person.name : verifiedEmail),
       'Access record ' + accessId + '. Verified requester: ' + verifiedEmail + '\n' +
       'Reason: ' + reason + '\nDelivered to the roster address on file.\n\n' +

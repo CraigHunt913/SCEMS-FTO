@@ -84,6 +84,7 @@ function migrationPlanV20_1_() {
 /** READ-ONLY. The exact proposed data/schema changes, plus the identity
  *  and stranded-decision previews. Makes no changes of any kind. */
 function previewMigrationV20_1() {
+  var deny8 = editorOnlyV20_8_('previewMigrationV20_1'); if (deny8) return deny8;
   var plan = migrationPlanV20_1_();
   var L = ['MIGRATION PREVIEW ' + SCEMS_VERSION + ' — READ ONLY. Nothing was written.', ''];
   L.push('NEW SHEETS (' + plan.newSheets.length + '):');
@@ -187,7 +188,7 @@ function applyMigrationV20_1(confirmToken) {
         systemLog_('WARN', 'FORMULA ARCHIVE FALLBACK', archive.slice(0, 400));
       }
       done.push('archived ' + plan.formulaSwaps.length + ' original formula(s), then recomputed');
-      refreshAnalyticsV20_1();
+      refreshAnalyticsV20_1_();
     }
 
     done.push('handover: ' + hardenHandoverFormV20_1().split('\n')[1]);

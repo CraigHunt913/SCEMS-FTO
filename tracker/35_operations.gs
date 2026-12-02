@@ -71,7 +71,7 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 /** Override. Same behaviour as before for EMT and AEMT. Paramedic release
  *  now requires both the Division Chief of Training and the Medical
  *  Director before the queue item can close. */
-function decisionAlerts(v) {
+function decisionAlerts_(v) {
   var filedBy = String(v[1] || '').trim();
   var role    = String(v[2] || '').trim();
   var trainee = String(v[3] || '').trim();
@@ -148,7 +148,7 @@ function decisionAlerts(v) {
         'recorded as separate rows on 16 DECISIONS RAW.\n\n' +
         'DO THIS NOW: set Program Status on 01 TRAINEE MASTER to Cleared to\n' +
         'Independent Practice, then archive the trainee from the SCEMS menu.';
-      sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+      sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
         'Paramedic Release Authorised : ' + trainee, body);
       systemLog_('INFO', 'PARAMEDIC RELEASE : DUAL SIGN-OFF COMPLETE', trainee);
       return;
@@ -166,7 +166,7 @@ function decisionAlerts(v) {
       if (f) link = f.getPublishedUrl();
     } catch (e) {}
 
-    sendMail(missingMail + ',' + CONFIG.TCO_EMAIL,
+    sendMail_(missingMail + ',' + CONFIG.TCO_EMAIL,
       'ACTION REQUIRED : Paramedic Release Needs Your Authorisation : ' + trainee,
       'A paramedic release decision has been filed and is waiting on you.\n\n' +
       'Trainee: ' + trainee + '  (' + DUAL_SIGNOFF_LEVEL_V19 + ', ' + phaseNow + ')\n' +
@@ -195,7 +195,7 @@ function decisionAlerts(v) {
     if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
       systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
         trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
-      sendMail(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
         'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
         'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
         filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
@@ -229,14 +229,15 @@ function decisionAlerts(v) {
     (closed ? 'Matching Decision Queue item CLOSED automatically. The 72-hour clock on it has stopped.'
             : (key ? 'NOTE: no matching open queue item was found for this trainee and type. The decision is recorded on 16 DECISIONS RAW; check tab 12 by hand.'
                    : 'Recorded on 16 DECISIONS RAW. This item type does not map to the Decision Queue.')) + doNow;
-  sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+  sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
     'Decision Recorded : ' + trainee + ' : ' + itemType + ' : ' + decision, body2);
 }
 
 /* ---- ported from zz (effective winner) ---- */
 /** Override. The weekly roll-up, in the house style.
  *  Only Active trainees (not Cleared / Closed / withdrawn). */
-function weeklyRollup() {
+function weeklyRollup(e) {
+  var deny8 = clockTriggerOnlyV20_8_('weeklyRollup', e); if (deny8) return deny8;
   var master = ss().getSheetByName(TAB.MASTER);
   if (!master) return 'Trainee Master not found.';
 
@@ -569,6 +570,13 @@ function readLegacyRosterV19_() {
 /* ---- ported from zz (effective winner) ---- */
 /** Writes the panel to HOME as coloured rows. */
 function refreshActionPanelV19() {
+  var deny8 = editorOnlyV20_8_('refreshActionPanelV19'); if (deny8) return deny8;
+  return refreshActionPanelV19_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. refreshActionPanelV19() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function refreshActionPanelV19_() {
   var S = ss();
   var h = S.getSheetByName('HOME');
   if (!h) return 'HOME not found.';
@@ -656,6 +664,7 @@ function refreshActionPanelV19() {
 
 /* ---- ported from zz (effective winner) ---- */
 function tidyForOperationsV19() {
+  var deny8 = editorOnlyV20_8_('tidyForOperationsV19'); if (deny8) return deny8;
   var S = ss();
   var shown = [], hidden = 0;
   S.getSheets().forEach(function (sh) {
@@ -681,6 +690,7 @@ function tidyForOperationsV19() {
 /* ---- ported from zz (effective winner) ---- */
 /** Unhides everything. For when you are working on the system yourself. */
 function showAllTabsV19() {
+  var deny8 = editorOnlyV20_8_('showAllTabsV19'); if (deny8) return deny8;
   var S = ss(), n = 0;
   S.getSheets().forEach(function (sh) {
     try { if (sh.isSheetHidden()) { sh.showSheet(); n++; } } catch (e) {}
@@ -693,7 +703,7 @@ function showAllTabsV19() {
 }
 
 /* ---- ported from zz (effective winner) ---- */
-function refreshTraineeSkillsViewV19(name, view) {
+function refreshTraineeSkillsViewV19_(name, view) {
   var S = ss();
   var sh = S.getSheetByName(TAB.TRAINEE_SKILLS);
   if (!sh) return;
@@ -731,6 +741,7 @@ function refreshTraineeSkillsViewV19(name, view) {
 
 /* ---- ported from zz (effective winner) ---- */
 function buildTraineeSkillsViewV19() {
+  var deny8 = editorOnlyV20_8_('buildTraineeSkillsViewV19'); if (deny8) return deny8;
   var S = ss();
   var sh = S.getSheetByName(TAB.TRAINEE_SKILLS);
   if (!sh) sh = S.insertSheet(TAB.TRAINEE_SKILLS);
@@ -761,7 +772,7 @@ function buildTraineeSkillsViewV19() {
     .setFontColor(TV.GOLDD).setVerticalAlignment('middle');
   sh.getRange('C4').setDataValidation(
     SpreadsheetApp.newDataValidation()
-      .requireValueInList([''].concat(traineeList()), true)
+      .requireValueInList([''].concat(traineeList_()), true)
       .setAllowInvalid(false).build())
     .setBackground('#fff7dc').setFontFamily('Inter').setFontWeight('bold')
     .setFontSize(12).setVerticalAlignment('middle');
@@ -785,7 +796,7 @@ function buildTraineeSkillsViewV19() {
   sh.setFrozenRows(4);
   SpreadsheetApp.flush();
 
-  refreshTraineeSkillsViewV19(String(sh.getRange('C4').getValue() || ''),
+  refreshTraineeSkillsViewV19_(String(sh.getRange('C4').getValue() || ''),
                              String(sh.getRange('E4').getValue() || ''));
 
   var msg = TAB.TRAINEE_SKILLS + ' rebuilt with a view selector.\n\n' +
@@ -835,7 +846,7 @@ function syncNewTraineeV19_(name) {
     } catch (t) {}
 
     if (gaps.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Trainee Added : ' + name + ' : Record Incomplete',
         name + ' was added to 01 TRAINEE MASTER and the forms have been updated.\n\n' +
         'The following are still blank and the record is not fully usable until they are filled:\n  - ' +
@@ -1070,6 +1081,7 @@ function portalHtmlV19_() {
 
 /* ---- ported from zz (effective winner) ---- */
 function portalUrlV19() {
+  var deny8 = editorOnlyV20_8_('portalUrlV19'); if (deny8) return deny8;
   var url = '';
   try { url = ScriptApp.getService().getUrl() || ''; } catch (e) {}
   var lines = ['FIELD TRAINING PORTAL'];
@@ -1093,6 +1105,7 @@ function portalUrlV19() {
 /* ---- ported from zz (effective winner) ---- */
 /** Reports exactly what is in the portal file and what got injected. */
 function checkPortalV19() {
+  var deny8 = editorOnlyV20_8_('checkPortalV19'); if (deny8) return deny8;
   var lines = ['PORTAL PRE-DEPLOY CHECK'];
   var ok = true;
 
@@ -1179,9 +1192,9 @@ function applySkillsLayoutV19_() {
       .setFontWeight('bold').setFontColor('#c9a227');
     sh.getRange('V2').setValue('Selected trainee');
     var current = String(sh.getRange('W2').getValue() || '');
-    if (current && traineeList().indexOf(current) < 0) current = '';
+    if (current && traineeList_().indexOf(current) < 0) current = '';
     sh.getRange('W2').setDataValidation(
-      SpreadsheetApp.newDataValidation().requireValueInList([''].concat(traineeList()), true)
+      SpreadsheetApp.newDataValidation().requireValueInList([''].concat(traineeList_()), true)
         .setAllowInvalid(false).build())
       .setBackground('#fff7dc').setValue(current);
     var kpis = [
@@ -1435,7 +1448,7 @@ function refreshSkillValidationQueueV19_() {
   armQueueValidationV20_(queue);
 
   // and refresh the review flags for anything newly added
-  try { runSkillAuditV20(); } catch (e) {}
+  try { runSkillAuditV20_(); } catch (e) {}
 }
 
 /* ---------------------------------------------------------------- *
@@ -1511,7 +1524,7 @@ function sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRowCount, queue
       'Check 01 TRAINEE MASTER, 15 SKILL CATALOG and 16 SKILLS, then re-run ' +
       'rebuildSkillMatrixV19_(). The requests are still OPEN and safe.';
     systemLog_('ERROR', 'QUEUE SWEEP REFUSED', why.slice(0, 400));
-    try { sendMail(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
+    try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
     return 0;
   }
 
@@ -1562,6 +1575,13 @@ function sortQueueByTraineeV20_(sheet) {
 /* ---- ported from zz (effective winner) ---- */
 /** Computes the checks and writes the flags onto the queue. */
 function runSkillAuditV20() {
+  var deny8 = editorOnlyV20_8_('runSkillAuditV20'); if (deny8) return deny8;
+  return runSkillAuditV20_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. runSkillAuditV20() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function runSkillAuditV20_() {
   var q = ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q || q.getLastRow() < 5) return 'Queue is empty.';
 
@@ -1767,7 +1787,7 @@ function setupQueueReviewV20() {
   var msg = 'REVIEW column added to the validation queue.\n\n' +
     'It sits to the right of everything the existing code reads, so the\n' +
     'recording process is unaffected.\n\n' +
-    'Now run runSkillAuditV20().';
+    'Now run runSkillAuditV20_().';
   Logger.log(msg);
   systemLog_('INFO', 'QUEUE REVIEW COLUMN ADDED', 'column ' + QUEUE_REVIEW_COL_V20);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
@@ -1777,6 +1797,7 @@ function setupQueueReviewV20() {
 /* ---- ported from zz (effective winner) ---- */
 /** Read only. Confirms all six are present, titled, and accepting. */
 function checkAllFormsV19() {
+  var deny8 = editorOnlyV20_8_('checkAllFormsV19'); if (deny8) return deny8;
   var ids = [];
   try {
     ids = JSON.parse(PropertiesService.getScriptProperties()
@@ -1846,6 +1867,7 @@ function checkAllFormsV19() {
 /* ---- ported from zz (effective winner) ---- */
 /** READ ONLY. The whole picture. */
 function cleanupReportV19() {
+  var deny8 = editorOnlyV20_8_('cleanupReportV19'); if (deny8) return deny8;
   var S = ss();
   var L = ['CLEANUP REPORT', ''];
 
@@ -1941,7 +1963,7 @@ function cleanupReportV19() {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function evalAlerts(v) {
+function evalAlerts_(v) {
   var t = v[EV.TRAINEE], fto = v[EV.FTO], dt = v[EV.SHIFTDATE];
 
   // ---- NEW: any domain scored 1 alerts the TCO same day, no opt-in ----
@@ -1950,7 +1972,7 @@ function evalAlerts(v) {
     if (String(v[12 + i]) === '1') unsafe.push(DOMAIN_NAMES[i]);
   }
   if (unsafe.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
       'URGENT : Unsafe Score (1) : ' + t + ' : ' + unsafe.join(', '),
       'FTO ' + fto + ' scored ' + t + ' UNSAFE on ' + dt + ' in: ' + unsafe.join(', ') +
       '\nDocumented Situation: ' + (v[19] || '(missing : follow up, this is required)') +
@@ -1959,7 +1981,7 @@ function evalAlerts(v) {
   }
 
   if (v[EV.CS] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'URGENT : Controlled-Substance Issue Reported : ' + t,
       'Reported by ' + fto + ' on ' + dt + '. See 02 FTO SHIFT EVAL RAW and SOP 402.1. Same-shift handling required.\nDetail: ' + (v[EV.RFDETAIL] || '(see evaluation row)'));
   }
@@ -1967,72 +1989,72 @@ function evalAlerts(v) {
   // hears about it, and nobody else does, because a documentation problem is
   // a training matter and not a safety alert.
   if (v[EV.DOCISSUE] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Documentation Issue Reported : ' + t,
       'Reported by ' + fto + ' on ' + dt + '.\nDetail: ' +
       (v[EV.RFDETAIL] || '(none entered on the evaluation)') +
       '\nFull entry on 02 FTO SHIFT EVAL RAW.');
   }
   if (v[EV.REDFLAG] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
       'URGENT : Field Training Concern : ' + t,
       'Red flag reported by ' + fto + ' on ' + dt + '.\nDetail: ' + (v[EV.RFDETAIL] || '(none entered : follow up)') + '\nFull entry on 02 FTO SHIFT EVAL RAW. Handle same shift.');
   }
   if (v[EV.CLIN] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
       'Clinical Readiness Disagreement : ' + t + ' : Medical Director Review',
       'Filed by ' + fto + ' on ' + dt + '.\nStrength noted: ' + v[EV.STRENGTH] + '\nImprovement noted: ' + v[EV.IMPROVE] + '\nYour decision governs per the FTO Guide.');
-    queueAdd(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
+    queueAdd_(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
   }
   if (v[EV.NRT] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'NRT Designation Filed : ' + t,
       'Filed by ' + fto + ' after documented remediation.\nPrior coaching: ' + v[EV.PRIOR] + '\nStill not improving: ' + v[EV.NOTIMP] + '\nDecision due within 72 hours: extend, reassign, or release. Queue row created.');
-    queueAdd(t, 'NRT outcome : extend / reassign / release');
+    queueAdd_(t, 'NRT outcome : extend / reassign / release');
   }
   if (v[EV.ADV] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Decision Required (72h) : Advancement : ' + t,
       'Requested by ' + fto + ' on ' + dt + '. Clock started; return the decision to the FTO.');
-    queueAdd(t, 'Advancement review');
+    queueAdd_(t, 'Advancement review');
   }
   if (v[EV.TOREV] === 'Yes' && v[EV.ADV] !== 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Training Officer Review Requested : ' + t,
       'Requested by ' + fto + ' on ' + dt + '. See the evaluation row on 02.');
   }
 }
 
 /* ---- ported from master (effective winner) ---- */
-function reflectAlerts(v) {
+function reflectAlerts_(v) {
   // v: 0 ts, 1 trainee, 10 concern flag, 11 concern detail
   if (v[10] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Trainee Direct Concern : ' + v[1],
       'Submitted ' + v[2] + '.\n' + (v[11] || '') + '\nFull entry on 03 SELF-REFLECTION RAW.');
   }
 }
 
 /* ---- ported from master (effective winner) ---- */
-function urgentAlerts(v) {
+function urgentAlerts_(v) {
   // v: 0 ts, 1 contacted, 2 reporter, 3 role, 4 trainee, 5 date, 6 shift, 7 category, 8 what, 9 action
-  sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+  sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
     'URGENT : Field Training Concern : ' + v[4],
     v[7] + ' reported by ' + v[2] + ' (' + v[3] + ') on ' + v[5] + ', Shift ' + v[6] + '.\nWhat happened: ' + v[8] + '\nImmediate action: ' + v[9] + '\nContacted TCO: ' + v[1] + '\nFull entry on 04 URGENT CONCERNS RAW. Handle same shift.');
   if (String(v[7]).indexOf('Controlled substance') >= 0) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'URGENT : Controlled-Substance Issue Reported : ' + v[4],
       'Reported via Urgent Concern by ' + v[2] + ' on ' + v[5] + '. See 04 and SOP 402.1. Same-shift handling required.');
   }
   if (String(v[7]).indexOf('Clinical readiness') >= 0) {
-    sendMail(CONFIG.MD_EMAIL,
+    sendMail_(CONFIG.MD_EMAIL,
       'Clinical Readiness Concern : ' + v[4] + ' : Medical Director Awareness',
       'Filed by ' + v[2] + ' on ' + v[5] + '. Summary: ' + v[8]);
   }
 }
 
 /* ---- ported from master (effective winner) ---- */
-function queueAdd(trainee, type, owner) {
+function queueAdd_(trainee, type, owner) {
   // First empty row inside the seeded 300-row queue; never append outside its formulas.
   // v20.8: the owner is the person the item waits on. A Medical Director review
   // belongs to the Medical Director; everything else stays with the Division Chief.
@@ -2054,7 +2076,7 @@ function queueAdd(trainee, type, owner) {
 /** One press: for every non-snoozed overdue trainee, email their shift
  *  supervisor (TCO copied) to have the FTO submit this shift, then
  *  snooze that trainee for SNOOZE_DAYS. */
-function remindOverdue() {
+function remindOverdue_() {
   var S = ss();
   var ctl = S.getSheetByName(TAB.CONTROL);
   var OV = ctl.getRange('B5').getValue();
@@ -2076,7 +2098,7 @@ function remindOverdue() {
     var shift = shiftByFto[String(fto || '')] || '';
     var target = supByShift[shift];
     var to = (target ? String(target.email) + ',' : '') + CONFIG.TCO_EMAIL;
-    sendMail(to,
+    sendMail_(to,
       'Evaluation Overdue : ' + name + ' : ' + days + ' Days',
       'FTO ' + (fto || 'unassigned') + ' has not submitted a shift evaluation for ' + name +
       ' in ' + days + ' days (standard: ' + OV + ').\n\n' +
@@ -2093,7 +2115,8 @@ function remindOverdue() {
 
 /* ---- ported from master (effective winner) ---- */
 /** v4: v3 plus the audit flag count now includes column G (phase mismatch). */
-function dailyChecks() {
+function dailyChecks(e) {
+  var deny8 = clockTriggerOnlyV20_8_('dailyChecks', e); if (deny8) return deny8;
   var S = ss();
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
   var master = S.getSheetByName(TAB.MASTER).getRange(5, 1, 40, 9).getValues();
@@ -2103,14 +2126,14 @@ function dailyChecks() {
   });
 
   var overdue = [];
-  engineRows().forEach(function (r) {
+  engineRows_().forEach(function (r) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
       overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' + (ftoByTrainee[r[0]] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Overdue : No Evaluation in Over ' + threshold + ' Days : ' + overdue.length + ' Trainee(s)',
       'Active trainees require current records.\n\n' + overdue.join('\n') + '\n\nSubmit via the Field Training Hub.');
   }
@@ -2131,7 +2154,7 @@ function dailyChecks() {
       });
     });
     if (flags.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Pattern Flag : Domain Below Standard x2',
         flags.join('\n') + '\n\nConsider a coaching plan per the Oversight Dashboard thresholds.');
     }
@@ -2152,7 +2175,7 @@ function dailyChecks() {
     }
   });
   if (breached.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
       'BREACH : 72-Hour Decision Window Missed : ' + breached.length + ' Item(s)',
       'These Decision-Required items are past their 72-hour window with no documented decision. The 72-hour promise is the credibility of the reporting system.\n\n' +
       breached.join('\n') + '\n\nFile the decision through the Decision Record form today.');
@@ -2172,7 +2195,7 @@ function dailyChecks() {
       }
     });
     if (stale.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Open Urgent Concerns Past 7 Days : ' + stale.length,
         'These urgent concerns have no Resolution entered on tab 04 column K:\n\n' +
         stale.join('\n') + '\n\nDocument the outcome and the close date.');
@@ -2185,7 +2208,7 @@ function dailyChecks() {
     r.forEach(function (c) { if (c === 'FLAG') flagCount++; });
   });
   if (flagCount > 0) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Audit Flags Standing : ' + flagCount,
       flagCount + ' FLAG(s) are burning on 13 AUDIT - EXCEPTION LOG. Review, act, and log each one on the FLAG REVIEW LOG at the bottom of the tab.');
   }
@@ -2206,16 +2229,16 @@ function dailyChecks() {
       }
     });
     if (stuck.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Advancement Approved but Phase Not Updated : ' + stuck.length,
         'These advancements were approved over 48 hours ago and the trainee\'s Current Phase on 01 TRAINEE MASTER has not moved. Phase-scoped counts are stale until it does.\n\n' + stuck.join('\n'));
     }
   }
   // v20.1: keep the trust surfaces current after the daily pass
-  try { refreshAnalyticsV20_1(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
+  try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
   // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt
   // only by interactive menu actions, so it kept showing items closed months ago.
-  try { refreshHomeNowV20_1(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
+  try { refreshHomeNowV20_1_(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
 }
 
 /* ---- ported from master (effective winner) ---- */

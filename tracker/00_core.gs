@@ -113,6 +113,7 @@ function backToTestMode() {
  *  with in v20.1, so the only reportable conflict is an unreadable
  *  Properties store — which itself forces test mode. */
 function whichMode() {
+  var deny8 = editorOnlyV20_8_('whichMode'); if (deny8) return deny8;
   var flag = '(unreadable)';
   var readable = true;
   try {
@@ -153,10 +154,14 @@ function whichMode() {
   return msg;
 }
 
-function whichModeV19() { return whichMode(); }
+function whichModeV19() {
+  var deny8 = editorOnlyV20_8_('whichModeV19'); if (deny8) return deny8;
+  return whichMode();
+}
 
 /** Version report: source constant plus runtime facts. */
 function versionReportV20_1() {
+  var deny8 = editorOnlyV20_8_('versionReportV20_1'); if (deny8) return deny8;
   var msg = [
     'SCEMS source version : ' + SCEMS_VERSION,
     'Writer version stamp : ' + SCEMS_WRITER_VERSION,
@@ -417,7 +422,7 @@ function safeRecipientList_(to) {
   return clean.join(',');
 }
 
-function sendMail(to, subject, body) {
+function sendMail_(to, subject, body) {
   var clean = safeRecipientList_(to);
   if (!clean) {
     Logger.log('sendMail skipped, no valid recipient for: ' + subject);
@@ -439,7 +444,7 @@ function sendMail(to, subject, body) {
   }
 }
 
-function sendHtmlMail(to, subject, textBody, htmlBody) {
+function sendHtmlMail_(to, subject, textBody, htmlBody) {
   var clean = safeRecipientList_(to);
   if (!clean) {
     systemLog_('WARN', 'MAIL SKIPPED', subject);

@@ -105,25 +105,67 @@ const missing = MUST.filter(n => guarded.indexOf(n) < 0);
 ok(missing.length === 0, 'the guard is the first statement of every listed entry point (' + guarded.length +
    ' guarded)' + (missing.length ? ' — missing: ' + missing.join(', ') : ''));
 
-// A new admin runner must not slip through: anything public whose name says it
-// applies, repairs, purges, installs, replays or backfills must be guarded,
-// role-gated, or a retired stub that writes nothing.
+// v20.8 (TRK-SEC residual): a WHITELIST, not a name pattern. A regex over
+// names (apply|repair|...) cannot see sendMail, mirror, decisionAlerts or
+// getList, and those were all still callable by an unnamed web visitor. Every
+// public function (google.script.run can call any name that does not end in
+// "_") must be in exactly one of these classes, or this test fails:
+//   CLOCK     a time-driven trigger handler; first statement clockTriggerOnlyV20_8_
+//   EVENT     a form-submit / edit trigger handler; first statement eventTriggerOnlyV20_8_
+//   SIMPLE    the onOpen simple trigger (builds the menu, nothing else)
+//   WEB       the tracker web app entry (doGet) and the functions its page calls
+//   EDITOR    first statement editorOnlyV20_8_('<own name>')
+//   ROLE      first statement a role gate (gateV20_2_ / denyV20_2_)
+//   HARMLESS  listed by name: pure, writes nothing, sends nothing, returns no personnel data
 const fnBodies = {};
 { const re = /^function ([A-Za-z0-9_$]+)\s*\(/mg; let m; const pos = [];
   while ((m = re.exec(SRC))) pos.push([m[1], m.index]);
   pos.forEach((p, i) => { fnBodies[p[0]] = SRC.slice(p[1], i + 1 < pos.length ? pos[i + 1][1] : SRC.length); }); }
-const RISKY = /^(apply|repair|fix|purge|freshStart|step[A-L]_|install|harden|remove|backfill|replay|recordPending|setOperator|goLive|backToTestMode|FINISH_|START_HERE|SIMPLIFY_|archiveFormCopies)/;
-const ungated = Object.keys(fnBodies).filter(n => !/_$/.test(n) && RISKY.test(n)).filter(n => {
-  const b = fnBodies[n];
-  if (/editorOnlyV20_8_\(|gateV20_2_\(|denyV20_2_\(|requireActorV20_2_\(/.test(b)) return false;
-  if (/RETIRED/.test(b) && !/setValue|appendRow|deleteRow|setProperty|insertSheet/.test(b)) return false;  // retired stub
-  if (/Report$|Preview$/.test(n) && /return [A-Za-z0-9_]+\(''\)/.test(b)) return false;      // read-only report wrapper
-  const w = b.trim().match(/^function [^\n]*\{\s*return ([A-Za-z0-9_]+)\(\);?\s*\}\s*(\n|$)/);         // one-line delegate
-  if (w && fnBodies[w[1]] && /editorOnlyV20_8_\(|gateV20_2_\(|denyV20_2_\(/.test(fnBodies[w[1]])) return false;
-  return true;
+const PUBLIC = Object.keys(fnBodies).filter(n => !/_$/.test(n));
+const firstStmt = n => fnBodies[n].replace(/^function [^{]*\{\s*/, '');
+const startsWith = (n, guard) => new RegExp('^var deny8 = ' + guard + "\\('" + n + "'(, e)?\\); if \\(deny8\\) return deny8;").test(firstStmt(n));
+const CLOCK = ['dailyChecks', 'weeklyRollup', 'traineeStatusCards', 'supervisorDigest', 'systemHeartbeat', 'monthlySnapshot'];
+const EVENT = ['onHubFormSubmit', 'onSkillsGridSubmitV20', 'onHandoverSubmitV19', 'onSheetEdit'];
+const SIMPLE = ['onOpen'];
+// The tracker web app serves the static v19 form-link page (doGet only swaps
+// each card's href for the form's live URL). Its HTML file is not in this
+// repository (BLOCKED); doGet shows it needs no server call, so WEB_ACTIONS is
+// empty. Anything added here must be a deliberate decision.
+const WEB = ['doGet'];
+const WEB_ACTIONS = [];
+const HARMLESS = {
+  ss: 'returns the bound Spreadsheet handle; google.script.run cannot serialise it and it reads nothing',
+  scemsFixSelfTest: 'returns a fixed version string',
+  fullSystemReviewV20_1: 'returns fixed instructions naming the two review runners',
+  migrationRollbackNotesV20_1: 'returns fixed rollback instructions'
+};
+const cls = {};
+PUBLIC.forEach(n => {
+  const c = [];
+  if (CLOCK.indexOf(n) >= 0 && startsWith(n, 'clockTriggerOnlyV20_8_')) c.push('CLOCK');
+  if (EVENT.indexOf(n) >= 0 && startsWith(n, 'eventTriggerOnlyV20_8_')) c.push('EVENT');
+  if (SIMPLE.indexOf(n) >= 0) c.push('SIMPLE');
+  if (WEB.indexOf(n) >= 0 || WEB_ACTIONS.indexOf(n) >= 0) c.push('WEB');
+  if (HARMLESS[n]) c.push('HARMLESS');
+  if (startsWith(n, 'editorOnlyV20_8_')) c.push('EDITOR');
+  if (/^(if \(!gateV20_2_\('[A-Z ]+'\)\) return;|var denyV20_2 = denyV20_2_\('[A-Z ]+'\);\s*if \(denyV20_2\) return denyV20_2;)/.test(firstStmt(n))) c.push('ROLE');
+  cls[n] = c;
 });
-ok(ungated.length === 0, 'no public apply/repair/purge/install/replay/step runner is left without a guard' +
-   (ungated.length ? ': ' + ungated.join(', ') : ''));
+const unclassified = PUBLIC.filter(n => !cls[n].length);
+ok(unclassified.length === 0, 'every one of the ' + PUBLIC.length + ' public functions is a verified trigger, editor-only, role-gated, ' +
+   'web entry or listed harmless' + (unclassified.length ? ' — UNCLASSIFIED: ' + unclassified.join(', ') : ''));
+const wrongShape = CLOCK.concat(EVENT).filter(n => !cls[n] || (cls[n].indexOf('CLOCK') < 0 && cls[n].indexOf('EVENT') < 0));
+ok(wrongShape.length === 0, 'every trigger handler starts with its trigger check' + (wrongShape.length ? ' — not: ' + wrongShape.join(', ') : ''));
+const count = k => PUBLIC.filter(n => cls[n].indexOf(k) >= 0).length;
+console.log('        (' + ['CLOCK', 'EVENT', 'SIMPLE', 'WEB', 'EDITOR', 'ROLE', 'HARMLESS'].map(k => k + ' ' + count(k)).join(', ') + ')');
+
+// The internal helpers the reviewer could drive from the web are private now.
+const NOW_PRIVATE = ['sendMail', 'sendHtmlMail', 'mirror', 'decisionAlerts', 'evalAlerts', 'reflectAlerts', 'urgentAlerts',
+  'queueAdd', 'getList', 'traineeList', 'ftoList', 'engineRows', 'remindOverdue'];
+const stillPublic = NOW_PRIVATE.filter(n => fnBodies[n]);
+ok(stillPublic.length === 0 && NOW_PRIVATE.every(n => fnBodies[n + '_']),
+   'sendMail, mirror, decisionAlerts, queueAdd, getList, engineRows ... exist only as private name_ functions' +
+   (stillPublic.length ? ' — still public: ' + stillPublic.join(', ') : ''));
 
 const ARGS = { applyMigrationV20_1: ['APPLY V20_1'], applyLinkDecisionsV20_1: ['LINK LEGACY'],
   applyStrandedDecisionsV20_1: ['RECORD STRANDED', 'INCLUDE CLOSED'], fixPhantomsNowV20_1: ['FIX PHANTOMS'],
@@ -173,6 +215,124 @@ seen = null;
 onSheetEdit({ range: { getSheet: 'not a function' }, value: 'TRUE' });   // google.script.run can only send plain data
 ok(seen === null && identityV20_2_().email === '', 'a forged event object from the web does not open the trigger context');
 consoleEditV20_3_ = realConsole;
+
+// ---------------------------------------------------------------- //
+section('Role-gated, harmless, simple-trigger and web-entry functions, called from the web');
+// ---------------------------------------------------------------- //
+// A write-type touch is anything beyond reading: properties, mail, forms,
+// Drive, triggers, the HtmlService file. Reading the spreadsheet handle is
+// not a write (the stub book is empty, so nothing past the handle is read).
+const WRITES = t => t.filter(x => /setProperty|deleteProperty|mail|gmail|form|drive|newTrigger|deleteTrigger|openById/.test(x));
+const callAs = (fn, args) => { let out; try { out = (global[fn] || eval(fn)).apply(null, args || []); } catch (e) { out = 'THREW ' + e.message; } return out; };
+const roleLeaks = [];
+PUBLIC.filter(n => cls[n].indexOf('ROLE') >= 0).forEach(fn => {
+  ctx('', OWNER, false);
+  callAs(fn, []);
+  const refused = SYSLOG.some(e => e.k === 'ACCESS REFUSED');
+  if (!refused || TOUCH.length) roleLeaks.push(fn + (TOUCH.length ? ' touched ' + TOUCH.join('/') : ' not refused'));
+});
+ok(roleLeaks.length === 0, 'all ' + count('ROLE') + ' role-gated functions refuse an unnamed visitor before touching anything' +
+   (roleLeaks.length ? ' — leaked: ' + roleLeaks.join('; ') : ''));
+const quietLeaks = [];
+PUBLIC.filter(n => /HARMLESS|SIMPLE|WEB/.test(cls[n].join())).forEach(fn => {
+  ctx('', OWNER, false);
+  const out = callAs(fn, []);
+  if (WRITES(TOUCH).length || SYSLOG.length || /@/.test(typeof out === 'string' ? out : ''))
+    quietLeaks.push(fn + ' ' + WRITES(TOUCH).join('/') + (SYSLOG.length ? ' logged' : ''));
+});
+ok(quietLeaks.length === 0, 'the harmless functions, onOpen and doGet write nothing, send nothing, log nothing and return no address' +
+   (quietLeaks.length ? ' — ' + quietLeaks.join('; ') : ''));
+
+// ---------------------------------------------------------------- //
+section('Trigger handlers: the platform can fire them, a web visitor cannot');
+// ---------------------------------------------------------------- //
+let PROJECT_TRIGGERS = [];
+ScriptApp.getProjectTriggers = () => { TOUCH.push('triggers'); return PROJECT_TRIGGERS; };
+const trig = (uid, handler) => ({ getUniqueId: () => uid, getHandlerFunction: () => handler });
+const forged = { triggerUid: '7001', authMode: 'FULL', range: { getSheet: 'x' }, response: { getId: 'x' }, values: ['x'] };
+const trigLeaks = [];
+CLOCK.concat(EVENT).forEach(fn => {
+  [undefined, {}, forged].forEach((evt, k) => {
+    ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7002', fn)];
+    const out = callAs(fn, [evt]);
+    const bad = TOUCH.filter(t => t !== 'triggers');
+    if (!/REFUSED/.test(String(out)) || bad.length) trigLeaks.push(fn + ' (event ' + k + ')' + (bad.length ? ' touched ' + bad.join('/') : ' returned ' + String(out).slice(0, 40)));
+  });
+});
+ok(trigLeaks.length === 0, 'called with no event, an empty event or a forged one (made-up triggerUid, plain-data "range"), each of the ' +
+   CLOCK.concat(EVENT).length + ' handlers refuses and touches nothing' + (trigLeaks.length ? ' — leaked: ' + trigLeaks.join('; ') : ''));
+const clockRuns = [];
+CLOCK.forEach(fn => {
+  ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7001', fn)];
+  const out = callAs(fn, [{ triggerUid: '7001', authMode: 'FULL' }]);
+  const ran = !/REFUSED/.test(String(out)) && TOUCH.indexOf('spreadsheet') >= 0 && !SYSLOG.some(e => e.k === 'EDITOR-ONLY ACTION REFUSED');
+  ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7001', CLOCK[(CLOCK.indexOf(fn) + 1) % CLOCK.length])];
+  const borrowed = callAs(fn, [{ triggerUid: '7001', authMode: 'FULL' }]);
+  if (!ran || !/REFUSED/.test(String(borrowed))) clockRuns.push(fn + (ran ? ' accepted another job\'s trigger id' : ' did not run'));
+});
+ok(clockRuns.length === 0, 'fired by its own time-driven trigger (verified triggerUid, no user, no UI) each clock job runs; ' +
+   'a trigger id that belongs to a different job is refused' + (clockRuns.length ? ' — ' + clockRuns.join('; ') : ''));
+ctx(OWNER, OWNER, false); PROJECT_TRIGGERS = [];
+ok(!/REFUSED/.test(String(callAs('dailyChecks', [])).slice(0, 7)) && !SYSLOG.some(e => e.k === 'EDITOR-ONLY ACTION REFUSED'),
+   'and the owner can still run a clock job by hand from the script editor');
+const evRuns = [];
+const fakeRange = { getSheet: () => ({ getName: () => 'Form Responses 1', getSheetId: () => 1 }), getRow: () => 2, getColumn: () => 1 };
+const fakeResp = { getItemResponses: () => [], getId: () => 'R-1', getRespondentEmail: () => '', getTimestamp: () => new Date() };
+[['onHubFormSubmit', { range: fakeRange, values: ['x'] }], ['onSheetEdit', { range: fakeRange, value: 'x' }],
+ ['onSkillsGridSubmitV20', { response: fakeResp, source: {} }], ['onHandoverSubmitV19', { response: fakeResp, source: {} }]].forEach(([fn, evt]) => {
+  ctx('', OWNER, false);
+  const out = callAs(fn, [evt]);
+  if (/^REFUSED/.test(String(out)) || SYSLOG.some(e => e.k === 'EDITOR-ONLY ACTION REFUSED')) evRuns.push(fn);
+});
+ok(evRuns.length === 0, 'an event carrying a platform object (a Range, a FormResponse) still reaches each form/edit handler' +
+   (evRuns.length ? ' — refused: ' + evRuns.join(', ') : ''));
+ScriptApp.getProjectTriggers = () => { TOUCH.push('triggers'); return []; };
+
+// ---------------------------------------------------------------- //
+section('Nothing a clock or form trigger runs is behind a guard it cannot pass');
+// ---------------------------------------------------------------- //
+// The clock and form handlers do not set the trigger context, so a guarded or
+// role-gated function reached from them would refuse in production whenever
+// the platform names no user. String-stripped call graph from those roots.
+const stripped = SRC.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/mg, '$1')
+  .replace(/'(?:\\.|[^'\\\n])*'/g, "''").replace(/"(?:\\.|[^"\\\n])*"/g, '""');
+const sBodies = {};
+{ const re = /^function ([A-Za-z0-9_$]+)\s*\(/mg; let m; const pos = [];
+  while ((m = re.exec(stripped))) pos.push([m[1], m.index]);
+  pos.forEach((p, i) => { sBodies[p[0]] = stripped.slice(p[1], i + 1 < pos.length ? pos[i + 1][1] : stripped.length).replace(/^function [^(]*/, ''); }); }
+const ALL = Object.keys(sBodies);
+const callees = n => ALL.filter(k => k !== n && new RegExp('\\b' + k.replace(/\$/g, '\\$') + '\\b').test(sBodies[n]));
+const roots = CLOCK.concat(['onHubFormSubmit', 'onSkillsGridSubmitV20', 'onHandoverSubmitV19']);
+const reach = new Set(); const stack = roots.slice();
+while (stack.length) { const n = stack.pop(); if (reach.has(n)) continue; reach.add(n); callees(n).forEach(c => stack.push(c)); }
+const GATED = /editorOnlyV20_8_\(|gateV20_2_\(|denyV20_2_\(|requireActorV20_2_\(/;
+const gatedReached = [...reach].filter(n => roots.indexOf(n) < 0 && n !== 'clockTriggerOnlyV20_8_' && n !== 'eventTriggerOnlyV20_8_' &&
+  n !== 'editorOnlyV20_8_' && GATED.test(sBodies[n]));
+ok(gatedReached.length === 0, 'no editor-only or role-gated function is reachable from a clock or form trigger (' + reach.size + ' functions reached)' +
+   (gatedReached.length ? ' — reached: ' + gatedReached.join(', ') : ''));
+const pubReached = [...reach].filter(n => !/_$/.test(n) && roots.indexOf(n) < 0 && n !== 'ss');
+ok(pubReached.length === 0, 'and everything they reach is private (only ss() is public)' + (pubReached.length ? ' — public: ' + pubReached.join(', ') : ''));
+
+// ---------------------------------------------------------------- //
+section('Every function named by a string still exists, public, and works for an authorised user');
+// ---------------------------------------------------------------- //
+const menuNames = []; (fnBodies.onOpen.match(/addItem\('[^']*', '([A-Za-z0-9_]+)'\)/g) || []).forEach(x => menuNames.push(x.match(/'([A-Za-z0-9_]+)'\)$/)[1]));
+const trigNames = []; (SRC.match(/newTrigger\('([A-Za-z0-9_]+)'\)/g) || []).forEach(x => trigNames.push(x.match(/'([A-Za-z0-9_]+)'/)[1]));
+formBoundTriggerPlanV20_2_().forEach(p => trigNames.push(p.handler));
+MANAGED_TRIGGER_HANDLERS.forEach(h => trigNames.push(h));
+ok(menuNames.length >= 40 && menuNames.every(n => fnBodies[n] && PUBLIC.indexOf(n) >= 0),
+   'all ' + menuNames.length + ' SCEMS menu items name a public function that exists');
+const tset = [...new Set(trigNames)];
+ok(tset.length === 10 && tset.every(n => cls[n] && /CLOCK|EVENT/.test(cls[n].join())),
+   'every installable-trigger handler named in code (' + tset.join(', ') + ') exists under its production name and is a verified trigger entry');
+const blockedMenu = [];
+menuNames.forEach(fn => {
+  ctx('', OWNER, true);      // a click inside the spreadsheet: UI present, consumer account (no active user)
+  const out = callAs(fn, []);
+  if (/^REFUSED/.test(String(out)) || SYSLOG.some(e => e.k === 'EDITOR-ONLY ACTION REFUSED' || e.k === 'ACCESS REFUSED')) blockedMenu.push(fn);
+});
+ok(blockedMenu.length === 0, 'each menu item gets past every v20.8 guard for an authorised user clicking it in the spreadsheet' +
+   (blockedMenu.length ? ' — blocked: ' + blockedMenu.join(', ') : ''));
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

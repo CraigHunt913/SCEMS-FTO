@@ -65,7 +65,7 @@ ok(!items.some(it => INACTIVE.indexOf(it.who) >= 0),
 ok(items.some(it => it.who === 'Syn Echo' && it.sev === 'OVERDUE'), 'an active trainee who is overdue is still listed');
 ok(!items.some(it => (it.sev === 'DUE' || it.sev === 'BREACHED') && /h left|PAST DEADLINE|NRT outcome|Advancement review/.test(it.detail)),
    'no DUE decision item while every 12 DECISION QUEUE row is CLOSED (STATUS read, not only DECISION)');
-ok(engineRows().every(r => ACTIVE.indexOf(r[0]) >= 0) && engineRows().length === 4, 'engineRows() returns the 4 active trainees only');
+ok(engineRows_().every(r => ACTIVE.indexOf(r[0]) >= 0) && engineRows_().length === 4, 'engineRows_() returns the 4 active trainees only');
 
 const work = openWorkTotalsV20_1_();
 ok(work.urgentOpen === 1, 'an urgent concern with blank STATUS, no resolution and no close date is OPEN work (HOME said 0)');
@@ -75,11 +75,11 @@ ok(openWorkTotalsV20_1_().urgentOpen === 0, 'once it has a resolution it is no l
 
 book();
 let panelRebuilt = 0;
-const realPanel = refreshActionPanelV19;
-refreshActionPanelV19 = function () { panelRebuilt++; return 'ok'; };
-refreshAnalyticsV20_1 = () => {};
+const realPanel = refreshActionPanelV19_;
+refreshActionPanelV19_ = function () { panelRebuilt++; return 'ok'; };
+refreshAnalyticsV20_1_ = () => {};
 dailyChecks();
-refreshActionPanelV19 = realPanel;
+refreshActionPanelV19_ = realPanel;
 ok(panelRebuilt === 1, 'the daily job rebuilds the HOME action panel (it went stale: "67h left" on items closed months ago)');
 const overdueMail = S.SENT.filter(m => /^\[TEST MODE\] Overdue|^Overdue/.test(m.subject));
 ok(overdueMail.length === 1 && INACTIVE.every(n => overdueMail[0].body.indexOf(n) < 0) && /Syn Echo/.test(overdueMail[0].body),

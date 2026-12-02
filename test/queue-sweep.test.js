@@ -48,7 +48,7 @@ global.ScriptApp = { getProjectTriggers: () => [] };
 
 eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (lvl, kind, detail) { SYSLOG.push({ lvl, kind, detail }); };
-sendMail = function () { SENT.push([].slice.call(arguments)); };
+sendMail_ = function () { SENT.push([].slice.call(arguments)); };
 
 // Build a queue of N open rows starting at sheet row 5.
 // Column 7 (index 6) is DECISION; column 12 (index 11) is RECORD STATUS.

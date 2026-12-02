@@ -80,7 +80,7 @@ global.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock:
 
 eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (lvl, kind, detail) { SYSLOG.push({ lvl, kind, detail }); };
-sendMail = function () { SENT.push([].slice.call(arguments)); };
+sendMail_ = function () { SENT.push([].slice.call(arguments)); };
 
 function reset() { SYSLOG = []; SENT = []; UI_ALERTS = []; SHEETS = {}; SHEET_LIST = []; MAIL_THROWS = false; }
 function tab(name, headers, rows) {
@@ -168,7 +168,7 @@ ev[EV.TRAINEE] = 'Jamie Rivers';
 ev[EV.SHIFTDATE] = '2026-08-20';
 ev[EV.DOCISSUE] = 'Yes';
 ev[EV.RFDETAIL] = 'Three ePCRs left unsigned at end of shift.';
-evalAlerts(ev);
+evalAlerts_(ev);
 ok(SENT.length === 1, 'ticking it now sends exactly one message');
 ok(/Documentation Issue Reported/.test(SENT[0][1]), 'which says what it is about');
 ok(/Jamie Rivers/.test(SENT[0][1]), 'and who');
@@ -179,7 +179,7 @@ ok(SENT[0][0] === CONFIG.TCO_EMAIL,
 reset();
 const clean = new Array(35).fill('');
 clean[EV.FTO] = 'Dana Whitlock'; clean[EV.TRAINEE] = 'Jamie Rivers'; clean[EV.SHIFTDATE] = '2026-08-20';
-evalAlerts(clean);
+evalAlerts_(clean);
 ok(SENT.length === 0, 'and an evaluation with nothing flagged still sends nothing');
 
 // ---------------------------------------------------------------- //
