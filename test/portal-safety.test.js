@@ -4,7 +4,9 @@ const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
 //   B-11  an unset PORTAL_MODE is read only; STAGING writes only to the sandbox
 //   D1    STAGING never rewrites the production forms' dropdowns
 //   B-03  an unopenable / trashed / unconfigured tracker is an error, not zeros
-//   B-02  dual-release levels need both keys on 16 DECISIONS RAW to be cleared
+//   B-02  a Paramedic in Phase 4 needs both keys on 16 DECISIONS RAW to be
+//         cleared (owner decision D-2: Paramedic only; rule B' is pinned by
+//         test/portal-release-keys.test.js)
 //   6.x   a failed required write is never reported as success
 //
 //   node test/portal-safety.test.js
@@ -360,7 +362,7 @@ ok(mm.error === '' && (mm.data.warnings || []).some(w => /04 URGENT CONCERNS RAW
    'the Medical Director keeps the existing wording for a genuinely missing tab');
 
 /* ================================================================== */
-section('B-02  Advanced EMT / Paramedic release needs both keys on 16 DECISIONS RAW');
+section('B-02  A Paramedic release in Phase 4 needs both keys on 16 DECISIONS RAW (D-2)');
 /* ================================================================== */
 function dec(bookId, rows) {
   const sh = BOOKS[bookId].sheets['16 DECISIONS RAW'];
@@ -423,7 +425,12 @@ ok(/Phase 4 start date is blank/.test(threw(() => releaseTraineeV1('Pat Medic', 
 
 world(PORTAL.MODE_LIVE);
 as('chief@example.invalid');
-ok(/two authorisations/.test(threw(() => releaseTraineeV1('Ann Aemt', REASON))), 'an Advanced EMT needs both keys too');
+// Owner decision D-2 (2026-12-02): an Advanced EMT is released on the Training
+// Division key alone. This assertion used to say the opposite.
+const annC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Ann Aemt')[0]);
+ok(annC.canClear === true && annC.dualAuth.required === false, 'an Advanced EMT in Phase 4 does not need the second key (D-2)');
+ok(releaseTraineeV1('Ann Aemt', REASON).ok && /Cleared/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[2][7]),
+   'and is released on the Division key alone, with no Medical Director filing (D-2)');
 const ada = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Ada Emt')[0]);
 ok(ada.dualAuth.required === false, 'an EMT does not');
 ok(releaseTraineeV1('Ada Emt', REASON).ok, 'and an EMT release is unaffected');
@@ -502,7 +509,7 @@ as('chief@example.invalid');
 ok(refusedFor(/DECISION/), 'with no DECISION column the keys cannot be read, so the release fails closed and says why');
 
 /* ================================================================== */
-section('B-02 (2b)  Keys count from the current Advancement review, else the Phase 4 start');
+section('B-02 (2b)  Keys count from the first open Advancement review, else the Phase 4 start (rule B\' R2)');
 /* ================================================================== */
 // 12 DECISION QUEUE as the tracker writes it; the live header is one column out from E (A-D04).
 const DQ_HEADER = ['Raised', 'TRAINEE', 'What it is', 'OWNER', '', 'Due', 'DECISION', 'DECIDED BY', 'Decided on', 'STATUS'];
@@ -515,11 +522,11 @@ function queueWorld(queueRows, keyRows) {
 const EARLY_KEYS = [[daysAgo(20), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
                     [daysAgo(19), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']];
 
-// Pat's Phase 4 began 30 days ago. A new Advancement review was raised 10 days ago (closed or not).
-queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), 'Approved', DIV, daysAgo(9), 'CLOSED']], EARLY_KEYS);
+// Pat's Phase 4 began 30 days ago. An Advancement review was raised 10 days ago and is open.
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', '']], EARLY_KEYS);
 c = patClear();
 ok(c.dualAuth.division === false && c.dualAuth.medical === false,
-   'keys filed in Phase 4 but before the latest Advancement review was raised do not count for it');
+   'keys filed in Phase 4 but before the open Advancement review was raised do not count for it');
 ok(/Advancement review was raised/.test(c.dualAuth.why), 'and dualAuth.why says which window it used (' + c.dualAuth.why.slice(0, 120) + ')');
 ok(refusedFor(/Advancement review was raised/), 'the release is refused');
 dec('PROD-BOOK', [[daysAgo(2), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
@@ -529,6 +536,23 @@ c = patClear();
 ok(c.dualAuth.division && c.dualAuth.medical, 'two affirmative keys filed after that review was raised: both on file');
 ok(releaseTraineeV1('Pat Medic', REASON).ok, 'and the release goes through');
 
+// R2: a closed review (DECISION filled, or STATUS CLOSED) does not move the window.
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), 'Approved', DIV, daysAgo(9), 'CLOSED']], EARLY_KEYS);
+c = patClear();
+ok(c.dualAuth.division && c.dualAuth.medical && !/wider/.test(c.dualAuth.why),
+   'a closed Advancement review is ignored: the window is the Phase 4 start, and the keys filed in it count');
+queueWorld([[daysAgo(12), 'Pat Medic', ADV, DIV, daysAgo(9), '', '', '', ''],
+            [daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', '']],
+           [[daysAgo(11), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+            [daysAgo(11), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
+ok(patClear().dualAuth.complete === true,
+   'with two open reviews the FIRST one from the top sets the window, as the tracker\'s openQueueRowV19_ does');
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', ''],
+            [daysAgo(12), 'Pat Medic', ADV, DIV, daysAgo(9), '', '', '', '']],
+           [[daysAgo(11), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+            [daysAgo(11), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
+ok(patClear().dualAuth.complete === false, 'the first from the top, not the earliest raised');
+
 queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', '']],
            [[daysAgo(10), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
             [daysAgo(1), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
@@ -537,17 +561,29 @@ ok(patClear().dualAuth.division === true, 'a key filed at the very moment the re
 
 queueWorld([[daysAgo(45), 'Pat Medic', ADV, DIV, daysAgo(42), 'Approved', DIV, daysAgo(44), 'CLOSED']], EARLY_KEYS);
 c = patClear();
-ok(c.dualAuth.division && c.dualAuth.medical, 'an Advancement review raised before the Phase 4 start is ignored: the window is the Phase 4 start');
+ok(c.dualAuth.division && c.dualAuth.medical, 'a closed Advancement review raised before the Phase 4 start is ignored: the window is the Phase 4 start');
 
 queueWorld([[daysAgo(10), 'Pat Medic', 'NRT outcome : extend / reassign / release', DIV, daysAgo(7), '', '', '', ''],
             [daysAgo(9), 'Ann Aemt', ADV, DIV, daysAgo(6), '', '', '', '']], EARLY_KEYS);
 ok(patClear().dualAuth.complete === true, 'another item type, or another trainee\'s Advancement review, does not move Pat\'s window');
 
+// R2: the open review's Raised time is the window whether or not the Phase 4
+// start is filled in; only with neither does nothing count.
 queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', '']], EARLY_KEYS);
 BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR][9] = '';
 reset();
+msg = threw(() => releaseTraineeV1('Pat Medic', REASON));
+ok(/two authorisations/.test(msg) && /Advancement review was raised/.test(msg),
+   'with no Phase 4 start but an open review, keys filed before the review was raised still do not count');
+dec('PROD-BOOK', [[daysAgo(2), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+                  [daysAgo(1), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+ok(patClear().dualAuth.complete === true, 'and keys filed after it count (the window is the open review)');
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), 'Approved', DIV, daysAgo(9), 'CLOSED']], EARLY_KEYS);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR][9] = '';
+reset();
 ok(/Phase 4 start date is blank/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))),
-   'with no Phase 4 start the review cannot be placed in Phase 4 either: neither window is known, so it fails closed');
+   'with no open review and no Phase 4 start, neither window is known, so it fails closed');
 
 /* ================================================================== */
 section('D9  Release cautions are shown, not hidden (clearance.warnings)');

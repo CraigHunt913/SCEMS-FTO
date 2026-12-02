@@ -191,17 +191,24 @@ function clinicalWorld(mode) {
   world(mode || PORTAL.MODE_PRODUCTION);
   ['PROD-BOOK', 'STG-BOOK'].forEach(id => {
     const B = BOOKS[id];
+    // A second Paramedic in Phase 4, whose release is waiting on the Medical
+    // Director (owner decision D-2: the two keys are for Paramedic only).
+    B.sheets[PORTAL.TAB.MASTER].g.push(
+      ['Mia Medic', 'E5', 'Paramedic', 'A', 'Dana Fto', daysAgo(150), 'Phase 4', 'Active', 'mia@example.invalid', daysAgo(15), 'A']);
     tab(B, PORTAL.TAB.EVAL, ['Timestamp', 'FTO', 'Trainee', 'Shift Date', 'Strength', 'Improve', 'Advancement Review', 'Clinical Disagreement'],
       [[hoursFromNow(-30), 'Dana Fto', 'Pat Medic', hoursFromNow(-30), 'synthetic strength text', 'synthetic improve text', 'No', 'Yes'],
        [hoursFromNow(-200), 'Dana Fto', 'Pat Medic', hoursFromNow(-200), 'older synthetic', 'older synthetic', 'No', 'No'],
        [daysAgo(2), 'Dana Fto', 'Ada Emt', daysAgo(2), 'x', 'y', 'No', 'No'],
        [daysAgo(2), 'Dana Fto', 'Ben Early', daysAgo(2), 'x', 'y', 'No', 'No'],
-       [hoursFromNow(-100), 'Dana Fto', 'Ann Aemt', hoursFromNow(-100), 'adv strength', 'adv improve', 'Yes', 'No']]);
+       [hoursFromNow(-100), 'Dana Fto', 'Mia Medic', hoursFromNow(-100), 'adv strength', 'adv improve', 'Yes', 'No'],
+       [hoursFromNow(-120), 'Dana Fto', 'Ann Aemt', hoursFromNow(-120), 'adv strength', 'adv improve', 'Yes', 'No']]);
     tab(B, PORTAL.TAB.DECISION_QUEUE, DQ_LIVE_HEADER, [
       // open, routed to the MD (clinical), raised 30h ago -> 42h left
       [hoursFromNow(-30), 'Pat Medic', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(42), '', '', '', ''],
-      // open advancement awaiting the MD (dual), overdue
-      [hoursFromNow(-100), 'Ann Aemt', 'Advancement review', 'Division Chief of Training', hoursFromNow(-28), '', 'AWAITING MEDICAL DIRECTOR', '', ''],
+      // open advancement awaiting the MD (a Paramedic, two keys), overdue
+      [hoursFromNow(-100), 'Mia Medic', 'Advancement review', 'Division Chief of Training', hoursFromNow(-28), '', 'AWAITING MEDICAL DIRECTOR', '', ''],
+      // an Advanced EMT's advancement marked AWAITING MEDICAL DIRECTOR before D-2: not the MD's any more
+      [hoursFromNow(-120), 'Ann Aemt', 'Advancement review', 'Division Chief of Training', hoursFromNow(-48), '', 'AWAITING MEDICAL DIRECTOR', '', ''],
       // open NRT item: not the MD's
       [hoursFromNow(-10), 'Ben Early', 'NRT outcome : extend / reassign / release', 'Division Chief of Training', hoursFromNow(62), '', '', '', ''],
       // closed clinical item: not shown
@@ -210,7 +217,8 @@ function clinicalWorld(mode) {
       ['', '', '', '', '', '', '', '', '']]);
   });
   BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g.push(
-    [hoursFromNow(-90), 'Chief One', 'Division Chief of Training', 'Ann Aemt', 'Advancement review', 'Released', 'synthetic rationale', '', 'Phase 4']);
+    [hoursFromNow(-90), 'Chief One', 'Division Chief of Training', 'Mia Medic', 'Advancement review', 'Released', 'synthetic rationale', '', 'Phase 4'],
+    [hoursFromNow(-110), 'Chief One', 'Division Chief of Training', 'Ann Aemt', 'Advancement review', 'Released', 'synthetic rationale', '', 'Phase 4']);
   reset();
 }
 
@@ -227,8 +235,10 @@ const md = r.data;
 ok(r.error === '' && Array.isArray(md.decisions), 'the medical payload has decisions');
 ok(Array.isArray(md.cases) && typeof md.total === 'number' && Array.isArray(md.warnings), 'and keeps cases, total and warnings');
 ok(md.decisionsTotal === 2 && md.decisions.length === 2, 'exactly the two open MD-routed items (got ' + md.decisionsTotal + ')');
-const ann = md.decisions[0], pat = md.decisions[1];
-ok(ann.trainee === 'Ann Aemt' && pat.trainee === 'Pat Medic', 'oldest deadline first (the overdue one leads)');
+const ann = md.decisions[0], pat = md.decisions[1];   // `ann` is now Mia Medic's advancement (D-2)
+ok(ann.trainee === 'Mia Medic' && pat.trainee === 'Pat Medic', 'oldest deadline first (the overdue one leads)');
+ok(!/Ann Aemt/.test(JSON.stringify(md.decisions)),
+   'an Advanced EMT\'s advancement is not routed to the Medical Director, even marked AWAITING MEDICAL DIRECTOR (D-2)');
 ok(pat.item === 'Clinical disagreement : Medical Director review', 'the item text is the queue text');
 ok(typeof pat.raised === 'string' && typeof pat.due === 'string' && pat.due === hoursFromNow(42).toDateString(),
    'raised and due are display strings, and due is the queue\'s 72-hour date');
