@@ -474,7 +474,11 @@ function installRosterBoard() {
 
   for (var i = 0; i < 40; i++) {
     var er = 5 + i, br = 31 + i;
-    var A = E + '!$A$' + er;
+    // v20.8: a row whose human-set status is inactive (Cleared, Closed,
+    // released, withdrawn, archived) is blank on the ACTIVE board. Same test
+    // as INACTIVE_STATUS_RE_V20_8.
+    var A = 'IF(REGEXMATCH(LOWER(' + E + '!$F$' + er + '&""),"closed|released|cleared|independent|withdraw|archiv"),"",' +
+            E + '!$A$' + er + ')';
     h.getRange(br, 2, 1, 7).setBackground('#ffffff')
       .setBorder(false, false, false, false, false, true, HAIR, SpreadsheetApp.BorderStyle.SOLID);
     h.getRange(br, 2).setFormula('=IF(' + A + '="","",' + A + ')')
@@ -2208,7 +2212,9 @@ function dailyChecks() {
   }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
-  try { homeCountersV20_1(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
+  // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt
+  // only by interactive menu actions, so it kept showing items closed months ago.
+  try { refreshHomeNowV20_1(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
 }
 
 /* ---- ported from master (effective winner) ---- */

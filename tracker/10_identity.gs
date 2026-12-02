@@ -92,11 +92,52 @@ function masterTraineeRowsV20_1_() {
       email: String(r[t.col['TRAINEE EMAIL']] || '').trim().toLowerCase(),
       phaseStart: parseDateSafeV20_1_(r[t.col['PHASE START DATE']]),
       // Match portal: Cleared / Independent, Closed / Released, withdrawn, archived.
-      closed: /closed|released|cleared|independent|withdraw|archiv/i
-        .test(String(r[t.col['SET STATUS']] || ''))
+      closed: INACTIVE_STATUS_RE_V20_8.test(String(r[t.col['SET STATUS']] || ''))
     });
   });
   return out;
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8 : ONE definition of "active trainee" for every status consumer
+ *
+ *  06 PHASE - STATUS ENGINE carries a row for EVERY master row, and keeps
+ *  computing for a Cleared or Closed trainee: days since evaluation climbs,
+ *  and COMPUTED STATUS reads "Cleared to Independent Practice (engine:
+ *  Delayed)". Each consumer used to decide for itself whether that row was
+ *  a live trainee: the Monday digest checked, the HOME action panel, the
+ *  daily overdue mail and the analytics fallback did not. That is how HOME
+ *  listed OVERDUE and SHIFT EVALUATION NEEDED for people already released.
+ *  Everything below asks the same question the same way.
+ * ---------------------------------------------------------------- */
+
+/** A Program status that means the person is no longer in training. */
+var INACTIVE_STATUS_RE_V20_8 = /closed|released|cleared|independent|withdraw|archiv/i;
+
+/** Normalised names of master trainees whose Program status is inactive. */
+function closedTraineeNormsV20_8_() {
+  var out = {};
+  try { masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) out[m.norm] = true; }); } catch (e) {}
+  return out;
+}
+
+/** True when an engine row (positional: A trainee, F human-set status) is a
+ *  trainee still in training. A row is inactive when its own human-set status
+ *  says so, or the master marks that person closed. */
+function engineRowIsActiveV20_8_(r, closedNorms) {
+  var name = cleanNameV20_1_(r && r[0]);
+  if (!name) return false;
+  if (INACTIVE_STATUS_RE_V20_8.test(String((r && r[5]) || ''))) return false;
+  return !(closedNorms || closedTraineeNormsV20_8_())[normalizeNameV20_1_(name)];
+}
+
+/** Engine rows (every row, not just the first 40) for active trainees only. */
+function activeEngineRowsV20_8_(width) {
+  var sh = getSheetOrNullV20_1_(TAB.ENGINE);
+  if (!sh || sh.getLastRow() < 5) return [];
+  var closed = closedTraineeNormsV20_8_();
+  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues()
+    .filter(function (r) { return engineRowIsActiveV20_8_(r, closed); });
 }
 
 /** Active (not closed/cleared/released) trainees. ZZ TEST rows appear only in

@@ -385,7 +385,8 @@ function collectActionItemsV19_() {
   // ---- trainees: overdue, and never started ----
   var eng = S.getSheetByName(TAB.ENGINE);
   if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
+    // v20.8: active trainees only (no OVERDUE / DUE for the cleared or released).
+    activeEngineRowsV20_8_(22).forEach(function (r) {
       var name = String(r[0] || '').trim();
       if (!name) return;
       if (String(r[21] || '').toUpperCase() === 'SNOOZED') return;
@@ -423,9 +424,10 @@ function collectActionItemsV19_() {
   var q = S.getSheetByName(TAB.QUEUE);
   if (q && q.getLastRow() >= 5) {
     var now = new Date();
-    q.getRange(5, 1, Math.min(q.getLastRow() - 4, 296), 8).getValues().forEach(function (r) {
+    q.getRange(5, 1, Math.min(q.getLastRow() - 4, 296), 9).getValues().forEach(function (r) {
       var who = String(r[1] || '').trim();
-      if (!who || r[5]) return;
+      // Positional (DQ_COL_V20_8): F decision, I status. Either one closes it.
+      if (!who || r[5] || /^CLOSED$/i.test(String(r[8] || '').trim())) return;
       var due = r[4] instanceof Date ? r[4] : null;
       var breached = due && due.getTime() < now.getTime();
       var hrs = due ? Math.round((due.getTime() - now.getTime()) / 3600000) : null;
@@ -435,7 +437,7 @@ function collectActionItemsV19_() {
         who: who,
         detail: String(r[2] || 'decision') +
                 (breached ? ', PAST DEADLINE' : hrs !== null ? ', ' + hrs + 'h left' : ''),
-        owner: 'Division Chief of Training',
+        owner: String(r[3] || '').trim() || 'Division Chief of Training',
         action: 'File on the Decision Record form'
       });
     });
@@ -1138,7 +1140,10 @@ function computeAnalyticsV20_1_() {
       if (!name) return;
       var s = String(r[sCol] || '');
       var master = trainees.filter(function (t) { return t.norm === normalizeNameV20_1_(name); })[0];
-      if (master && master.closed) { statusCounts['Closed / Released']++; return; }
+      if ((master && master.closed) || !engineRowIsActiveV20_8_([name, '', '', '', '',
+          eng.col['HUMAN-SET STATUS'] !== undefined ? r[eng.col['HUMAN-SET STATUS']] : ''], {})) {
+        statusCounts['Closed / Released']++; return;
+      }
       if (master && (!master.fto || !master.phaseStart)) { statusCounts['Setup Incomplete']++; return; }
       if (/Delayed/.test(s)) statusCounts['Delayed']++;
       else if (/Needs Attention/.test(s)) statusCounts['Needs Attention']++;
@@ -1171,12 +1176,19 @@ function openWorkTotalsV20_1_() {
       if (status !== 'CLOSED' && !String(r[5] || '').trim()) out.generalDecisionsOpen++;
     });
   }
+  // v20.8: an urgent concern is open until it has a resolution, a close date
+  // or a closed/resolved STATUS. A blank STATUS used to count as NOT open, so
+  // a concern nobody had touched (the most urgent kind) vanished from HOME.
   var uc = readTableV20_1_(TAB.URGENT, 4);
-  if (uc.ok && uc.col['STATUS'] !== undefined) {
+  if (uc.ok) {
+    var cS = uc.col['STATUS'], cR = uc.col['RESOLUTION (TCO)'], cD = uc.col['DATE CLOSED'];
     uc.rows.forEach(function (r) {
       if (!r[0]) return;
-      var s = String(r[uc.col['STATUS']] || '').trim();
-      if (s && !/closed|resolved/i.test(s)) out.urgentOpen++;
+      var s = cS !== undefined ? String(r[cS] || '').trim() : '';
+      if (/closed|resolved/i.test(s)) return;
+      if (cR !== undefined && String(r[cR] || '').trim()) return;
+      if (cD !== undefined && String(r[cD] || '').trim()) return;
+      out.urgentOpen++;
     });
   }
   out.total = out.skillDecisionsOpen + out.generalDecisionsOpen + out.urgentOpen;

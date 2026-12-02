@@ -721,8 +721,9 @@ var MANAGED_TRIGGER_HANDLERS = [
 ];
 
 function engineRows() {
-  var sh = ss().getSheetByName(TAB.ENGINE);
-  return sh.getRange(5, 1, 40, 19).getValues().filter(function (r) { return r[0]; });
+  // v20.8: active trainees only. Its callers (the daily overdue mail, the
+  // Monday digest) were mailing about people already cleared or released.
+  return activeEngineRowsV20_8_(19);
 }
 
 /** Alias — same as repairAllTriggersNow. Portal docs say installTriggers. */

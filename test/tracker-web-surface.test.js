@@ -100,7 +100,7 @@ const MUST = ['setOperatorAccountV20_2', 'goLive', 'backToTestMode', 'purgeTestR
   'replayResponseV20_1', 'backfillHubTabV20_1', 'catchUpUnprocessed', 'recordPendingDecisionsV20_1',
   'START_HERE', 'goLiveChecklistV20_2', 'deploymentPreflight', 'FINISH_TRACKER', 'SIMPLIFY_EVERYTHING',
   'stepA_linkLegacy', 'stepL_acknowledgeHistorical', 'applyDecisionQueueHeaderRepairV20_8',
-  'previewDecisionQueueHeaderV20_8', 'skillShiftDateReportV20_8'];
+  'previewDecisionQueueHeaderV20_8', 'skillShiftDateReportV20_8', 'reconciliationPreviewV20_8'];
 const missing = MUST.filter(n => guarded.indexOf(n) < 0);
 ok(missing.length === 0, 'the guard is the first statement of every listed entry point (' + guarded.length +
    ' guarded)' + (missing.length ? ' — missing: ' + missing.join(', ') : ''));

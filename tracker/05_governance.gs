@@ -219,6 +219,18 @@ var ACTION_ROLES_V20_2 = Object.freeze({
   'DELETE TEST ROWS':       ['PROGRAM_DIRECTOR']
 });
 
+/** One line saying where alerts are going right now. Read-only. */
+function deliveryModeBannerV20_8_() {
+  var stored = '(unreadable)';
+  try { stored = PropertiesService.getScriptProperties().getProperty(LIVE_FLAG_KEY) || '(never set)'; } catch (e) {}
+  if (isTestMode_()) {
+    return '*** DELIVERY MODE : TEST *** Every alert, digest and status card goes ONLY to ' +
+      CONFIG.TEST_INBOX + '. Nobody else receives anything (stored flag: ' + stored + '). ' +
+      'Whether to go live is a leadership decision; this check does not change it.';
+  }
+  return 'DELIVERY MODE : LIVE. Alerts go to the real recipients (stored flag: ' + stored + ').';
+}
+
 /** Writes one row to the access log, and always to the system log. The access
  *  log may not exist before migration; that must never lose the entry. */
 function logAccessV20_2_(action, email, authorized, detail) {
@@ -843,7 +855,11 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only', ''];
+  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only'];
+  // v20.8 (A-R10): the delivery mode is the first thing on the page, every
+  // time, whatever else is listed. Reporting only: this check never changes it.
+  L.push(deliveryModeBannerV20_8_());
+  L.push('');
   if (!items.length) {
     L.push('CLEAR. Nothing needs you.');
   } else {
