@@ -107,6 +107,13 @@ ok(/has a blank PHASE AT DECISION \(16 DECISIONS RAW row 5\)/.test(r.why) && /DE
 // stamped '' with no log row, so the reason must list that cause as well.
 ok(/matched no row on 01 TRAINEE MASTER, or CURRENT PHASE was blank on 01 TRAINEE MASTER when the filing arrived, or the stamp failed: see DECISION PHASE NOT STAMPED/.test(r.why),
    'V07: the blank-stamp reason also lists a blank CURRENT PHASE on the master when the filing arrived (that cause writes no log row)');
+// review6:TRACKER finding 2: a filing can also be mirrored and never stamped when the
+// routing step did not run for it (decisionAlerts_ threw, or the run died after the
+// mirror). No DECISION PHASE NOT STAMPED row exists then, so the reason says the
+// listed causes are the common ones and names where that case shows instead.
+ok(/the common causes of a blank stamp are: the trainee name on the filing matched no row on 01 TRAINEE MASTER/.test(r.why) &&
+   /or the routing step did not run for that filing \(FORM ROUTING FAILED AFTER MIRROR on 18 SYSTEM LOG, or its 91 INGESTION LEDGER row\)/.test(r.why),
+   'V07: the blank-stamp reason says its causes are the common ones and adds a routing step that did not run (FORM ROUTING FAILED AFTER MIRROR / 91 INGESTION LEDGER)');
 build(byId('V05'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(/same person/i.test(r.why), 'V05: one person supplying both keys is given as the reason');

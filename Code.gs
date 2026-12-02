@@ -9451,10 +9451,14 @@ function signaturesOnFileV19_(trainee, sinceMs) {
           '), which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + ' (the stamp is CURRENT PHASE as it stood on ' +
           TAB.MASTER + ' when the filing arrived)'
         : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
-          DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
+          DUAL_SIGNOFF_PHASE_V19 + ' decision (the common causes of a blank stamp are: the trainee name on the filing matched no ' +
           // review5 finding 3: a blank CURRENT PHASE is stamped '' and writes no log row
           'row on ' + TAB.MASTER + ', or CURRENT PHASE was blank on ' + TAB.MASTER + ' when the filing arrived, ' +
-          'or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+          'or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ', ' +
+          // review6 finding 2: decisionAlerts_ threw before the stamp, or the run died
+          // after the mirror. No DECISION PHASE NOT STAMPED row is written then.
+          'or the routing step did not run for that filing (FORM ROUTING FAILED AFTER MIRROR on ' + TAB.LOG +
+          ', or its ' + TAB.LEDGER + ' row))');
       fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {
