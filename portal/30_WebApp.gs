@@ -16,8 +16,16 @@ function doGet(e) {
     deferred: true,
     viewer: { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false, why: '' },
     data: {},
-    error: ''
+    error: '',
+    errorCode: ''
   };
+  // Whether a target is configured is a script property, not a spreadsheet
+  // open, so it is safe here. Whether the book opens is refreshV1's to say.
+  try { targetIdV1_(); }
+  catch (exT) {
+    boot.error = String((exT && exT.message) || exT);
+    boot.errorCode = (exT && exT.portalCode) || '';
+  }
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -284,14 +292,19 @@ function recordV1(traineeName) {
 /** Refreshes the current role's payload without a page reload.
  *  Also the first real load after doGet's deferred shell. */
 function refreshV1() {
-  var viewer, payload = {}, err = '';
+  var viewer, payload = {}, err = '', code = '', email = '';
+  try { email = whoIsVisitingV1_(); } catch (exE) { email = ''; }
   try {
-    viewer = resolveViewerV1_(whoIsVisitingV1_());
+    viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
   } catch (ex) {
-    viewer = { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false,
-               why: String(ex.message || ex) };
-    err = String(ex.message || ex);
+    // An unreachable, trashed or unconfigured tracker lands here with a code.
+    // The page gets the reason and NO payload: an empty programme, zeros, or
+    // "you are not on the roster" would each be a false statement.
+    err = String((ex && ex.message) || ex);
+    code = (ex && ex.portalCode) || '';
+    viewer = { email: email, role: PORTAL.ROLE.NONE, name: '', ok: false, why: err };
+    payload = {};
   }
   return {
     viewer: { email: viewer.email, role: viewer.role, name: viewer.name,
@@ -299,7 +312,8 @@ function refreshV1() {
     data: payload,
     mode: safeModeV1_(),
     portalUrl: portalPublicUrlV1_(),
-    error: err
+    error: err,
+    errorCode: code
   };
 }
 

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build fbf98112
+ * Build b0d69d82
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -105,25 +105,90 @@ function spreadsheetIdFromV1_(input) {
   return buried ? buried[0] : '';
 }
 
+/** An error the page can act on: refreshV1 hands `portalCode` to the page as
+ *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED'). */
+function portalBookErrorV1_(code, message) {
+  var e = new Error(message);
+  e.portalCode = code;
+  return e;
+}
+
 /** The spreadsheet this portal is pointed at. Throws rather than guessing. */
 function targetIdV1_() {
   var raw = String(PropertiesService.getScriptProperties()
     .getProperty(PORTAL.PROPERTY_TARGET) || '').trim();
   if (!raw) {
-    throw new Error('This portal is not pointed at a spreadsheet yet. Run ' +
-      'setUpStaging() once from the script editor; it builds a staging copy ' +
-      'with invented people and points the portal at that.');
+    throw portalBookErrorV1_('NOT_CONFIGURED',
+      'This portal is not pointed at a spreadsheet yet, so there is nothing it can ' +
+      'show. The owner runs setUpStaging() once from the script editor (a staging ' +
+      'copy with invented people), or pointAtProductionReadOnly() for the tracker.');
   }
   var id = spreadsheetIdFromV1_(raw);
   if (!id) {
-    throw new Error('The portal is pointed at "' + raw + '", and there is no ' +
+    throw portalBookErrorV1_('NOT_CONFIGURED',
+      'The portal is pointed at "' + raw + '", and there is no ' +
       'spreadsheet id in that. Paste the address of the spreadsheet, or its ' +
       'id, into ' + PORTAL.PROPERTY_TARGET + '.');
   }
   return id;
 }
 
-function targetBookV1_() { return SpreadsheetApp.openById(targetIdV1_()); }
+/** The tracker, opened once per execution - or a typed error saying why not.
+ *
+ *  This used to be a bare openById whose failure every reader caught and
+ *  turned into "that tab is not here". A tracker that had been trashed,
+ *  deleted or unshared therefore rendered as an empty programme: zero active
+ *  trainees, no open concerns, and every training officer told they were not
+ *  on the roster. A missing TAB is still a warning; a missing BOOK is an error
+ *  that stops the screen, because nothing on it would be true.
+ *
+ *  A file in the Drive trash can still open until Google purges it, and then
+ *  shows a frozen copy as if it were current. So the trash is checked first,
+ *  where Drive will say. */
+var BOOK_MEMO_KEY_V1 = '\u0000target-book';
+function targetBookV1_() {
+  var id = targetIdV1_();
+  var memo = (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  if (memo && memo.id === id) {
+    if (memo.error) throw memo.error;
+    return memo.book;
+  }
+  var out = { id: id, book: null, error: null };
+  var trashed = bookTrashStateV1_(id);
+  if (trashed.trashed) {
+    out.error = portalBookErrorV1_('BOOK_TRASHED',
+      'The tracker spreadsheet' + (trashed.name ? ' "' + trashed.name + '"' : '') +
+      ' is in the Google Drive trash, so nothing it holds is current and nothing is ' +
+      'shown. The owner must restore it (Drive > Trash > Restore) or point the portal ' +
+      'at the spreadsheet that replaced it. Drive deletes trashed files for good after ' +
+      'about 30 days.');
+  } else {
+    try { out.book = SpreadsheetApp.openById(id); }
+    catch (e) {
+      out.error = portalBookErrorV1_('BOOK_UNAVAILABLE',
+        'The tracker spreadsheet cannot be opened (' + String((e && e.message) || e) +
+        '). It may have been deleted, or its sharing changed. Nothing is shown rather ' +
+        'than an empty programme. Tell the owner of this portal.');
+    }
+  }
+  if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
+  if (out.error) throw out.error;
+  return out.book;
+}
+
+/** Is this file in the Drive trash? Only when Drive is there to say; a Drive
+ *  failure here is not evidence either way, and openById decides the rest. */
+function bookTrashStateV1_(id) {
+  try {
+    if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
+    var f = DriveApp.getFileById(id);
+    if (!f || typeof f.isTrashed !== 'function') return { trashed: false };
+    if (!f.isTrashed()) return { trashed: false };
+    var name = '';
+    try { name = String(f.getName() || ''); } catch (eN) {}
+    return { trashed: true, name: name };
+  } catch (e) { return { trashed: false }; }
+}
 
 /** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
  *
@@ -1333,8 +1398,10 @@ function rowSourceV1_(t, index) {
 }
 
 function readTabUncachedV1_(tabName) {
-  var sh;
-  try { sh = targetBookV1_().getSheetByName(tabName); } catch (e) { sh = null; }
+  // A book that cannot be opened throws (targetBookV1_ says why, with a code).
+  // Only a TAB that is not there comes back ok:false - the two used to look
+  // identical, which is how an unreachable tracker became a page of zeros.
+  var sh = targetBookV1_().getSheetByName(tabName);
   if (!sh) return { ok: false, sheet: null, headers: [], col: {}, rows: [], firstDataRow: 0 };
   var hr = PORTAL.HEADER_ROW;
   var lastCol = Math.max(sh.getLastColumn(), 1);
@@ -2253,8 +2320,16 @@ function doGet(e) {
     deferred: true,
     viewer: { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false, why: '' },
     data: {},
-    error: ''
+    error: '',
+    errorCode: ''
   };
+  // Whether a target is configured is a script property, not a spreadsheet
+  // open, so it is safe here. Whether the book opens is refreshV1's to say.
+  try { targetIdV1_(); }
+  catch (exT) {
+    boot.error = String((exT && exT.message) || exT);
+    boot.errorCode = (exT && exT.portalCode) || '';
+  }
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -2521,14 +2596,19 @@ function recordV1(traineeName) {
 /** Refreshes the current role's payload without a page reload.
  *  Also the first real load after doGet's deferred shell. */
 function refreshV1() {
-  var viewer, payload = {}, err = '';
+  var viewer, payload = {}, err = '', code = '', email = '';
+  try { email = whoIsVisitingV1_(); } catch (exE) { email = ''; }
   try {
-    viewer = resolveViewerV1_(whoIsVisitingV1_());
+    viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
   } catch (ex) {
-    viewer = { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false,
-               why: String(ex.message || ex) };
-    err = String(ex.message || ex);
+    // An unreachable, trashed or unconfigured tracker lands here with a code.
+    // The page gets the reason and NO payload: an empty programme, zeros, or
+    // "you are not on the roster" would each be a false statement.
+    err = String((ex && ex.message) || ex);
+    code = (ex && ex.portalCode) || '';
+    viewer = { email: email, role: PORTAL.ROLE.NONE, name: '', ok: false, why: err };
+    payload = {};
   }
   return {
     viewer: { email: viewer.email, role: viewer.role, name: viewer.name,
@@ -2536,7 +2616,8 @@ function refreshV1() {
     data: payload,
     mode: safeModeV1_(),
     portalUrl: portalPublicUrlV1_(),
-    error: err
+    error: err,
+    errorCode: code
   };
 }
 
@@ -13325,7 +13406,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'fbf98112';
+var PORTAL_BUILD = 'b0d69d82';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

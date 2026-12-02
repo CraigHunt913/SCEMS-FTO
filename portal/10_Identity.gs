@@ -508,8 +508,10 @@ function rowSourceV1_(t, index) {
 }
 
 function readTabUncachedV1_(tabName) {
-  var sh;
-  try { sh = targetBookV1_().getSheetByName(tabName); } catch (e) { sh = null; }
+  // A book that cannot be opened throws (targetBookV1_ says why, with a code).
+  // Only a TAB that is not there comes back ok:false - the two used to look
+  // identical, which is how an unreachable tracker became a page of zeros.
+  var sh = targetBookV1_().getSheetByName(tabName);
   if (!sh) return { ok: false, sheet: null, headers: [], col: {}, rows: [], firstDataRow: 0 };
   var hr = PORTAL.HEADER_ROW;
   var lastCol = Math.max(sh.getLastColumn(), 1);

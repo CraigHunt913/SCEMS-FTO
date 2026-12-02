@@ -250,5 +250,58 @@ ok(/refreshDropdowns/.test(liveFail.message) && /refreshDropdowns/.test(liveFtoF
    'D2: and both say what to run instead');
 global.FormApp = { ItemType: { LIST: 'LIST' }, openById: id => { FORM_OPENS++; if (!FORMS[id]) throw new Error('no form ' + id); return FORMS[id]; } };
 
+/* ================================================================== */
+section('B-03  An unreadable tracker is an error, never an empty programme');
+/* ================================================================== */
+function load(email) { as(email); return refreshV1(); }
+world(PORTAL.MODE_PRODUCTION);
+OPEN_THROWS = 'Document PROD-BOOK is missing (perhaps it was deleted, or you do not have read access?)';
+[['Division', 'chief@example.invalid'], ['Medical Director', 'md@example.invalid'],
+ ['FTO', 'dana@example.invalid'], ['Trainee', 'pat@example.invalid']].forEach(([who, email]) => {
+  const r = load(email);
+  ok(!!r.error && r.errorCode === 'BOOK_UNAVAILABLE',
+     who + ': refreshV1 error names the unopenable tracker (errorCode ' + r.errorCode + ')');
+  ok(JSON.stringify(r.data) === '{}', who + ': and carries no payload (no zeros, no "no open concerns")');
+  ok(!/not on the roster/.test(r.viewer.why), who + ': and is not told they are "not on the roster"');
+  ok(r.viewer.email === email, who + ': the page still knows who is asking');
+});
+as('chief@example.invalid');
+ok(/cannot be opened/.test(threw(() => recordV1('Pat Medic'))), 'recordV1 refuses with the same reason');
+ok(/cannot be opened/.test(threw(() => personDetailV1('Pat Medic'))), 'personDetailV1 too');
+
+world(PORTAL.MODE_PRODUCTION);
+TRASHED['PROD-BOOK'] = true;
+let tr = load('chief@example.invalid');
+ok(tr.errorCode === 'BOOK_TRASHED' && /trash/i.test(tr.error),
+   'a tracker in the Drive trash is BOOK_TRASHED even though it still opens');
+ok(JSON.stringify(tr.data) === '{}', 'and its frozen contents are not shown as current');
+tr = load('md@example.invalid');
+ok(tr.errorCode === 'BOOK_TRASHED', 'the Medical Director gets the same answer');
+
+world(PORTAL.MODE_PRODUCTION);
+delete PROPS[PORTAL.PROPERTY_TARGET];
+const nc = load('chief@example.invalid');
+ok(nc.errorCode === 'NOT_CONFIGURED' && !!nc.error, 'no configured target is NOT_CONFIGURED with a message');
+ok(nc.data.activeCount === undefined, 'and not "0 active"');
+as('chief@example.invalid');
+const page = doGet({});
+const bootJson = JSON.parse(page.t.boot);
+ok(bootJson.errorCode === 'NOT_CONFIGURED' && !!bootJson.error, 'the doGet BOOT object carries the same error/errorCode');
+
+world(PORTAL.MODE_PRODUCTION);
+as('chief@example.invalid');
+const okBoot = JSON.parse(doGet({}).t.boot);
+ok(okBoot.errorCode === '' && okBoot.error === '', 'a configured target boots with no error (doGet opens no spreadsheet)');
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.EVAL];
+const mt = load('chief@example.invalid');
+ok(mt.error === '' && mt.errorCode === '', 'a missing TAB is not an error');
+ok(mt.data.activeCount > 0 && (mt.data.warnings || []).some(w => /02 FTO SHIFT EVAL RAW/.test(w)),
+   'it is a warning on a working screen');
+world(PORTAL.MODE_PRODUCTION);
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT];
+const mm = load('md@example.invalid');
+ok(mm.error === '' && (mm.data.warnings || []).some(w => /04 URGENT CONCERNS RAW is not in this spreadsheet/.test(w)),
+   'the Medical Director keeps the existing wording for a genuinely missing tab');
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;
