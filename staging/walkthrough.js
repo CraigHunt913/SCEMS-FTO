@@ -260,7 +260,7 @@ async function main() {
       await as(ctx, page, 'trainee');
       const t = await viewText(page);
       check('trainee-home-name', /Jamie Rivers/.test(t), '');
-      check('trainee-home-only-own-record', !/Alex Bramble|Priya Okafor|Sam Ledger/.test(t), 'no other trainee names on the trainee home');
+      check('trainee-home-only-own-record', !/Alex Bramble|Priya Okafor|Sam Ledger|Theo Marsh/.test(t), 'no other trainee names on the trainee home');
       check('trainee-home-waiting-on-you', /Waiting on you/i.test(t), '');
       check('trainee-home-no-raw-date-strings', !/GMT[+-]\d{4}/.test(t), (t.match(/[^\n]*GMT[+-]\d{4}[^\n]*/) || [''])[0]);
       await shot(page, 'home');
@@ -767,13 +767,24 @@ async function main() {
       await idle(page);
       await page.waitForTimeout(1200);
       check('report-opens-popup', report.popups.length > np, '');
-      // Priya is an Advanced EMT in Phase 4 and the plain seed has no release
-      // authorisation on file: the release must not be offered (CONTRACT
-      // item 3, B-02). The release itself is walked in 'dual-keys-release'.
+      // Owner decision D-2: Priya is an Advanced EMT in Phase 4, released on
+      // the Training Division key alone - the release is offered, with no
+      // two-key panel. (Walked to the end in 'aemt-one-key-release'.)
+      const pt = await viewText(page);
+      check('aemt-release-offered-on-division-key',
+            (await F(page).getByRole('button', { name: /Clear Priya for the truck/ }).count()) === 1 &&
+            !/Cannot be cleared yet/i.test(pt) && !/Two authorisations/i.test(pt), pt.slice(0, 160).replace(/\n/g, ' '));
+      // Theo is a Paramedic in Phase 4: the seed has the Division key on file
+      // and not the Medical Director's, so the release must not be offered
+      // (CONTRACT item 3, B-02). The two-key release is walked in 'dual-keys-release'.
+      await F(page).getByRole('button', { name: /Back/ }).first().click();
+      await page.waitForTimeout(200);
+      if (!(await openPersonByName(page, 'Theo Marsh'))) { check('people-picker-has-theo', false, ''); return; }
       const t = await viewText(page);
-      const rel = F(page).getByRole('button', { name: /Clear Priya for the truck/ });
+      const rel = F(page).getByRole('button', { name: /Clear Theo for the truck/ });
       check('release-not-offered-without-both-keys', (await rel.count()) === 0 && /Cannot be cleared yet/i.test(t) &&
             /Medical Director/.test(t), t.slice(0, 160).replace(/\n/g, ' '));
+      await shot(page, 'person-theo-one-key-of-two', true);
     });
 
     /* ------------------------------ supervisor --------------------------- */
@@ -796,6 +807,9 @@ async function main() {
       check('md-home', /Clinical review/.test(t), '');
       check('md-sees-open-case', /Alex Bramble/.test(t), '');
       check('md-does-not-see-other-trainees', !/Priya Okafor|Sam Ledger/.test(t), 'trainees with nothing routed to the MD');
+      // D-2: the Paramedic's Advancement review waits for her; the Advanced EMT's does not exist.
+      check('md-home-lists-paramedic-advancement', /Theo Marsh/.test(t) && /Advancement review/.test(t) &&
+            /AWAITING MEDICAL DIRECTOR/.test(t), '');
       check('md-home-has-decisions-section', /Decisions waiting for you/i.test(t), '');
       check('md-home-no-false-authority', !/requires your authority/i.test(t), '');
       await shot(page, 'home');
@@ -925,17 +939,21 @@ async function main() {
       const jamie = await card('Jamie Rivers').innerText().catch(() => '');
       const alex = await F(page).locator('div.card', { hasText: 'Alex Bramble' }).filter({ hasText: 'Clinical disagreement' })
         .first().innerText().catch(() => '');
-      const priya = await card('Advancement review').innerText().catch(() => '');
-      check('md-decisions-reads-misaligned-prod-header', !!jamie && !!alex && !!priya,
-            'items listed: ' + [jamie && 'Jamie', alex && 'Alex', priya && 'Priya'].filter(Boolean).join(', '));
+      const theo = await card('Advancement review').innerText().catch(() => '');
+      check('md-decisions-reads-misaligned-prod-header', !!jamie && !!alex && /Theo Marsh/.test(theo),
+            'items listed: ' + [jamie && 'Jamie', alex && 'Alex', /Theo Marsh/.test(theo) && 'Theo'].filter(Boolean).join(', '));
       check('md-decision-overdue-emphasised', /OVERDUE/i.test(jamie) && /h past due/i.test(jamie), jamie.slice(0, 120).replace(/\n/g, ' '));
       check('md-decision-hours-left', /\d+ h left/i.test(alex) && !/OVERDUE/i.test(alex), alex.slice(0, 120).replace(/\n/g, ' '));
       check('md-decision-raised-due-status-owner', /Raised Fri Aug 14 2026/.test(jamie) && /due Mon Aug 17 2026/.test(jamie) &&
             /OPEN/.test(jamie) && /Division Chief of Training/.test(jamie), '');
       check('md-decision-evidence-is-the-raising-eval', /Shift evaluation by Dana Whitlock/.test(jamie) &&
             /Clinical disagreement marked Yes/.test(jamie), '');
-      check('md-decision-second-key-awaiting-md', /AWAITING MEDICAL DIRECTOR/.test(priya) &&
-            /Training Decision Record/.test(priya), priya.slice(0, 160).replace(/\n/g, ' '));
+      check('md-decision-second-key-awaiting-md', /AWAITING MEDICAL DIRECTOR/.test(theo) &&
+            /Training Decision Record/.test(theo), theo.slice(0, 160).replace(/\n/g, ' '));
+      const lowT = t.toLowerCase();
+      const decisionsPart = t.slice(lowT.indexOf('decisions waiting for you'), lowT.lastIndexOf('open urgent concerns'));
+      check('md-decision-aemt-not-routed', /Theo Marsh/.test(decisionsPart) && !/Priya Okafor/.test(decisionsPart),
+            'D-2: an Advanced EMT\'s release needs no Medical Director key');
       check('md-decision-not-routed-items-absent', !/NRT outcome/.test(t) && !/Sam Ledger/.test(t), '');
       check('md-decision-closed-item-absent', !/Mon Aug 03 2026/.test(t), '');
       const links = await F(page).locator('a.btn', { hasText: 'Record your decision' }).count();
@@ -953,23 +971,38 @@ async function main() {
       await as(ctx, page, 'division');
       const desk = await viewText(page);
       const heroText = await F(page).locator('#view .hero').first().innerText().catch(() => '');
+      // Priya (Advanced EMT, Division key) can be cleared now; Theo (Paramedic)
+      // is waiting on the Medical Director's key. Each is counted once, as what it is.
       check('desk-hero-does-not-count-held-release-as-ready',
-            !/ready for the truck|Ready to clear/i.test(heroText) && /1 waiting on an authorisation/.test(heroText),
+            /1 ready for the truck/.test(heroText) && /1 waiting on an authorisation/.test(heroText),
             heroText.replace(/\n/g, ' ').slice(0, 160));
-      check('desk-does-not-say-clear-them-for-held-release', !/Clear them as an independent partner/.test(desk) &&
-            (await F(page).locator('#view h2', { hasText: /Waiting on an authorisation/i }).count()) === 1, '');
+      const parts = await appFrame(page).evaluate(() => {
+        const out = {};
+        document.querySelectorAll('#view h2').forEach(h => {
+          let t = '', n = h.nextElementSibling;
+          while (n && n.tagName !== 'H2') { t += ' ' + n.innerText; n = n.nextElementSibling; }
+          out[h.firstChild ? String(h.firstChild.textContent).trim().toLowerCase() : ''] = t;
+        });
+        return out;
+      });
+      const readyPart = parts['ready for the truck'] || '', heldPart = parts['waiting on an authorisation'] || '';
+      check('desk-does-not-say-clear-them-for-held-release',
+            /Theo Marsh/.test(heldPart) && !/Clear them as an independent partner/.test(heldPart) &&
+            /Priya Okafor/.test(readyPart) && !/Theo Marsh/.test(readyPart), '');
       const readyCard = await F(page).locator('button.card.act', { hasText: 'Priya Okafor' }).first().innerText().catch(() => '');
       check('ready-card-shows-caution', /Open urgent concern/.test(readyCard), readyCard.replace(/\n/g, ' ').slice(0, 160));
-      check('ready-card-shows-missing-key', /Medical Director authorisation not on file/.test(readyCard), '');
+      check('ready-card-aemt-has-no-key-line', !/authorisation/i.test(readyCard), readyCard.replace(/\n/g, ' ').slice(0, 160));
+      const heldCard = await F(page).locator('button.card.act', { hasText: 'Theo Marsh' }).first().innerText().catch(() => '');
+      check('ready-card-shows-missing-key', /Medical Director authorisation not on file/.test(heldCard), heldCard.replace(/\n/g, ' ').slice(0, 160));
       await shot(page, 'ready-for-truck-cautions');
-      if (await openPersonByName(page, 'Priya Okafor')) {
+      if (await openPersonByName(page, 'Theo Marsh')) {
         const sh = await viewText(page);
         check('person-sheet-shows-two-keys', /Division Chief of Training\s*On file/i.test(sh) && /Medical Director\s*Not on file/i.test(sh),
               (sh.match(/Two authorisations[\s\S]{0,120}/i) || [''])[0].replace(/\n/g, ' '));
-        check('person-sheet-release-not-offered', (await F(page).getByRole('button', { name: /Clear Priya for the truck/ }).count()) === 0, '');
+        check('person-sheet-release-not-offered', (await F(page).getByRole('button', { name: /Clear Theo for the truck/ }).count()) === 0, '');
         check('person-sheet-no-sideways-scroll', await noSideways(page), '');
-        await shot(page, 'person-priya-two-keys', true);
-      } else check('people-picker-has-priya', false, desk.slice(0, 80));
+        await shot(page, 'person-theo-two-keys', true);
+      } else check('people-picker-has-theo', false, desk.slice(0, 80));
     });
 
     /* ---- a two-key release, both authorisations on file ---- */
@@ -978,21 +1011,18 @@ async function main() {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['dual-keys'] });
       await as(ctx, page, 'division');
       const heroText = await F(page).locator('#view .hero').first().innerText().catch(() => '');
+      // Theo (Paramedic, both keys) and Priya (Advanced EMT, Division key) can both be cleared.
       check('desk-hero-counts-release-with-both-keys-as-ready',
-            /1 ready for the truck/.test(heroText) && !/waiting on an authorisation/.test(heroText),
+            /2 ready for the truck/.test(heroText) && !/waiting on an authorisation/.test(heroText),
             heroText.replace(/\n/g, ' ').slice(0, 160));
-      if (!(await openPersonByName(page, 'Priya Okafor'))) { check('people-picker-has-priya', false, ''); return; }
-      const rel = F(page).getByRole('button', { name: /Clear Priya for the truck/ });
+      if (!(await openPersonByName(page, 'Theo Marsh'))) { check('people-picker-has-theo', false, ''); return; }
+      const rel = F(page).getByRole('button', { name: /Clear Theo for the truck/ });
       check('release-offered-with-both-keys', (await rel.count()) === 1, '');
       if (!(await rel.count())) return;
       await rel.click();
       await page.waitForTimeout(200);
       const t = await viewText(page);
       check('release-screen-both-keys-on-file', /both authorisations on file/i.test(t), '');
-      const lower = t.toLowerCase();
-      const cautionAt = lower.indexOf('before you clear them'), reasonAt = lower.indexOf('why they are cleared');
-      check('release-screen-caution-above-reason', cautionAt >= 0 && cautionAt < reasonAt,
-            cautionAt < 0 ? 'no caution shown' : '');
       check('release-screen-no-sideways-scroll', await noSideways(page), '');
       await shot(page, 'release-both-keys', true);
       await F(page).locator('#rel-why').fill('Staging test: completed all phases, skills, and both authorisations.');
@@ -1000,6 +1030,41 @@ async function main() {
       await idle(page); await idle(page);
       const d = report.dialogs.filter(x => x.device === dev && x.step === 'dual-keys-release').map(x => x.message);
       check('release-succeeds-with-both-keys', d.some(m => /cleared for independent partner duty/i.test(m)), JSON.stringify(d).slice(0, 240));
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    /* ---- D-2: an Advanced EMT is released on the Training Division key alone ---- */
+    CUR.role = 'division';
+    await step('aemt-one-key-release', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      await as(ctx, page, 'division');
+      if (!(await openPersonByName(page, 'Priya Okafor'))) { check('people-picker-has-priya', false, ''); return; }
+      const rel = F(page).getByRole('button', { name: /Clear Priya for the truck/ });
+      check('aemt-release-offered', (await rel.count()) === 1, '');
+      if (!(await rel.count())) return;
+      await rel.click();
+      await page.waitForTimeout(200);
+      const t = await viewText(page);
+      check('aemt-release-screen-no-two-key-panel', !/Two authorisations|Cannot be cleared yet/i.test(t) &&
+            (await F(page).locator('#rel-why').count()) === 1, t.slice(0, 160).replace(/\n/g, ' '));
+      // Her caution ("Never evaluated") sits above the reason box. (Checked on
+      // the two-key release screen until D-2; Theo there has no caution.)
+      const lower = t.toLowerCase();
+      const cautionAt = lower.indexOf('before you clear them'), reasonAt = lower.indexOf('why they are cleared');
+      check('release-screen-caution-above-reason', cautionAt >= 0 && cautionAt < reasonAt,
+            cautionAt < 0 ? 'no caution shown' : '');
+      check('aemt-release-screen-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'release-aemt-one-key', true);
+      await F(page).locator('#rel-why').fill('Staging test: Advanced EMT, completed all phases and skills; Division key on file.');
+      await F(page).locator('#rel-go').click();
+      await idle(page); await idle(page);
+      const d = report.dialogs.filter(x => x.device === dev && x.step === 'aemt-one-key-release').map(x => x.message);
+      check('aemt-release-succeeds-on-division-key', d.some(m => /cleared for independent partner duty/i.test(m)),
+            JSON.stringify(d).slice(0, 240));
+      const m = tabRows(await serverState(ctx), '01 TRAINEE MASTER');
+      const row = m && m.rows.find(r => r[m.col('TRAINEE')] === 'Priya Okafor');
+      const status = row ? String(row[m.col('SET STATUS')]) : '?';
+      check('aemt-release-written', /cleared/i.test(status), 'SET STATUS is now ' + status);
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

@@ -462,16 +462,21 @@
      * decided on, I status. Rows (sandbox clock 2026-08-19 10:00 ET):
      *   Jamie Rivers  Clinical disagreement, raised 08-14 - OVERDUE
      *   Alex Bramble  Clinical disagreement, raised 08-18 - inside the window
-     *   Priya Okafor  Advancement review (Advanced EMT, Phase 4) raised by her
-     *                 08-16 evaluation, the Division Chief's key filed 08-17,
+     *   Theo Marsh    Advancement review (Paramedic, Phase 4: the two-key
+     *                 release, owner decision D-2) raised by his 08-16
+     *                 evaluation, the Division Chief's key filed 08-17,
      *                 AWAITING MEDICAL DIRECTOR - due inside 24 hours
      *   Sam Ledger    NRT outcome - a Division item, not routed to the MD
      *   Alex Bramble  an older clinical item, decided and CLOSED
      * 16 DECISIONS RAW (production header) holds the decision records those
-     * rows imply, and 02 FTO SHIFT EVAL RAW (production header; the seed's
-     * own evaluations are carried over column by column) gains the three
-     * evaluations that raised the open items. Every person and word is
-     * invented. */
+     * rows imply, including the Division key for Priya Okafor (Advanced EMT,
+     * Phase 4), who under D-2 is released on that key alone and has nothing
+     * routed to the Medical Director. 02 FTO SHIFT EVAL RAW (production
+     * header; the seed's own evaluations, Theo's 08-16 one among them, are
+     * carried over column by column) gains the two evaluations that raised
+     * the clinical items. This replaces the whole of 12 and 16, so the
+     * seed's own rows there are written again here. Every person and word
+     * is invented. */
     'md-decisions': function (book) {
       var dq = ensureSheet(book, '12 DECISION QUEUE');
       var q = [
@@ -479,7 +484,7 @@
          'Division Chief of Training', null, '', '', '', 'OPEN'],
         [nyDate(2026, 8, 18, 7, 30), 'Alex Bramble', 'Clinical disagreement : Medical Director review',
          'Division Chief of Training', null, '', '', '', 'OPEN'],
-        [nyDate(2026, 8, 16, 18, 35), 'Priya Okafor', 'Advancement review',
+        [nyDate(2026, 8, 16, 12, 30), 'Theo Marsh', 'Advancement review',
          'Division Chief of Training', null, '', 'AWAITING MEDICAL DIRECTOR', '', 'OPEN'],
         [nyDate(2026, 8, 18, 9, 0), 'Sam Ledger', 'NRT outcome : extend / reassign / release',
          'Division Chief of Training', null, '', '', '', 'OPEN'],
@@ -498,9 +503,12 @@
         [nyDate(2026, 8, 5, 9, 0), 'Staging Medical Director', 'Medical Director', 'Alex Bramble',
          'Clinical disagreement', 'Approved',
          'STAGING (invented): the FTO assessment stands; reassess airway management next phase.', '', 'Phase 3'],
-        [nyDate(2026, 8, 17, 10, 40), 'Staging Division Chief', 'Division Chief of Training', 'Priya Okafor',
+        [nyDate(2026, 8, 17, 10, 40), 'Staging Division Chief', 'Division Chief of Training', 'Theo Marsh',
          'Advancement review', 'Released',
-         'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.', '', 'Phase 4']
+         'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.', '', 'Phase 4'],
+        [nyDate(2026, 8, 17, 10, 45), 'Staging Division Chief', 'Division Chief of Training', 'Priya Okafor',
+         'Advancement review', 'Released',
+         'STAGING (invented): Phase 4 objectives met; an Advanced EMT needs the Division key only.', '', 'Phase 4']
       ]);
 
       var ev = sheetByName(book, '02 FTO SHIFT EVAL RAW');
@@ -539,37 +547,35 @@
         'STAGING (invented): thorough secondary survey.',
         'STAGING (invented): FTO judged the spinal motion restriction decision differently from the trainee.',
         { 'Clinical Disagreement': 'Yes' }));
-      carried.push(evalRow([2026, 8, 16, 18, 30], 'Marcus Vane', 'Priya Okafor', 'Advanced EMT', 'Phase 4',
-        [5, 4, 5, 4, 4, 5],
-        'STAGING (invented): ran the call start to finish without prompting.',
-        'STAGING (invented): keep handovers to the receiving nurse this tight.',
-        { 'Advancement Review': 'Yes' }));
       setTab(ev, PROD_EVAL_HEADERS, carried);
     },
 
-    /* Both release authorisations on file for Priya Okafor (Advanced EMT,
-     * Phase 4 since 2026-08-01): the Division Chief of Training and the
-     * Medical Director, filed by two different (invented) people after
-     * Phase 4 began, on a 16 DECISIONS RAW with the production header. Used
-     * to walk a two-key release through to the end. */
+    /* Both release authorisations on file for Theo Marsh (Paramedic, Phase 4
+     * since 2026-07-20; owner decision D-2: the two-key release is for a
+     * Paramedic only): the Division Chief of Training and the Medical
+     * Director, filed by two different (invented) people after his
+     * Advancement review was raised, on a 16 DECISIONS RAW with the
+     * production header, and his review closed on 12 the way the tracker
+     * closes it. Used to walk a two-key release through to the end. Other
+     * rows on 16 (Priya Okafor's Division key) stay. */
     'dual-keys': function (book) {
       var dec = ensureSheet(book, '16 DECISIONS RAW');
       var have = rowsOf(dec);
       var keep = have.headers.join('|') === PROD_DECISIONS_HEADERS.map(function (h) { return h.toUpperCase(); }).join('|')
         ? have.rows : [];
-      keep = keep.filter(function (r) { return !(r[3] === 'Priya Okafor' && r[4] === 'Advancement review'); });
+      keep = keep.filter(function (r) { return !(r[3] === 'Theo Marsh' && r[4] === 'Advancement review'); });
       setTab(dec, PROD_DECISIONS_HEADERS, keep.concat([
-        [nyDate(2026, 8, 17, 10, 40), 'Staging Division Chief', 'Division Chief of Training', 'Priya Okafor',
+        [nyDate(2026, 8, 17, 10, 40), 'Staging Division Chief', 'Division Chief of Training', 'Theo Marsh',
          'Advancement review', 'Released',
          'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.', '', 'Phase 4'],
-        [nyDate(2026, 8, 18, 14, 5), 'Staging Medical Director', 'Medical Director', 'Priya Okafor',
+        [nyDate(2026, 8, 18, 14, 5), 'Staging Medical Director', 'Medical Director', 'Theo Marsh',
          'Advancement review', 'Released',
-         'STAGING (invented): concur; cleared for independent Advanced EMT practice.', '', 'Phase 4']
+         'STAGING (invented): concur; cleared for independent Paramedic practice.', '', 'Phase 4']
       ]));
       var dq = sheetByName(book, '12 DECISION QUEUE');
       if (dq) {
         dq.grid.forEach(function (r, i) {
-          if (i < 4 || !r || r[1] !== 'Priya Okafor' || r[2] !== 'Advancement review' || r[5]) return;
+          if (i < 4 || !r || r[1] !== 'Theo Marsh' || r[2] !== 'Advancement review' || r[5]) return;
           r[5] = 'Released'; r[6] = 'Training + Medical Director'; r[7] = nyDate(2026, 8, 18, 14, 6); r[8] = 'CLOSED';
         });
       }
