@@ -70,7 +70,12 @@ function requireDivisionWritableV1_(what) {
  * Advance one phase. Typed reason required (≥8).
  * Returns { ok, name, from, to, message }.
  */
+/** advanceTraineePhaseV1, under the portal lock (B-07). */
 function advanceTraineePhaseV1(traineeName, reason) {
+  return withPortalLockV1_(function () { return advanceTraineePhaseUnlockedV1_(traineeName, reason); });
+}
+
+function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
   var viewer = requireDivisionWritableV1_('advance a phase');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -150,7 +155,12 @@ function advanceTraineePhaseV1(traineeName, reason) {
  * Typed reason required. Soft-closes on the master, archives the clearance,
  * cancels open skill requests, refreshes form lists.
  */
+/** releaseTraineeV1, under the portal lock (B-07). */
 function releaseTraineeV1(traineeName, reason) {
+  return withPortalLockV1_(function () { return releaseTraineeUnlockedV1_(traineeName, reason); });
+}
+
+function releaseTraineeUnlockedV1_(traineeName, reason) {
   var viewer = requireDivisionWritableV1_('clear a trainee for independent duty');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -225,7 +235,12 @@ function releaseTraineeV1(traineeName, reason) {
  * End training without truck clearance. Sets Closed / Released so they leave
  * Active digests and form Trainee lists. Typed reason required. No Phase 4 gate.
  */
+/** closeTraineeV1, under the portal lock (B-07). */
 function closeTraineeV1(traineeName, reason) {
+  return withPortalLockV1_(function () { return closeTraineeUnlockedV1_(traineeName, reason); });
+}
+
+function closeTraineeUnlockedV1_(traineeName, reason) {
   var viewer = requireDivisionWritableV1_('close a trainee out of training');
   var why = String(reason || '').trim();
   if (why.length < 8) {

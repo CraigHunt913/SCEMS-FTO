@@ -503,6 +503,10 @@ tabIn('STRAY-BOOK', PORTAL.TAB.QUEUE,
    'DECISION DATE','RATIONALE','RECORD STATUS'],
   [[D('2026-08-16'),'Alex Bramble','Tourniquet','3 of 3','','','','','OPEN']]);
 tabIn('PROD-BOOK', PORTAL.TAB.ROSTER, ['FTO','EMAIL'], [['Dana Whitlock','dana@example.org']]);
+// The OPEN row is there because the matrix called the skill READY. (A sign-off
+// with no matrix row now needs evidence or an override - D checklist 10.b.)
+tabIn('PROD-BOOK', PORTAL.TAB.SKILLS, ['TRAINEE','SKILL','READINESS','SIGN-OFF'],
+  [['Jamie Rivers','Intubation','READY FOR VALIDATION','']]);
 PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.org';
 TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; PEOPLE_CACHE_V1 = null;
 as('chief@example.org');

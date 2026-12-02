@@ -18,13 +18,15 @@
 
 /** Every tab in the target that looks like a Google Forms response sheet.
  *
- *  The signature is specific on purpose: the header sits on ROW 1, the first
- *  column is Timestamp, and there is an Email Address column. A tab this
- *  portal already knows by name is never one of these. */
+ *  The signature: the header sits on ROW 1 and its first column is
+ *  Timestamp, as Google writes it. A tab this portal already knows by name is
+ *  never one of these. An Email Address column is NOT required (A-R13): forms
+ *  that do not collect addresses - the combined skills log among them - have
+ *  none, and requiring it made their responses invisible to this scan. A book
+ *  that cannot be opened is an error, never "nothing waiting". */
 function formResponseTabsV1_() {
   var out = [];
-  var book;
-  try { book = targetBookV1_(); } catch (e) { return out; }
+  var book = targetBookV1_();
 
   book.getSheets().forEach(function (sh) {
     var name = sh.getName();
@@ -40,8 +42,6 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
-    var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
-    if (!hasEmail) return;
 
     var col = {};
     headers.forEach(function (h, i) { if (h) col[h.toUpperCase()] = i; });

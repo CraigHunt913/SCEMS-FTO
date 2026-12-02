@@ -1,4 +1,6 @@
 const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
+// The portal's script zone (appsscript.json), so staging dates are checked where they are read.
+process.env.TZ = 'America/New_York';
 // SCEMS Portal - portal-2.12.0 decisions, clinical review and calculations.
 // Synthetic data only (invented people on example.invalid).
 //
@@ -35,6 +37,7 @@ FakeSheet.prototype.appendRow = function (r) {
   this.g[this.getLastRow()] = r.slice(); return this;
 };
 ['setFrozenRows', 'setColumnWidth', 'hideSheet', 'showSheet'].forEach(m => FakeSheet.prototype[m] = function () { return this; });
+FakeSheet.prototype.clear = function () { this.g = []; return this; };
 FakeSheet.prototype.getRange = function (r, c, nr, nc) {
   const sh = this, R = r, C = c, NR = nr || 1, NC = nc || 1;
   function guard() { if (FAIL_WRITES_ON[sh.name]) throw new Error('Service error: Spreadsheets (synthetic failure on ' + sh.name + ')'); }
@@ -67,6 +70,7 @@ global.SpreadsheetApp = {
     return BOOKS[id];
   },
   getUi: () => { throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); },
+  create: n => { const b = new Book('NEW-BOOK', n); b.deleteSheet = function (sh) { delete this.sheets[sh.name]; }; BOOKS['NEW-BOOK'] = b; return b; },
   newDataValidation: () => ({ requireValueInList: () => ({ setAllowInvalid: () => ({ setHelpText: () => ({ build: () => ({}) }) }) }) })
 };
 global.DriveApp = {
@@ -81,8 +85,9 @@ global.PropertiesService = { getScriptProperties: () => ({
   getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]),
   setProperty: (k, v) => { PROPS[k] = String(v); },
   deleteProperty: k => { delete PROPS[k]; } }) };
+let LOCK_BUSY = false;
 global.LockService = { getScriptLock: () => ({
-  tryLock: () => { LOCKS.push('try'); return true; },
+  tryLock: () => { LOCKS.push('try'); return !LOCK_BUSY; },
   waitLock: () => { LOCKS.push('wait'); },
   releaseLock: () => { LOCKS.push('release'); },
   hasLock: () => true }) };
@@ -300,6 +305,189 @@ ok(mdc.total === 2 && mdc.cases.length === 2, 'both open concerns are counted (g
 const unnamed = mdc.cases.filter(c => c.trainee === '(nobody is named on this row)')[0];
 ok(!!unnamed && unnamed.named === false && /synthetic unnamed/.test(unnamed.what), 'the unnamed one is shown, marked named:false');
 ok(mdc.cases.filter(c => c.trainee === 'Pat Medic')[0].named === true, 'a named one is named:true');
+
+let msg = '';
+function q1(bookId) { return rowsOf(bookId, PORTAL.TAB.QUEUE)[0]; }
+
+/* ================================================================== */
+section('B-06  Sign-off writers map the live headers: the typed reason is kept');
+/* ================================================================== */
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+approveSignoffV1(5, 'Directly observed and verified (synthetic)', 'QR-1');
+const so = BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SIGNOFF];
+const soHdr = so.g[HR - 1], soRow = so.g[HR];
+ok(/Directly observed/.test(String(soRow[soHdr.indexOf('Reason given')])), 'the permanent row carries the reason under "Reason given"');
+ok(soRow[soHdr.indexOf('WRITER VERSION')] === PORTAL.VERSION && soRow[soHdr.indexOf('REQUEST ID')] === 'QR-1',
+   'and the writer version and request id');
+
+world(PORTAL.MODE_LIVE);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SKILLS].g.push(
+  ['Ben Early', 'Skill C', 'I', daysAgo(2), 'Dana Fto', 'EMT', 'READY FOR VALIDATION', '', 'D', 'SK-3', 2, 1, 2, 1]);
+as('chief@example.invalid');
+acceptSkillV1('Ben Early', 'SK-3', 'Skill C', 'synthetic: watched it myself');
+const qsh = BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.QUEUE];
+const qHdr = qsh.g[HR - 1], qNew = rowsOf('PROD-BOOK', PORTAL.TAB.QUEUE).filter(r => r[2] === 'SK-3')[0];
+ok(qNew && qNew[qHdr.indexOf('Ready since')] instanceof Date, 'a portal-added queue row fills "Ready since"');
+ok(qNew && /2 successful/.test(String(qNew[qHdr.indexOf('Evidence so far')])), 'and "Evidence so far"');
+ok(qNew && qNew[qHdr.indexOf('Last evidence')] instanceof Date, 'and "Last evidence"');
+ok(qNew && /watched it myself/.test(String(qNew[qHdr.indexOf('Reason for the decision')])), 'and the reason under "Reason for the decision"');
+
+/* ================================================================== */
+section('B-07 / D13  One request, one permanent sign-off; writers hold the lock');
+/* ================================================================== */
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+readTabV1_(PORTAL.TAB.QUEUE);
+const staleQueue = TAB_CACHE_V1[PORTAL.TAB.QUEUE];
+const snapRows = JSON.parse(JSON.stringify(staleQueue.rows));
+LOCKS = [];
+approveSignoffV1(5, 'first execution reason', 'QR-1');
+ok(LOCKS[0] === 'try' && LOCKS[LOCKS.length - 1] === 'release', 'the decision ran under the script lock (' + LOCKS.join(',') + ')');
+TAB_CACHE_V1 = {}; TAB_CACHE_V1[PORTAL.TAB.QUEUE] = Object.assign({}, staleQueue, { rows: snapRows });
+msg = threw(() => approveSignoffV1(5, 'second execution reason', 'QR-1'));
+ok(/not OPEN|already has a permanent sign-off/.test(msg), 'an execution that read before the first wrote is refused');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1, 'exactly one permanent sign-off row for the request');
+
+world(PORTAL.MODE_LIVE);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SIGNOFF].g.push(['SD-T-1', daysAgo(1), 'Ben Early', 'SK-2', 'Skill B', 'Approve sign-off',
+  'tracker@example.invalid', daysAgo(1), '', 'tracker reason', 5, '', 'QR-1', '', '', 'v20.7.1']);
+as('chief@example.invalid');
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+ok(/already has a permanent sign-off/.test(msg) && /SD-T-1/.test(msg),
+   'a REQUEST ID already on 21 SKILL SIGN-OFF LOG is refused even while the queue row still reads OPEN');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] === 'OPEN', 'and nothing was written');
+
+world(PORTAL.MODE_LIVE);
+LOCK_BUSY = true;
+as('chief@example.invalid');
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+ok(/Someone else is saving/.test(msg) && rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 0,
+   'when the lock is busy the decision is refused and nothing is written');
+['advanceTraineePhaseV1', 'releaseTraineeV1', 'closeTraineeV1'].forEach(fn => {
+  ok(/Someone else is saving/.test(threw(() => eval(fn)('Ben Early', 'synthetic reason text'))), fn + ' takes the same lock');
+});
+ok(/Someone else is saving/.test(threw(() => addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT' }))),
+   'addTraineeV1 takes the same lock');
+ok(/Someone else is saving/.test(threw(() => refreshValidationQueueV1())), 'refreshValidationQueueV1 takes the same lock');
+LOCK_BUSY = false;
+
+/* ================================================================== */
+section('B-05  The portal never writes READINESS');
+/* ================================================================== */
+['NEEDS REVIEW', 'MORE EVIDENCE REQUIRED', 'REVALIDATION REQUIRED'].forEach(state => {
+  world(PORTAL.MODE_LIVE);
+  const PB = BOOKS['PROD-BOOK'];
+  PB.sheets[PORTAL.TAB.SKILLS].g[HR + 3][6] = state;                    // Ben Early / Skill B
+  PB.sheets[PORTAL.TAB.QUEUE].g.length = HR;
+  tab(PB, PORTAL.TAB.EVIDENCE, ['EVENT ID', 'TIMESTAMP', 'SHIFT DATE', 'TRAINEE', 'Level then', 'PHASE', 'FTO', 'SKILL ID', 'DOMAIN',
+    'SKILL', 'CONTEXT', 'STAGE', 'OUTCOME', 'Prompting needed', 'Call number', 'What the FTO wrote', 'SOURCE FORM', 'SOURCE ROW', 'Accepted?'],
+    [['E1', daysAgo(9), daysAgo(9), 'Ben Early', 'EMT', 'Phase 2', 'Fto One', 'SK-2', 'D', 'Skill B', 'Patient care', 'P', 'Successful', '', '', '', '', '', 'ACCEPTED'],
+     ['E2', daysAgo(8), daysAgo(8), 'Ben Early', 'EMT', 'Phase 2', 'Fto Two', 'SK-2', 'D', 'Skill B', 'Patient care', 'I', 'Successful', '', '', '', '', '', 'ACCEPTED'],
+     ['E3', daysAgo(7), daysAgo(7), 'Ben Early', 'EMT', 'Phase 2', 'Fto One', 'SK-2', 'D', 'Skill B', 'Patient care', 'I', 'Successful', '', '', '', '', '', 'ACCEPTED'],
+     ['E4', daysAgo(1), daysAgo(1), 'Ben Early', 'EMT', 'Phase 2', 'Fto Two', 'SK-2', 'D', 'Skill B', 'Patient care', 'I', 'Unsuccessful / unsafe', '', '', '', '', '', 'ACCEPTED']]);
+  as('chief@example.invalid');
+  const out = syncMatrixFromEvidenceV1();
+  ok(PB.sheets[PORTAL.TAB.SKILLS].g[HR + 3][6] === state && out.markedReady === 0,
+     state + ' survives a portal sync (readiness untouched)');
+  ok(rowsOf('PROD-BOOK', PORTAL.TAB.QUEUE).length === 0, state + ': and no OPEN queue row is created for it');
+});
+
+/* ================================================================== */
+section('B-12  Progress bars use 15 SKILL CATALOG minimums, or show no "need"');
+/* ================================================================== */
+const CAT_HDR = ['SKILL ID', 'DOMAIN', 'SKILL', 'EMT REQUIRED', 'AEMT REQUIRED', 'PARAMEDIC REQUIRED', 'ACTIVE',
+  'ALLOWED CONTEXT', 'MIN SUCCESSFUL REPS', 'MIN INDEPENDENT REPS', 'MIN DISTINCT DATES', 'MIN DISTINCT FTOS'];
+world(PORTAL.MODE_PRODUCTION);
+tab(BOOKS['PROD-BOOK'], '15 SKILL CATALOG', CAT_HDR, [['SK-2', 'D', 'Skill B', 'Yes', 'Yes', 'Yes', 'Yes', 'Patient care', 1, 1, 1, 1]]);
+as('ben@example.invalid');
+let sk = skillsForV1_(normNameV1_('Ben Early'))[0];
+ok(sk.bars.map(b => b.need).join('/') === '1/1/1/1' && sk.thresholds === 'catalog',
+   'a 1/1/1/1 catalog skill shows 1/1/1/1, not 3/2/2/2 (' + sk.bars.map(b => b.label + ' ' + b.have + '/' + b.need).join(', ') + ')');
+const tp = refreshV1().data;
+ok(tp.skills[0].bars[0].need === 1, 'the trainee screen carries the catalog minimum');
+world(PORTAL.MODE_PRODUCTION);
+as('ben@example.invalid');
+sk = skillsForV1_(normNameV1_('Ben Early'))[0];
+ok(sk.bars.every(b => b.need === null) && sk.thresholds === '' && sk.bars[0].have === 3,
+   'with no readable catalog the counts are shown and need is null, not invented');
+world(PORTAL.MODE_PRODUCTION);
+tab(BOOKS['PROD-BOOK'], '15 SKILL CATALOG', CAT_HDR, [['SK-2', 'D', 'Skill B', 'Yes', 'Yes', 'Yes', 'Yes', 'Patient care', 1, 1, 1, 1]]);
+const msk = BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SKILLS];
+msk.g[HR - 1].push('NEED SUCCESSFUL'); msk.g[HR + 3][14] = 4;
+as('ben@example.invalid');
+sk = skillsForV1_(normNameV1_('Ben Early'))[0];
+ok(sk.bars[0].need === 4 && sk.bars[1].need === 1, 'a matrix NEED column, where present, wins over the catalog');
+
+section('10.b  A skill with no matrix row is not a free pass');
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+msg = threw(() => acceptSkillV1('Ben Early', 'SK-9', 'Skill Nine', 'synthetic reason text'));
+ok(/no row for this skill/.test(msg) && rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 0,
+   'approving a skill with no matrix row and no evidence is refused, and nothing written');
+as('chief@example.invalid');
+const ovr = acceptSkillV1('Ben Early', 'SK-9', 'Skill Nine', 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER);
+ok(/Accepted on the tracker/.test(ovr) && /OVERRIDE/.test(String(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF)[0][9])),
+   'with the override marker typed it is accepted, and the marker is on the permanent row');
+
+/* ================================================================== */
+section('C defects D5, D10, D11, D12');
+/* ================================================================== */
+world(PORTAL.MODE_PRODUCTION);
+as('ben@example.invalid');
+const moves = refreshV1().data.nextMoves;
+const qMove = moves.filter(m => m.kind === 'queue')[0];
+ok(!!qMove && !/GMT[+-]\d{4}/.test(qMove.blurb) && /Ready (today|yesterday|\d+ days ago)/.test(qMove.blurb),
+   'D5: the "with Training Division" move reads "Ready yesterday", not a raw Date (' + (qMove && qMove.blurb) + ')');
+ok(moves.every(m => !/GMT[+-]\d{4}/.test(m.blurb || '')), 'D5: no move carries a raw Date string');
+
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+as('ben@example.invalid');
+const before = rowsOf('STG-BOOK', PORTAL.TAB.REFLECT).length;
+ok(/Write something/.test(threw(() => submitReflectionV1({}))), 'D10: an empty reflection is refused');
+ok(/Write something/.test(threw(() => submitReflectionV1({ wentWell: '   ', wasHard: '', workOn: '\n' }))), 'D10: so is one of only spaces');
+ok(rowsOf('STG-BOOK', PORTAL.TAB.REFLECT).length === before, 'D10: and nothing was appended');
+as('ben@example.invalid');
+ok(/^RF-/.test(submitReflectionV1({ wentWell: 'synthetic reflection' }).ref), 'D10: one box with text is filed');
+
+world(PORTAL.MODE_PRODUCTION);
+PROPS['PORTAL_SUPERVISORS'] = JSON.stringify({ 'sup@example.invalid': 'A' });
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR + 3][4] = '';           // Ben Early: no training officer
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.EVAL].g = BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.EVAL].g.filter(r => r[2] !== 'Ben Early');
+as('sup@example.invalid');
+const sup = refreshV1().data;
+const benS = sup.trainees.filter(t => t.name === 'Ben Early')[0];
+ok(benS && benS.urgency === 'due', 'D11: precondition - Ben is never evaluated and has no officer');
+ok(sup.hotCount === sup.trainees.filter(t => t.urgency === 'due' || t.urgency === 'soon').length,
+   'D11: hotCount counts people (' + sup.hotCount + ' of ' + sup.trainees.length + ')');
+ok(sup.hotCount === 2, 'D11: Ben (two findings) and Ann (never evaluated) are two people, not three findings');
+
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+asOwner();
+setUpStaging();
+const stgUrgent = BOOKS['NEW-BOOK'].sheets[PORTAL.TAB.URGENT].g[HR][0];
+ok(stgUrgent instanceof Date && stgUrgent.toDateString() === 'Mon Aug 17 2026',
+   'D12: a sandbox row dated 2026-08-17 reads Mon Aug 17 2026 in the script zone (' + (stgUrgent && stgUrgent.toDateString()) + ')');
+ok(!!BOOKS['NEW-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE] && !!BOOKS['NEW-BOOK'].sheets[PORTAL.TAB.DECISIONS] &&
+   !!BOOKS['NEW-BOOK'].sheets['15 SKILL CATALOG'], 'the sandbox now has 12, 16 and 15, so the review path can be exercised in staging');
+PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid';
+as('md@example.invalid');
+const stgMd = refreshV1().data;
+ok(stgMd.decisionsTotal === 1 && stgMd.decisions[0].trainee === 'Jamie Rivers' && stgMd.decisions[0].evidence.length === 1,
+   'and in it the Medical Director sees the open clinical item with the evaluation that raised it');
+
+/* ================================================================== */
+section('Names are normalised at the join boundaries');
+/* ================================================================== */
+world(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR + 1][4] = '  dana   FTO ';      // Ada Emt's officer, messy
+as('dana@example.invalid');
+const ftoNames = refreshV1().data.trainees.map(t => t.name);
+ok(ftoNames.indexOf('Ada Emt') >= 0, 'FTO scoping: an officer cell with odd case and spacing still reaches the officer');
+ok(!/not assigned/.test(threw(() => personDetailV1('ada   EMT'))), 'FTO person detail: the requested name is normalised too');
+ok(recordV1(' ADA emt ').sections.length > 0, 'FTO record scope: the same');
+ok(/not able to open/.test(threw(() => recordV1('Somebody Else'))), 'and a name not on their line is still refused');
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;

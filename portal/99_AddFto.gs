@@ -342,7 +342,12 @@ function applyAddFtoPlanV1_(p, L) {
  * Training Division adds an FTO from Field Training.
  * Writes one row to 22 FTO ROSTER and refreshes FTO LIST choices on forms.
  */
+/** addFtoV1, under the portal lock (B-07). */
 function addFtoV1(payload) {
+  return withPortalLockV1_(function () { return addFtoUnlockedV1_(payload); });
+}
+
+function addFtoUnlockedV1_(payload) {
   requireWritableV1_('add an FTO');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {

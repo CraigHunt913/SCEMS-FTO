@@ -233,7 +233,17 @@ ok(!tabs.some(t => knownTabV1_(t.name)),
 world();
 tab('20 SOMETHING ELSE', ['Timestamp','Trainee'], [[D('2026-08-01'),'x']]);
 ok(!formResponseTabsV1_().some(t => t.name === '20 SOMETHING ELSE'),
-   'Timestamp alone is not the signature - it needs an Email Address column too');
+   'Timestamp on a tracker-style header row (row 4) is not the signature - Google writes row 1');
+
+// A-R13: a form that does not collect addresses has no Email Address column.
+// Its response tab is still a response tab (the combined skills log is one),
+// and requiring the column made its answers invisible to this scan. This
+// assertion's description above used to say the column was required.
+world();
+responseTab('Form Responses 30', ['Timestamp','FTO name','Trainee','Skill'],
+  [[D('2026-08-03'),'Stephen Porth','Annika Skye','Intubation']]);
+ok(formResponseTabsV1_().some(t => t.name === 'Form Responses 30'),
+   'a response tab without an Email Address column is found (A-R13)');
 
 world();
 responseTab('Sheet9', ['Email Address','Timestamp'], [['a@b.c', D('2026-08-01')]]);

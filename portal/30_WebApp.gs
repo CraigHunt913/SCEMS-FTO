@@ -175,10 +175,18 @@ function submitReflectionV1(answers) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only a trainee may file a reflection.');
 
+  var a = answers || {};
+  // A reflection with nothing in it is not a reflection (C's D10). Refused
+  // before anything is written, whatever the page did or did not check.
+  if (!String(a.wentWell == null ? '' : a.wentWell).trim() &&
+      !String(a.wasHard == null ? '' : a.wasHard).trim() &&
+      !String(a.workOn == null ? '' : a.workOn).trim()) {
+    throw new Error('Write something in at least one box. Nothing was filed.');
+  }
+
   var t = readTabV1_(PORTAL.TAB.REFLECT);
   if (!t.ok) throw new Error('No reflection log.');
 
-  var a = answers || {};
   var byHeader = {};
   byHeader[headerNameV1_(t, ['TIMESTAMP', 'DATE'])] = new Date();
   byHeader[headerNameV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME'])] = viewer.traineeName;
@@ -331,7 +339,12 @@ function clean_(v) {
  * Writes one row to 01 TRAINEE MASTER and refreshes Trainee LIST choices on
  * the registered Google Forms so the forms already in service offer them.
  */
+/** addTraineeV1, under the portal lock (B-07). */
 function addTraineeV1(payload) {
+  return withPortalLockV1_(function () { return addTraineeUnlockedV1_(payload); });
+}
+
+function addTraineeUnlockedV1_(payload) {
   requireWritableV1_('add a trainee');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {

@@ -195,6 +195,45 @@ HEADER_ALIASES_BY_TAB_V1['19 SKILL EVIDENCE LOG'] = {
   'LEVEL THEN': 'LEVEL AT EVENT'
 };
 
+/** The canonical name of one header on one tab: upper-cased, spaces
+ *  collapsed, and the tracker's plain-English label mapped back through
+ *  HEADER_ALIASES_BY_TAB_V1. Writers use this so a row lands under the
+ *  renamed headers too - the sign-off writer matched 'RATIONALE' by its raw
+ *  text and the live column is 'Reason given', so the typed reason was
+ *  dropped from the permanent record (B-06). */
+function canonicalHeaderV1_(tabName, header) {
+  var H = String(header == null ? '' : header).trim().toUpperCase().replace(/\s+/g, ' ');
+  var plan = HEADER_ALIASES_BY_TAB_V1[tabName];
+  return (plan && plan[H]) ? plan[H] : H;
+}
+
+/* ---------------- one writer at a time (B-07, D13) ---------------- */
+/* The record writers read a row, check it, then write. Two executions doing
+   that at once both pass the check: two approvals of one request each wrote
+   a permanent sign-off row. The portal is a separate script from the tracker,
+   so the tracker's lock never covered it. Each such writer now runs under
+   this project's script lock, with the tabs read fresh once it is held. */
+var PORTAL_LOCK_DEPTH_V1 = 0;
+function withPortalLockV1_(fn) {
+  if (PORTAL_LOCK_DEPTH_V1 > 0) return fn();      // already held by this execution
+  var lock = null;
+  if (typeof LockService !== 'undefined' && LockService && LockService.getScriptLock) {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      throw new Error('Someone else is saving a change in Field Training right now, so ' +
+        'nothing was written. Try again in a moment.');
+    }
+  }
+  PORTAL_LOCK_DEPTH_V1++;
+  try {
+    forgetTabsV1_();                               // read what is there NOW, not before the lock
+    return fn();
+  } finally {
+    PORTAL_LOCK_DEPTH_V1--;
+    if (lock) { try { lock.releaseLock(); } catch (eR) {} }
+  }
+}
+
 function applyHeaderAliasesV1_(tabName, col) {
   var plan = HEADER_ALIASES_BY_TAB_V1[tabName];
   if (!plan || !col) return col;

@@ -103,9 +103,57 @@ function cellNumV1_(r, t, names, fallback) {
   return fallback || 0;
 }
 
+/* What a skill needs before it is ready: the minimums on 15 SKILL CATALOG
+   (B-12). The portal used to invent 3 / 2 / 2 / 2 whenever the matrix had no
+   NEED columns - which it never has in production, where every catalog skill
+   asks for 1 / 1 / 1 / 1 - so every bar on every screen was wrong. Now a need
+   comes from the matrix's own NEED column, else the catalog row for that
+   SKILL ID, else nowhere: the bar shows the count with need:null rather than
+   a number nobody set. */
+var BAR_NEED_HEADERS_V1 = {
+  Successful:  { matrix: ['NEED SUCCESSFUL', 'REQUIRED SUCCESSFUL', 'SUCCESSFUL NEED'],
+                 catalog: ['MIN SUCCESSFUL REPS', 'MIN SUCCESSFUL'] },
+  Independent: { matrix: ['NEED INDEPENDENT', 'REQUIRED INDEPENDENT', 'INDEPENDENT NEED'],
+                 catalog: ['MIN INDEPENDENT REPS', 'MIN INDEPENDENT'] },
+  Dates:       { matrix: ['NEED DATES', 'REQUIRED DATES', 'DATES NEED'],
+                 catalog: ['MIN DISTINCT DATES', 'MIN DATES'] },
+  FTOs:        { matrix: ['NEED FTOS', 'REQUIRED FTOS', 'FTOS NEED'],
+                 catalog: ['MIN DISTINCT FTOS', 'MIN FTOS'] }
+};
+var BAR_LABELS_V1 = ['Successful', 'Independent', 'Dates', 'FTOs'];
+
+/** A count from a cell: a number, or null when blank or not a number. */
+function numOrNullV1_(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  var n = Number(v);
+  return isNaN(n) ? null : n;
+}
+
+/** { ok, byId: { 'SK-1': { Successful, Independent, Dates, FTOs } } } from
+ *  15 SKILL CATALOG; each value a number or null. */
+function catalogMinimumsV1_() {
+  var out = { ok: false, byId: {} };
+  var t = readTabV1_(PORTAL_CATALOG_TAB);
+  if (!t.ok) return out;
+  var iId = headerIndexV1_(t, ['SKILL ID']);
+  if (iId < 0) return out;
+  var idx = {};
+  BAR_LABELS_V1.forEach(function (k) { idx[k] = headerIndexV1_(t, BAR_NEED_HEADERS_V1[k].catalog); });
+  out.ok = true;
+  t.rows.forEach(function (r) {
+    var id = atV1_(r, iId);
+    if (!id || out.byId[id]) return;
+    var m = {};
+    BAR_LABELS_V1.forEach(function (k) { m[k] = idx[k] < 0 ? null : numOrNullV1_(r[idx[k]]); });
+    out.byId[id] = m;
+  });
+  return out;
+}
+
 function skillsForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
   if (!t.ok) return [];
+  var catalog = null;
   var out = [];
   t.rows.forEach(function (r) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
@@ -113,33 +161,36 @@ function skillsForV1_(norm) {
     var independent = cellNumV1_(r, t, ['INDEPENDENT REPS', 'INDEPENDENT'], 0);
     var dates = cellNumV1_(r, t, ['DISTINCT DATES', 'DATES', 'DISTINCT DATE COUNT'], 0);
     var ftos = cellNumV1_(r, t, ['DISTINCT FTOS', 'DISTINCT FTO', 'FTOS', 'FTO COUNT'], 0);
-    var needS = cellNumV1_(r, t, ['NEED SUCCESSFUL', 'REQUIRED SUCCESSFUL', 'SUCCESSFUL NEED'], 3) || 3;
-    var needI = cellNumV1_(r, t, ['NEED INDEPENDENT', 'REQUIRED INDEPENDENT', 'INDEPENDENT NEED'], 2) || 2;
-    var needD = cellNumV1_(r, t, ['NEED DATES', 'REQUIRED DATES', 'DATES NEED'], 2) || 2;
-    var needF = cellNumV1_(r, t, ['NEED FTOS', 'REQUIRED FTOS', 'FTOS NEED'], 2) || 2;
-    // If threshold columns are absent, keep classic defaults so bars still teach.
-    if (t.col['NEED SUCCESSFUL'] === undefined && t.col['REQUIRED SUCCESSFUL'] === undefined) {
-      needS = Math.max(needS, 3); needI = Math.max(needI, 2);
-      needD = Math.max(needD, 2); needF = Math.max(needF, 2);
-    }
+    var skillId = t.col['SKILL ID'] !== undefined ? String(r[t.col['SKILL ID']] || '').trim() : '';
+    var need = {}, source = {};
+    BAR_LABELS_V1.forEach(function (k) {
+      var ci = headerIndexV1_(t, BAR_NEED_HEADERS_V1[k].matrix);
+      var v = ci < 0 ? null : numOrNullV1_(r[ci]);
+      if (v !== null) { need[k] = v; source[k] = 'matrix'; return; }
+      if (catalog === null) catalog = catalogMinimumsV1_();
+      var c = skillId && catalog.ok && catalog.byId[skillId] ? catalog.byId[skillId][k] : null;
+      need[k] = c; source[k] = c === null ? '' : 'catalog';
+    });
     var readiness = String(r[t.col['READINESS']] || '').trim();
     var signed = String(r[t.col['SIGN-OFF']] || '').trim() === 'SIGNED OFF' ||
                  readiness === 'SIGNED OFF';
+    var known = BAR_LABELS_V1.every(function (k) { return need[k] !== null; });
     out.push({
       skill: String(r[t.col['SKILL']] || '').trim(),
-      skillId: t.col['SKILL ID'] !== undefined
-        ? String(r[t.col['SKILL ID']] || '').trim() : '',
+      skillId: skillId,
       readiness: readiness,
       signed: signed,
       successful: successful,
       independent: independent,
       distinctDates: dates,
       distinctFtos: ftos,
+      // 'catalog' or 'matrix' when every need is known; '' when any is not.
+      thresholds: known ? (BAR_LABELS_V1.every(function (k) { return source[k] === 'matrix'; }) ? 'matrix' : 'catalog') : '',
       bars: [
-        { label: 'Successful', have: successful, need: needS },
-        { label: 'Independent', have: independent, need: needI },
-        { label: 'Dates', have: dates, need: needD },
-        { label: 'FTOs', have: ftos, need: needF }
+        { label: 'Successful', have: successful, need: need.Successful },
+        { label: 'Independent', have: independent, need: need.Independent },
+        { label: 'Dates', have: dates, need: need.Dates },
+        { label: 'FTOs', have: ftos, need: need.FTOs }
       ]
     });
   });
@@ -300,8 +351,9 @@ function dualAuthForV1_(trainee) {
       missing.push(md.length ? 'a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s filed by a different ' +
         'person from the ' + DUAL_RELEASE_ROLE_DIVISION_V1 : 'the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s');
     }
-    out.why = missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision since Phase 4 ' +
-      'began is not on ' + PORTAL.TAB.DECISIONS;
+    out.why = missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision' +
+      (missing.length > 1 ? 's' : '') + ' since Phase 4 began ' + (missing.length > 1 ? 'are' : 'is') +
+      ' not on ' + PORTAL.TAB.DECISIONS;
   }
   return out;
 }
@@ -484,7 +536,10 @@ function nextMovesForTraineeV1_(t, heat, waiting, coaching, freshness) {
     moves.push({
       kind: 'queue', urgency: 'ok',
       title: q.skill + ' is with Training Division',
-      blurb: 'Ready ' + (q.since || '') + '. Nothing for you to do.',
+      // daysAgoTextV1_, not the Date itself: a raw Date printed as
+      // "Sun Aug 16 2026 20:00:00 GMT-0400 (Eastern Daylight Time)" (C's D5).
+      blurb: (q.since instanceof Date && !isNaN(q.since.getTime())
+        ? 'Ready ' + daysAgoTextV1_(q.since) + '. ' : '') + 'Nothing for you to do.',
       action: 'wait'
     });
   });
@@ -924,16 +979,15 @@ function supervisorPayloadV1_(viewer) {
   var shift = normNameV1_(viewer.shift);
   var mine = traineesV1_().filter(function (t) {
     return !t.closed && (!shift || normNameV1_(t.shift) === shift); });
-  var hot = 0;
   var trainees = mine.map(function (t) {
     var heat = evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
-    if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; hot++; }
-    else if (heat.days > 14) { why = heat.days + 'd silent'; urgency = 'due'; hot++; }
-    else if (heat.days > 7) { why = heat.days + 'd since eval'; urgency = 'soon'; hot++; }
+    if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; }
+    else if (heat.days > 14) { why = heat.days + 'd silent'; urgency = 'due'; }
+    else if (heat.days > 7) { why = heat.days + 'd since eval'; urgency = 'soon'; }
     var ftoWhy = ftoProblemV1_(t);
-    if (ftoWhy) { why = ftoWhy; urgency = 'due'; hot++; }
+    if (ftoWhy) { why = ftoWhy; urgency = 'due'; }
     return {
       name: t.name, level: t.level, levelKey: t.levelKey,
       phase: t.phase, fto: t.fto,
@@ -945,6 +999,9 @@ function supervisorPayloadV1_(viewer) {
       nextMove: why ? nextMoveFromFindingV1_(why, t.name) : null
     };
   });
+  // People, not findings: one trainee never evaluated AND with no officer was
+  // counted twice (C's D11).
+  var hot = trainees.filter(function (t) { return t.urgency === 'due' || t.urgency === 'soon'; }).length;
   // Hot first — the strip should put tonight's problems at the start.
   trainees.sort(function (a, b) {
     var rank = { due: 0, soon: 1, '': 2 };
