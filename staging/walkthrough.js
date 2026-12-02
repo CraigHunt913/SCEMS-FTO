@@ -1103,6 +1103,73 @@ async function main() {
       });
     }
 
+    /* ---- review4 UI 1: a write held on an out-of-date page keeps what was typed ---- */
+    if (dev === 'desktop') {
+      CUR.role = 'division';
+      await step('stale-keeps-typed', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+        await as(ctx, page, 'division');
+        const REASON = 'Staging walkthrough: typed while a menu tool was running.';
+        const phaseOf = async () => {
+          const m = tabRows(await serverState(ctx), '01 TRAINEE MASTER');
+          const row = m && m.rows.find(r => r[m.col('TRAINEE')] === 'Jamie Rivers');
+          return row ? String(row[m.col('CURRENT PHASE')]) : '?';
+        };
+        const until = async (cond, ms) => {
+          const t0 = Date.now();
+          while (!cond() && Date.now() - t0 < ms) await page.waitForTimeout(100);
+          return cond();
+        };
+        await F(page).getByRole('tab', { name: /Menu/ }).click();
+        const tool = F(page).getByRole('button', { name: /Refresh sign-off queue/ });
+        if (!(await tool.count())) { check('stale-typed-menu-tool-offered', false, ''); return; }
+        // The tool's answer takes 4 s to come back (the shell's slow setting).
+        // Meanwhile the chief opens Jamie's Advance and types; then the
+        // refresh after the tool fails.
+        await setLatency(page, 4000);
+        dialogHook = async d => {
+          if (d.type() !== 'alert') return;
+          dialogHook = null;
+          await api(ctx, '/__staging/failnext', { n: 1 });      // the refreshV1 the page calls next
+        };
+        const nd = report.dialogs.length;
+        await tool.click();
+        await F(page).getByRole('tab', { name: /People/ }).click();
+        const opts = await F(page).locator('#pick-person option').allTextContents();
+        await F(page).locator('#pick-person').selectOption({ index: opts.findIndex(o => o.indexOf('Jamie Rivers') === 0) });
+        await F(page).getByRole('button', { name: /Advance to Phase 3/ }).click();
+        await F(page).locator('#adv-why').fill(REASON);
+        const failed = await until(() => report.dialogs.slice(nd).some(x => /could not be refreshed/i.test(x.message)), 20000);
+        dialogHook = null;
+        await idle(page);
+        await setLatency(page, 0);
+        check('stale-typed-refresh-failure-only-said', failed, JSON.stringify(report.dialogs.slice(nd).map(x => x.message)).slice(0, 200));
+        const typed = () => F(page).locator('#adv-why').inputValue();
+        const noteText = () => F(page).locator('#notice').innerText();
+        check('stale-typed-form-kept', (await typed()) === REASON && /why you are advancing them/i.test(await viewText(page)), '');
+        check('stale-typed-out-of-date-note', /out of date/i.test(await noteText()) && /Read the desk again/i.test(await noteText()),
+              (await noteText()).slice(0, 120).replace(/\n/g, ' '));
+        const nd2 = report.dialogs.length;
+        await F(page).locator('#adv-go').click();
+        await idle(page);
+        check('stale-typed-write-held', (await phaseOf()) === 'Phase 2' && report.dialogs.length === nd2 &&
+              (await typed()) === REASON && /not sent/i.test(await noteText()),
+              'CURRENT PHASE ' + (await phaseOf()) + '; ' + (await noteText()).slice(0, 100).replace(/\n/g, ' '));
+        await shot(page, 'stale-write-held');
+        await F(page).locator('#notice').getByRole('button', { name: /Read the desk again/ }).click();
+        await idle(page);
+        check('stale-typed-read-again-keeps-form', (await typed()) === REASON && /desk updated/i.test(await noteText()),
+              (await noteText()).slice(0, 100).replace(/\n/g, ' '));
+        await F(page).locator('#adv-go').click();
+        await idle(page); await idle(page);
+        const said = report.dialogs.slice(nd2).map(x => x.message);
+        check('stale-typed-sent-after-read', (await phaseOf()) === 'Phase 3' && said.some(m => /Phase 3/.test(m)),
+              'CURRENT PHASE ' + (await phaseOf()) + '; ' + JSON.stringify(said).slice(0, 160));
+        await shot(page, 'stale-sent-after-read');
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      });
+    }
+
     /* ---- Interface addition A: the server says whether a write would be accepted ---- */
     if (dev === 'desktop') {
       CUR.role = 'division';
