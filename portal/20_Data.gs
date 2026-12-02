@@ -15,6 +15,16 @@ function daysAgoTextV1_(d) {
 }
 function asDateV1_(v) {
   if (v instanceof Date && !isNaN(v.getTime())) return v;
+  // A date-only text cell such as '2026-10-01' is a calendar day where the
+  // programme runs (rule B' R2; the tracker's parseDateSafeV20_1_ reads it the
+  // same way). new Date('2026-10-01') reads it as midnight UTC, which in
+  // Eastern time is 8 PM the evening BEFORE: a PHASE START DATE typed as text
+  // opened the two-key window a day early, and displays showed the day before.
+  var ymd = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(String(v == null ? '' : v));
+  if (ymd) {
+    var dl = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return isNaN(dl.getTime()) ? null : dl;
+  }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -275,7 +285,9 @@ function dayInPhaseV1_(t) {
       row for the trainee whose item contains 'Advancement', scanning from the
       top, as the tracker's openQueueRowV19_ does. Open is the tracker's one
       closure rule: DECISION blank and STATUS not CLOSED. With no open row, the
-      window opens at local midnight of the PHASE START DATE. With neither,
+      window opens at local midnight of the PHASE START DATE (date-only text
+      such as '2026-10-01' is that local calendar day, asDateV1_; a value with
+      a time of day still opens at midnight of its day). With neither,
       nothing counts. When 12 DECISION QUEUE cannot be read (no tab, or not in
       the tracker's layout), the PHASE START DATE window is used and
       dualAuth.why says that it is the wider one.

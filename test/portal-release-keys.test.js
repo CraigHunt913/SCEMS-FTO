@@ -84,7 +84,8 @@ eval(fs.readdirSync(PORTAL_DIR).filter(f => /^\d\d_.*\.gs$/.test(f)).sort()
 const V = JSON.parse(fs.readFileSync(path.join(SCEMS_REPO_ROOT_, 'test', 'fixtures', 'release-key-vectors.json'), 'utf8'));
 const HR = PORTAL.HEADER_ROW;
 
-/** '2026-11-12T10:00:00' or '2026-10-01', read as local (America/New_York) time. '' -> ''. */
+/** '2026-11-12T10:00:00' or '2026-10-01', read as local (America/New_York) time. '' -> ''.
+ *  An empty Raised cell (a queue row with "raised": "") stays ''. */
 function local(s) {
   if (!s) return '';
   const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
@@ -117,9 +118,14 @@ function vectorWorld(v) {
   PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.invalid';
   PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid';
   PROPS['PORTAL_FORM_LINKS'] = 'OFF';
+  // Fixture notes in the vectors file: "phaseStartAsText" stores PHASE START
+  // DATE as the plain text given (what a pasted or imported cell holds), not a
+  // Date; otherwise it is a Date for local midnight of that day, or for the
+  // given local date-time ("2026-10-01T15:00:00").
+  const phaseStartCell = v.phaseStartAsText ? String(v.phaseStart) : local(v.phaseStart);
   tab(B, PORTAL.TAB.MASTER, MASTER_HEADERS,
     [[v.trainee, 'SYN-1', v.level, 'A', 'Syn Fto', local('2026-01-05'), v.phase, 'Active', 'syn@example.invalid',
-      local(v.phaseStart), '', '', '', '']]);
+      phaseStartCell, '', '', '', '']]);
   tab(B, PORTAL.TAB.DECISION_QUEUE, DQ_HEADERS, v.queue.map(q => {
     const raised = local(q.raised);
     return [raised, q.trainee, q.item, 'Division Chief of Training', raised ? new Date(raised.getTime() + 72 * 3600000) : '',
@@ -242,6 +248,52 @@ ok(d.complete && /12 DECISION QUEUE/.test(d.why) && /wider/.test(d.why),
 vectorWorld(byId('V01'));
 d = dualAuthForV1_(traineeOf(byId('V01')));
 ok(d.complete && !/wider/.test(d.why), 'with the queue readable and no open review, nothing about a wider window is said');
+
+/* ================================================================== */
+section('R2 dates: text is the local calendar day; a time of day still starts at local midnight (review3 4, 5a)');
+/* ================================================================== */
+const t0 = asDateV1_('2026-10-01');
+ok(t0 instanceof Date && t0.getFullYear() === 2026 && t0.getMonth() === 9 && t0.getDate() === 1 &&
+   t0.getHours() === 0 && t0.getMinutes() === 0, 'asDateV1_ reads date-only text as local midnight of that day, not UTC');
+ok(asDateV1_(' 2026-10-01 ').getTime() === t0.getTime(), 'surrounding spaces do not change the day');
+ok(asDateV1_('2026-10-01T15:00:00').getHours() === 15, 'text with a time of day keeps its time');
+ok(asDateV1_('') === null && asDateV1_('not a date') === null, 'blank and unreadable text are still null');
+
+// A 16 TIMESTAMP held as date-only text is that local day: a filing dated the
+// Phase 4 start day is at the window start (inclusive), so it counts.
+const textStamp = JSON.parse(JSON.stringify(byId('V01')));
+vectorWorld(textStamp);
+BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g[HR][0] = '2026-10-01';
+reset();
+d = dualAuthForV1_(traineeOf(textStamp));
+ok(d.division === true && d.complete === true,
+   'a 16 TIMESTAMP typed as "2026-10-01" is the Phase 4 start day, inside the window (' + d.why.slice(0, 80) + ')');
+
+// PHASE START DATE with a time of day (what a hand-typed or imported cell can
+// hold): the window still opens at local midnight of that day. A key filed
+// earlier that day counts; one filed the evening before does not.
+const timeOfDay = JSON.parse(JSON.stringify(byId('V01')));
+timeOfDay.phaseStart = '2026-10-01T15:00:00';
+timeOfDay.filings[0].ts = '2026-10-01T09:00:00';
+vectorWorld(timeOfDay);
+d = dualAuthForV1_(traineeOf(timeOfDay));
+ok(d.division === true && d.complete === true, 'phase start at 15:00: a Division key filed at 09:00 that day counts');
+r = null; msg = threw(() => { r = releaseTraineeV1(timeOfDay.trainee, REASON); });
+ok(!msg && r && r.ok, 'and the Paramedic is released end to end (' + (msg || r.message).slice(0, 60) + ')');
+const eveBefore = JSON.parse(JSON.stringify(timeOfDay));
+eveBefore.filings[0].ts = '2026-09-30T23:00:00';
+vectorWorld(eveBefore);
+d = dualAuthForV1_(traineeOf(eveBefore));
+ok(d.division === false && d.complete === false && /Phase 4 began on Thu Oct 01 2026/.test(d.why),
+   'a Division key filed at 23:00 the evening before does not count, and the window is named');
+const textStart = JSON.parse(JSON.stringify(eveBefore));
+textStart.phaseStart = '2026-10-01';
+textStart.phaseStartAsText = true;
+vectorWorld(textStart);
+msg = threw(() => releaseTraineeV1(textStart.trainee, REASON));
+ok(/two authorisations/.test(msg) && /Division Chief of Training key/.test(msg) && /Nothing was written/.test(msg),
+   'a text PHASE START DATE no longer releases on a key from the evening before (review3 4: it used to)');
+ok(rowsOf(PORTAL.TAB.AUDIT).every(a => a[1] !== 'TRAINEE CLEARED'), 'and nothing is audited as cleared');
 
 /* ================================================================== */
 section('Edges the vectors do not pin (fail closed)');
