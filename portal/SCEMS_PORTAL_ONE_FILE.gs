@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build 5faa1898
+ * Build 75715693
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -13446,8 +13446,8 @@ var PORTAL_PAGE_HTML = [
   "function openRecord(name){\n",
   "  var c = { name: name, rec: null, from: S.screen, show: {}, prev: S.ctx };\n",
   "  S.ctx = c; S.screen = 'record'; render();\n",
+  "  // An answer that arrives after Back belongs to a screen that is gone.\n",
   "  google.script.run\n",
-  "    // An answer that arrives after Back belongs to a screen that is gone.\n",
   "    .withSuccessHandler(function(r){ if (S.ctx !== c) return; c.rec = r; render(); })\n",
   "    .withFailureHandler(function(e){ if (S.ctx !== c) return; c.err = (e && e.message) || ",
   "String(e); render(); })\n",
@@ -13617,7 +13617,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '5faa1898';
+var PORTAL_BUILD = '75715693';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

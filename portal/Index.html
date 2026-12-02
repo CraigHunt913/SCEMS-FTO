@@ -2562,8 +2562,8 @@ function doSettle(decision){
 function openRecord(name){
   var c = { name: name, rec: null, from: S.screen, show: {}, prev: S.ctx };
   S.ctx = c; S.screen = 'record'; render();
+  // An answer that arrives after Back belongs to a screen that is gone.
   google.script.run
-    // An answer that arrives after Back belongs to a screen that is gone.
     .withSuccessHandler(function(r){ if (S.ctx !== c) return; c.rec = r; render(); })
     .withFailureHandler(function(e){ if (S.ctx !== c) return; c.err = (e && e.message) || String(e); render(); })
     .recordV1(name);
