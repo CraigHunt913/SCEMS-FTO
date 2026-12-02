@@ -146,5 +146,15 @@ ok(/235 places in this file look a column/.test(src75),
 ok(/if im the division chief and i open the spreadsheet/.test(src75),
    'and so did the Chief’s own words about what he wanted');
 
+// ---------------------------------------------------------------- //
+section('The frozen files carry no real person (the repository is public)');
+// ---------------------------------------------------------------- //
+// review4:TRACKER finding 1: the SKILL_STANDARD citation in both fixtures kept
+// part of a real person's name after an earlier scrub. Its author is now a
+// role phrase, identical in both, so the two fixtures still compare exactly.
+const citation = src => (src.match(/^\s*SKILL_STANDARD:\s*'([^']*)'/m) || [])[1];
+ok(/^2018 [^,]+, Syn Protocol Author, MD$/.test(citation(ORIGINAL) || '') && citation(ORIGINAL) === citation(REFILED),
+   'the SKILL_STANDARD citation names a role (Syn Protocol Author, MD), the same in both fixtures');
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

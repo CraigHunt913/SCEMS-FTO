@@ -12987,7 +12987,7 @@ var CONFIG = Object.freeze({
 
   // ---- Governing authorities stamped onto decisions and exports. ----
   POLICY_VERSION:            'SCEMS FTO Guide, rev 1.0, effective 07/2026',
-  SKILL_STANDARD:            '2018 Sumter County EMS Protocols, Jimmy Lee Syn Medical Director II, MD',
+  SKILL_STANDARD:            '2018 Sumter County EMS Protocols, Syn Protocol Author, MD',
   RECORD_RETENTION_STANDARD: 'SCEMS General Orders, personnel training records retention'
 });
 
