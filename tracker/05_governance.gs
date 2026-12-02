@@ -552,15 +552,39 @@ function flagReviewLogV20_2_(sh) {
   return null;
 }
 
+/** v20.8 (C5). How many rows, from row 5 down, hold the per-trainee block of
+ *  a view tab, for READERS. 09 TRAINEE VIEW: to its last row. 13 AUDIT: to its
+ *  last row, but never into the FLAG REVIEW LOG under the matrix, so a log
+ *  entry is never read as a trainee. Readers used to stop at a fixed 40 rows
+ *  (5..44). The formula block writers (redoAuditTabV20_1, ackFlagStyleV20_1_,
+ *  unwrapAuditFormulasV20_1) keep their own 40-row block. */
+function viewRowCountV20_8_(sh) {
+  if (!sh) return 0;
+  var last = sh.getLastRow();
+  if (sh.getName() === TAB.AUDIT) {
+    var log = flagReviewLogV20_2_(sh);
+    if (log) last = Math.min(last, log.headerRow - 2);     // the row above the FLAG REVIEW LOG title
+  }
+  return Math.max(last - 4, 0);
+}
+
+/** v20.8 (C5). Rows 5..n of a view tab, `width` columns wide ([] when empty). */
+function viewRowsV20_8_(sh, width) {
+  var n = viewRowCountV20_8_(sh);
+  return n ? sh.getRange(5, 1, n, width).getValues() : [];
+}
+
 /** Every currently burning flag on tab 13, read-only. */
 function burningFlagsV20_2_() {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   var out = [];
   if (!sh) return out;
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = sh.getRange(5, 1, 40, 1).getDisplayValues();
-  var vals = sh.getRange(5, 2, 40, 6).getDisplayValues();
-  for (var i = 0; i < 40; i++) {
+  var n = viewRowCountV20_8_(sh);                 // v20.8 (C5): every matrix row, not 40
+  if (!n) return out;
+  var names = sh.getRange(5, 1, n, 1).getDisplayValues();
+  var vals = sh.getRange(5, 2, n, 6).getDisplayValues();
+  for (var i = 0; i < n; i++) {
     var who = String(names[i][0] || '').trim();
     if (!who) continue;
     for (var c = 0; c < 6; c++) {
@@ -824,7 +848,10 @@ function healthCheckV20_2() {
   guard(function () {
     var n = masterTraineeRowsV20_1_().length;
     if (n > 40) {
-      add('BLOCKER', n + ' trainees on the master, but most readers only see the first 40. ' +
+      // v20.8 (C5): the readers now read every row; the limit that remains is
+      // the 40-row formula blocks of the engine and the view tabs.
+      add('BLOCKER', n + ' trainees on the master, but the status engine and the view tabs (06, 07, 08, 09, 13) ' +
+        'carry formulas for the first 40 rows only. ' +
         'Trainee 41 onward gets no reminder, no status card, no digest line and no skill matrix.', '');
     }
   });

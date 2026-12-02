@@ -2248,8 +2248,9 @@ function dailyChecks(e) {
 
   var au = S.getSheetByName('13 AUDIT - EXCEPTION LOG');
   var flagCount = 0;
-  au.getRange('B5:G44').getValues().forEach(function (r) {
-    r.forEach(function (c) { if (c === 'FLAG') flagCount++; });
+  // v20.8 (C5): every matrix row (it read B5:G44), never the FLAG REVIEW LOG
+  viewRowsV20_8_(au, 7).forEach(function (r) {
+    r.slice(1).forEach(function (c) { if (c === 'FLAG') flagCount++; });
   });
   if (flagCount > 0) {
     sendMail_(CONFIG.TCO_EMAIL,

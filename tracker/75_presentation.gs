@@ -1665,9 +1665,10 @@ function explainFlagsV20_1() {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = sh.getRange(5, 1, 40, 1).getDisplayValues();
-  var vals = sh.getRange(5, 2, 40, 6).getDisplayValues();
-  var fmls = sh.getRange(5, 2, 40, 6).getFormulas();
+  var nRows = viewRowCountV20_8_(sh);             // v20.8 (C5): every matrix row, not 40
+  var names = nRows ? sh.getRange(5, 1, nRows, 1).getDisplayValues() : [];
+  var vals = nRows ? sh.getRange(5, 2, nRows, 6).getDisplayValues() : [];
+  var fmls = nRows ? sh.getRange(5, 2, nRows, 6).getFormulas() : [];
 
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
@@ -1682,7 +1683,7 @@ function explainFlagsV20_1() {
 
   var L = ['FLAG EXPLAINER — READ ONLY', ''];
   var lit = 0;
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < nRows; i++) {
     var name = String(names[i][0] || '').trim();
     if (!name) continue;
     for (var c = 0; c < 6; c++) {
@@ -1805,12 +1806,13 @@ function fixAllFlagsNowV20_1() {
   }
 
   var heads = au.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = au.getRange(5, 1, 40, 1).getDisplayValues();
-  var flags = au.getRange(5, 2, 40, 6).getDisplayValues();
+  var nRows = viewRowCountV20_8_(au);             // v20.8 (C5): every matrix row, not 40
+  var names = nRows ? au.getRange(5, 1, nRows, 1).getDisplayValues() : [];
+  var flags = nRows ? au.getRange(5, 2, nRows, 6).getDisplayValues() : [];
 
   // ---- 1. acknowledge phase mismatches (column G = index 5) ----
   var acked = 0;
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < nRows; i++) {
     if (String(flags[i][5]).trim() !== 'FLAG') continue;
     var nm = String(names[i][0] || '').trim();
     if (!nm) continue;
@@ -1887,7 +1889,7 @@ function fixAllFlagsNowV20_1() {
         'A ' + a.kind + ' by ' + a.fto + ' (02 row ' + a.row + ') was recorded without a ' +
         'written justification — requested from the FTO', 'Under review');
     });
-    for (var i2 = 0; i2 < 40; i2++) {
+    for (var i2 = 0; i2 < nRows; i2++) {
       if (String(flags[i2][3]).trim() !== 'FLAG') continue; // col E = SILENT RECORD (index 3)
       var nm2 = String(names[i2][0] || '').trim();
       if (nm2) logIt(nm2, 'SILENT RECORD', 'Self-reflection required (remediation) — requested from trainee', 'Action taken — awaiting data');
@@ -1900,9 +1902,9 @@ function fixAllFlagsNowV20_1() {
   try { R.push(String(ackFlagStyleV20_1_())); } catch (e4) {}
   try { refreshHomeNowV20_1_(); } catch (e5) {}
   SpreadsheetApp.flush();
-  var after = au.getRange(5, 2, 40, 6).getDisplayValues();
+  var after = nRows ? au.getRange(5, 2, nRows, 6).getDisplayValues() : [];
   var still = [];
-  for (var i4 = 0; i4 < 40; i4++) {
+  for (var i4 = 0; i4 < nRows; i4++) {
     for (var c4 = 0; c4 < 6; c4++) {
       if (String(after[i4][c4]).trim() === 'FLAG') {
         still.push(String(names[i4][0] || '').trim() + ' / ' + heads[c4]);

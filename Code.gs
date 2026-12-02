@@ -1220,15 +1220,39 @@ function flagReviewLogV20_2_(sh) {
   return null;
 }
 
+/** v20.8 (C5). How many rows, from row 5 down, hold the per-trainee block of
+ *  a view tab, for READERS. 09 TRAINEE VIEW: to its last row. 13 AUDIT: to its
+ *  last row, but never into the FLAG REVIEW LOG under the matrix, so a log
+ *  entry is never read as a trainee. Readers used to stop at a fixed 40 rows
+ *  (5..44). The formula block writers (redoAuditTabV20_1, ackFlagStyleV20_1_,
+ *  unwrapAuditFormulasV20_1) keep their own 40-row block. */
+function viewRowCountV20_8_(sh) {
+  if (!sh) return 0;
+  var last = sh.getLastRow();
+  if (sh.getName() === TAB.AUDIT) {
+    var log = flagReviewLogV20_2_(sh);
+    if (log) last = Math.min(last, log.headerRow - 2);     // the row above the FLAG REVIEW LOG title
+  }
+  return Math.max(last - 4, 0);
+}
+
+/** v20.8 (C5). Rows 5..n of a view tab, `width` columns wide ([] when empty). */
+function viewRowsV20_8_(sh, width) {
+  var n = viewRowCountV20_8_(sh);
+  return n ? sh.getRange(5, 1, n, width).getValues() : [];
+}
+
 /** Every currently burning flag on tab 13, read-only. */
 function burningFlagsV20_2_() {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   var out = [];
   if (!sh) return out;
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = sh.getRange(5, 1, 40, 1).getDisplayValues();
-  var vals = sh.getRange(5, 2, 40, 6).getDisplayValues();
-  for (var i = 0; i < 40; i++) {
+  var n = viewRowCountV20_8_(sh);                 // v20.8 (C5): every matrix row, not 40
+  if (!n) return out;
+  var names = sh.getRange(5, 1, n, 1).getDisplayValues();
+  var vals = sh.getRange(5, 2, n, 6).getDisplayValues();
+  for (var i = 0; i < n; i++) {
     var who = String(names[i][0] || '').trim();
     if (!who) continue;
     for (var c = 0; c < 6; c++) {
@@ -1492,7 +1516,10 @@ function healthCheckV20_2() {
   guard(function () {
     var n = masterTraineeRowsV20_1_().length;
     if (n > 40) {
-      add('BLOCKER', n + ' trainees on the master, but most readers only see the first 40. ' +
+      // v20.8 (C5): the readers now read every row; the limit that remains is
+      // the 40-row formula blocks of the engine and the view tabs.
+      add('BLOCKER', n + ' trainees on the master, but the status engine and the view tabs (06, 07, 08, 09, 13) ' +
+        'carry formulas for the first 40 rows only. ' +
         'Trainee 41 onward gets no reminder, no status card, no digest line and no skill matrix.', '');
     }
   });
@@ -5711,8 +5738,9 @@ function dailyChecks(e) {
 
   var au = S.getSheetByName('13 AUDIT - EXCEPTION LOG');
   var flagCount = 0;
-  au.getRange('B5:G44').getValues().forEach(function (r) {
-    r.forEach(function (c) { if (c === 'FLAG') flagCount++; });
+  // v20.8 (C5): every matrix row (it read B5:G44), never the FLAG REVIEW LOG
+  viewRowsV20_8_(au, 7).forEach(function (r) {
+    r.slice(1).forEach(function (c) { if (c === 'FLAG') flagCount++; });
   });
   if (flagCount > 0) {
     sendMail_(CONFIG.TCO_EMAIL,
@@ -8317,7 +8345,7 @@ function handoverCardBodyV19_(traineeName) {
   try {
     var v9 = S.getSheetByName('09 TRAINEE VIEW');
     if (v9) {
-      var vr = v9.getRange(5, 1, 40, 9).getValues();
+      var vr = viewRowsV20_8_(v9, 9);           // v20.8 (C5): every row, not 40
       for (var j = 0; j < vr.length; j++) {
         if (String(vr[j][0]).trim() === name) { focus = String(vr[j][8] || ''); break; }
       }
@@ -8395,7 +8423,7 @@ function traineeStatusCards(e) {
     if (r.email) emailByTrainee[r.name] = r.email;
     else skipped.push(r.name);
   });
-  var view = S.getSheetByName('09 TRAINEE VIEW').getRange(5, 1, 40, 12).getValues();
+  var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
   var sentN = 0, unsent = [];
   view.forEach(function (r) {
     if (!r[0] || !emailByTrainee[r[0]] || String(r[0]).indexOf('EXAMPLE') === 0) return;
@@ -8441,7 +8469,7 @@ function supervisorDigest(e) {
   var supByShift = {};
   sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
 
-  var view = S.getSheetByName('09 TRAINEE VIEW').getRange(5, 1, 40, 9).getValues();
+  var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
   var extras = {};
   view.forEach(function (r) { if (r[0]) extras[r[0]] = { strength: r[6], focus: r[8] }; });
 
@@ -8707,7 +8735,7 @@ function collectActionItemsV19_() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    au.getRange(5, 1, 40, 7).getValues().forEach(function (r) {
+    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
       var who = String(r[0] || '').trim();
       if (!who) return;
       var lit = [];
@@ -9264,7 +9292,7 @@ function latestFocusV19_(traineeName) {
   try {
     var v9 = ss().getSheetByName('09 TRAINEE VIEW');
     if (!v9) return '';
-    var rows = v9.getRange(5, 1, 40, 9).getValues();
+    var rows = viewRowsV20_8_(v9, 9);             // v20.8 (C5): every row, not 40
     for (var i = 0; i < rows.length; i++) {
       if (String(rows[i][0]).trim() === String(traineeName).trim()) {
         return String(rows[i][8] || '').trim();
@@ -9681,7 +9709,7 @@ function ftoScoreboardV20_1() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    au.getRange(5, 1, 40, 7).getValues().forEach(function (r) {
+    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
       var name = normalizeNameV20_1_(String(r[0] || ''));
       if (!name) return;
       var fl = [];
@@ -12689,9 +12717,10 @@ function explainFlagsV20_1() {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = sh.getRange(5, 1, 40, 1).getDisplayValues();
-  var vals = sh.getRange(5, 2, 40, 6).getDisplayValues();
-  var fmls = sh.getRange(5, 2, 40, 6).getFormulas();
+  var nRows = viewRowCountV20_8_(sh);             // v20.8 (C5): every matrix row, not 40
+  var names = nRows ? sh.getRange(5, 1, nRows, 1).getDisplayValues() : [];
+  var vals = nRows ? sh.getRange(5, 2, nRows, 6).getDisplayValues() : [];
+  var fmls = nRows ? sh.getRange(5, 2, nRows, 6).getFormulas() : [];
 
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
@@ -12706,7 +12735,7 @@ function explainFlagsV20_1() {
 
   var L = ['FLAG EXPLAINER — READ ONLY', ''];
   var lit = 0;
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < nRows; i++) {
     var name = String(names[i][0] || '').trim();
     if (!name) continue;
     for (var c = 0; c < 6; c++) {
@@ -12829,12 +12858,13 @@ function fixAllFlagsNowV20_1() {
   }
 
   var heads = au.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = au.getRange(5, 1, 40, 1).getDisplayValues();
-  var flags = au.getRange(5, 2, 40, 6).getDisplayValues();
+  var nRows = viewRowCountV20_8_(au);             // v20.8 (C5): every matrix row, not 40
+  var names = nRows ? au.getRange(5, 1, nRows, 1).getDisplayValues() : [];
+  var flags = nRows ? au.getRange(5, 2, nRows, 6).getDisplayValues() : [];
 
   // ---- 1. acknowledge phase mismatches (column G = index 5) ----
   var acked = 0;
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < nRows; i++) {
     if (String(flags[i][5]).trim() !== 'FLAG') continue;
     var nm = String(names[i][0] || '').trim();
     if (!nm) continue;
@@ -12911,7 +12941,7 @@ function fixAllFlagsNowV20_1() {
         'A ' + a.kind + ' by ' + a.fto + ' (02 row ' + a.row + ') was recorded without a ' +
         'written justification — requested from the FTO', 'Under review');
     });
-    for (var i2 = 0; i2 < 40; i2++) {
+    for (var i2 = 0; i2 < nRows; i2++) {
       if (String(flags[i2][3]).trim() !== 'FLAG') continue; // col E = SILENT RECORD (index 3)
       var nm2 = String(names[i2][0] || '').trim();
       if (nm2) logIt(nm2, 'SILENT RECORD', 'Self-reflection required (remediation) — requested from trainee', 'Action taken — awaiting data');
@@ -12924,9 +12954,9 @@ function fixAllFlagsNowV20_1() {
   try { R.push(String(ackFlagStyleV20_1_())); } catch (e4) {}
   try { refreshHomeNowV20_1_(); } catch (e5) {}
   SpreadsheetApp.flush();
-  var after = au.getRange(5, 2, 40, 6).getDisplayValues();
+  var after = nRows ? au.getRange(5, 2, nRows, 6).getDisplayValues() : [];
   var still = [];
-  for (var i4 = 0; i4 < 40; i4++) {
+  for (var i4 = 0; i4 < nRows; i4++) {
     for (var c4 = 0; c4 < 6; c4++) {
       if (String(after[i4][c4]).trim() === 'FLAG') {
         still.push(String(names[i4][0] || '').trim() + ' / ' + heads[c4]);

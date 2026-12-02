@@ -60,7 +60,7 @@ function handoverCardBodyV19_(traineeName) {
   try {
     var v9 = S.getSheetByName('09 TRAINEE VIEW');
     if (v9) {
-      var vr = v9.getRange(5, 1, 40, 9).getValues();
+      var vr = viewRowsV20_8_(v9, 9);           // v20.8 (C5): every row, not 40
       for (var j = 0; j < vr.length; j++) {
         if (String(vr[j][0]).trim() === name) { focus = String(vr[j][8] || ''); break; }
       }
@@ -138,7 +138,7 @@ function traineeStatusCards(e) {
     if (r.email) emailByTrainee[r.name] = r.email;
     else skipped.push(r.name);
   });
-  var view = S.getSheetByName('09 TRAINEE VIEW').getRange(5, 1, 40, 12).getValues();
+  var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
   var sentN = 0, unsent = [];
   view.forEach(function (r) {
     if (!r[0] || !emailByTrainee[r[0]] || String(r[0]).indexOf('EXAMPLE') === 0) return;
@@ -184,7 +184,7 @@ function supervisorDigest(e) {
   var supByShift = {};
   sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
 
-  var view = S.getSheetByName('09 TRAINEE VIEW').getRange(5, 1, 40, 9).getValues();
+  var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
   var extras = {};
   view.forEach(function (r) { if (r[0]) extras[r[0]] = { strength: r[6], focus: r[8] }; });
 
@@ -450,7 +450,7 @@ function collectActionItemsV19_() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    au.getRange(5, 1, 40, 7).getValues().forEach(function (r) {
+    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
       var who = String(r[0] || '').trim();
       if (!who) return;
       var lit = [];
@@ -1007,7 +1007,7 @@ function latestFocusV19_(traineeName) {
   try {
     var v9 = ss().getSheetByName('09 TRAINEE VIEW');
     if (!v9) return '';
-    var rows = v9.getRange(5, 1, 40, 9).getValues();
+    var rows = viewRowsV20_8_(v9, 9);             // v20.8 (C5): every row, not 40
     for (var i = 0; i < rows.length; i++) {
       if (String(rows[i][0]).trim() === String(traineeName).trim()) {
         return String(rows[i][8] || '').trim();
@@ -1424,7 +1424,7 @@ function ftoScoreboardV20_1() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    au.getRange(5, 1, 40, 7).getValues().forEach(function (r) {
+    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
       var name = normalizeNameV20_1_(String(r[0] || ''));
       if (!name) return;
       var fl = [];
