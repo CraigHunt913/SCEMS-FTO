@@ -159,5 +159,46 @@ section('Division and the Medical Director still show them, as before');
   ok(m.html().indexOf(esc(TRASH)) >= 0, 'Medical Director');
 }
 
+// ---------------------------------------------------------------- //
+section('review3 UI 6  Division and the Medical Director show it as a note too, not as a failure to read');
+// ---------------------------------------------------------------- //
+/* The same server caution was worded as a failure ("Cannot read the record",
+   red) for two roles and as a note for three. A real read failure - a missing
+   column or tab - stays under "Cannot read the record". */
+const MISSING_COL = '02 FTO SHIFT EVAL RAW has no TRAINEE column. Nothing is being guessed at.';
+const MISSING_TAB = '12 DECISION QUEUE is not in this spreadsheet, so items routed to you cannot be listed.';
+function blockFor(html, text) {
+  const at = html.indexOf(esc(text));
+  if (at < 0) return '';
+  return html.slice(html.lastIndexOf('<div class="note', at), at);
+}
+[['Division', () => boot({ version: 'portal-test', mode: 'LIVE', mayWrite: true,
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
+    data: { mode: 'LIVE', activeCount: 0, closedCount: 0, queue: [], queueCount: 0, people: [], incomplete: [],
+            duplicates: [], forms: [], retiredForms: [], formLinks: false, inboxLoaded: true,
+            formWaiting: { waiting: 0, list: [] }, duplicateSubs: [], warnings: [MISSING_COL, TRASH] },
+    error: '', errorCode: '' }), MISSING_COL],
+ ['Medical Director', () => boot({ version: 'portal-test', mode: 'LIVE', mayWrite: false,
+    viewer: { email: 'md@example.org', role: 'MEDICAL_DIRECTOR', name: 'Staging Medical Director', ok: true, why: '' },
+    data: { cases: [], total: 0, decisions: [], decisionsTotal: 0, warnings: [MISSING_TAB, TRASH] },
+    error: '', errorCode: '' }), MISSING_TAB]].forEach(function (c) {
+  const html = c[1]().html();
+  const note = blockFor(html, TRASH);
+  ok(/class="note n-info"/.test(note) && /<b>Note<\/b>/.test(note) && !/Cannot read the record/.test(note),
+     c[0] + ': the Drive-trash caution is a plain note');
+  const fail = blockFor(html, c[2]);
+  ok(/class="note n-stop"/.test(fail) && /Cannot read the record/.test(fail),
+     c[0] + ': a real read failure beside it is still "Cannot read the record"');
+  ok((html.match(/Cannot read the record/g) || []).length === 1, c[0] + ': and only that one');
+});
+{
+  // The Medical Director's "could not be read (see above)" lines answer to read failures only.
+  const m = boot({ version: 'portal-test', mode: 'LIVE', mayWrite: false,
+    viewer: { email: 'md@example.org', role: 'MEDICAL_DIRECTOR', name: 'Staging Medical Director', ok: true, why: '' },
+    data: { cases: [], total: 0, decisions: [], decisionsTotal: 0, warnings: [TRASH] }, error: '', errorCode: '' });
+  ok(/Nothing waiting/.test(m.html()) && /None open/.test(m.html()) && !/could not be read/.test(m.html()),
+     'Medical Director: the caution alone does not turn the lists into "could not be read"');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

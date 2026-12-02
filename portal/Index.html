@@ -1158,7 +1158,7 @@ function paintDivision(d){
            ? 'The server is not accepting writes from this portal right now, so sign-offs cannot be decided from here.'
            : 'This portal is in '+esc(d.mode)+' mode, so sign-offs cannot be decided from here yet.')+'</div>';
 
-  h += warnRow(d.warnings);
+  h += warningsHtml_(d.warnings);
 
   h += '<div class="tabs" role="tablist">'+
     tabBtn('waiting','Decide', q.length)+
@@ -2325,7 +2325,7 @@ function paintMedical(d){
   bits.push(total+(total===1?' open urgent concern':' open urgent concerns'));
   var h = hero('Medical Direction', 'Clinical review', esc(bits.join(' · '))+
     (overdue ? ' &middot; <span style="color:var(--gold)">'+overdue+' overdue</span>' : ''));
-  h += warnRow(warns);
+  h += warningsHtml_(warns);
 
   h += sec('Decisions waiting for you', listed ? dTotal : undefined);
   if (!listed){
@@ -2438,6 +2438,22 @@ function noticeRow(list){
     if (w) h += '<div class="note n-info"><b>Note</b>'+esc(w)+'</div>';
   });
   return h;
+}
+
+/* Division and the Medical Director get warnings of both kinds in one list:
+   a column or tab their screen cannot read (warnRow), and the same caution
+   the other roles see (noticeRow). The caution is known by the server's own
+   opening words (portal/00_Config.gs, trashUnconfirmedWarningV1_); anything
+   else stays a failure to read, which is the safe way round. */
+var CAUTIONS_ = [/^The portal could not confirm the tracker is not in the Drive trash/];
+function isCaution_(w){
+  for (var i = 0; i < CAUTIONS_.length; i++) if (CAUTIONS_[i].test(String(w || ''))) return true;
+  return false;
+}
+function warningsHtml_(list){
+  var fail = [], note = [];
+  (list||[]).forEach(function(w){ (isCaution_(w) ? note : fail).push(w); });
+  return warnRow(fail) + noticeRow(note);
 }
 
 /* ---------------- the record ---------------- */

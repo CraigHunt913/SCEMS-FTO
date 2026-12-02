@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 66d42813
+ * Build f1d8333e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -13086,7 +13086,7 @@ var PORTAL_PAGE_HTML = [
   "           : 'This portal is in '+esc(d.mode)+' mode, so sign-offs cannot be decided from ",
   "here yet.')+'</div>';\n",
   "\n",
-  "  h += warnRow(d.warnings);\n",
+  "  h += warningsHtml_(d.warnings);\n",
   "\n",
   "  h += '<div class=\"tabs\" role=\"tablist\">'+\n",
   "    tabBtn('waiting','Decide', q.length)+\n",
@@ -14394,7 +14394,7 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero('Medical Direction', 'Clinical review', esc(bits.join(' · '))+\n",
   "    (overdue ? ' &middot; <span style=\"color:var(--gold)\">'+overdue+' overdue</span>' : ''",
   "));\n",
-  "  h += warnRow(warns);\n",
+  "  h += warningsHtml_(warns);\n",
   "\n",
   "  h += sec('Decisions waiting for you', listed ? dTotal : undefined);\n",
   "  if (!listed){\n",
@@ -14531,6 +14531,23 @@ var PORTAL_PAGE_HTML = [
   "    if (w) h += '<div class=\"note n-info\"><b>Note</b>'+esc(w)+'</div>';\n",
   "  });\n",
   "  return h;\n",
+  "}\n",
+  "\n",
+  "/* Division and the Medical Director get warnings of both kinds in one list:\n",
+  "   a column or tab their screen cannot read (warnRow), and the same caution\n",
+  "   the other roles see (noticeRow). The caution is known by the server's own\n",
+  "   opening words (portal/00_Config.gs, trashUnconfirmedWarningV1_); anything\n",
+  "   else stays a failure to read, which is the safe way round. */\n",
+  "var CAUTIONS_ = [/^The portal could not confirm the tracker is not in the Drive trash/];\n",
+  "function isCaution_(w){\n",
+  "  for (var i = 0; i < CAUTIONS_.length; i++) if (CAUTIONS_[i].test(String(w || ''))) retur",
+  "n true;\n",
+  "  return false;\n",
+  "}\n",
+  "function warningsHtml_(list){\n",
+  "  var fail = [], note = [];\n",
+  "  (list||[]).forEach(function(w){ (isCaution_(w) ? note : fail).push(w); });\n",
+  "  return warnRow(fail) + noticeRow(note);\n",
   "}\n",
   "\n",
   "/* ---------------- the record ---------------- */\n",
@@ -15123,7 +15140,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '66d42813';
+var PORTAL_BUILD = 'f1d8333e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

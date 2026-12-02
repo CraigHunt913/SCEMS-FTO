@@ -1067,8 +1067,9 @@ async function main() {
     }
     /* The book opens but Drive will not say whether it is in the trash: the
        server adds a non-blocking warning to every role's payload. Each role's
-       own screen is shown, with the warning on it - the trainee, FTO and
-       supervisor screens plainly, not as "Cannot read the record". */
+       own screen is shown, with the warning on it - plainly, as a note, not
+       as "Cannot read the record" (Division and Medical Director too since
+       review3 UI 6). */
     await step('book-unconfirmed', async () => {
       // innerText carries the CSS uppercase of the eyebrow, hence /i.
       const OWN = { trainee: /My Line/i, fto: /Tonight/i, supervisor: /My shift/i, division: /Division desk/i,
@@ -1082,9 +1083,7 @@ async function main() {
               t.slice(0, 120).replace(/\n/g, ' '));
         check('book-unconfirmed-notice-shown', /could not confirm the tracker is not in the Drive trash/i.test(t),
               t.slice(0, 200).replace(/\n/g, ' '));
-        if (who === 'trainee' || who === 'fto' || who === 'supervisor') {
-          check('book-unconfirmed-notice-plain', !/Cannot read the record/i.test(t), '');
-        }
+        check('book-unconfirmed-notice-plain', !/Cannot read the record/i.test(t), '');
         check('book-unconfirmed-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'book-unconfirmed');
       }
