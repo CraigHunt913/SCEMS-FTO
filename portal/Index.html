@@ -375,26 +375,43 @@ try {
 // invalid JavaScript, and evaluate() then throws a SyntaxError reported
 // against the line in Code.gs that called it - nowhere near here.
 var BOOT = <?!= boot ?>;
-var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0, stale: false };
+var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0, stale: false, nav: 0 };
+
+/* Where the person is: the screen up, what it is about, and which opening of
+   a screen this is (S.nav). render() counts a new opening whenever the screen,
+   or what it is about, is not the one it painted last; a repaint of the
+   screen that is up (its forms arriving, a failed save) is not one. Leaving a
+   form and opening it again, even for the same thing with the same S.ctx, is
+   a new opening (review5 UI 3). */
+function here_(){ return { screen: S.screen, ctx: S.ctx, nav: S.nav }; }
+function countOpening_(){
+  if (S.screen === S.navScreen && S.ctx === S.navCtx) return;
+  S.nav++;
+  S.navScreen = S.screen;
+  S.navCtx = S.ctx;
+}
 
 /* A write is starting. The page is busy until the server answers, and the
    count (S.act) tells a refresh asked for before now that something newer
    has started, so its failure leaves the screen alone (see reload).
 
-   Returned: the screen and context the write is sent from. The person may
-   open another screen during the write; its refresh is given this
+   Returned: where the write is sent from (here_). The person may open
+   another screen during the write; its refresh is given this
    (reload({from: w})) and checks it against the screen up when it answers,
    and the write's own handlers use it (movedOn_) instead of sending the
    page to the desk, so a form opened and typed into meanwhile is never
    repainted or taken over (review4 UI 3). */
-function beginWrite_(){ S.busy = true; S.act++; S.write = { screen: S.screen, ctx: S.ctx }; return S.write; }
-/* Whether the person has gone somewhere since write w was sent: another
-   screen, or the same kind of screen for something else. */
-function movedOn_(w){ return !!w && (S.screen !== w.screen || S.ctx !== w.ctx); }
+function beginWrite_(){ S.busy = true; S.act++; S.write = here_(); return S.write; }
+/* Whether the person has gone somewhere since w (a write, or a refresh) was
+   sent: another screen, or a screen opened since - for something else, or
+   for the same thing again (S.nav, review5 UI 3). */
+function movedOn_(w){ return !!w && (S.screen !== w.screen || S.nav !== w.nav); }
 /* The server answered a write. Read the desk again is off while a write is
    in flight (its own refresh reads the desk when it answers, and a read
    asked for meanwhile could land after it - review4 UI 2); if the page went
-   out of date in the meantime, the note is shown again with it on. */
+   out of date in the meantime, the note is shown again with it on, unless
+   the write's own refresh follows, which keeps it off until it has
+   answered (reload, review5 UI 1). */
 function endWrite_(){
   var w = S.write;
   S.write = null;
@@ -430,15 +447,20 @@ function syncSendButtons_(){
    navigated, so whatever the person typed stays where it is (review4 UI 1).
    The "Out of date" note at the top says that this was not sent, and offers
    Read the desk again, which reads the desk underneath without touching the
-   screen (readDeskAgain); once that succeeds the same press sends it. */
+   screen (readDeskAgain); once that succeeds the same press sends it.
+
+   The held write remembers where it was held (S.blockedTry = here_()): the
+   note says what was typed is still here only while that screen is up. A
+   form left, or opened again, keeps nothing typed (review5 UI 4). */
 function writeBlocked_(){
   if (S.busy) return true;
   if (!S.stale) return false;
-  S.blockedTry = true;
+  S.blockedTry = here_();
   showNotice_(stripHtml_());
   window.scrollTo(0, 0);   // the note sits at the top; scrolling loses nothing typed
   return true;
 }
+function heldHere_(){ return !!S.blockedTry && !movedOn_(S.blockedTry); }
 
 window.onerror = function (msg, src, line) {
   try {
@@ -516,6 +538,7 @@ function pickClosedReport(v){
 function pickSkill(v){ S.skillPick = (v === '' ? null : Number(v)); render(); }
 
 function render(){
+  countOpening_();
   try { return renderInner_(); }
   catch (e) {
     try {
@@ -600,17 +623,18 @@ function noticeHtml_(){
      other change - not this press - or, after Read the desk again was
      pressed and did not work either, as just now. Once a write has been
      held (writeBlocked_) the note says it was not sent and that what was
-     typed is still there. The note names the button it offers, as that
-     button is labelled (review4 UI 5). */
+     typed is still there, while the screen it was held on is up
+     (heldHere_, review5 UI 4). The note names the button it offers, as
+     that button is labelled (review4 UI 5). */
   var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\s]+$/, ''))+')' : '';
   var failed = S.staleNow ? 'Reading the desk again did not work'+why
                           : 'Earlier, the desk could not be read again'+why;
-  var reading = readingDesk_();
+  var reading = readingDesk_(), held = heldHere_();
   var act = reading ? 'Reading the desk again now…'
     : S.busy ? 'A change is still being sent; the desk is read again when it is answered.'
-    : 'Press Read the desk again'+(S.blockedTry ? ', then send it again if it is still needed.' : '.');
+    : 'Press Read the desk again'+(held ? ', then send it again if it is still needed.' : '.');
   return '<div class="note n-warn"><b>Out of date</b>'+
-    (S.blockedTry
+    (held
       ? 'What you just asked for was not sent, and what you typed is still here. '+failed+
         ', so this screen may be out of date. '
       : failed+'. What is on screen may be out of date, so changes are paused until the desk has been '+
@@ -1117,7 +1141,13 @@ function paintTraineeSheet(){
 }
 function syncCoachBtn(){
   var why = (el('coach-note') && el('coach-note').value || '');
-  if (S.ctx && S.screen === 'trainee') S.ctx.coachDraft = why;
+  // On the sheet up, and on every entry for this trainee in the desk as it is
+  // now: after a read of the desk the sheet up is the old entry, and it is
+  // the new one that a reopened sheet is painted from (review5 UI 2).
+  if (S.ctx && S.screen === 'trainee'){
+    S.ctx.coachDraft = why;
+    detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });
+  }
   why = why.trim();
   if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;
 }
@@ -1134,7 +1164,7 @@ function submitCoaching(name){
       endWrite_();
       // Filed: the draft is spent. Left on the sheet it would come back,
       // pre-filled with File coaching on, if the refresh below failed.
-      clearCoachDraft_(name, sheet);
+      clearCoachDraft_(name, sheet, note, !movedOn_(w));
       alert((r && r.message) || 'Coaching filed.');
       reload({ from: w });
     })
@@ -1149,8 +1179,10 @@ function submitCoaching(name){
 /* A coaching note being typed lives on the trainee's entry in the desk
    (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so
    a note not yet filed is carried over to them: leaving the sheet after the
-   desk was read again, and coming back, does not empty it. A filed note was
-   cleared before its refresh (clearCoachDraft_), so it does not come back. */
+   desk was read again, and coming back, does not empty it, and what is typed
+   on the kept sheet after the read goes onto them too (syncCoachBtn). A
+   filed note was cleared before its refresh (clearCoachDraft_), so it does
+   not come back. */
 function keepCoachDrafts_(before, after){
   var drafts = [];
   [before && before.trainees, before && before.people, S.ctx ? [S.ctx] : null].forEach(function(list){
@@ -1163,14 +1195,25 @@ function keepCoachDrafts_(before, after){
     });
   });
 }
-function clearCoachDraft_(name, sheet){
-  if (sheet) sheet.coachDraft = '';
-  // Only this trainee's: the sheet up now may be another's, with a note
-  // typed on it while this one was being filed (review4 UI 3).
-  if (S.ctx && normMatch(S.ctx.name, name)) S.ctx.coachDraft = '';
-  [BOOT.data && BOOT.data.trainees, BOOT.data && BOOT.data.people].forEach(function(list){
-    (list || []).forEach(function(p){ if (p && normMatch(p.name, name)) p.coachDraft = ''; });
-  });
+/* A filed note is spent: kept, it would come back pre-filled with File
+   coaching on, and one press would file it again. Only this trainee's: the
+   sheet up now may be another's, with a note typed on it while this one was
+   being filed (review4 UI 3). On the sheet it was sent from, still up and
+   about to give way to the desk (stillThere), every draft for the trainee is
+   spent. A sheet opened since may be the same trainee's again (review5 UI 3):
+   it opened showing the note being sent, so what is there is spent only
+   while it still reads as that note - in its box too - and anything else
+   is a new note, and is kept. */
+function clearCoachDraft_(name, sheet, note, stillThere){
+  var spent = function(d){ return stillThere || String(d || '').trim() === note; };
+  var list = [sheet].concat(detailTargets_(name));
+  if (S.ctx && normMatch(S.ctx.name, name)) list.push(S.ctx);
+  list.forEach(function(p){ if (p && normMatch(p.name, name) && spent(p.coachDraft)) p.coachDraft = ''; });
+  var box = el('coach-note');
+  if (!stillThere && S.screen === 'trainee' && onSheetFor_(name) && box && spent(box.value)){
+    box.value = '';
+    syncCoachBtn();
+  }
 }
 function submitAssign(traineeName){
   if (writeBlocked_()) return;
@@ -2961,7 +3004,7 @@ function takeRefresh_(r){
   BOOT.deferred = false;
   S.stale = false;
   S.staleNow = false;
-  S.blockedTry = false;
+  S.blockedTry = null;
   S.updatedOn = '';   // the screen about to be painted is read as it is now
 }
 
@@ -2969,25 +3012,33 @@ function reload(opt){
   var saved = !!(opt && opt.saved);
   var seq = ++S.act;
   S.reloadSeq = seq;
+  // A read of the desk is on its way: Read the desk again stays off until it
+  // has answered (readingDesk_). Pressed meanwhile it would overtake this
+  // read, and after a write this read is the one that takes the write's own
+  // screen down; left up, a filed note sat in its box one keystroke from
+  // being filed again (review5 UI 1).
+  S.readingSeq = seq;
+  if (S.stale) showNotice_(stripHtml_());
   // Where the person was: where the write that asked for this was sent from
   // (beginWrite_), or else here. A person still there is shown the desk;
   // one who has moved on keeps their screen (review4 UI 3).
-  var from = (opt && opt.from) || { screen: S.screen, ctx: S.ctx };
-  var screen0 = from.screen, ctx0 = from.ctx;
+  var from = (opt && opt.from) || here_();
   google.script.run.withSuccessHandler(function(r){
     // A newer refresh is on its way; its answer is the one to show.
     if (S.reloadSeq !== seq) return;
+    S.readingSeq = 0;
     takeRefresh_(r);
     // The person has moved on since this was asked for: a write started (and
-    // may still be in flight), or they are on another screen, or the same
-    // kind of screen for something else. Repainting would throw away what
+    // may still be in flight), or they are on another screen, or on one
+    // opened since - for something else, or the same thing again (movedOn_,
+    // review5 UI 3). Repainting would throw away what
     // they typed there (review3 UI 4), so the desk underneath is updated and
     // the strip under the bar says so. The desk itself holds nothing typed,
     // so it is repainted unless a write has started from it; so is "Could
     // not refresh". A tracker that cannot be read is said at once, whatever
     // the screen.
     var newer = S.act !== seq || S.busy;
-    var away = S.screen !== 'main' && S.screen !== 'refreshFailed' && (S.screen !== screen0 || S.ctx !== ctx0);
+    var away = S.screen !== 'main' && S.screen !== 'refreshFailed' && movedOn_(from);
     if (!BOOT.error && (newer || away)){
       S.updatedOn = S.screen;
       paintChrome_();
@@ -2998,16 +3049,18 @@ function reload(opt){
     var why = String((e && e.message) || e || 'unknown');
     // A newer refresh is on its way and will say how it went.
     if (S.reloadSeq !== seq) return;
+    S.readingSeq = 0;
     // Either way, what is on screen may now be out of date, so no write
     // starts from it until the desk has been read again (writeBlocked_).
     S.stale = true;
     S.staleWhy = why;
     S.staleNow = false;
-    // The person has moved on - another screen, or a write started (perhaps
-    // still in flight) since this refresh was asked for. Taking the screen
+    // The person has moved on - another screen or one opened since, or a
+    // write started (perhaps still in flight) since this refresh was asked
+    // for. Taking the screen
     // over would throw away what they are doing, so it is only said, here
     // and in the strip under the bar.
-    if (S.act !== seq || S.busy || S.screen !== screen0 || S.ctx !== ctx0){
+    if (S.act !== seq || S.busy || movedOn_(from)){
       showNotice_(stripHtml_());
       // "Saved" is said only when nothing newer has started: over a write in
       // flight, or one sent since, it would read as being about that one
@@ -3053,10 +3106,15 @@ function paintRefreshFailed(){
    advance, release and close still carry what the screen showed
    (interface C), so a sheet read before a change is refused by the server
    rather than acted on twice. */
+/* A read of the desk is on its way - this one, or a refresh (reload), such
+   as the one after a write - and is the newest: its answer clears the note
+   or says the read failed, so Read the desk again is off until then. */
 function readingDesk_(){ return !!S.readingSeq && S.readingSeq === S.reloadSeq; }
 function readDeskAgain(){
   // Not while a write is in flight: its own refresh reads the desk when it
-  // answers, and this older read must not land after it (review4 UI 2).
+  // answers, and this older read must not land after it (review4 UI 2). Nor
+  // while that refresh, or any read, is still out: this one would overtake
+  // it and leave the write's own screen up (review5 UI 1).
   if (S.busy || readingDesk_()) return;
   var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one
   S.readingSeq = seq;
