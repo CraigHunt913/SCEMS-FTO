@@ -205,6 +205,12 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
     throw new Error(rec.name + ' is not ready for the truck yet.\n\n' +
       (assess.gaps.length ? assess.gaps.join('\n') : 'Finish Phase 4 and every skill sign-off first.'));
   }
+  // R7: the release screen read Phase 4, the two-key rule did not. Refused
+  // with the reason the screen shows, until CURRENT PHASE is corrected.
+  var phaseProblem = releasePhaseProblemV1_(rec);
+  if (phaseProblem) {
+    throw new Error(rec.name + ' cannot be cleared yet. ' + phaseProblem + '.\n\nNothing was written.');
+  }
   // Two keys for a Paramedic in Phase 4 (rule B', owner decision D-2; the
   // tracker's rule). An Advanced EMT or an EMT is released on the Division
   // key alone. Fails closed: a level nobody can read is treated as Paramedic,

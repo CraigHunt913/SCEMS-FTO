@@ -488,7 +488,7 @@ PROPS[PORTAL_DIRECTORY_PROPERTY] = 'Byrne, Hanna, D, hannawilde0129@example.org'
 rep = suggestFtoEmails();
 ok(/hanna\.byrne@example\.org   \(1 submission\)/.test(rep),
    'an address someone actually submitted from wins over one a list offers');
-ok(rep.indexOf('hannahuff0129') < 0, 'and the directory is not consulted for her at all');
+ok(rep.indexOf('hannawilde0129') < 0, 'and the directory is not consulted for her at all');
 
 // two lines naming the same person is a question, not an answer
 world({ roster: [['Kinley Ashby','A','Advanced EMT','Y','','','EMS 8']], responses: [] });
