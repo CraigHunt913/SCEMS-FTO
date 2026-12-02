@@ -799,7 +799,7 @@ function paintReceipt(){
     kv('Visible to','You, your FTO, the Training Division')+
     kv('Stored in','Your training record')+'</div>'+
     '<div class="next"><b>What happens next</b>Your FTO reads it before your next shift.</div>'+
-    '<button class="btn" onclick="reload()">Back to my record</button>');
+    '<button class="btn" onclick="reload({saved:true})">Back to my record</button>');
 }
 /* "Got it" on a coaching note. One acknowledgement per tap, however many
    taps: the button says Saving and stays disabled until the server answers;
@@ -819,7 +819,7 @@ function ack(row, btn){
     btn.disabled = true; btn.textContent = 'Saving…';
   }
   google.script.run
-    .withSuccessHandler(function(){ S.busy = false; reload(); })
+    .withSuccessHandler(function(){ S.busy = false; reload({saved:true}); })
     .withFailureHandler(function(e){
       S.busy = false;
       restore();
@@ -1017,7 +1017,7 @@ function submitCoaching(name){
       clearCoachDraft_(name, sheet);
       alert((r && r.message) || 'Coaching filed.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1047,7 +1047,7 @@ function submitAssign(traineeName){
       S.busy = false;
       alert((r && r.message) || 'Assigned.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1700,7 +1700,7 @@ function submitAdvance(){
       S.busy = false;
       alert((r && r.message) || 'Advanced.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1797,7 +1797,7 @@ function submitRelease(){
       S.busy = false;
       alert((r && r.message) || 'Cleared for independent partner duty.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1839,7 +1839,7 @@ function submitCloseTrainee(){
       S.busy = false;
       alert((r && r.message) || 'Closed out of training.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1890,7 +1890,7 @@ function sendAck(){
   var why = el('ackwhy').value.trim();
   if (why.length < 8) { alert('Say what you are doing about it.'); return; }
   beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
-  google.script.run.withSuccessHandler(function(){ S.busy=false; S.screen='main'; reload(); })
+  google.script.run.withSuccessHandler(function(){ S.busy=false; S.screen='main'; reload({saved:true}); })
     .withFailureHandler(function(e){ S.busy=false; b.disabled=false; b.textContent='Record it';
       alert(e.message||e); })
     .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7);
@@ -1957,7 +1957,7 @@ function submitAcceptSkill(){
       S.busy = false;
       alert(msg || 'Accepted on the tracker.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2042,7 +2042,7 @@ function submitAddTrainee(){
       S.busy = false;
       alert((r && r.message) || (name + ' is in training.'));
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2106,7 +2106,7 @@ function submitAddFto(){
       alert((r && r.message) || (name + ' is on the roster.'));
       S.divTab = 'menu';
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2183,7 +2183,7 @@ function approve(){
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
       if (msg) alert(msg);
-      S.screen='main'; reload();
+      S.screen='main'; reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy=false;
@@ -2202,7 +2202,7 @@ function returnSkill(){
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
       if (msg) alert(msg);
-      S.screen='main'; reload();
+      S.screen='main'; reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy=false;
@@ -2402,7 +2402,7 @@ function refreshQueue(row){
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Done.');
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .refreshValidationQueueV1();
@@ -2417,7 +2417,7 @@ function syncMatrixEvidence(row){
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Done.');
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .syncMatrixFromEvidenceV1();
@@ -2497,7 +2497,7 @@ function clearFormWait(){
       S.busy = false;
       alert((r && r.message) || 'Cleared.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2643,7 +2643,7 @@ function doSettle(decision){
       S.busy = false;
       alert((r && r.message) || 'Settled.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false; syncSettleBtns();
@@ -2739,8 +2739,14 @@ function recCard(s, isCurrent){
 
 /* Re-read the desk. Each call is numbered (S.act, shared with beginWrite_),
    and remembers the screen it was asked from, so its failure can tell
-   whether the person has started anything since. */
-function reload(){
+   whether the person has started anything since.
+
+   reload({saved:true}) is for callers that know a write has just succeeded:
+   if the re-read then fails, the person is told the change was saved and
+   only the re-read failed. A plain reload() - the stale-refusal path, where
+   nothing was written - makes no claim either way. */
+function reload(opt){
+  var saved = !!(opt && opt.saved);
   var seq = ++S.act;
   S.reloadSeq = seq;
   var screen0 = S.screen, ctx0 = S.ctx;
@@ -2759,8 +2765,9 @@ function reload(){
     // still in flight) since this refresh was asked for. Taking the screen
     // over would throw away what they are doing, so it is only said.
     if (S.act !== seq || S.busy || S.screen !== screen0 || S.ctx !== ctx0){
-      alert('The desk could not be refreshed: '+why+'\n\nWhat is on screen may be out of date. '+
-            'Reload the page to see it as it is now.');
+      alert('The desk could not be refreshed: '+why+'\n\n'+
+            (saved ? 'Your change was saved; only the re-read after it failed. ' : '')+
+            'What is on screen may be out of date. Reload the page to see it as it is now.');
       return;
     }
     // The refresh failed, not whatever came before it - and what came before
@@ -2769,6 +2776,7 @@ function reload(){
     // tool on "Working…"), so it is replaced, with a way to read the desk again.
     S.ctx = null;
     S.refreshErr = why;
+    S.refreshSaved = saved;
     S.screen = 'refreshFailed';
     render();
   }).refreshV1();
@@ -2776,8 +2784,11 @@ function reload(){
 function paintRefreshFailed(){
   paint(hero('Field Training', 'Could not refresh', '')+
     '<div class="note n-stop"><b>This screen could not be read again</b>'+esc(S.refreshErr || '')+'</div>'+
-    '<div class="note n-info"><b>What this means</b>Only the re-read failed. The message you saw just before '+
-    'this still says what happened. The desk is not shown until it can be read as it is now.</div>'+
+    (S.refreshSaved
+      ? '<div class="note n-ok"><b>Your change was saved</b>The server accepted it; only the re-read after it '+
+        'failed. The desk is not shown until it can be read as it is now.</div>'
+      : '<div class="note n-info"><b>What this means</b>Only the re-read failed. The message you saw just before '+
+        'this still says what happened. The desk is not shown until it can be read as it is now.</div>')+
     '<button class="btn" onclick="startLine()">Try again</button>');
 }
 

@@ -712,5 +712,107 @@ function failSafely(call, err) {
   ok(!failSafely(st, { message: 'gone' }), 'nor does a duplicate pair detail failure');
 }
 
+// ---------------------------------------------------------------- //
+section('After a write that succeeded, a failed refresh says the change was saved');
+// ---------------------------------------------------------------- //
+/* "Got it" and "Record it" show no message of their own, and approve/return
+   show one only if the server sends text. A failed refresh after them used to
+   say "the message you saw just before this still says what happened" when no
+   message was shown (review2 UI finding 3). The callers that know the write
+   succeeded now say so; the stale-refusal path stays neutral (tested above). */
+const SAVED = /saved/i, REREAD_ONLY = /only the re-read/i;
+function refreshFailsAfter(p, label) {
+  const html = p.html();
+  ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(html), label + ': the failed refresh is said');
+  ok(SAVED.test(html) && REREAD_ONLY.test(html), label + ': and that the change was saved - only the re-read failed');
+}
+{
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  ok(!p.alerts.length, 'Got it: no message of its own');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Got it');
+}
+{
+  const P = { name: 'Sam Ledger', level: 'EMT', levelKey: 'emt', phase: 'Phase 1', fto: '', shift: 'A',
+              dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false, phase4: false,
+              clearance: {}, needs: 'no training officer is named', forms: [], freshness: [], detailLoaded: true };
+  const b = divDecideBoot(); b.data.people = [P];
+  const p = boot(b);
+  p.api.run('openPerson(0)');
+  p.api.run(onclickFor(p.html(), /I have seen this/));
+  p.node('ackwhy').value = 'Assigning an FTO at the Monday meeting.';
+  p.api.run('sendAck()');
+  p.last('acknowledgeFindingV1').ok({ until: 'Mon Aug 24 2026', days: 7 });
+  ok(!p.alerts.length, 'Record it: no message of its own');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Record it');
+}
+[['approve()', 'approveSignoffV1'], ['returnSkill()', 'returnSignoffV1']].forEach(function (c) {
+  const p = boot(divDecideBoot());
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run(c[0]);
+  p.last(c[1]).ok('');                             // the server sent no text
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, c[1] + ' with no message');
+});
+{
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.last('personDetailV1').ok(detailFor('Jamie Rivers'));
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'File coaching');
+}
+{
+  const p = boot(divPersonBoot());
+  p.api.run('openPerson(0)');
+  p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Advance');
+}
+{
+  const p = boot(divDecideBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done: 2 rows.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'A menu tool');
+}
+{
+  const p = boot(traineeBoot('STAGING'));
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q2.value = 'Radio report timing.';
+  p.api.run('sendReflection()');
+  p.last('submitReflectionV1').ok({ ref: 'RF-7' });
+  p.api.run(onclickFor(p.html(), /Back to my record/));
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Back to my record after a filed reflection');
+}
+{
+  // When the failure only alerts (the person has moved on), it still says so.
+  const p = boot(traineeBoot('STAGING'));
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));  // the old screen is still usable
+  pending.fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'reflect' && p.alerts.some(a => /could not be refreshed/i.test(a) && SAVED.test(a) && REREAD_ONLY.test(a)),
+     'a failed refresh that leaves the screen alone still says the change was saved');
+}
+{
+  // A plain re-read that is not after a write makes no claim.
+  const p = boot(divDecideBoot());
+  p.api.run('reload()');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed' && !SAVED.test(p.html()), 'a re-read not after a write claims nothing was saved');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

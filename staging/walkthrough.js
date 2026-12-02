@@ -739,8 +739,11 @@ async function main() {
         check('refresh-failure-after-tool-says-so', /could not refresh/i.test(t) && /Try again/.test(t),
               t.slice(0, 160).replace(/\n/g, ' '));
         check('refresh-failure-not-stuck-on-working', !/Working…/.test(t), '');
-        check('refresh-failure-claims-no-save', !/saved/i.test(t) &&
-              !report.dialogs.slice(nd).some(x => /could not refresh|saved is saved/i.test(x.message)),
+        // The tool succeeded (its own alert said so), so the screen says the
+        // change was saved and only the re-read failed (review2 UI 3) - on the
+        // page, not in a second alert.
+        check('refresh-failure-says-tool-change-was-saved', /saved/i.test(t) && /only the re-read/i.test(t) &&
+              !report.dialogs.slice(nd).some(x => /could not (be )?refresh|saved is saved/i.test(x.message)),
               JSON.stringify(report.dialogs.slice(nd).map(x => x.message)).slice(0, 200));
         await shot(page, 'refresh-failed');
         await F(page).getByRole('button', { name: /Try again/ }).click();
