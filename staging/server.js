@@ -13,7 +13,8 @@
  *   node staging/server.js --source onefile   # run SCEMS_PORTAL_ONE_FILE.gs instead
  *   node staging/server.js --fresh --fixtures prod-urgent   # 04 URGENT CONCERNS RAW in its production shape
  *   node staging/server.js --fresh --fixtures md-decisions  # 12 DECISION QUEUE / 16 / 02 in production shape
- *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured)
+ *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured,
+ *                                                           # unconfirmed: it opens but Drive does not answer about it)
  *   node staging/server.js --port 0 --state-dir /tmp/x   # (prints the port)
  *
  * The workbook, script properties, captured outbox and execution journal

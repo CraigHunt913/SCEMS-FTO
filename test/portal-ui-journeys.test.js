@@ -338,9 +338,14 @@ function divDecideBoot() {
     'A decision is already on that row (Return for more evidence). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.',
     'Request SVQ-20260818-7 already has a permanent sign-off on 21 SKILL SIGN-OFF LOG (SD-P-1). Nothing was written. Reload to see the queue as it is now.',
     'That is not the row you were looking at any more — the queue moved underneath you. Nothing was written. Reload and try again.',
-    'That skill is already SIGNED OFF on the matrix. Nothing was written.'];
+    'That skill is already SIGNED OFF on the matrix. Nothing was written.',
+    // As they may arrive through google.script.run, with the error's type in
+    // front (review2 UI finding 4: no check exercised the prefix strip).
+    'Exception: That row is RECORDED, not OPEN. Nothing was written.',
+    'Error: A decision is already on that row (Approve sign-off). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.'];
   const notStale = [
     'Could not open or create 21 SKILL SIGN-OFF LOG, so nothing was written. A decision with nowhere permanent to live is worse than none.',
+    'Exception: Could not open or create 21 SKILL SIGN-OFF LOG, so nothing was written. A decision with nowhere permanent to live is worse than none.',
     'Could not open or create PORTAL COACHING. Nothing was written.',
     'That row is recorded, not open. Nothing was written.',
     'The queue is missing RECORD STATUS. Nothing was written. Fix the header row in the tracker first.',
@@ -567,6 +572,251 @@ function textareaFromHtml(p, id) {
   p.last('createCoachingV1').fail({ message: 'Could not open or create PORTAL COACHING. Nothing was written.' });
   ok(p.api.BOOT.data.trainees[0].coachDraft === 'Lead the radio report with the vitals, then the story.',
      'a failed filing keeps the draft');
+}
+
+// ---------------------------------------------------------------- //
+section('A failed refresh takes over only if nothing newer has started');
+// ---------------------------------------------------------------- //
+/* After a write or menu tool succeeds, the refresh is still in flight and the
+   old desk stays usable. If the person starts something else in that window
+   and the refresh then fails, the failure must not wipe out what they are
+   doing (review2 UI finding 2). */
+function divPersonBoot() {
+  const P = { name: 'Sam Ledger', level: 'EMT', levelKey: 'emt', phase: 'Phase 1', fto: 'Dana Whitlock', shift: 'A',
+              dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false, phase4: false,
+              clearance: {}, needs: '', forms: [], freshness: [], detailLoaded: true };
+  const b = divDecideBoot();
+  b.data.people = [P]; b.data.officers = [{ name: 'Dana Whitlock' }];
+  return b;
+}
+function failSafely(call, err) {
+  try { call.fail(err); return ''; } catch (e) { return String((e && e.message) || e); }
+}
+{
+  // The reviewer's probe P2: a refresh fails while an advance is in flight.
+  const p = boot(divPersonBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done: 2 rows.' });
+  const pending = p.last('refreshV1');               // still in flight
+  p.api.run('openPerson(0)');
+  p.api.run('openAdvance()');
+  ok(p.api.S.screen === 'advance', 'the person opens Advance while the desk is still refreshing');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('syncLifeBtns("adv")');
+  p.api.run('submitAdvance()');
+  ok(p.count('advanceTraineePhaseV1') === 1 && p.api.S.busy === true, 'and sends it');
+  const alertsBefore = p.alerts.length;
+  const thrown1 = failSafely(pending, { message: 'Service unavailable' });
+  ok(!thrown1, 'the refresh failure handler does not throw');
+  ok(p.api.S.screen === 'advance' && p.api.S.ctx && p.api.S.ctx.name === 'Sam Ledger',
+     'the failed refresh does not take over the screen or drop the context of the write in flight');
+  ok(p.api.S.busy === true, 'nor clear busy while that write is still in flight');
+  ok(p.alerts.slice(alertsBefore).some(a => /could not (be )?refresh/i.test(a) && /Service unavailable/.test(a)),
+     'it says the refresh failed, without replacing the screen');
+  const thrown2 = failSafely(p.last('advanceTraineePhaseV1'),
+    { message: 'Sam Ledger has 2 open findings. Nothing was written.' });
+  ok(!thrown2, 'the advance failure handler does not throw (it read S.ctx.nextPhase after the context was gone)');
+  ok(p.alerts.some(a => /open findings/.test(a)), 'and the server\'s refusal is shown');
+  ok(p.api.S.screen === 'advance' && p.nodes['adv-why'].value === 'All Phase 1 evaluations at standard.',
+     'the advance screen and the typed reason stay');
+  ok(p.nodes['adv-go'].textContent === 'Advance to Phase 2' && p.nodes['adv-go'].disabled === false && !p.api.S.busy,
+     'and the button is usable again, with its label');
+}
+{
+  // Its context is captured when it is sent: the label comes back right even
+  // if the screen's context has moved on by the time the refusal arrives.
+  const p = boot(divPersonBoot());
+  p.api.run('openPerson(0)');
+  p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.api.S.ctx = null;
+  const thrown = failSafely(p.last('advanceTraineePhaseV1'), { message: 'Refused. Nothing was written.' });
+  ok(!thrown && p.alerts.some(a => /Refused/.test(a)) && p.nodes['adv-go'].textContent === 'Advance to Phase 2',
+     'a refused advance does not read S.ctx later (null-safe), and still shows the refusal');
+}
+{
+  // Navigation alone: the person has moved to another screen.
+  const p = boot(divPersonBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  failSafely(pending, { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'person' && p.api.S.ctx && p.api.S.ctx.name === 'Sam Ledger' && /Advance to Phase 2/.test(p.html()),
+     'after the person has moved to another screen, a failed refresh leaves that screen and its context alone');
+  ok(p.alerts.some(a => /could not (be )?refresh/i.test(a)), 'and says the refresh failed');
+}
+{
+  // A newer refresh has started: the older failure says nothing; the newer one decides.
+  const p = boot(divPersonBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const older = p.last('refreshV1');
+  p.api.run('syncMatrixEvidence(null)');
+  p.last('syncMatrixFromEvidenceV1').ok({ message: 'Done.' });
+  const newer = p.last('refreshV1');
+  ok(newer !== older, 'a second tool asks for its own refresh');
+  const alertsBefore = p.alerts.length;
+  failSafely(older, { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'main' && !p.alerts.slice(alertsBefore).some(a => /refresh/i.test(a)),
+     'the older refresh failing neither takes over nor speaks - a newer one is on its way');
+  const fresh = divPersonBoot();
+  newer.ok({ viewer: fresh.viewer, data: fresh.data, mode: 'LIVE', error: '', errorCode: '' });
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()), 'and the newer answer shows the desk');
+}
+{
+  // A write started (and failed) on the same screen after the refresh was asked for.
+  const p = boot(divPersonBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('syncMatrixEvidence(null)');
+  p.last('syncMatrixFromEvidenceV1').fail({ message: 'The matrix could not be opened.' });
+  failSafely(pending, { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'main' && !/could not refresh/i.test(p.html()),
+     'a write started since the refresh was asked for keeps the screen');
+  ok(p.alerts.some(a => /could not (be )?refresh/i.test(a)), 'and the refresh failure is still said');
+}
+{
+  // A refresh asked for while a write is already in flight (S.busy) never
+  // takes the screen from under that write.
+  const p = boot(divPersonBoot());
+  p.api.run('openPerson(0)');
+  p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.api.run('reload()');
+  failSafely(p.last('refreshV1'), { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'advance' && p.api.S.busy === true && p.api.S.ctx && p.api.S.ctx.name === 'Sam Ledger',
+     'a refresh that fails while a write is in flight leaves the write\'s screen, context and busy state alone');
+}
+{
+  // Nothing newer: the failure still takes over, as before.
+  const p = boot(divPersonBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  failSafely(p.last('refreshV1'), { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(p.html()) && !p.api.S.busy && p.api.S.ctx === null,
+     'with nothing newer started, a failed refresh replaces the out-of-date screen with "Could not refresh"');
+}
+{
+  // The two detail loaders capture their context too.
+  const b = divDecideBoot();
+  b.data.formWaiting = { waiting: 1, skillsWaiting: 1,
+    list: [{ kind: 'skills', trainee: 'Jamie Rivers', when: 'Tue Aug 18 2026', tab: 'Form Responses 21', row: 9 }] };
+  b.data.duplicateSubs = [{ trainee: 'Jamie Rivers', tab: '02 FTO SHIFT EVAL RAW', dupKey: 'k1', when: 'Aug 18', count: 2 }];
+  const p = boot(b);
+  p.api.run('openFormWait(0)');
+  const fw = p.last('formResponseDetailV1');
+  p.api.S.ctx = null;
+  ok(!failSafely(fw, { message: 'gone' }), 'a form response detail failure does not throw when the context is gone');
+  p.api.run('openSettle(0)');
+  const st = p.last('duplicatePairDetailV1');
+  p.api.S.ctx = null;
+  ok(!failSafely(st, { message: 'gone' }), 'nor does a duplicate pair detail failure');
+}
+
+// ---------------------------------------------------------------- //
+section('After a write that succeeded, a failed refresh says the change was saved');
+// ---------------------------------------------------------------- //
+/* "Got it" and "Record it" show no message of their own, and approve/return
+   show one only if the server sends text. A failed refresh after them used to
+   say "the message you saw just before this still says what happened" when no
+   message was shown (review2 UI finding 3). The callers that know the write
+   succeeded now say so; the stale-refusal path stays neutral (tested above). */
+const SAVED = /saved/i, REREAD_ONLY = /only the re-read/i;
+function refreshFailsAfter(p, label) {
+  const html = p.html();
+  ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(html), label + ': the failed refresh is said');
+  ok(SAVED.test(html) && REREAD_ONLY.test(html), label + ': and that the change was saved - only the re-read failed');
+}
+{
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  ok(!p.alerts.length, 'Got it: no message of its own');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Got it');
+}
+{
+  const P = { name: 'Sam Ledger', level: 'EMT', levelKey: 'emt', phase: 'Phase 1', fto: '', shift: 'A',
+              dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false, phase4: false,
+              clearance: {}, needs: 'no training officer is named', forms: [], freshness: [], detailLoaded: true };
+  const b = divDecideBoot(); b.data.people = [P];
+  const p = boot(b);
+  p.api.run('openPerson(0)');
+  p.api.run(onclickFor(p.html(), /I have seen this/));
+  p.node('ackwhy').value = 'Assigning an FTO at the Monday meeting.';
+  p.api.run('sendAck()');
+  p.last('acknowledgeFindingV1').ok({ until: 'Mon Aug 24 2026', days: 7 });
+  ok(!p.alerts.length, 'Record it: no message of its own');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Record it');
+}
+[['approve()', 'approveSignoffV1'], ['returnSkill()', 'returnSignoffV1']].forEach(function (c) {
+  const p = boot(divDecideBoot());
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run(c[0]);
+  p.last(c[1]).ok('');                             // the server sent no text
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, c[1] + ' with no message');
+});
+{
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.last('personDetailV1').ok(detailFor('Jamie Rivers'));
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'File coaching');
+}
+{
+  const p = boot(divPersonBoot());
+  p.api.run('openPerson(0)');
+  p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Advance');
+}
+{
+  const p = boot(divDecideBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done: 2 rows.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'A menu tool');
+}
+{
+  const p = boot(traineeBoot('STAGING'));
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q2.value = 'Radio report timing.';
+  p.api.run('sendReflection()');
+  p.last('submitReflectionV1').ok({ ref: 'RF-7' });
+  p.api.run(onclickFor(p.html(), /Back to my record/));
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  refreshFailsAfter(p, 'Back to my record after a filed reflection');
+}
+{
+  // When the failure only alerts (the person has moved on), it still says so.
+  const p = boot(traineeBoot('STAGING'));
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));  // the old screen is still usable
+  pending.fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'reflect' && p.alerts.some(a => /could not be refreshed/i.test(a) && SAVED.test(a) && REREAD_ONLY.test(a)),
+     'a failed refresh that leaves the screen alone still says the change was saved');
+}
+{
+  // A plain re-read that is not after a write makes no claim.
+  const p = boot(divDecideBoot());
+  p.api.run('reload()');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed' && !SAVED.test(p.html()), 'a re-read not after a write claims nothing was saved');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

@@ -21,7 +21,7 @@
  *   setMode(m)         -> Promise
  *   setClock(isoOrEmpty) -> Promise
  *   failNext(n)        -> Promise
- *   setBook(state)     -> Promise   'available' | 'trashed' | 'unavailable' | 'unconfigured'
+ *   setBook(state)     -> Promise   'available' | 'trashed' | 'unavailable' | 'unconfigured' | 'unconfirmed'
  * }
  */
 (function (root) {

@@ -24,7 +24,7 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function (GE) {
   'use strict';
 
-  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured'];
+  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed'];
 
   /** The order test/portal.test.js evals the split sources in. */
   var PORTAL_FILE_ORDER = ['00_Config', '01_Start', '10_Identity', '20_Data', '30_WebApp', '40_Forms',
@@ -222,6 +222,10 @@
        *    'unavailable'  openById and DriveApp refuse it (deleted / unshared);
        *    'unconfigured' PORTAL_TARGET_SPREADSHEET_ID removed (kept here, so
        *                   'available' can put it back);
+       *    'unconfirmed'  the book opens, but DriveApp does not answer about
+       *                   the file (a service error), so the portal cannot
+       *                   confirm it is not in the trash - the non-blocking
+       *                   warning every role's screen should carry;
        *    'available'    all of the above undone.
        *  Synthetic book only: the target is always the sandbox seedStaging built. */
       setBookState: function (want) {
@@ -233,11 +237,15 @@
         if (!target || !state.books[target]) throw new Error('There is no sandbox target book to change.');
         var book = state.books[target], file = state.drive.files[target] || null;
         book.trashed = false; delete book.unavailable;
-        if (file) { file.trashed = false; delete file.unavailable; }
+        if (file) { file.trashed = false; delete file.unavailable; delete file.driveSilent; }
         props.PORTAL_TARGET_SPREADSHEET_ID = target;
         if (s === 'trashed') { book.trashed = true; if (file) file.trashed = true; }
         else if (s === 'unavailable') { book.unavailable = true; if (file) file.unavailable = true; }
         else if (s === 'unconfigured') { delete props.PORTAL_TARGET_SPREADSHEET_ID; }
+        else if (s === 'unconfirmed') {
+          if (!file) throw new Error('The sandbox target book has no Drive file to silence.');
+          file.driveSilent = true;
+        }
         state.harness.book = s === 'available' ? null : { state: s, target: target };
         if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setBookState ' + s });
         return { state: s, target: target };

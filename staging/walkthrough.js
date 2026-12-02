@@ -739,8 +739,11 @@ async function main() {
         check('refresh-failure-after-tool-says-so', /could not refresh/i.test(t) && /Try again/.test(t),
               t.slice(0, 160).replace(/\n/g, ' '));
         check('refresh-failure-not-stuck-on-working', !/Working…/.test(t), '');
-        check('refresh-failure-claims-no-save', !/saved/i.test(t) &&
-              !report.dialogs.slice(nd).some(x => /could not refresh|saved is saved/i.test(x.message)),
+        // The tool succeeded (its own alert said so), so the screen says the
+        // change was saved and only the re-read failed (review2 UI 3) - on the
+        // page, not in a second alert.
+        check('refresh-failure-says-tool-change-was-saved', /saved/i.test(t) && /only the re-read/i.test(t) &&
+              !report.dialogs.slice(nd).some(x => /could not (be )?refresh|saved is saved/i.test(x.message)),
               JSON.stringify(report.dialogs.slice(nd).map(x => x.message)).slice(0, 200));
         await shot(page, 'refresh-failed');
         await F(page).getByRole('button', { name: /Try again/ }).click();
@@ -1019,12 +1022,22 @@ async function main() {
         const t = await viewText(page);
         check('page-read-only-off-the-sandbox', off.canWrite === false && /Read only/.test(t) &&
               (await F(page).getByRole('button', { name: /^Decide$/ }).count()) === 0, JSON.stringify(off));
+        // Review2 UI 1: off the sandbox the footer and chip claim no invented people.
+        const footOff = await F(page).locator('#foot').innerText();
+        const chipOff = await F(page).locator('#mode').innerText();
+        check('footer-off-the-sandbox-claims-no-invented-people',
+              !/invented|synthetic|not a personnel record/i.test(footOff) && /not pointed at the staging sandbox/i.test(footOff) &&
+              /read only/i.test(footOff), footOff.slice(0, 160));
+        check('chip-off-the-sandbox-says-read-only', /staging/i.test(chipOff) && /read only/i.test(chipOff), chipOff);
+        check('off-the-sandbox-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'staging-not-on-sandbox', true);
         await api(ctx, '/__staging/sandbox', { remembered: true });
         await as(ctx, page, 'division');
         const back = await pageWrite();
         check('page-can-write-again-on-the-sandbox', back.canWrite === true &&
               (await F(page).getByRole('button', { name: /^Decide$/ }).count()) > 0, JSON.stringify(back));
+        const footOn = await F(page).locator('#foot').innerText();
+        check('footer-on-the-sandbox-says-invented-people', /Staging sandbox\. Invented people\./.test(footOn), footOn.slice(0, 160));
       });
     }
 
@@ -1051,6 +1064,31 @@ async function main() {
         await api(ctx, '/__staging/book', { state: 'available' });
       });
     }
+    /* The book opens but Drive will not say whether it is in the trash: the
+       server adds a non-blocking warning to every role's payload. Each role's
+       own screen is shown, with the warning on it - the trainee, FTO and
+       supervisor screens plainly, not as "Cannot read the record". */
+    await step('book-unconfirmed', async () => {
+      // innerText carries the CSS uppercase of the eyebrow, hence /i.
+      const OWN = { trainee: /My Line/i, fto: /Tonight/i, supervisor: /My shift/i, division: /Division desk/i,
+                    medical: /Clinical review/i };
+      await api(ctx, '/__staging/book', { state: 'unconfirmed' });
+      for (const who of Object.keys(OWN)) {
+        CUR.role = who;
+        await as(ctx, page, who);
+        const t = await viewText(page);
+        check('book-unconfirmed-own-screen-shown', OWN[who].test(t) && !/How to fix it/i.test(t),
+              t.slice(0, 120).replace(/\n/g, ' '));
+        check('book-unconfirmed-notice-shown', /could not confirm the tracker is not in the Drive trash/i.test(t),
+              t.slice(0, 200).replace(/\n/g, ' '));
+        if (who === 'trainee' || who === 'fto' || who === 'supervisor') {
+          check('book-unconfirmed-notice-plain', !/Cannot read the record/i.test(t), '');
+        }
+        check('book-unconfirmed-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'book-unconfirmed');
+      }
+      await api(ctx, '/__staging/book', { state: 'available' });
+    });
     CUR.role = 'division';
     await step('book-restored-try-again', async () => {
       await api(ctx, '/__staging/book', { state: 'trashed' });

@@ -86,7 +86,7 @@ const SHELL_BODY = `
     <details id="stg-more"><summary>Staging controls</summary>
       <div class="row">
         <label>Portal mode <select id="stg-mode"><option value="STAGING">STAGING</option><option value="LIVE">LIVE</option><option value="PRODUCTION">PRODUCTION (read only)</option></select></label>
-        <label>Tracker book <select id="stg-book"><option value="available">Available</option><option value="trashed">In the Drive trash</option><option value="unavailable">Cannot be opened</option><option value="unconfigured">Not configured</option></select></label>
+        <label>Tracker book <select id="stg-book"><option value="available">Available</option><option value="trashed">In the Drive trash</option><option value="unavailable">Cannot be opened</option><option value="unconfigured">Not configured</option><option value="unconfirmed">Opens; Drive not answering</option></select></label>
         <label>Clock <select id="stg-clock"><option value="real">Real clock</option><option value="sandbox">Sandbox date 2026-08-19 10:00 ET</option></select></label>
         <label>Latency <select id="stg-latency"><option value="0">Instant</option><option value="400">0.4 s</option><option value="1500">1.5 s</option><option value="4000">4 s (slow)</option></select></label>
         <button id="stg-failnext" type="button">Fail next call</button>

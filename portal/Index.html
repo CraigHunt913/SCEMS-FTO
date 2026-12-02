@@ -370,7 +370,12 @@ try {
 // invalid JavaScript, and evaluate() then throws a SyntaxError reported
 // against the line in Code.gs that called it - nowhere near here.
 var BOOT = <?!= boot ?>;
-var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting' };
+var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0 };
+
+/* A write is starting. The page is busy until the server answers, and the
+   count (S.act) tells a refresh asked for before now that something newer
+   has started, so its failure leaves the screen alone (see reload). */
+function beginWrite_(){ S.busy = true; S.act++; }
 
 window.onerror = function (msg, src, line) {
   try {
@@ -463,12 +468,11 @@ function renderInner_(){
      what shipped was a small amber lozenge with nothing written in it, sitting
      where a warning goes. An empty warning is worse than no warning. */
   var chip = el('mode');
-  var label = BOOT.mode === 'STAGING' ? 'Staging' : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);
+  var label = BOOT.mode === 'STAGING' ? (isPractice() ? 'Staging' : 'Staging · read only')
+            : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);
   chip.textContent = label;
   chip.style.display = label ? '' : 'none';
-  el('foot').innerHTML = BOOT.mode === 'STAGING'
-    ? 'Staging sandbox. Invented people. Nothing here is a personnel record.'
-    : 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOOT.version);
+  el('foot').innerHTML = footHtml_();
 
   var v = BOOT.viewer || {}, d = BOOT.data || {};
   if (BOOT.error) return paintBookError();
@@ -504,6 +508,21 @@ function renderInner_(){
   }
 }
 function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }
+
+/* The footer. "Invented people" is said only where it is true: STAGING on the
+   remembered sandbox (isPractice). STAGING pointed at any other book is read
+   only on the server because that book may be the real tracker, so the footer
+   says so and makes no claim about who is in it. With the tracker unreadable
+   the page cannot tell which book it is, so it says only that it is read only. */
+function footHtml_(){
+  var who = 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOOT.version);
+  if (BOOT.mode !== 'STAGING') return who;
+  if (isPractice()) return 'Staging sandbox. Invented people. Nothing here is a personnel record.';
+  return (BOOT.error
+    ? 'Staging mode, read only while the tracker cannot be read.'
+    : 'Staging mode, but not pointed at the staging sandbox, so read only. The records shown may be real.') +
+    ' &middot; ' + who;
+}
 
 /* ---------------- the tracker itself cannot be read ----------------
    The server says why in BOOT.error and which case it is in BOOT.errorCode.
@@ -603,10 +622,11 @@ function clockHtml(hoursLeft, pct){
 }
 
 function paintTrainee(d){
-  if (d.error) return paint(hero('', 'No record', '')+
+  if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+
     '<div class="note n-stop"><b>Not found</b>'+esc(d.error)+'</div>');
   var h = hero('My Line', d.name,
     lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));
+  h += noticeRow(d.warnings);
 
   h += '<div class="panel">'+
        '<div class="lab">Where you are</div>'+
@@ -764,7 +784,7 @@ function sendReflection(){
   if (S.busy) return;
   var words = reflectionText_();
   if (reflectionEmpty_(words)) { syncReflectBtn(); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('send'); b.disabled = true; b.textContent = 'Sending…';
   google.script.run
     .withSuccessHandler(function(r){ S.busy=false; S.ctx=r; S.screen='receipt'; render(); })
@@ -780,14 +800,14 @@ function paintReceipt(){
     kv('Visible to','You, your FTO, the Training Division')+
     kv('Stored in','Your training record')+'</div>'+
     '<div class="next"><b>What happens next</b>Your FTO reads it before your next shift.</div>'+
-    '<button class="btn" onclick="reload()">Back to my record</button>');
+    '<button class="btn" onclick="reload({saved:true})">Back to my record</button>');
 }
 /* "Got it" on a coaching note. One acknowledgement per tap, however many
    taps: the button says Saving and stays disabled until the server answers;
    a failure puts it back so it can be tried again. */
 function ack(row, btn){
   if (S.busy) return;
-  S.busy = true;
+  beginWrite_();
   var restore = function(){};
   if (btn){
     // A card carries markup, a plain button only text; put back whichever it had.
@@ -800,7 +820,7 @@ function ack(row, btn){
     btn.disabled = true; btn.textContent = 'Saving…';
   }
   google.script.run
-    .withSuccessHandler(function(){ S.busy = false; reload(); })
+    .withSuccessHandler(function(){ S.busy = false; reload({saved:true}); })
     .withFailureHandler(function(e){
       S.busy = false;
       restore();
@@ -817,6 +837,7 @@ function paintFto(d){
     hot ? (hot === 1 ? 'One file due' : hot + ' files due') : 'Shift quiet',
     (d.trainees||[]).length+(d.trainees.length===1?' person':' people')+' on your line'+
     (hot ? ' &middot; <span style="color:var(--gold)">start with the one below</span>' : ''));
+  h += noticeRow(d.warnings);
   if (!d.trainees.length){
     h += '<div class="note n-info"><b>Nobody on your line</b>When Training assigns someone to you, they land here after the shift.</div>';
     paint(h);
@@ -986,7 +1007,7 @@ function submitCoaching(name){
   if (S.busy) return;
   var note = (el('coach-note') && el('coach-note').value || '').trim();
   if (note.length < 8) { alert('Type the coaching note.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   var sheet = S.ctx;
@@ -998,7 +1019,7 @@ function submitCoaching(name){
       clearCoachDraft_(name, sheet);
       alert((r && r.message) || 'Coaching filed.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1020,7 +1041,7 @@ function submitAssign(traineeName){
   var sel = el('asg-fto');
   var fto = sel && sel.value ? String(sel.value).trim() : '';
   if (!fto) { alert('Pick a training officer.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('asg-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
@@ -1028,7 +1049,7 @@ function submitAssign(traineeName){
       S.busy = false;
       alert((r && r.message) || 'Assigned.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1667,9 +1688,13 @@ function paintAdvance(){
 }
 function submitAdvance(){
   if (S.busy) return;
+  // Captured now: by the time the server answers S.ctx may be another
+  // screen's, or null (a failed refresh took the screen over).
+  var t = S.ctx || {};
+  if (!t.name) return;
   var why = (el('adv-why') && el('adv-why').value || '').trim();
   if (why.length < 8) { alert('Type why you are advancing them.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('adv-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
@@ -1677,15 +1702,15 @@ function submitAdvance(){
       S.busy = false;
       alert((r && r.message) || 'Advanced.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
-      if (b) { b.textContent = 'Advance to '+(S.ctx.nextPhase||''); }
+      if (b) { b.textContent = 'Advance to '+(t.nextPhase||''); }
       syncLifeBtns('adv');
-      alert(e.message||e);
+      alert((e && e.message) || e);
     })
-    .advanceTraineePhaseV1(S.ctx.name, why);
+    .advanceTraineePhaseV1(t.name, why);
 }
 
 function openRelease(){
@@ -1766,7 +1791,7 @@ function submitRelease(){
   var why = (el('rel-why') && el('rel-why').value || '').trim();
   if (why.length < 8) { alert('Type why they are cleared for independent partner duty.'); return; }
   if (!confirm('Clear '+((S.ctx&&S.ctx.name)||'this trainee')+' for independent partner duty? This cannot be undone from Field Training.')) return;
-  S.busy = true;
+  beginWrite_();
   var b = el('rel-go');
   if (b) { b.disabled = true; b.textContent = 'Clearing…'; }
   google.script.run
@@ -1774,7 +1799,7 @@ function submitRelease(){
       S.busy = false;
       alert((r && r.message) || 'Cleared for independent partner duty.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1808,7 +1833,7 @@ function submitCloseTrainee(){
   var why = (el('close-why') && el('close-why').value || '').trim();
   if (why.length < 8) { alert('Type why training is ending.'); return; }
   if (!confirm('Close '+((S.ctx&&S.ctx.name)||'this trainee')+' out of training? They will stop getting Monday updates.')) return;
-  S.busy = true;
+  beginWrite_();
   var b = el('close-go');
   if (b) { b.disabled = true; b.textContent = 'Closing…'; }
   google.script.run
@@ -1816,7 +1841,7 @@ function submitCloseTrainee(){
       S.busy = false;
       alert((r && r.message) || 'Closed out of training.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -1866,8 +1891,8 @@ function sendAck(){
   if (S.busy) return;
   var why = el('ackwhy').value.trim();
   if (why.length < 8) { alert('Say what you are doing about it.'); return; }
-  S.busy = true; var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
-  google.script.run.withSuccessHandler(function(){ S.busy=false; S.screen='main'; reload(); })
+  beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
+  google.script.run.withSuccessHandler(function(){ S.busy=false; S.screen='main'; reload({saved:true}); })
     .withFailureHandler(function(e){ S.busy=false; b.disabled=false; b.textContent='Record it';
       alert(e.message||e); })
     .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7);
@@ -1926,7 +1951,7 @@ function submitAcceptSkill(){
   var c = S.ctx || {};
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are accepting this.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('acceptGo');
   if (b){ b.disabled = true; b.textContent = 'Saving on tracker…'; }
   google.script.run
@@ -1934,7 +1959,7 @@ function submitAcceptSkill(){
       S.busy = false;
       alert(msg || 'Accepted on the tracker.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2011,7 +2036,7 @@ function submitAddTrainee(){
   if (!email || email.indexOf('@') < 1) { alert('Type a work email.'); return; }
   if (!level) { alert('Pick a level.'); return; }
 
-  S.busy = true;
+  beginWrite_();
   var b = el('at-go');
   if (b) { b.disabled = true; b.textContent = 'Adding…'; }
   google.script.run
@@ -2019,7 +2044,7 @@ function submitAddTrainee(){
       S.busy = false;
       alert((r && r.message) || (name + ' is in training.'));
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2074,7 +2099,7 @@ function submitAddFto(){
   if (!name) { alert('Type their full name.'); return; }
   if (!email || email.indexOf('@') < 1) { alert('Type a work email.'); return; }
 
-  S.busy = true;
+  beginWrite_();
   var b = el('af-go');
   if (b) { b.disabled = true; b.textContent = 'Adding…'; }
   google.script.run
@@ -2083,7 +2108,7 @@ function submitAddFto(){
       alert((r && r.message) || (name + ' is on the roster.'));
       S.divTab = 'menu';
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2155,12 +2180,12 @@ function approve(){
   if (S.busy) return;
   var why = el('why').value.trim();
   if (why.length < 8) { alert('Type why you are approving this.'); return; }
-  S.busy = true; var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
+  beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ret')) el('ret').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
       if (msg) alert(msg);
-      S.screen='main'; reload();
+      S.screen='main'; reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy=false;
@@ -2174,12 +2199,12 @@ function returnSkill(){
   if (S.busy) return;
   var why = el('why').value.trim();
   if (why.length < 8) { alert('Type why you are returning this.'); return; }
-  S.busy = true; var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
+  beginWrite_(); var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ap')) el('ap').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
       if (msg) alert(msg);
-      S.screen='main'; reload();
+      S.screen='main'; reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy=false;
@@ -2196,6 +2221,7 @@ function paintSupervisor(d){
   var h = hero('My shift', d.shift,
     (d.trainees||[]).length+' on the line'+
     (hot ? ' &middot; <span style="color:var(--gold)">'+hot+' hot tonight</span>' : ' &middot; all quiet'));
+  h += noticeRow(d.warnings);
   if (!d.trainees.length){
     h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
   } else {
@@ -2347,6 +2373,20 @@ function warnRow(list){
   return h;
 }
 
+/* The server's non-blocking notices (data.warnings) on the trainee, FTO and
+   supervisor screens, said plainly as a note. What reaches these screens is
+   a caution beside data that was read - today, that Drive would not say
+   whether the tracker is in the trash - not a missing column, so it does not
+   go under warnRow's red "Cannot read the record". The words are the
+   server's own. */
+function noticeRow(list){
+  var h = '';
+  (list||[]).forEach(function(w){
+    if (w) h += '<div class="note n-info"><b>Note</b>'+esc(w)+'</div>';
+  });
+  return h;
+}
+
 /* ---------------- the record ---------------- */
 /* Current first, in full. Everything earlier below it, also in full. The
    raw tabs are untouched; this is a reading of them, not a replacement. */
@@ -2373,13 +2413,13 @@ function menuBusy_(row){
 }
 function refreshQueue(row){
   if (S.busy) return;
-  S.busy = true;
+  beginWrite_();
   var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Done.');
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .refreshValidationQueueV1();
@@ -2388,13 +2428,13 @@ function refreshQueue(row){
 function syncMatrixEvidence(row){
   if (S.busy) return;
   if (!confirm('Recount the skills matrix from the evidence log, mark skills READY when the bars are met, then refresh the sign-off queue?')) return;
-  S.busy = true;
+  beginWrite_();
   var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Done.');
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .syncMatrixFromEvidenceV1();
@@ -2404,18 +2444,18 @@ function openFormWait(i){
   var list = (BOOT.data && BOOT.data.formWaiting && BOOT.data.formWaiting.list) || [];
   var item = list[i];
   if (!item) return;
-  S.ctx = { formMeta: item, form: null, err: '', from: 'main' };
+  var c = (S.ctx = { formMeta: item, form: null, err: '', from: 'main' });
   S.screen = 'formWait';
   var req = (S.formWaitReq = (S.formWaitReq || 0) + 1);
   render();
   google.script.run
     .withSuccessHandler(function(r){
-      if (req !== S.formWaitReq || S.screen !== 'formWait') return;
-      S.ctx.form = r; render();
+      if (req !== S.formWaitReq || S.screen !== 'formWait' || S.ctx !== c) return;
+      c.form = r; render();
     })
     .withFailureHandler(function(e){
-      if (req !== S.formWaitReq || S.screen !== 'formWait') return;
-      S.ctx.err = e.message || String(e); render();
+      if (req !== S.formWaitReq || S.screen !== 'formWait' || S.ctx !== c) return;
+      c.err = (e && e.message) || String(e); render();
     })
     .formResponseDetailV1(item.tab, item.row);
 }
@@ -2466,7 +2506,7 @@ function clearFormWait(){
   if (!p) return;
   var why = (el('formReviewWhy') && el('formReviewWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are clearing this from the desk.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('fw-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
@@ -2474,7 +2514,7 @@ function clearFormWait(){
       S.busy = false;
       alert((r && r.message) || 'Cleared.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false;
@@ -2517,18 +2557,18 @@ function openSettle(i){
   var list = (BOOT.data && BOOT.data.duplicateSubs) || [];
   var item = list[i];
   if (!item) return;
-  S.ctx = { settleMeta: item, settle: null, err: '', keepRow: '', from: 'main' };
+  var c = (S.ctx = { settleMeta: item, settle: null, err: '', keepRow: '', from: 'main' });
   S.screen = 'settle';
   var req = (S.settleReq = (S.settleReq || 0) + 1);
   render();
   google.script.run
     .withSuccessHandler(function(r){
-      if (req !== S.settleReq || S.screen !== 'settle') return;
-      S.ctx.settle = r; render();
+      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;
+      c.settle = r; render();
     })
     .withFailureHandler(function(e){
-      if (req !== S.settleReq || S.screen !== 'settle') return;
-      S.ctx.err = e.message || String(e); render();
+      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;
+      c.err = (e && e.message) || String(e); render();
     })
     .duplicatePairDetailV1(item.trainee, item.tab, item.dupKey);
 }
@@ -2614,13 +2654,13 @@ function doSettle(decision){
   if (decision === 'KEEP_ROW' && !(Number(c.keepRow) > 0)) {
     alert('Pick which row stands first.'); return;
   }
-  S.busy = true; syncSettleBtns();
+  beginWrite_(); syncSettleBtns();
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Settled.');
       S.screen = 'main';
-      reload();
+      reload({saved:true});
     })
     .withFailureHandler(function(e){
       S.busy = false; syncSettleBtns();
@@ -2714,7 +2754,19 @@ function recCard(s, isCurrent){
   return h + '</div>';
 }
 
-function reload(){
+/* Re-read the desk. Each call is numbered (S.act, shared with beginWrite_),
+   and remembers the screen it was asked from, so its failure can tell
+   whether the person has started anything since.
+
+   reload({saved:true}) is for callers that know a write has just succeeded:
+   if the re-read then fails, the person is told the change was saved and
+   only the re-read failed. A plain reload() - the stale-refusal path, where
+   nothing was written - makes no claim either way. */
+function reload(opt){
+  var saved = !!(opt && opt.saved);
+  var seq = ++S.act;
+  S.reloadSeq = seq;
+  var screen0 = S.screen, ctx0 = S.ctx;
   google.script.run.withSuccessHandler(function(r){
     r = r || {};
     BOOT.viewer = r.viewer || BOOT.viewer; BOOT.data = r.data || {}; BOOT.mode = r.mode || BOOT.mode;
@@ -2723,13 +2775,25 @@ function reload(){
     BOOT.error = r.error || ''; BOOT.errorCode = r.errorCode || ''; BOOT.deferred = false;
     S.screen = 'main'; render();
   }).withFailureHandler(function(e){
+    var why = String((e && e.message) || e || 'unknown');
+    // A newer refresh is on its way and will say how it went.
+    if (S.reloadSeq !== seq) return;
+    // The person has moved on - another screen, or a write started (perhaps
+    // still in flight) since this refresh was asked for. Taking the screen
+    // over would throw away what they are doing, so it is only said.
+    if (S.act !== seq || S.busy || S.screen !== screen0 || S.ctx !== ctx0){
+      alert('The desk could not be refreshed: '+why+'\n\n'+
+            (saved ? 'Your change was saved; only the re-read after it failed. ' : '')+
+            'What is on screen may be out of date. Reload the page to see it as it is now.');
+      return;
+    }
     // The refresh failed, not whatever came before it - and what came before
     // may have been a refusal (nothing written) as easily as a save. The
     // screen still up is out of date (a stale decision, "Refreshing…", a menu
     // tool on "Working…"), so it is replaced, with a way to read the desk again.
-    S.busy = false;
     S.ctx = null;
-    S.refreshErr = String((e && e.message) || e || 'unknown');
+    S.refreshErr = why;
+    S.refreshSaved = saved;
     S.screen = 'refreshFailed';
     render();
   }).refreshV1();
@@ -2737,8 +2801,11 @@ function reload(){
 function paintRefreshFailed(){
   paint(hero('Field Training', 'Could not refresh', '')+
     '<div class="note n-stop"><b>This screen could not be read again</b>'+esc(S.refreshErr || '')+'</div>'+
-    '<div class="note n-info"><b>What this means</b>Only the re-read failed. The message you saw just before '+
-    'this still says what happened. The desk is not shown until it can be read as it is now.</div>'+
+    (S.refreshSaved
+      ? '<div class="note n-ok"><b>Your change was saved</b>The server accepted it; only the re-read after it '+
+        'failed. The desk is not shown until it can be read as it is now.</div>'
+      : '<div class="note n-info"><b>What this means</b>Only the re-read failed. The message you saw just before '+
+        'this still says what happened. The desk is not shown until it can be read as it is now.</div>')+
     '<button class="btn" onclick="startLine()">Try again</button>');
 }
 
