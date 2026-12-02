@@ -1031,8 +1031,9 @@ function traineeSkillsV19_(name) {
   var out = { signed: [], ready: [], progress: [], notStarted: [], all: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
+  var want = normalizeNameV20_1_(name);       // v20.8 (A-R09): the same key on both sides
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (String(r[0]).trim() !== String(name).trim()) return;
+    if (normalizeNameV20_1_(r[0]) !== want) return;
     var item = {
       skill: String(r[1] || ''),
       stage: String(r[2] || ''),

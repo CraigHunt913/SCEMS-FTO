@@ -2227,7 +2227,11 @@ function masterTraineeMapV19_() {
     map[name] = {
       level: String(r[2] || '').trim(),
       phase: String(r[6] || '').trim(),
-      status: String(r[7] || '').trim()
+      status: String(r[7] || '').trim(),
+      // v20.8 (A-R09): the cell exactly as written. The skill matrix writes
+      // this into its column A because the engine's COUNTIFS compares that
+      // column with its own column A, which is the raw master name.
+      raw: String(r[0])
     };
   });
   return map;
@@ -5603,8 +5607,9 @@ function compactEvidenceV19_(trainee, skillId) {
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return '';
   var data = m.getRange(5, 1, m.getLastRow() - 4, 20).getValues();
+  var want = normalizeNameV20_1_(trainee);     // v20.8 (A-R09): the same key on both sides
   for (var i = 0; i < data.length; i++) {
-    if (String(data[i][0]).trim() !== String(trainee).trim()) continue;
+    if (normalizeNameV20_1_(data[i][0]) !== want) continue;
     if (String(data[i][9]).trim() !== String(skillId).trim()) continue;
     return (Number(data[i][10]) || 0) + '  /  ' + (Number(data[i][11]) || 0) +
            '  /  ' + (Number(data[i][12]) || 0) + '  /  ' + (Number(data[i][13]) || 0);
@@ -5735,7 +5740,9 @@ function rebuildSkillMatrixV19_() {
           ' independent / ' + c.minDates + ' date(s) / ' + c.minFtos + ' FTO(s).';
         if (latestDecision && latestDecision[9]) note += ' Latest decision: ' + latestDecision[9];
         output.push([
-          name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
+          // v20.8 (A-R09): the master cell as written (the engine's COUNTIFS
+          // matches it); every join above uses the normalised key.
+          person.raw || name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
           lastEvidence ? lastEvidence[6] : '', person.level, readiness, signoffStatus,
           c.domain, c.id, successful.length, independent.length,
           state.distinctDates, state.distinctFtos, latestOutcome,
@@ -8976,8 +8983,9 @@ function traineeSkillsV19_(name) {
   var out = { signed: [], ready: [], progress: [], notStarted: [], all: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
+  var want = normalizeNameV20_1_(name);       // v20.8 (A-R09): the same key on both sides
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (String(r[0]).trim() !== String(name).trim()) return;
+    if (normalizeNameV20_1_(r[0]) !== want) return;
     var item = {
       skill: String(r[1] || ''),
       stage: String(r[2] || ''),

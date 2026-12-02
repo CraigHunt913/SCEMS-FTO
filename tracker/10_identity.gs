@@ -557,7 +557,11 @@ function masterTraineeMapV19_() {
     map[name] = {
       level: String(r[2] || '').trim(),
       phase: String(r[6] || '').trim(),
-      status: String(r[7] || '').trim()
+      status: String(r[7] || '').trim(),
+      // v20.8 (A-R09): the cell exactly as written. The skill matrix writes
+      // this into its column A because the engine's COUNTIFS compares that
+      // column with its own column A, which is the raw master name.
+      raw: String(r[0])
     };
   });
   return map;

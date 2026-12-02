@@ -217,7 +217,17 @@ prodTab(TAB.SKILL_SIGNOFF, []);
 rewriteEngineSkillMetricV19_ = () => {}; refreshSkillValidationQueueV19_ = () => {}; applySkillsLayoutV19_ = () => {};
 rebuildSkillMatrixV19_();
 const mrow = S.SHEETS[TAB.SKILLS].g[4] || [];
-ok(mrow[0] === 'Syn Trainee' && mrow[9] === 'SK-1', 'the master trainee with a double space gets a matrix row');
+// v20.8 (A-R09 readers): column A carries the master cell EXACTLY as written,
+// because 06 PHASE - STATUS ENGINE column N counts matrix rows with
+// COUNTIFS(matrix!A:A, engine!A) and engine A is the raw master name. The
+// evidence join itself is keyed on the normalised name / PERSON ID.
+ok(mrow[0] === 'Syn  Trainee' && mrow[9] === 'SK-1',
+   'the master trainee with a double space gets a matrix row, named exactly as the master cell (so the engine COUNTIFS matches)');
 ok(Number(mrow[10]) === 2, 'both events count: one by normalised name, one by PERSON ID under an older name');
+ok(traineeSkillsV19_('Syn  Trainee').all.length === 1 && traineeSkillsV19_('syn trainee').all.length === 1 &&
+   traineeSkillsV19_('Syn Trainee').all[0].successful === 2,
+   'the trainee-view reader finds that row whichever way the name is spaced or cased');
+ok(['Syn Trainee', 'Syn  Trainee', 'syn trainee'].every(n => /^2 /.test(compactEvidenceV19_(n, 'SK-1'))),
+   'and so does the queue evidence summary');
 
 F.done();

@@ -35,8 +35,9 @@ function compactEvidenceV19_(trainee, skillId) {
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return '';
   var data = m.getRange(5, 1, m.getLastRow() - 4, 20).getValues();
+  var want = normalizeNameV20_1_(trainee);     // v20.8 (A-R09): the same key on both sides
   for (var i = 0; i < data.length; i++) {
-    if (String(data[i][0]).trim() !== String(trainee).trim()) continue;
+    if (normalizeNameV20_1_(data[i][0]) !== want) continue;
     if (String(data[i][9]).trim() !== String(skillId).trim()) continue;
     return (Number(data[i][10]) || 0) + '  /  ' + (Number(data[i][11]) || 0) +
            '  /  ' + (Number(data[i][12]) || 0) + '  /  ' + (Number(data[i][13]) || 0);
@@ -167,7 +168,9 @@ function rebuildSkillMatrixV19_() {
           ' independent / ' + c.minDates + ' date(s) / ' + c.minFtos + ' FTO(s).';
         if (latestDecision && latestDecision[9]) note += ' Latest decision: ' + latestDecision[9];
         output.push([
-          name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
+          // v20.8 (A-R09): the master cell as written (the engine's COUNTIFS
+          // matches it); every join above uses the normalised key.
+          person.raw || name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
           lastEvidence ? lastEvidence[6] : '', person.level, readiness, signoffStatus,
           c.domain, c.id, successful.length, independent.length,
           state.distinctDates, state.distinctFtos, latestOutcome,
