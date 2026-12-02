@@ -75,7 +75,7 @@ const OLD = person('Lee Older', 'EMT', 'emt', { phase4: true, canClear: true, si
 
 function divBoot(people) {
   return { version: 'portal-test', mode: 'LIVE',
-    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: people.length, closedCount: 0, queue: [], queueCount: 0,
             people: people, incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: false,
             inboxLoaded: true, formWaiting: { waiting: 0, list: [] }, duplicateSubs: [], officers: [],
