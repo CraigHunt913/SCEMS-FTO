@@ -181,6 +181,8 @@ function noteButton(p) {
   return m ? { disabled: /\sdisabled\b/.test(m[1]), text: m[2].replace(/<[^>]+>/g, '') } : null;
 }
 function noteText(p) { return p.notice().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); }
+/* A case that throws (a call the page never made) is a failure, not the end of the run. */
+function guard(f) { try { f(); } catch (e) { ok(false, 'threw: ' + (e && e.message)); } }
 function textareaIn(html, id) {
   const m = html.match(new RegExp('<textarea id="' + id + '"[^>]*>([\\s\\S]*?)</textarea>'));
   return m ? unescapeHtml(m[1]) : null;
@@ -358,6 +360,183 @@ section('review5 UI 2  A coaching draft typed after a read of the desk is kept o
   ok(textareaIn(p.html(), 'coach-note') === 'Part one. Part two.',
      'q4: through "Show the desk as it is now" too');
 }
+
+// ---------------------------------------------------------------- //
+section('review5 UI 3  Leaving a screen and opening it again while a write is in flight is moving on');
+// ---------------------------------------------------------------- //
+/* The reviewer's q2: S.ctx is the same (null for a reflection, the same desk
+   entry for a sheet), so by S.ctx identity the person had never moved. */
+guard(function () {
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q1.value = 'First reflection.';
+  p.api.run('syncReflectBtn()');
+  p.api.run('sendReflection()');
+  p.api.run(onclickFor(p.html(), /Back/));
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q2.value = 'Second reflection, typed while the first was sending.';
+  p.api.run('syncReflectBtn()');
+  const form = p.html(), q2 = p.nodes.q2;
+  p.last('submitReflectionV1').ok({ ref: 'RF-1' });
+  ok(p.api.S.screen === 'reflect' && p.html() === form && p.nodes.q2 === q2 &&
+     q2.value === 'Second reflection, typed while the first was sending.',
+     'q2: the first reflection answering does not put its receipt over the second one being typed');
+  ok(p.alerts.some(a => /filed as RF-1/.test(a)) && p.count('refreshV1') === 1,
+     'q2: it is said, and the desk is read underneath');
+  ok(p.nodes.send.disabled === false, 'q2: the second one can be sent without a further keystroke');
+  p.last('refreshV1').ok(refreshed(traineeBoot()));
+  ok(p.api.S.screen === 'reflect' && p.html() === form && /Desk updated/.test(p.notice()),
+     'q2: nor does the read underneath, when it answers');
+  p.api.run('sendReflection()');
+  ok(p.count('submitReflectionV1') === 2 &&
+     p.last('submitReflectionV1').args[0].wasHard === 'Second reflection, typed while the first was sending.',
+     'q2: and Submit files the second one');
+});
+guard(function () {
+  // The same trainee's sheet opened again, and a different note typed in it.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'A second, different note for the same trainee.';
+  p.api.run('syncCoachBtn()');
+  const sheet = p.html(), box = p.nodes['coach-note'];
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.api.S.screen === 'trainee' && p.html() === sheet && p.nodes['coach-note'] === box &&
+     box.value === 'A second, different note for the same trainee.' && p.nodes['coach-go'].disabled === false,
+     'q2: the first note answering leaves the reopened sheet, the second note in it, and File coaching on');
+  ok(p.api.BOOT.data.trainees[0].coachDraft === 'A second, different note for the same trainee.',
+     'q2: the second note is kept as the trainee\'s draft - only the filed one is spent');
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  ok(p.api.S.screen === 'trainee' && p.html() === sheet && /Desk updated/.test(p.notice()),
+     'q2: its refresh, succeeding, does not take the sheet to the desk');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(0)');
+  ok(textareaIn(p.html(), 'coach-note') === 'A second, different note for the same trainee.',
+     'q2: and the sheet opened again still has it');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  ok(p.count('createCoachingV1') === 2 && p.last('createCoachingV1').args[1] === 'A second, different note for the same trainee.',
+     'q2: File coaching sends the second note');
+});
+guard(function () {
+  // The same trainee's sheet opened again and left as it opened: it shows the note being sent. Once that is
+  // filed it is spent there too - one press must not file it twice.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(0)');
+  ok(p.nodes['coach-note'].value === 'First coaching note for the evening.' && p.nodes['coach-go'].disabled === true,
+     'the sheet opened again shows the note being sent, with File coaching off while it is sent');
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.api.S.screen === 'trainee' && p.nodes['coach-note'].value === '' && p.nodes['coach-go'].disabled === true &&
+     !p.api.BOOT.data.trainees[0].coachDraft, 'once it is filed, its box is emptied and File coaching stays off');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  ok(p.count('createCoachingV1') === 1, 'so it is not filed a second time');
+});
+guard(function () {
+  // Still on the sheet it was sent from: the whole draft is spent, even text added to the box while it was sent.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.nodes['coach-note'].value = 'First coaching note for the evening. And one more line.';
+  p.api.run('syncCoachBtn()');
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  p.api.run('openTrainee(0)');
+  ok(p.api.S.screen === 'trainee' && textareaIn(p.html(), 'coach-note') === '',
+     'the sheet a note was filed from gives way to the desk, and opens again empty');
+});
+guard(function () {
+  // A repaint of the screen that is up is not moving on: the write still takes it to the desk.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.api.run('render()');                              // e.g. its forms arriving
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  ok(p.api.S.screen === 'main' && !p.api.BOOT.data.trainees[0].coachDraft,
+     'a sheet only repainted during the write is still the write\'s own: the desk is shown');
+});
+guard(function () {
+  // Advance opened again for the same trainee (S.ctx is the same person), and a reason typed.
+  ['ok', 'fail'].forEach(function (how) {
+    const p = boot(divBoot());
+    p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+    p.nodes['adv-why'].value = 'All Phase 1 evaluations at standard.';
+    p.api.run('syncLifeBtns("adv")');
+    p.api.run('submitAdvance()');
+    p.api.run(onclickFor(p.html(), /Back/));
+    p.api.run('openAdvance()');
+    p.nodes['adv-why'].value = 'Typed on the Advance form opened again.';
+    p.api.run('syncLifeBtns("adv")');
+    const form = p.html(), box = p.nodes['adv-why'];
+    if (how === 'ok') p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+    else p.last('advanceTraineePhaseV1').fail({ message: 'Sam Ledger is in Phase 2, which is not the phase you were looking at. Nothing was written.' });
+    ok(p.api.S.screen === 'advance' && p.html() === form && p.nodes['adv-why'] === box &&
+       box.value === 'Typed on the Advance form opened again.' && p.count('refreshV1') === 1,
+       'Advance opened again: the first advance ' + (how === 'ok' ? 'succeeding' : 'refused as stale') +
+       ' leaves the form and its reason, and reads the desk underneath');
+    p.last('refreshV1').ok(refreshed(divAt('Phase 2', 'Phase 3')));
+    ok(p.api.S.screen === 'advance' && p.html() === form && /Desk updated/.test(p.notice()),
+       'Advance opened again (' + how + '): and the read answering leaves it too');
+  });
+});
+guard(function () {
+  // The context half of moving on: a stale refusal on one trainee's Advance answering while another's is open.
+  const p = boot(div2Boot());
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.nodes['adv-why'].value = 'All Phase 1 evaluations at standard.';
+  p.api.run('syncLifeBtns("adv")');
+  p.api.run('submitAdvance()');
+  p.api.run(onclickFor(p.html(), /Back/));
+  p.api.run("S.screen='main';render()");
+  p.api.run('openPerson(1)'); p.api.run('openAdvance()');
+  p.nodes['adv-why'].value = 'All Phase 2 evaluations at standard.';
+  p.api.run('syncLifeBtns("adv")');
+  const form = p.html();
+  p.last('advanceTraineePhaseV1').fail({ message: 'Sam Ledger is in Phase 2, which is not the phase you were looking at. Nothing was written.' });
+  ok(p.api.S.screen === 'advance' && p.api.S.ctx.name === 'Casey Example' && p.html() === form &&
+     p.alerts.some(a => /not the phase you were looking at/.test(a) && /left as it is/.test(a)) && p.count('refreshV1') === 1,
+     'another trainee\'s Advance, opened since, stays as typed; the refusal is said and the desk read underneath');
+  p.last('refreshV1').ok(refreshed(div2Boot()));
+  ok(p.api.S.screen === 'advance' && p.api.S.ctx.name === 'Casey Example' && p.html() === form,
+     'and stays when the read answers');
+});
+guard(function () {
+  // Add an FTO lands on the Menu tab only for a person still on its form.
+  const p = boot(divBoot());
+  p.api.run('openAddFto()');
+  p.nodes['af-name'].value = 'Pat Example'; p.nodes['af-email'].value = 'pat.example@example.org';
+  p.api.run('submitAddFto()');
+  p.api.run(onclickFor(p.html(), /Back/));
+  p.api.run("setDivTab('waiting')");
+  p.last('addFtoV1').ok({ message: 'Pat Example is on the roster.' });
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'main' && p.api.S.divTab === 'waiting',
+     'Add an FTO answering after the chief went to another tab leaves them on that tab');
+  const q = boot(divBoot());
+  q.api.run('openAddFto()');
+  q.nodes['af-name'].value = 'Pat Example'; q.nodes['af-email'].value = 'pat.example@example.org';
+  q.api.run('submitAddFto()');
+  q.api.run(onclickFor(q.html(), /Back/));
+  q.api.run('openAddFto()');
+  q.nodes['af-name'].value = 'Lee Example';
+  const form = q.html();
+  q.last('addFtoV1').ok({ message: 'Pat Example is on the roster.' });
+  q.last('refreshV1').ok(refreshed(divBoot()));
+  ok(q.api.S.screen === 'addFto' && q.html() === form && q.nodes['af-name'].value === 'Lee Example',
+     'and Add an FTO opened again keeps the next one being typed');
+});
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
