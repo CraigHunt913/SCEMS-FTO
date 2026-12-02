@@ -322,7 +322,8 @@ function dayInPhaseV1_(t) {
       same, the Medical Director key does not count.
    R6 A date is readable only as a valid Date, or as ISO text yyyy-mm-dd,
       yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss naming a real local date and
-      time (releaseDateV1_). Other text ('11/10', '10/01/2026'), a plain
+      time (releaseDateV1_). Other text ('11/10', '10/01/2026'), ISO text
+      with any character before or after it (' 2026-10-01'), a plain
       number and an impossible date ('2026-13-01') are unreadable. That
       applies to the queue Raised time, PHASE START DATE and the 16 TIMESTAMP;
       a filing with an unreadable TIMESTAMP is ignored.
@@ -427,13 +428,16 @@ function releaseDecisionQualifiesV1_(v) {
  *  'yyyy-mm-ddThh:mm:ss' (local time) naming a real date and time. Anything
  *  else is unreadable: other text ('11/10', '10/01/2026'), a plain number
  *  (a sheet serial read as milliseconds is 1970, which would count every
- *  key ever filed), and an impossible date ('2026-13-01', '2026-10-00').
+ *  key ever filed), an impossible date ('2026-13-01', '2026-10-00'), and
+ *  ISO text with anything before or after it (' 2026-10-01', a leading tab
+ *  or U+FEFF, a trailing U+00A0). The text is matched as it is, never
+ *  trimmed, exactly as the tracker's readableDateV20_8_ reads it.
  *  A blank cell is null, never 1970. Stricter than asDateV1_, which the
  *  displays keep. */
 function releaseDateV1_(cell) {
   if (cell instanceof Date) return isNaN(cell.getTime()) ? null : cell;
   if (typeof cell !== 'string') return null;
-  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(cell.trim());
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(cell);
   if (!m) return null;
   return localDateTimeV1_(m[1], m[2], m[3], m[4] || 0, m[5] || 0, m[6] || 0);
 }
@@ -471,10 +475,14 @@ function dualReleaseWindowV1_(trainee, want) {
   var start = read ? new Date(read.getTime()) : null;
   if (!start) {
     var given = cell instanceof Date || String(cell == null ? '' : cell).trim() !== '';
+    // Text that only reads as a date once trimmed is shown trimmed, so say
+    // what is around it (R6: nothing may be).
+    var around = cell instanceof Date || String(cell) === String(cell).trim() ? ''
+      : ', with a space or a hidden character before or after it';
     out.why = 'there is no open ' + DUAL_RELEASE_ITEM_V1 + ' on ' + PORTAL.TAB.DECISION_QUEUE +
       (readable ? '' : ' the portal can read') + ' and ' +
       (given ? 'the PHASE START DATE on ' + PORTAL.TAB.MASTER + ' (' +
-        (cell instanceof Date ? 'an invalid date' : '"' + String(cell).trim() + '"') +
+        (cell instanceof Date ? 'an invalid date' : '"' + String(cell).trim() + '"' + around) +
         ') is not a date the portal can read (a date, or text written like 2026-10-01)'
         : 'the Phase 4 start date is blank on ' + PORTAL.TAB.MASTER) +
       ', so the portal cannot tell which authorisations were filed in Phase 4';

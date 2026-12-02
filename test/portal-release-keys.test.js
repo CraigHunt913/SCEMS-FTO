@@ -19,6 +19,8 @@ let PASS = 0, FAIL = 0;
 function ok(c, w) { if (c) { PASS++; console.log('  PASS  ' + w); } else { FAIL++; console.log('  FAIL  ' + w); } }
 function section(t) { console.log('\n' + t); }
 function threw(fn) { try { fn(); return ''; } catch (e) { return String(e.message || e); } }
+/** JSON text with every character outside printable ASCII escaped, for test labels. */
+function show(x) { return JSON.stringify(x).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')); }
 
 let PROPS = {}, BOOKS = {}, ACTIVE = '', EFFECTIVE = 'owner@example.invalid';
 
@@ -391,7 +393,14 @@ ok(r6 instanceof Date && r6.getFullYear() === 2026 && r6.getMonth() === 9 && r6.
 ok(releaseDateV1_('2026-10-01T15:07').getHours() === 15 && releaseDateV1_('2026-10-01T15:07').getMinutes() === 7,
    'R6: "yyyy-mm-ddThh:mm" is read as local time');
 ok(releaseDateV1_('2026-10-01T15:07:09').getSeconds() === 9, 'R6: "yyyy-mm-ddThh:mm:ss" is read as local time');
-ok(releaseDateV1_(' 2026-10-01 ').getTime() === r6.getTime(), 'R6: surrounding spaces do not matter');
+// R6 (vectors V46, V47; review5 1): ISO text with anything before or after
+// it is unreadable, exactly as the tracker's readableDateV20_8_ reads it.
+// This assertion used to say that surrounding spaces do not matter.
+ok(releaseDateV1_(' 2026-10-01 ') === null, 'R6: " 2026-10-01 " (surrounding spaces) is unreadable');
+[' 2026-10-01', '2026-10-01 ', '\t2026-10-01', '﻿2026-10-01', '2026-10-01 ', '2026-10-01\n',
+ '2026-11-13T10:00 ', '\t2026-11-10T09:00:00', '2026-11-10T09:00 '].forEach(x => {
+  ok(releaseDateV1_(x) === null, 'R6: padded text ' + show(x) + ' is unreadable');
+});
 const realDate = new Date(2026, 9, 1, 8, 30);
 ok(releaseDateV1_(realDate) === realDate, 'R6: a valid Date is itself');
 ['2026-13-01', '2026-10-00', '2026-00-15', '2026-02-30', '2026-10-32', '2026-10-01T24:00', '2026-10-01T12:60',
@@ -452,6 +461,61 @@ reset();
 d = dualAuthForV1_(traineeOf(textTs));
 ok(d.medical === true && d.complete === true,
    'R6: a filing with an unreadable TIMESTAMP ("11/14/2026 10:00") is ignored, so the earlier Released stands');
+
+/* ================================================================== */
+section('R6 padded ISO text is unreadable, as the tracker reads it (review5 1, parity5 1)');
+/* ================================================================== */
+// Each of these used to be read after a trim: the portal counted a key the
+// tracker does not, and released a Paramedic on what the tracker counts as
+// one key. A padded Raised or 16 TIMESTAMP is typed into a cell here as text.
+function paddedRefused(w, label) {
+  const before = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g);
+  const m = threw(() => releaseTraineeV1(w.trainee, REASON));
+  ok(/two authorisations/.test(m) && /Nothing was written/.test(m) &&
+     JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g) === before &&
+     rowsOf(PORTAL.TAB.AUDIT).every(a => a[1] !== 'TRAINEE CLEARED'),
+     label + ': releaseTraineeV1 refuses and writes nothing (' + m.replace(/\n/g, ' ').slice(0, 90) + ')');
+}
+// A01/A02: the Medical Director's Released TIMESTAMP is padded text; the
+// Division key is a Date. The padded filing is ignored: no Medical Director key.
+['2026-11-13T10:00 ', '﻿2026-11-13T10:00'].forEach(ts => {
+  const w = JSON.parse(JSON.stringify(byId('V01')));
+  vectorWorld(w);
+  BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g[HR + 1][0] = ts;
+  reset();
+  d = dualAuthForV1_(traineeOf(w));
+  ok(d.division === true && d.medical === false && d.complete === false && /Medical Director/.test(d.why),
+     'R6: a Medical Director TIMESTAMP of ' + show(ts) + ' is ignored; no Medical Director key, and said');
+  paddedRefused(w, 'TIMESTAMP ' + show(ts));
+});
+// A04: the open review's Raised is ISO text ending in a no-break space.
+const padRaised = JSON.parse(JSON.stringify(byId('V01')));
+padRaised.queue = [{ raised: '2026-11-10T09:00 ', raisedAsText: true, trainee: 'Syn Medic',
+  item: 'Advancement review', decision: '', status: '' }];
+vectorWorld(padRaised);
+d = dualAuthForV1_(traineeOf(padRaised));
+ok(d.division === false && d.medical === false && d.complete === false && /Raised/.test(d.why),
+   'R6: an open review whose Raised is "2026-11-10T09:00" + U+00A0 counts nothing, and says the Raised time is unreadable');
+paddedRefused(padRaised, 'Raised + U+00A0');
+// V46 shape end to end: the PHASE START DATE text has spaces around it.
+const padStart = byId('V46');
+vectorWorld(padStart);
+d = dualAuthForV1_(traineeOf(padStart));
+ok(d.complete === false && /PHASE START DATE/.test(d.why) && /before or after/.test(d.why) && !/is blank/.test(d.why),
+   'R6: a padded PHASE START DATE is unreadable, and the reason says what is around the date (' + d.why.slice(0, 160) + ')');
+paddedRefused(padStart, 'PHASE START DATE " 2026-10-01 "');
+// A18, the other direction: a padded-text Medical Director 'Reviewed : No
+// Action' is ignored like any unreadable TIMESTAMP, so the earlier Released
+// (a Date) stands, as the tracker counts it.
+const padNoAction = JSON.parse(JSON.stringify(byId('V01')));
+padNoAction.filings.push({ ts: '2026-11-14T10:00:00', filedBy: 'Staging Medical Director', role: 'Medical Director',
+  trainee: 'Syn Medic', itemType: 'Advancement review', decision: 'Reviewed : No Action', phaseAtDecision: 'Phase 4' });
+vectorWorld(padNoAction);
+BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g[HR + 2][0] = ' 2026-11-14T10:00:00 ';
+reset();
+d = dualAuthForV1_(traineeOf(padNoAction));
+ok(d.medical === true && d.complete === true,
+   'R6: a padded-text "Reviewed : No Action" TIMESTAMP is ignored, so the earlier Released stands');
 
 /* ================================================================== */
 section('R7: the release screen reads Phase 4 but R1 does not -> refused until CURRENT PHASE is corrected (review4 1)');
