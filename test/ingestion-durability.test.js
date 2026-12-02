@@ -171,7 +171,7 @@ ok(SENT.length === 0, 'a complete run sends no truncation notice');
 
 ok(/mailBudgetOkV20_2_/.test(traineeStatusCards.toString()), 'status cards honour the budget');
 ok(/mailBudgetOkV20_2_/.test(supervisorDigest.toString()), 'so does the supervisor digest');
-ok(!/mailBudgetOkV20_2_/.test(sendMail.toString()),
+ok(!/mailBudgetOkV20_2_/.test(sendMail_.toString()),
    'but sendMail itself does NOT — the reserve exists so alerts can always send');
 ok(/getRemainingDailyQuota/.test(healthCheckV20_2.toString()),
    'and the health check surfaces the remaining quota before it bites');

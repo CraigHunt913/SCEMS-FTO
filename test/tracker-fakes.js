@@ -26,6 +26,8 @@ FakeSheet.prototype.getName = function () { return this.name; };
 FakeSheet.prototype.getSheetId = function () { return 777; };
 FakeSheet.prototype.getFormUrl = function () { return ''; };
 FakeSheet.prototype.isSheetHidden = function () { return this.hidden; };
+FakeSheet.prototype.hideSheet = function () { this.hidden = true; return this; };
+FakeSheet.prototype.showSheet = function () { this.hidden = false; return this; };
 FakeSheet.prototype.getLastRow = function () {
   for (let i = this.g.length - 1; i >= 0; i--) if ((this.g[i] || []).some(v => v !== '' && v !== null && v !== undefined)) return i + 1;
   return 0;

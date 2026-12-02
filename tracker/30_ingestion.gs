@@ -192,6 +192,7 @@ function classifySheetEventV20_1_(sheet) {
  *  idempotency. Mirror and downstream work run inside one lock; the
  *  ledger row is marked PROCESSED only when every required step finished. */
 function onHubFormSubmit(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onHubFormSubmit', e); if (deny8) return deny8;
   if (!e || !e.range) throw new Error('onHubFormSubmit requires a spreadsheet form-submit event.');
   var key = ledgerKeyForSheetEventV20_1_(e);
   try {
@@ -235,7 +236,8 @@ function onHubFormSubmit(e) {
       }
 
       var home = getSheetOrNullV20_1_('HOME');
-      if (home) home.getRange('H3:J3').setValue('LAST FORM RECEIVED : ' +
+      // v20.8 (A-R10): the delivery mode stays in front of the time.
+      if (home) homeStatusLineV20_8_('LAST FORM RECEIVED : ' +
         Utilities.formatDate(new Date(), 'America/New_York', 'MM/dd h:mm a'));
 
       // Stage-aware retry: if a prior attempt already mirrored this
@@ -250,23 +252,23 @@ function onHubFormSubmit(e) {
       var vals = e.values || [];
       var mirroredThisAttempt = false;
       if (kind === 'eval') {
-        if (!alreadyMirrored) { mirror(TAB.EVAL, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        evalAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.EVAL, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        evalAlerts_(vals);
       } else if (kind === 'reflect') {
-        if (!alreadyMirrored) { mirror(TAB.REFLECT, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        reflectAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.REFLECT, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        reflectAlerts_(vals);
       } else if (kind === 'urgent') {
         if (!alreadyMirrored) {
-          mirror(TAB.URGENT, vals);
+          mirror_(TAB.URGENT, vals);
           mirroredThisAttempt = true;
           var urgentSheet = requireSheetV20_1_(TAB.URGENT);
           urgentSheet.getRange(urgentSheet.getLastRow(), 14).setValue('Division Chief of Training');
           if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored');
         }
-        urgentAlerts(vals);
+        urgentAlerts_(vals);
       } else if (kind === 'decision') {
-        if (!alreadyMirrored) { mirror(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        decisionAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        decisionAlerts_(vals);
       }
 
       if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', kind + ' mirrored and routed', '');
@@ -332,6 +334,15 @@ function hubLockBusyV20_8_(e, key, err) {
   }
   var detail = 'LOCK BUSY : not processed. Nothing was mirrored and no routing ran. ' +
     'Response is on ' + where + '. Reprocess with backfillHubTabV20_1("' + sheetName + '").';
+  // KNOWN RACE, accepted: this append is NOT under the script lock (that is
+  // exactly what we could not get). The lock holder may be inside
+  // appendRowsHeaderMappedV20_1_ on this same ledger, which reads getLastRow()
+  // and then writes with setValues; if this appendRow lands between the two,
+  // one of the two rows can overwrite the other. Losing this FAILED row loses
+  // nothing that matters: the ERROR below, the mail to the TCO and, above all,
+  // the response-tab scan in reconcileIngestionV20_1 (hubFormGapsV20_8_) still
+  // record the loss, and that scan is the race-free record (it compares what
+  // the form wrote with what the RAW tab holds). This row is a convenience.
   try {
     if (!existing) {
       var t = readTableV20_1_(TAB.LEDGER, 4);
@@ -349,18 +360,19 @@ function hubLockBusyV20_8_(e, key, err) {
   systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', (kind || 'unknown') + ' | ' + where + ' | ' + key + ' | ' + err);
 
   if (kind === 'urgent') {
-    try { urgentAlerts(e.values || []); }
+    try { urgentAlerts_(e.values || []); }
     catch (e6) { systemLog_('ERROR', 'URGENT ALERT FAILED (LOCK BUSY PATH)', String(e6)); }
   }
   try {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'ACTION REQUIRED : Form Submission Not Processed : ' + (title || kind || sheetName),
       'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
       'Form        : ' + (title || '(unknown)') + '  [' + (kind || 'unclassified') + ']\n' +
       'Response    : ' + where + '\n' +
       'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
       'Nothing was copied to its RAW tab and no follow-up ran.' +
-      (kind === 'urgent' ? ' The urgent-concern alert itself HAS been sent.' : '') + '\n\n' +
+      (kind === 'urgent' ? ' The urgent-concern alert itself HAS been sent. Reprocessing this row ' +
+        'later with backfillHubTabV20_1 will send that alert AGAIN; the repeat is expected.' : '') + '\n\n' +
       'To reprocess it, run from the script editor:\n   backfillHubTabV20_1("' + sheetName + '")\n' +
       'It processes only rows not already on the RAW tab.');
   } catch (e7) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e7)); }
@@ -369,7 +381,7 @@ function hubLockBusyV20_8_(e, key, err) {
 /** Mirrors a raw values row into a RAW tab. Non-transactional dual write
  *  in v19; in v20.1 it is called only inside the routed, ledgered path.
  *  Values are sanitized against formula injection. */
-function mirror(tabName, vals) {
+function mirror_(tabName, vals) {
   var sh = requireSheetV20_1_(tabName);
   sh.appendRow((vals || []).map(sanitizeCellV20_1_));
 }
@@ -383,6 +395,7 @@ function mirror(tabName, vals) {
  *  records, and reports missing / duplicate / rejected / partial items.
  *  READ-ONLY: it writes nothing and sends nothing by itself. */
 function reconcileIngestionV20_1() {
+  var deny8 = editorOnlyV20_8_('reconcileIngestionV20_1'); if (deny8) return deny8;
   var L = ['INGESTION RECONCILIATION — READ ONLY', ''];
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
   var ledgerByResp = {}, ledgerStates = {};
@@ -410,13 +423,14 @@ function reconcileIngestionV20_1() {
     var isHandover = title === FORM_TITLES.HANDOVER;
     var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      f.getResponses().forEach(function (resp) {
-        var rid = resp.getId();
-        if (ledgerByResp[rid]) return;
-        // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
-        // only a 93 ACCESS LOG entry. That entry is the record it was handled.
-        if (isHandover && handoverWasLoggedV20_8_(resp, delivered)) return;
-        missing.push(rid);
+      var unledgered = f.getResponses().filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+      // only a 93 ACCESS LOG entry. That entry is the record it was handled,
+      // and one entry vouches for ONE response (nearest first, used once).
+      var logged = isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
+      unledgered.forEach(function (resp, i) {
+        if (logged[i]) return;
+        missing.push(resp.getId());
       });
     }
     missingTotal += missing.length;
@@ -474,43 +488,54 @@ function handoverAccessTimesV20_8_() {
   return out;
 }
 
-/** True when an access-log handover row was written within 15 minutes after
- *  the response was submitted (the handler writes it in the same execution). */
-function handoverWasLoggedV20_8_(resp, times) {
-  var ts = null;
-  try { ts = resp.getTimestamp(); } catch (e) { return false; }
-  if (!(ts instanceof Date) || !times || !times.length) return false;
-  var a = ts.getTime();
-  return times.some(function (x) { return x >= a - 60000 && x <= a + 15 * 60000; });
+/** v20.8 (B-16). Pairs handover responses with 93 ACCESS LOG HANDOVER CARD
+ *  rows one to one. A row is a candidate for a response when it was written
+ *  from 1 minute before to 15 minutes after the response (the handler writes
+ *  it in the same execution); the closest candidate pairs are taken first and
+ *  each response and each access-log row is used at most once, so one log
+ *  row can never vouch for two responses. Returns { responseIndex: true }
+ *  for the responses that found a row. */
+function handoverPairsV20_8_(resps, times) {
+  var cands = [];
+  (resps || []).forEach(function (resp, i) {
+    var ts = null;
+    try { ts = resp.getTimestamp(); } catch (e) { return; }
+    if (!(ts instanceof Date)) return;
+    var a = ts.getTime();
+    (times || []).forEach(function (x, j) {
+      if (x >= a - 60000 && x <= a + 15 * 60000) cands.push({ i: i, j: j, d: Math.abs(x - a) });
+    });
+  });
+  cands.sort(function (p, q) { return p.d - q.d || p.i - q.i || p.j - q.j; });
+  var usedR = {}, usedT = {}, matched = {};
+  cands.forEach(function (c) {
+    if (usedR[c.i] || usedT[c.j]) return;
+    usedR[c.i] = true; usedT[c.j] = true; matched[c.i] = true;
+  });
+  return matched;
 }
 
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.
- *  Two sources, both counted:
- *    1. ledger rows for hub kinds left in FAILED / RECEIVED (for example
- *       the LOCK BUSY rows onHubFormSubmit now writes);
- *    2. rows on every hub-classified response tab that have no matching row
+ *  Two sources, and each lost response is counted ONCE:
+ *    1. rows on every hub-classified response tab that have no matching row
  *       on the RAW tab, matched exactly the way backfillHubTabV20_1 matches
  *       (minute-tolerant timestamp + the first two answer columns), so the
- *       count is precisely what a backfill of that tab would process.
+ *       count is precisely what a backfill of that tab would process. This
+ *       scan is the race-free record: it reads what the form wrote and what
+ *       the RAW tab holds, and no concurrent write can hide a loss from it;
+ *    2. ledger rows for hub kinds left in FAILED / RECEIVED (for example the
+ *       LOCK BUSY rows onHubFormSubmit writes). A ledger row that names a
+ *       scanned response-tab row (by its LOCK BUSY detail, or by the sheet id
+ *       and timestamp in its ledger key) is the SAME response as that row: it
+ *       is listed but not counted again, and when the scan finds that response
+ *       already on the RAW tab it is not lost at all (mark it RECONCILED).
+ *       Only a ledger row the scan cannot place is counted on its own.
  *  Returns { total, lines }. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
-  if (ledger && ledger.ok) {
-    var stuck = [];
-    ledger.rows.forEach(function (r, i) {
-      var kind = String(r[ledger.col['KIND']] || '');
-      var st = String(r[ledger.col['STATE']] || '');
-      if (!HUB[kind] || (st !== 'FAILED' && st !== 'RECEIVED')) return;
-      stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
-        String(r[ledger.col['DETAIL']] || '').slice(0, 140));
-    });
-    if (stuck.length) {
-      lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished');
-      stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
-      total += stuck.length;
-    }
-  }
+  var scanned = {};     // 'tab|row' and 'SHEET-<id>-<ts digits>' -> { tab, row, mirror, missing }
+  var tabLines = [];
   var seenByMirror = {};
   ss().getSheets().forEach(function (sh) {
     var name = sh.getName();
@@ -534,18 +559,54 @@ function hubFormGapsV20_8_(ledger) {
     var last = sh.getLastRow();
     if (last < 2) return;
     var miss = [];
+    var shown = [], sid = '';
+    try { shown = sh.getRange(2, 1, last - 1, 1).getDisplayValues(); } catch (eD) {}
+    try { sid = String(sh.getSheetId()); } catch (eI) {}
     sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r, i) {
       var ts = parseDateSafeV20_1_(r[0]);
       if (!ts) return;
       var keys = backfillRowKeysV20_1_(ts, r[1], r[2]);
-      if (!(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]])) miss.push(2 + i);
+      var missing = !(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]]);
+      if (missing) miss.push(2 + i);
+      var at = { tab: name, row: 2 + i, mirror: mirrorTab, missing: missing };
+      scanned[name + '|' + (2 + i)] = at;
+      // the prefix of ledgerKeyForSheetEventV20_1_ for this row
+      var shownTs = shown[i] ? String(shown[i][0]) : '';
+      if (sid && shownTs) scanned['SHEET-' + sid + '-' + shownTs.replace(/[^0-9]/g, '').slice(0, 14)] = at;
     });
     if (!miss.length) return;
     total += miss.length;
-    lines.push('  ' + name + ' (' + kind + ') : ' + miss.length + ' response(s) NOT ON ' + mirrorTab +
+    tabLines.push('  ' + name + ' (' + kind + ') : ' + miss.length + ' response(s) NOT ON ' + mirrorTab +
       ' (rows ' + miss.slice(0, 8).join(', ') + (miss.length > 8 ? ', ...' : '') + ')');
-    lines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
+    tabLines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
   });
+
+  if (ledger && ledger.ok) {
+    var stuck = [], own = 0;
+    ledger.rows.forEach(function (r, i) {
+      var kind = String(r[ledger.col['KIND']] || '');
+      var st = String(r[ledger.col['STATE']] || '');
+      if (!HUB[kind] || (st !== 'FAILED' && st !== 'RECEIVED')) return;
+      var detail = String(r[ledger.col['DETAIL']] || '');
+      var key = String(r[ledger.col['LEDGER KEY']] || '');
+      var m = detail.match(/Response is on "([^"]+)" row (\d+)/);
+      var at = (m && scanned[m[1] + '|' + m[2]]) || scanned[key.split('-').slice(0, 3).join('-')] || null;
+      var note = !at ? ''
+        : at.missing ? '  [same response as "' + at.tab + '" row ' + at.row + ' below; counted once]'
+        : '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
+          '): not lost; mark this ledger row RECONCILED]';
+      if (!at) own++;
+      stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
+        detail.slice(0, 140) + note);
+    });
+    if (stuck.length) {
+      lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished' +
+        (own < stuck.length ? ' (' + (stuck.length - own) + ' of them matched to a response-tab row; each response counted once)' : ''));
+      stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
+      total += own;
+    }
+  }
+  tabLines.forEach(function (x) { lines.push(x); });
   return { total: total, lines: lines };
 }
 
@@ -572,6 +633,7 @@ function replayResponseV20_1(formId, responseId) {
 /** Exception report: every ledger row not in a success state, plus
  *  quarantined and failed items, grouped for the Training Division. */
 function ingestionExceptionReportV20_1() {
+  var deny8 = editorOnlyV20_8_('ingestionExceptionReportV20_1'); if (deny8) return deny8;
   var t = readTableV20_1_(TAB.LEDGER, 4);
   if (!t.ok) return 'Ledger not present yet. Run applyMigrationV20_1() first.';
   var groups = {};

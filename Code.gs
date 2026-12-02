@@ -126,6 +126,7 @@ function backToTestMode() {
  *  with in v20.1, so the only reportable conflict is an unreadable
  *  Properties store — which itself forces test mode. */
 function whichMode() {
+  var deny8 = editorOnlyV20_8_('whichMode'); if (deny8) return deny8;
   var flag = '(unreadable)';
   var readable = true;
   try {
@@ -166,10 +167,14 @@ function whichMode() {
   return msg;
 }
 
-function whichModeV19() { return whichMode(); }
+function whichModeV19() {
+  var deny8 = editorOnlyV20_8_('whichModeV19'); if (deny8) return deny8;
+  return whichMode();
+}
 
 /** Version report: source constant plus runtime facts. */
 function versionReportV20_1() {
+  var deny8 = editorOnlyV20_8_('versionReportV20_1'); if (deny8) return deny8;
   var msg = [
     'SCEMS source version : ' + SCEMS_VERSION,
     'Writer version stamp : ' + SCEMS_WRITER_VERSION,
@@ -363,6 +368,41 @@ function lastRealRowV20_8_(sheet, headerRow, rows) {
   return hr;
 }
 
+/** v20.8 (B-15). READ-ONLY. Where a sheet's padding sits: rows below the
+ *  header that hold only '' or FALSE (an unticked checkbox). `interior` lists
+ *  each run of such rows that has a real row somewhere below it (appends never
+ *  reuse those rows); `tail` counts the padding rows below the last real row.
+ *  Returns { lastReal, lastRow, tail, interior: [{ from, to, rows }], interiorRows }. */
+function paddingRunsV20_8_(sheet, headerRow) {
+  var hr = headerRow || 4;
+  var out = { lastReal: hr, lastRow: 0, tail: 0, interior: [], interiorRows: 0 };
+  if (!sheet) return out;
+  var last = sheet.getLastRow();
+  out.lastRow = last;
+  if (last <= hr) return out;
+  var vals = sheet.getRange(hr + 1, 1, last - hr, Math.max(sheet.getLastColumn(), 1)).getValues();
+  var runStart = 0;
+  for (var i = 0; i < vals.length; i++) {
+    var row = hr + 1 + i, r = vals[i] || [], real = false;
+    for (var j = 0; j < r.length && !real; j++) {
+      var v = r[j];
+      if (v !== '' && v !== null && v !== undefined && v !== false) real = true;
+    }
+    if (real) {
+      if (runStart) {
+        out.interior.push({ from: runStart, to: row - 1, rows: row - runStart });
+        out.interiorRows += row - runStart;
+      }
+      runStart = 0;
+      out.lastReal = row;
+    } else if (!runStart) {
+      runStart = row;
+    }
+  }
+  out.tail = last - out.lastReal;
+  return out;
+}
+
 /** v20.8 (B-15): RECORD checkboxes go on real queue rows only, as they are
  *  written. Harmless when the queue has no RECORD column. */
 function armQueueRecordBoxesV20_8_(sheet, firstRow, count) {
@@ -398,9 +438,13 @@ function appendRowsHeaderMappedV20_1_(sheetName, headerRow, objects, requiredHea
     });
     return row;
   });
-  // v20.8 (B-15): on the skill queue, directly under the last REAL row, not
-  // under its checkbox padding. Other tabs keep getLastRow(): a row of formulas
-  // that evaluate to '' reads as empty and must never be written over.
+  // v20.8 (B-15): on the skill queue, directly under the last REAL row, so
+  // checkbox padding BELOW the last real row is skipped. A padding run with a
+  // real row under it (the live queue: 99-2084, real row at 2085) is NOT
+  // reused, so appends still land below it until that run is dealt with by
+  // the governed step reconciliationPreviewV20_8 (item 6) describes.
+  // Other tabs keep getLastRow(): a row of formulas that evaluate to '' reads
+  // as empty and must never be written over.
   var lastUsed = sheetName === TAB.SKILL_VALIDATION
     ? lastRealRowV20_8_(sh, headerRow || 4, t.rows) : sh.getLastRow();
   var start = Math.max(lastUsed + 1, (headerRow || 4) + 1);
@@ -430,7 +474,7 @@ function safeRecipientList_(to) {
   return clean.join(',');
 }
 
-function sendMail(to, subject, body) {
+function sendMail_(to, subject, body) {
   var clean = safeRecipientList_(to);
   if (!clean) {
     Logger.log('sendMail skipped, no valid recipient for: ' + subject);
@@ -452,7 +496,7 @@ function sendMail(to, subject, body) {
   }
 }
 
-function sendHtmlMail(to, subject, textBody, htmlBody) {
+function sendHtmlMail_(to, subject, textBody, htmlBody) {
   var clean = safeRecipientList_(to);
   if (!clean) {
     systemLog_('WARN', 'MAIL SKIPPED', subject);
@@ -738,6 +782,55 @@ function editorOnlyV20_8_(fnName) {
   return msg;
 }
 
+/** v20.8 (TRK-SEC). True only when `e` is an event the platform delivered to
+ *  `handler`: its triggerUid is the unique id of one of this project's
+ *  installable triggers, and that trigger's handler is `handler`. A
+ *  google.script.run caller can send a plain object carrying any triggerUid
+ *  it likes, but it cannot make that id belong to a trigger here. */
+function triggerEventIsGenuineV20_8_(handler, e) {
+  if (!e || typeof e !== 'object') return false;
+  var uid = e.triggerUid;
+  if (uid === undefined || uid === null || String(uid) === '') return false;
+  var ts = [];
+  try { ts = ScriptApp.getProjectTriggers() || []; } catch (err) { return false; }
+  for (var i = 0; i < ts.length; i++) {
+    try {
+      if (String(ts[i].getUniqueId()) === String(uid) && ts[i].getHandlerFunction() === handler) return true;
+    } catch (e2) {}
+  }
+  return false;
+}
+
+/** v20.8 (TRK-SEC). First statement of every time-driven job (dailyChecks,
+ *  weeklyRollup, traineeStatusCards, supervisorDigest, systemHeartbeat,
+ *  monthlySnapshot). Returns '' when the job was fired by its own clock
+ *  trigger (verified triggerUid), or when editorOnlyV20_8_ allows the caller
+ *  (the owner running it from the script editor). Anything else, including
+ *  google.script.run with no event or a forged one, gets the logged refusal.
+ *  It does not set TRIGGER_CONTEXT_V20_8_: everything a job calls is private
+ *  (a test proves no guarded function is reachable from a clock or form
+ *  trigger), so identity inside a job resolves exactly as it did before. */
+function clockTriggerOnlyV20_8_(handler, e) {
+  if (triggerEventIsGenuineV20_8_(handler, e)) return '';
+  return editorOnlyV20_8_(handler);
+}
+
+/** v20.8 (TRK-SEC). First statement of the form-submit and edit handlers
+ *  (onHubFormSubmit, onSkillsGridSubmitV20, onHandoverSubmitV19,
+ *  onSheetEdit). Passes an event that carries a platform object (a Range, a
+ *  FormResponse): google.script.run can only send plain data, never an
+ *  object with methods, so such an event came from the platform or from this
+ *  project's own replay tools (which are themselves editor-only). Otherwise
+ *  the same rule as the clock jobs: a verified triggerUid, or editorOnlyV20_8_. */
+function eventTriggerOnlyV20_8_(handler, e) {
+  if (e && typeof e === 'object') {
+    if (e.range && typeof e.range.getSheet === 'function') return '';
+    if (e.response && typeof e.response.getItemResponses === 'function') return '';
+  }
+  if (triggerEventIsGenuineV20_8_(handler, e)) return '';
+  return editorOnlyV20_8_(handler);
+}
+
 /** Resolves who is acting. Returns { email, tier, verified, note }.
  *  email is '' only when nothing could identify the session at all.
  *  v20.8: the attested tiers are not consulted outside a spreadsheet UI or
@@ -853,6 +946,23 @@ function deliveryModeBannerV20_8_() {
       'Whether to go live is a leadership decision; this check does not change it.';
   }
   return 'DELIVERY MODE : LIVE. Alerts go to the real recipients (stored flag: ' + stored + ').';
+}
+
+/** v20.8 (A-R10). The HOME status line (H3:J3) leads with the delivery mode
+ *  and keeps the "LAST FORM RECEIVED" text it already showed (or the one
+ *  passed in). The mode is READ here, never changed. Returns the line, or ''
+ *  when there is no HOME tab. */
+function homeStatusLineV20_8_(lastForm) {
+  var home = getSheetOrNullV20_1_('HOME');
+  if (!home) return '';
+  var cell = home.getRange('H3:J3');
+  var was = lastForm;
+  if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
+  var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
+  var line = (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
+    '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
+  cell.setValue(line);
+  return line;
 }
 
 /** Writes one row to the access log, and always to the system log. The access
@@ -1240,7 +1350,7 @@ function acceptFlagV20_2() {
         .setAllowInvalid(true).build());
   } catch (e) {}
 
-  try { ackFlagStyleV20_1(); } catch (eStyle) {}
+  try { ackFlagStyleV20_1_(); } catch (eStyle) {}
 
   var msg = 'Accepted — not cleared.\n\n' + flag.trainee + ' — ' + flag.flagType +
     '\nAccepted by : ' + who +
@@ -1310,6 +1420,7 @@ var HEALTH_RANK_V20_2 = { BLOCKER: 0, WARN: 1, INFO: 2, CLEAR: 3 };
  *  every gap-detector in this system is otherwise editor-only and invisible:
  *  the checks were already written, nobody could find them. Writes nothing. */
 function healthCheckV20_2() {
+  var deny8 = editorOnlyV20_8_('healthCheckV20_2'); if (deny8) return deny8;
   var items = [];
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }
@@ -1707,13 +1818,26 @@ function engineRowIsActiveV20_8_(r, closedNorms) {
   return !(closedNorms || closedTraineeNormsV20_8_())[normalizeNameV20_1_(name)];
 }
 
-/** Engine rows (every row, not just the first 40) for active trainees only. */
-function activeEngineRowsV20_8_(width) {
+/** v20.8 (D-11). Every engine row from row 5 to the last row, `width`
+ *  columns wide. The engine holds one row per master row, so a reader that
+ *  stops at row 44 silently loses everyone below it. [] when there is none. */
+function engineValuesV20_8_(width) {
   var sh = getSheetOrNullV20_1_(TAB.ENGINE);
   if (!sh || sh.getLastRow() < 5) return [];
+  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues();
+}
+
+/** Engine rows (every row, not just the first 40) for active trainees only.
+ *  Pass an array as `sheetRows` to receive each kept row's sheet row number. */
+function activeEngineRowsV20_8_(width, sheetRows) {
   var closed = closedTraineeNormsV20_8_();
-  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues()
-    .filter(function (r) { return engineRowIsActiveV20_8_(r, closed); });
+  var out = [];
+  engineValuesV20_8_(width).forEach(function (r, i) {
+    if (!engineRowIsActiveV20_8_(r, closed)) return;
+    out.push(r);
+    if (sheetRows) sheetRows.push(5 + i);
+  });
+  return out;
 }
 
 /** Active (not closed/cleared/released) trainees. ZZ TEST rows appear only in
@@ -1756,7 +1880,7 @@ function rosterFtoRecordsV20_1_() {
 
 /** Active FTO display names. Name and behavior preserved from v19/v20 —
  *  this remains the single effective definition. */
-function ftoList() {
+function ftoList_() {
   var out = [];
   rosterFtoRecordsV20_1_().forEach(function (f) {
     if (f.active && out.indexOf(f.name) < 0) out.push(f.name);
@@ -2017,6 +2141,7 @@ function identityIssuesV20_1_() {
  *  Ambiguous people are marked NEEDS HUMAN REVIEW and are excluded from
  *  any later apply step until resolved. */
 function previewIdentityMigrationV20_1() {
+  var deny8 = editorOnlyV20_8_('previewIdentityMigrationV20_1'); if (deny8) return deny8;
   var trainees = masterTraineeRowsV20_1_();
   var ftos = rosterFtoRecordsV20_1_();
   var issues = identityIssuesV20_1_();
@@ -2119,7 +2244,11 @@ function masterTraineeMapV19_() {
     map[name] = {
       level: String(r[2] || '').trim(),
       phase: String(r[6] || '').trim(),
-      status: String(r[7] || '').trim()
+      status: String(r[7] || '').trim(),
+      // v20.8 (A-R09): the cell exactly as written. The skill matrix writes
+      // this into its column A because the engine's COUNTIFS compares that
+      // column with its own column A, which is the raw master name.
+      raw: String(r[0])
     };
   });
   return map;
@@ -2203,9 +2332,15 @@ function stageRankV19_(stage) {
  */
 
 /* Muscle-memory aliases. Same single implementations. */
-function goLiveV19() { return goLive(); }
+function goLiveV19() {
+  var deny8 = editorOnlyV20_8_('goLiveV19'); if (deny8) return deny8;
+  return goLive();
+}
 
-function backToTestModeV19() { return backToTestMode(); }
+function backToTestModeV19() {
+  var deny8 = editorOnlyV20_8_('backToTestModeV19'); if (deny8) return deny8;
+  return backToTestMode();
+}
 
 /* ---------------------------------------------------------------- *
  *  Stored form access
@@ -2289,7 +2424,7 @@ function syncOneLevelFormChoicesV20_1_(level) {
 }
 
 /** Syncs all three level forms. Safe to run any time. */
-function syncLevelFormChoicesV20_1() {
+function syncLevelFormChoicesV20_1_() {
   var report = SKILL_LEVELS_V20.map(syncOneLevelFormChoicesV20_1_);
   systemLog_('INFO', 'LEVEL FORM SYNC', report.join(' | '));
   Logger.log(report.join('\n'));
@@ -2301,10 +2436,11 @@ function syncLevelFormChoicesV20_1() {
  *  scoped sync and are excluded from the generic pass. This is the v20.1
  *  fix for the full-roster-clobber defect. */
 function refreshDropdowns() {
+  var deny8 = editorOnlyV20_8_('refreshDropdowns'); if (deny8) return deny8;
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
-  var ftos = ftoList().sort();
+  var ftos = ftoList_().sort();
   var levelTitles = SKILL_LEVELS_V20.map(levelFormTitleV20_);
   var skipTitles = levelTitles.concat([FORM_TITLES.HANDOVER]);
   var notes = [];
@@ -2322,7 +2458,7 @@ function refreshDropdowns() {
     });
     notes.push(title + ' refreshed');
   });
-  var levelReport = syncLevelFormChoicesV20_1();
+  var levelReport = syncLevelFormChoicesV20_1_();
   var msg = 'Hub forms: ' + notes.join('; ') + '\nLevel forms:\n' + levelReport;
   systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length);
   Logger.log(msg);
@@ -2332,6 +2468,7 @@ function refreshDropdowns() {
 /** READ-ONLY test: compares every form's choices against the master
  *  roster, lifecycle state, certification level, and FTO scope. */
 function verifyLevelFormsV20_1() {
+  var deny8 = editorOnlyV20_8_('verifyLevelFormsV20_1'); if (deny8) return deny8;
   var L = ['LEVEL FORM SCOPE CHECK — READ ONLY', ''];
   var problems = 0;
   SKILL_LEVELS_V20.forEach(function (level) {
@@ -2391,6 +2528,7 @@ function verifyLevelFormsV20_1() {
  *   5. A denial NEVER discloses whether the named trainee exists.
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onHandoverSubmitV19', e); if (deny8) return deny8;
   // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
   // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
   // can see a delivered card and a replay of one is skipped, not re-sent.
@@ -2436,7 +2574,7 @@ function onHandoverSubmitV19(e) {
     }
     function denyToDivision(why) {
       logAccess(false, '', why);
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Handover request needs review : ' + accessId,
         'A handover card request could not be authorized automatically.\n\n' +
         'Requested by (typed) : ' + claimedName + '\n' +
@@ -2471,7 +2609,7 @@ function onHandoverSubmitV19(e) {
     if (!resolved.ok || !mayView) {
       // Uniform response: requester learns nothing about who exists.
       var rosterEmail = (actor.person && actor.person.email) || verifiedEmail;
-      sendMail(rosterEmail,
+      sendMail_(rosterEmail,
         'Handover Card request received : ' + accessId,
         'Your handover card request (' + accessId + ') could not be completed\n' +
         'automatically and has been routed to the Training Division for review.\n\n' +
@@ -2501,7 +2639,7 @@ function onHandoverSubmitV19(e) {
     hoMailed = true;
     logAccess(true, deliverTo, 'card delivered');
     hoDone('card delivered (' + accessId + ')');
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Handover Card issued : ' + resolved.record.name + ' to ' + (actor.person ? actor.person.name : verifiedEmail),
       'Access record ' + accessId + '. Verified requester: ' + verifiedEmail + '\n' +
       'Reason: ' + reason + '\nDelivered to the roster address on file.\n\n' +
@@ -2760,6 +2898,7 @@ function classifySheetEventV20_1_(sheet) {
  *  idempotency. Mirror and downstream work run inside one lock; the
  *  ledger row is marked PROCESSED only when every required step finished. */
 function onHubFormSubmit(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onHubFormSubmit', e); if (deny8) return deny8;
   if (!e || !e.range) throw new Error('onHubFormSubmit requires a spreadsheet form-submit event.');
   var key = ledgerKeyForSheetEventV20_1_(e);
   try {
@@ -2803,7 +2942,8 @@ function onHubFormSubmit(e) {
       }
 
       var home = getSheetOrNullV20_1_('HOME');
-      if (home) home.getRange('H3:J3').setValue('LAST FORM RECEIVED : ' +
+      // v20.8 (A-R10): the delivery mode stays in front of the time.
+      if (home) homeStatusLineV20_8_('LAST FORM RECEIVED : ' +
         Utilities.formatDate(new Date(), 'America/New_York', 'MM/dd h:mm a'));
 
       // Stage-aware retry: if a prior attempt already mirrored this
@@ -2818,23 +2958,23 @@ function onHubFormSubmit(e) {
       var vals = e.values || [];
       var mirroredThisAttempt = false;
       if (kind === 'eval') {
-        if (!alreadyMirrored) { mirror(TAB.EVAL, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        evalAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.EVAL, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        evalAlerts_(vals);
       } else if (kind === 'reflect') {
-        if (!alreadyMirrored) { mirror(TAB.REFLECT, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        reflectAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.REFLECT, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        reflectAlerts_(vals);
       } else if (kind === 'urgent') {
         if (!alreadyMirrored) {
-          mirror(TAB.URGENT, vals);
+          mirror_(TAB.URGENT, vals);
           mirroredThisAttempt = true;
           var urgentSheet = requireSheetV20_1_(TAB.URGENT);
           urgentSheet.getRange(urgentSheet.getLastRow(), 14).setValue('Division Chief of Training');
           if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored');
         }
-        urgentAlerts(vals);
+        urgentAlerts_(vals);
       } else if (kind === 'decision') {
-        if (!alreadyMirrored) { mirror(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        decisionAlerts(vals);
+        if (!alreadyMirrored) { mirror_(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        decisionAlerts_(vals);
       }
 
       if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', kind + ' mirrored and routed', '');
@@ -2900,6 +3040,15 @@ function hubLockBusyV20_8_(e, key, err) {
   }
   var detail = 'LOCK BUSY : not processed. Nothing was mirrored and no routing ran. ' +
     'Response is on ' + where + '. Reprocess with backfillHubTabV20_1("' + sheetName + '").';
+  // KNOWN RACE, accepted: this append is NOT under the script lock (that is
+  // exactly what we could not get). The lock holder may be inside
+  // appendRowsHeaderMappedV20_1_ on this same ledger, which reads getLastRow()
+  // and then writes with setValues; if this appendRow lands between the two,
+  // one of the two rows can overwrite the other. Losing this FAILED row loses
+  // nothing that matters: the ERROR below, the mail to the TCO and, above all,
+  // the response-tab scan in reconcileIngestionV20_1 (hubFormGapsV20_8_) still
+  // record the loss, and that scan is the race-free record (it compares what
+  // the form wrote with what the RAW tab holds). This row is a convenience.
   try {
     if (!existing) {
       var t = readTableV20_1_(TAB.LEDGER, 4);
@@ -2917,18 +3066,19 @@ function hubLockBusyV20_8_(e, key, err) {
   systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', (kind || 'unknown') + ' | ' + where + ' | ' + key + ' | ' + err);
 
   if (kind === 'urgent') {
-    try { urgentAlerts(e.values || []); }
+    try { urgentAlerts_(e.values || []); }
     catch (e6) { systemLog_('ERROR', 'URGENT ALERT FAILED (LOCK BUSY PATH)', String(e6)); }
   }
   try {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'ACTION REQUIRED : Form Submission Not Processed : ' + (title || kind || sheetName),
       'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
       'Form        : ' + (title || '(unknown)') + '  [' + (kind || 'unclassified') + ']\n' +
       'Response    : ' + where + '\n' +
       'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
       'Nothing was copied to its RAW tab and no follow-up ran.' +
-      (kind === 'urgent' ? ' The urgent-concern alert itself HAS been sent.' : '') + '\n\n' +
+      (kind === 'urgent' ? ' The urgent-concern alert itself HAS been sent. Reprocessing this row ' +
+        'later with backfillHubTabV20_1 will send that alert AGAIN; the repeat is expected.' : '') + '\n\n' +
       'To reprocess it, run from the script editor:\n   backfillHubTabV20_1("' + sheetName + '")\n' +
       'It processes only rows not already on the RAW tab.');
   } catch (e7) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e7)); }
@@ -2937,7 +3087,7 @@ function hubLockBusyV20_8_(e, key, err) {
 /** Mirrors a raw values row into a RAW tab. Non-transactional dual write
  *  in v19; in v20.1 it is called only inside the routed, ledgered path.
  *  Values are sanitized against formula injection. */
-function mirror(tabName, vals) {
+function mirror_(tabName, vals) {
   var sh = requireSheetV20_1_(tabName);
   sh.appendRow((vals || []).map(sanitizeCellV20_1_));
 }
@@ -2951,6 +3101,7 @@ function mirror(tabName, vals) {
  *  records, and reports missing / duplicate / rejected / partial items.
  *  READ-ONLY: it writes nothing and sends nothing by itself. */
 function reconcileIngestionV20_1() {
+  var deny8 = editorOnlyV20_8_('reconcileIngestionV20_1'); if (deny8) return deny8;
   var L = ['INGESTION RECONCILIATION — READ ONLY', ''];
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
   var ledgerByResp = {}, ledgerStates = {};
@@ -2978,13 +3129,14 @@ function reconcileIngestionV20_1() {
     var isHandover = title === FORM_TITLES.HANDOVER;
     var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      f.getResponses().forEach(function (resp) {
-        var rid = resp.getId();
-        if (ledgerByResp[rid]) return;
-        // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
-        // only a 93 ACCESS LOG entry. That entry is the record it was handled.
-        if (isHandover && handoverWasLoggedV20_8_(resp, delivered)) return;
-        missing.push(rid);
+      var unledgered = f.getResponses().filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+      // only a 93 ACCESS LOG entry. That entry is the record it was handled,
+      // and one entry vouches for ONE response (nearest first, used once).
+      var logged = isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
+      unledgered.forEach(function (resp, i) {
+        if (logged[i]) return;
+        missing.push(resp.getId());
       });
     }
     missingTotal += missing.length;
@@ -3042,43 +3194,54 @@ function handoverAccessTimesV20_8_() {
   return out;
 }
 
-/** True when an access-log handover row was written within 15 minutes after
- *  the response was submitted (the handler writes it in the same execution). */
-function handoverWasLoggedV20_8_(resp, times) {
-  var ts = null;
-  try { ts = resp.getTimestamp(); } catch (e) { return false; }
-  if (!(ts instanceof Date) || !times || !times.length) return false;
-  var a = ts.getTime();
-  return times.some(function (x) { return x >= a - 60000 && x <= a + 15 * 60000; });
+/** v20.8 (B-16). Pairs handover responses with 93 ACCESS LOG HANDOVER CARD
+ *  rows one to one. A row is a candidate for a response when it was written
+ *  from 1 minute before to 15 minutes after the response (the handler writes
+ *  it in the same execution); the closest candidate pairs are taken first and
+ *  each response and each access-log row is used at most once, so one log
+ *  row can never vouch for two responses. Returns { responseIndex: true }
+ *  for the responses that found a row. */
+function handoverPairsV20_8_(resps, times) {
+  var cands = [];
+  (resps || []).forEach(function (resp, i) {
+    var ts = null;
+    try { ts = resp.getTimestamp(); } catch (e) { return; }
+    if (!(ts instanceof Date)) return;
+    var a = ts.getTime();
+    (times || []).forEach(function (x, j) {
+      if (x >= a - 60000 && x <= a + 15 * 60000) cands.push({ i: i, j: j, d: Math.abs(x - a) });
+    });
+  });
+  cands.sort(function (p, q) { return p.d - q.d || p.i - q.i || p.j - q.j; });
+  var usedR = {}, usedT = {}, matched = {};
+  cands.forEach(function (c) {
+    if (usedR[c.i] || usedT[c.j]) return;
+    usedR[c.i] = true; usedT[c.j] = true; matched[c.i] = true;
+  });
+  return matched;
 }
 
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.
- *  Two sources, both counted:
- *    1. ledger rows for hub kinds left in FAILED / RECEIVED (for example
- *       the LOCK BUSY rows onHubFormSubmit now writes);
- *    2. rows on every hub-classified response tab that have no matching row
+ *  Two sources, and each lost response is counted ONCE:
+ *    1. rows on every hub-classified response tab that have no matching row
  *       on the RAW tab, matched exactly the way backfillHubTabV20_1 matches
  *       (minute-tolerant timestamp + the first two answer columns), so the
- *       count is precisely what a backfill of that tab would process.
+ *       count is precisely what a backfill of that tab would process. This
+ *       scan is the race-free record: it reads what the form wrote and what
+ *       the RAW tab holds, and no concurrent write can hide a loss from it;
+ *    2. ledger rows for hub kinds left in FAILED / RECEIVED (for example the
+ *       LOCK BUSY rows onHubFormSubmit writes). A ledger row that names a
+ *       scanned response-tab row (by its LOCK BUSY detail, or by the sheet id
+ *       and timestamp in its ledger key) is the SAME response as that row: it
+ *       is listed but not counted again, and when the scan finds that response
+ *       already on the RAW tab it is not lost at all (mark it RECONCILED).
+ *       Only a ledger row the scan cannot place is counted on its own.
  *  Returns { total, lines }. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
-  if (ledger && ledger.ok) {
-    var stuck = [];
-    ledger.rows.forEach(function (r, i) {
-      var kind = String(r[ledger.col['KIND']] || '');
-      var st = String(r[ledger.col['STATE']] || '');
-      if (!HUB[kind] || (st !== 'FAILED' && st !== 'RECEIVED')) return;
-      stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
-        String(r[ledger.col['DETAIL']] || '').slice(0, 140));
-    });
-    if (stuck.length) {
-      lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished');
-      stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
-      total += stuck.length;
-    }
-  }
+  var scanned = {};     // 'tab|row' and 'SHEET-<id>-<ts digits>' -> { tab, row, mirror, missing }
+  var tabLines = [];
   var seenByMirror = {};
   ss().getSheets().forEach(function (sh) {
     var name = sh.getName();
@@ -3102,18 +3265,54 @@ function hubFormGapsV20_8_(ledger) {
     var last = sh.getLastRow();
     if (last < 2) return;
     var miss = [];
+    var shown = [], sid = '';
+    try { shown = sh.getRange(2, 1, last - 1, 1).getDisplayValues(); } catch (eD) {}
+    try { sid = String(sh.getSheetId()); } catch (eI) {}
     sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r, i) {
       var ts = parseDateSafeV20_1_(r[0]);
       if (!ts) return;
       var keys = backfillRowKeysV20_1_(ts, r[1], r[2]);
-      if (!(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]])) miss.push(2 + i);
+      var missing = !(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]]);
+      if (missing) miss.push(2 + i);
+      var at = { tab: name, row: 2 + i, mirror: mirrorTab, missing: missing };
+      scanned[name + '|' + (2 + i)] = at;
+      // the prefix of ledgerKeyForSheetEventV20_1_ for this row
+      var shownTs = shown[i] ? String(shown[i][0]) : '';
+      if (sid && shownTs) scanned['SHEET-' + sid + '-' + shownTs.replace(/[^0-9]/g, '').slice(0, 14)] = at;
     });
     if (!miss.length) return;
     total += miss.length;
-    lines.push('  ' + name + ' (' + kind + ') : ' + miss.length + ' response(s) NOT ON ' + mirrorTab +
+    tabLines.push('  ' + name + ' (' + kind + ') : ' + miss.length + ' response(s) NOT ON ' + mirrorTab +
       ' (rows ' + miss.slice(0, 8).join(', ') + (miss.length > 8 ? ', ...' : '') + ')');
-    lines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
+    tabLines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
   });
+
+  if (ledger && ledger.ok) {
+    var stuck = [], own = 0;
+    ledger.rows.forEach(function (r, i) {
+      var kind = String(r[ledger.col['KIND']] || '');
+      var st = String(r[ledger.col['STATE']] || '');
+      if (!HUB[kind] || (st !== 'FAILED' && st !== 'RECEIVED')) return;
+      var detail = String(r[ledger.col['DETAIL']] || '');
+      var key = String(r[ledger.col['LEDGER KEY']] || '');
+      var m = detail.match(/Response is on "([^"]+)" row (\d+)/);
+      var at = (m && scanned[m[1] + '|' + m[2]]) || scanned[key.split('-').slice(0, 3).join('-')] || null;
+      var note = !at ? ''
+        : at.missing ? '  [same response as "' + at.tab + '" row ' + at.row + ' below; counted once]'
+        : '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
+          '): not lost; mark this ledger row RECONCILED]';
+      if (!at) own++;
+      stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
+        detail.slice(0, 140) + note);
+    });
+    if (stuck.length) {
+      lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished' +
+        (own < stuck.length ? ' (' + (stuck.length - own) + ' of them matched to a response-tab row; each response counted once)' : ''));
+      stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
+      total += own;
+    }
+  }
+  tabLines.forEach(function (x) { lines.push(x); });
   return { total: total, lines: lines };
 }
 
@@ -3140,6 +3339,7 @@ function replayResponseV20_1(formId, responseId) {
 /** Exception report: every ledger row not in a success state, plus
  *  quarantined and failed items, grouped for the Training Division. */
 function ingestionExceptionReportV20_1() {
+  var deny8 = editorOnlyV20_8_('ingestionExceptionReportV20_1'); if (deny8) return deny8;
   var t = readTableV20_1_(TAB.LEDGER, 4);
   if (!t.ok) return 'Ledger not present yet. Run applyMigrationV20_1() first.';
   var groups = {};
@@ -3244,7 +3444,7 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 /** Override. Same behaviour as before for EMT and AEMT. Paramedic release
  *  now requires both the Division Chief of Training and the Medical
  *  Director before the queue item can close. */
-function decisionAlerts(v) {
+function decisionAlerts_(v) {
   var filedBy = String(v[1] || '').trim();
   var role    = String(v[2] || '').trim();
   var trainee = String(v[3] || '').trim();
@@ -3295,6 +3495,17 @@ function decisionAlerts(v) {
     var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
     var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
     var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
+    // v20.8 (CONTRACT rule B): this filing counts as a key only if it approves
+    // or releases. Anything else is kept on 16 DECISIONS RAW and logged; the
+    // release stays refused until a qualifying filing arrives.
+    var thisIsKey = releaseKeyDecisionV20_8_(itemType, decision);
+    var notKeyWhy = thisIsKey ? '' :
+      'The filing by ' + filedBy + ' (' + role + ') with decision "' + decision + '" is NOT A RELEASE KEY: ' +
+      'only Approved or Released on an Advancement review counts. It is kept on 16 DECISIONS RAW.';
+    if (!thisIsKey) {
+      systemLog_('WARN', 'PARAMEDIC RELEASE : FILING NOT A RELEASE KEY',
+        trainee + ' | ' + filedBy + ' (' + role + ') | decision "' + decision + '" | release stays refused');
+    }
     if (sigs.sameFiler) {
       // v20.8: one person filed under both roles. That is one key, not two.
       systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
@@ -3305,7 +3516,8 @@ function decisionAlerts(v) {
     if (haveTraining && haveMedical) {
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
-        q.getRange(qRow, 6).setValue(decision);
+        // the closing decision is a key's own decision, never a non-qualifying one
+        q.getRange(qRow, 6).setValue(thisIsKey ? decision : sigs[DUAL_ROLE_MEDICAL_V19].decision);
         q.getRange(qRow, 7).setValue('Training + Medical Director');
         q.getRange(qRow, 8).setValue(new Date());
       }
@@ -3321,13 +3533,16 @@ function decisionAlerts(v) {
         'recorded as separate rows on 16 DECISIONS RAW.\n\n' +
         'DO THIS NOW: set Program Status on 01 TRAINEE MASTER to Cleared to\n' +
         'Independent Practice, then archive the trainee from the SCEMS menu.';
-      sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+      sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
         'Paramedic Release Authorised : ' + trainee, body);
       systemLog_('INFO', 'PARAMEDIC RELEASE : DUAL SIGN-OFF COMPLETE', trainee);
       return;
     }
 
     var missingRole = haveTraining ? DUAL_ROLE_MEDICAL_V19 : DUAL_ROLE_TRAINING_V19;
+    var stillNeeded = [];
+    if (!haveTraining) stillNeeded.push(DUAL_ROLE_TRAINING_V19);
+    if (!haveMedical) stillNeeded.push(DUAL_ROLE_MEDICAL_V19);
     var missingMail = haveTraining ? CONFIG.MD_EMAIL : CONFIG.TCO_EMAIL;
     if (qRow > 0) {
       S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue('AWAITING ' + missingRole.toUpperCase());
@@ -3339,13 +3554,14 @@ function decisionAlerts(v) {
       if (f) link = f.getPublishedUrl();
     } catch (e) {}
 
-    sendMail(missingMail + ',' + CONFIG.TCO_EMAIL,
+    sendMail_(missingMail + ',' + CONFIG.TCO_EMAIL,
       'ACTION REQUIRED : Paramedic Release Needs Your Authorisation : ' + trainee,
       'A paramedic release decision has been filed and is waiting on you.\n\n' +
       'Trainee: ' + trainee + '  (' + DUAL_SIGNOFF_LEVEL_V19 + ', ' + phaseNow + ')\n' +
       'Already filed by: ' + filedBy + ' (' + role + ')\n' +
       'Their decision: ' + decision + '\n' +
       'Their rationale: ' + String(v[6] || '') + '\n\n' +
+      (notKeyWhy ? notKeyWhy + '\nStill needed: ' + stillNeeded.join(' and ') + '.\n\n' : '') +
       'Releasing a paramedic to independent practice requires both the ' +
       DUAL_ROLE_TRAINING_V19 + ' and the ' + DUAL_ROLE_MEDICAL_V19 + '.\n' +
       'The 72-hour queue item stays open until you file.\n\n' +
@@ -3354,7 +3570,7 @@ function decisionAlerts(v) {
       'is recorded permanently and separately from theirs.');
 
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
-      trainee + ' | have ' + role + ' | need ' + missingRole);
+      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + '));
     return;
   }
 
@@ -3368,7 +3584,7 @@ function decisionAlerts(v) {
     if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
       systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
         trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
-      sendMail(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
         'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
         'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
         filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
@@ -3402,14 +3618,15 @@ function decisionAlerts(v) {
     (closed ? 'Matching Decision Queue item CLOSED automatically. The 72-hour clock on it has stopped.'
             : (key ? 'NOTE: no matching open queue item was found for this trainee and type. The decision is recorded on 16 DECISIONS RAW; check tab 12 by hand.'
                    : 'Recorded on 16 DECISIONS RAW. This item type does not map to the Decision Queue.')) + doNow;
-  sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+  sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
     'Decision Recorded : ' + trainee + ' : ' + itemType + ' : ' + decision, body2);
 }
 
 /* ---- ported from zz (effective winner) ---- */
 /** Override. The weekly roll-up, in the house style.
  *  Only Active trainees (not Cleared / Closed / withdrawn). */
-function weeklyRollup() {
+function weeklyRollup(e) {
+  var deny8 = clockTriggerOnlyV20_8_('weeklyRollup', e); if (deny8) return deny8;
   var master = ss().getSheetByName(TAB.MASTER);
   if (!master) return 'Trainee Master not found.';
 
@@ -3742,6 +3959,13 @@ function readLegacyRosterV19_() {
 /* ---- ported from zz (effective winner) ---- */
 /** Writes the panel to HOME as coloured rows. */
 function refreshActionPanelV19() {
+  var deny8 = editorOnlyV20_8_('refreshActionPanelV19'); if (deny8) return deny8;
+  return refreshActionPanelV19_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. refreshActionPanelV19() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function refreshActionPanelV19_() {
   var S = ss();
   var h = S.getSheetByName('HOME');
   if (!h) return 'HOME not found.';
@@ -3829,6 +4053,7 @@ function refreshActionPanelV19() {
 
 /* ---- ported from zz (effective winner) ---- */
 function tidyForOperationsV19() {
+  var deny8 = editorOnlyV20_8_('tidyForOperationsV19'); if (deny8) return deny8;
   var S = ss();
   var shown = [], hidden = 0;
   S.getSheets().forEach(function (sh) {
@@ -3854,6 +4079,7 @@ function tidyForOperationsV19() {
 /* ---- ported from zz (effective winner) ---- */
 /** Unhides everything. For when you are working on the system yourself. */
 function showAllTabsV19() {
+  var deny8 = editorOnlyV20_8_('showAllTabsV19'); if (deny8) return deny8;
   var S = ss(), n = 0;
   S.getSheets().forEach(function (sh) {
     try { if (sh.isSheetHidden()) { sh.showSheet(); n++; } } catch (e) {}
@@ -3866,7 +4092,7 @@ function showAllTabsV19() {
 }
 
 /* ---- ported from zz (effective winner) ---- */
-function refreshTraineeSkillsViewV19(name, view) {
+function refreshTraineeSkillsViewV19_(name, view) {
   var S = ss();
   var sh = S.getSheetByName(TAB.TRAINEE_SKILLS);
   if (!sh) return;
@@ -3904,6 +4130,7 @@ function refreshTraineeSkillsViewV19(name, view) {
 
 /* ---- ported from zz (effective winner) ---- */
 function buildTraineeSkillsViewV19() {
+  var deny8 = editorOnlyV20_8_('buildTraineeSkillsViewV19'); if (deny8) return deny8;
   var S = ss();
   var sh = S.getSheetByName(TAB.TRAINEE_SKILLS);
   if (!sh) sh = S.insertSheet(TAB.TRAINEE_SKILLS);
@@ -3934,7 +4161,7 @@ function buildTraineeSkillsViewV19() {
     .setFontColor(TV.GOLDD).setVerticalAlignment('middle');
   sh.getRange('C4').setDataValidation(
     SpreadsheetApp.newDataValidation()
-      .requireValueInList([''].concat(traineeList()), true)
+      .requireValueInList([''].concat(traineeList_()), true)
       .setAllowInvalid(false).build())
     .setBackground('#fff7dc').setFontFamily('Inter').setFontWeight('bold')
     .setFontSize(12).setVerticalAlignment('middle');
@@ -3958,7 +4185,7 @@ function buildTraineeSkillsViewV19() {
   sh.setFrozenRows(4);
   SpreadsheetApp.flush();
 
-  refreshTraineeSkillsViewV19(String(sh.getRange('C4').getValue() || ''),
+  refreshTraineeSkillsViewV19_(String(sh.getRange('C4').getValue() || ''),
                              String(sh.getRange('E4').getValue() || ''));
 
   var msg = TAB.TRAINEE_SKILLS + ' rebuilt with a view selector.\n\n' +
@@ -4008,7 +4235,7 @@ function syncNewTraineeV19_(name) {
     } catch (t) {}
 
     if (gaps.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Trainee Added : ' + name + ' : Record Incomplete',
         name + ' was added to 01 TRAINEE MASTER and the forms have been updated.\n\n' +
         'The following are still blank and the record is not fully usable until they are filled:\n  - ' +
@@ -4243,6 +4470,7 @@ function portalHtmlV19_() {
 
 /* ---- ported from zz (effective winner) ---- */
 function portalUrlV19() {
+  var deny8 = editorOnlyV20_8_('portalUrlV19'); if (deny8) return deny8;
   var url = '';
   try { url = ScriptApp.getService().getUrl() || ''; } catch (e) {}
   var lines = ['FIELD TRAINING PORTAL'];
@@ -4266,6 +4494,7 @@ function portalUrlV19() {
 /* ---- ported from zz (effective winner) ---- */
 /** Reports exactly what is in the portal file and what got injected. */
 function checkPortalV19() {
+  var deny8 = editorOnlyV20_8_('checkPortalV19'); if (deny8) return deny8;
   var lines = ['PORTAL PRE-DEPLOY CHECK'];
   var ok = true;
 
@@ -4352,9 +4581,9 @@ function applySkillsLayoutV19_() {
       .setFontWeight('bold').setFontColor('#c9a227');
     sh.getRange('V2').setValue('Selected trainee');
     var current = String(sh.getRange('W2').getValue() || '');
-    if (current && traineeList().indexOf(current) < 0) current = '';
+    if (current && traineeList_().indexOf(current) < 0) current = '';
     sh.getRange('W2').setDataValidation(
-      SpreadsheetApp.newDataValidation().requireValueInList([''].concat(traineeList()), true)
+      SpreadsheetApp.newDataValidation().requireValueInList([''].concat(traineeList_()), true)
         .setAllowInvalid(false).build())
       .setBackground('#fff7dc').setValue(current);
     var kpis = [
@@ -4608,7 +4837,7 @@ function refreshSkillValidationQueueV19_() {
   armQueueValidationV20_(queue);
 
   // and refresh the review flags for anything newly added
-  try { runSkillAuditV20(); } catch (e) {}
+  try { runSkillAuditV20_(); } catch (e) {}
 }
 
 /* ---------------------------------------------------------------- *
@@ -4684,7 +4913,7 @@ function sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRowCount, queue
       'Check 01 TRAINEE MASTER, 15 SKILL CATALOG and 16 SKILLS, then re-run ' +
       'rebuildSkillMatrixV19_(). The requests are still OPEN and safe.';
     systemLog_('ERROR', 'QUEUE SWEEP REFUSED', why.slice(0, 400));
-    try { sendMail(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
+    try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
     return 0;
   }
 
@@ -4735,6 +4964,13 @@ function sortQueueByTraineeV20_(sheet) {
 /* ---- ported from zz (effective winner) ---- */
 /** Computes the checks and writes the flags onto the queue. */
 function runSkillAuditV20() {
+  var deny8 = editorOnlyV20_8_('runSkillAuditV20'); if (deny8) return deny8;
+  return runSkillAuditV20_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. runSkillAuditV20() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function runSkillAuditV20_() {
   var q = ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q || q.getLastRow() < 5) return 'Queue is empty.';
 
@@ -4940,7 +5176,7 @@ function setupQueueReviewV20() {
   var msg = 'REVIEW column added to the validation queue.\n\n' +
     'It sits to the right of everything the existing code reads, so the\n' +
     'recording process is unaffected.\n\n' +
-    'Now run runSkillAuditV20().';
+    'Now run runSkillAuditV20_().';
   Logger.log(msg);
   systemLog_('INFO', 'QUEUE REVIEW COLUMN ADDED', 'column ' + QUEUE_REVIEW_COL_V20);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
@@ -4950,6 +5186,7 @@ function setupQueueReviewV20() {
 /* ---- ported from zz (effective winner) ---- */
 /** Read only. Confirms all six are present, titled, and accepting. */
 function checkAllFormsV19() {
+  var deny8 = editorOnlyV20_8_('checkAllFormsV19'); if (deny8) return deny8;
   var ids = [];
   try {
     ids = JSON.parse(PropertiesService.getScriptProperties()
@@ -5019,6 +5256,7 @@ function checkAllFormsV19() {
 /* ---- ported from zz (effective winner) ---- */
 /** READ ONLY. The whole picture. */
 function cleanupReportV19() {
+  var deny8 = editorOnlyV20_8_('cleanupReportV19'); if (deny8) return deny8;
   var S = ss();
   var L = ['CLEANUP REPORT', ''];
 
@@ -5114,7 +5352,7 @@ function cleanupReportV19() {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function evalAlerts(v) {
+function evalAlerts_(v) {
   var t = v[EV.TRAINEE], fto = v[EV.FTO], dt = v[EV.SHIFTDATE];
 
   // ---- NEW: any domain scored 1 alerts the TCO same day, no opt-in ----
@@ -5123,7 +5361,7 @@ function evalAlerts(v) {
     if (String(v[12 + i]) === '1') unsafe.push(DOMAIN_NAMES[i]);
   }
   if (unsafe.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
       'URGENT : Unsafe Score (1) : ' + t + ' : ' + unsafe.join(', '),
       'FTO ' + fto + ' scored ' + t + ' UNSAFE on ' + dt + ' in: ' + unsafe.join(', ') +
       '\nDocumented Situation: ' + (v[19] || '(missing : follow up, this is required)') +
@@ -5132,7 +5370,7 @@ function evalAlerts(v) {
   }
 
   if (v[EV.CS] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'URGENT : Controlled-Substance Issue Reported : ' + t,
       'Reported by ' + fto + ' on ' + dt + '. See 02 FTO SHIFT EVAL RAW and SOP 402.1. Same-shift handling required.\nDetail: ' + (v[EV.RFDETAIL] || '(see evaluation row)'));
   }
@@ -5140,72 +5378,72 @@ function evalAlerts(v) {
   // hears about it, and nobody else does, because a documentation problem is
   // a training matter and not a safety alert.
   if (v[EV.DOCISSUE] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Documentation Issue Reported : ' + t,
       'Reported by ' + fto + ' on ' + dt + '.\nDetail: ' +
       (v[EV.RFDETAIL] || '(none entered on the evaluation)') +
       '\nFull entry on 02 FTO SHIFT EVAL RAW.');
   }
   if (v[EV.REDFLAG] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
       'URGENT : Field Training Concern : ' + t,
       'Red flag reported by ' + fto + ' on ' + dt + '.\nDetail: ' + (v[EV.RFDETAIL] || '(none entered : follow up)') + '\nFull entry on 02 FTO SHIFT EVAL RAW. Handle same shift.');
   }
   if (v[EV.CLIN] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
       'Clinical Readiness Disagreement : ' + t + ' : Medical Director Review',
       'Filed by ' + fto + ' on ' + dt + '.\nStrength noted: ' + v[EV.STRENGTH] + '\nImprovement noted: ' + v[EV.IMPROVE] + '\nYour decision governs per the FTO Guide.');
-    queueAdd(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
+    queueAdd_(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
   }
   if (v[EV.NRT] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'NRT Designation Filed : ' + t,
       'Filed by ' + fto + ' after documented remediation.\nPrior coaching: ' + v[EV.PRIOR] + '\nStill not improving: ' + v[EV.NOTIMP] + '\nDecision due within 72 hours: extend, reassign, or release. Queue row created.');
-    queueAdd(t, 'NRT outcome : extend / reassign / release');
+    queueAdd_(t, 'NRT outcome : extend / reassign / release');
   }
   if (v[EV.ADV] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Decision Required (72h) : Advancement : ' + t,
       'Requested by ' + fto + ' on ' + dt + '. Clock started; return the decision to the FTO.');
-    queueAdd(t, 'Advancement review');
+    queueAdd_(t, 'Advancement review');
   }
   if (v[EV.TOREV] === 'Yes' && v[EV.ADV] !== 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Training Officer Review Requested : ' + t,
       'Requested by ' + fto + ' on ' + dt + '. See the evaluation row on 02.');
   }
 }
 
 /* ---- ported from master (effective winner) ---- */
-function reflectAlerts(v) {
+function reflectAlerts_(v) {
   // v: 0 ts, 1 trainee, 10 concern flag, 11 concern detail
   if (v[10] === 'Yes') {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Trainee Direct Concern : ' + v[1],
       'Submitted ' + v[2] + '.\n' + (v[11] || '') + '\nFull entry on 03 SELF-REFLECTION RAW.');
   }
 }
 
 /* ---- ported from master (effective winner) ---- */
-function urgentAlerts(v) {
+function urgentAlerts_(v) {
   // v: 0 ts, 1 contacted, 2 reporter, 3 role, 4 trainee, 5 date, 6 shift, 7 category, 8 what, 9 action
-  sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+  sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
     'URGENT : Field Training Concern : ' + v[4],
     v[7] + ' reported by ' + v[2] + ' (' + v[3] + ') on ' + v[5] + ', Shift ' + v[6] + '.\nWhat happened: ' + v[8] + '\nImmediate action: ' + v[9] + '\nContacted TCO: ' + v[1] + '\nFull entry on 04 URGENT CONCERNS RAW. Handle same shift.');
   if (String(v[7]).indexOf('Controlled substance') >= 0) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'URGENT : Controlled-Substance Issue Reported : ' + v[4],
       'Reported via Urgent Concern by ' + v[2] + ' on ' + v[5] + '. See 04 and SOP 402.1. Same-shift handling required.');
   }
   if (String(v[7]).indexOf('Clinical readiness') >= 0) {
-    sendMail(CONFIG.MD_EMAIL,
+    sendMail_(CONFIG.MD_EMAIL,
       'Clinical Readiness Concern : ' + v[4] + ' : Medical Director Awareness',
       'Filed by ' + v[2] + ' on ' + v[5] + '. Summary: ' + v[8]);
   }
 }
 
 /* ---- ported from master (effective winner) ---- */
-function queueAdd(trainee, type, owner) {
+function queueAdd_(trainee, type, owner) {
   // First empty row inside the seeded 300-row queue; never append outside its formulas.
   // v20.8: the owner is the person the item waits on. A Medical Director review
   // belongs to the Medical Director; everything else stays with the Division Chief.
@@ -5227,7 +5465,7 @@ function queueAdd(trainee, type, owner) {
 /** One press: for every non-snoozed overdue trainee, email their shift
  *  supervisor (TCO copied) to have the FTO submit this shift, then
  *  snooze that trainee for SNOOZE_DAYS. */
-function remindOverdue() {
+function remindOverdue_() {
   var S = ss();
   var ctl = S.getSheetByName(TAB.CONTROL);
   var OV = ctl.getRange('B5').getValue();
@@ -5240,7 +5478,10 @@ function remindOverdue() {
   sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
 
   var eng = S.getSheetByName(TAB.ENGINE);
-  var rows = eng.getRange(5, 1, 40, 23).getValues();
+  // v20.8 (D-11): active trainees only, every engine row (it read 40 rows with
+  // no filter and mailed supervisors about people already cleared or closed).
+  var engRow = [];
+  var rows = activeEngineRowsV20_8_(23, engRow);
   var sent = 0;
   for (var i = 0; i < rows.length; i++) {
     var name = rows[i][0], fto = rows[i][3], days = rows[i][8], snooze = rows[i][21];
@@ -5249,7 +5490,7 @@ function remindOverdue() {
     var shift = shiftByFto[String(fto || '')] || '';
     var target = supByShift[shift];
     var to = (target ? String(target.email) + ',' : '') + CONFIG.TCO_EMAIL;
-    sendMail(to,
+    sendMail_(to,
       'Evaluation Overdue : ' + name + ' : ' + days + ' Days',
       'FTO ' + (fto || 'unassigned') + ' has not submitted a shift evaluation for ' + name +
       ' in ' + days + ' days (standard: ' + OV + ').\n\n' +
@@ -5257,7 +5498,7 @@ function remindOverdue() {
       HUB_URL + '\n\n' +
       'This is an automated reminder from the Field Training tracking system. It will not repeat for ' +
       SNOOZE_DAYS + ' days.');
-    eng.getRange(5 + i, 23).setValue(new Date());
+    eng.getRange(engRow[i], 23).setValue(new Date());
     sent++;
   }
   try { S.toast(sent ? sent + ' reminder(s) sent and snoozed ' + SNOOZE_DAYS + ' days.' : 'Nothing overdue to remind.', 'SCEMS'); } catch (t) {}
@@ -5266,24 +5507,27 @@ function remindOverdue() {
 
 /* ---- ported from master (effective winner) ---- */
 /** v4: v3 plus the audit flag count now includes column G (phase mismatch). */
-function dailyChecks() {
+function dailyChecks(e) {
+  var deny8 = clockTriggerOnlyV20_8_('dailyChecks', e); if (deny8) return deny8;
   var S = ss();
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
-  var master = S.getSheetByName(TAB.MASTER).getRange(5, 1, 40, 9).getValues();
+  // v20.8 (D-11): every master row, not the first 40.
+  var masterSh = S.getSheetByName(TAB.MASTER);
+  var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
   var ftoByTrainee = {}, phaseByTrainee = {};
   master.forEach(function (r) {
     if (r[0]) { ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6]; }
   });
 
   var overdue = [];
-  engineRows().forEach(function (r) {
+  engineRows_().forEach(function (r) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
       overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' + (ftoByTrainee[r[0]] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Overdue : No Evaluation in Over ' + threshold + ' Days : ' + overdue.length + ' Trainee(s)',
       'Active trainees require current records.\n\n' + overdue.join('\n') + '\n\nSubmit via the Field Training Hub.');
   }
@@ -5304,19 +5548,20 @@ function dailyChecks() {
       });
     });
     if (flags.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Pattern Flag : Domain Below Standard x2',
         flags.join('\n') + '\n\nConsider a coaching plan per the Oversight Dashboard thresholds.');
     }
   }
 
   var q = S.getSheetByName(TAB.QUEUE);
-  var qv = q.getRange(5, 1, 296, 6).getValues();
+  var qv = q.getRange(5, 1, 296, 9).getValues();
   var today = new Date(); today.setHours(0, 0, 0, 0);
   var breached = [], mdBreached = false;
   qv.forEach(function (r) {
-    var trainee = r[1], due = r[4], decision = r[5];
-    if (!trainee || decision) return;
+    var trainee = r[1], due = r[4];
+    // v20.8 (D-11): a row closed by STATUS is closed, DECISION blank or not.
+    if (!trainee || decisionQueueRowClosedV20_8_(r)) return;
     if (due instanceof Date && due < today) {
       breached.push(trainee + ' : ' + r[2] + ' : was due ' +
         Utilities.formatDate(due, 'America/New_York', 'MM/dd'));
@@ -5325,7 +5570,7 @@ function dailyChecks() {
     }
   });
   if (breached.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
       'BREACH : 72-Hour Decision Window Missed : ' + breached.length + ' Item(s)',
       'These Decision-Required items are past their 72-hour window with no documented decision. The 72-hour promise is the credibility of the reporting system.\n\n' +
       breached.join('\n') + '\n\nFile the decision through the Decision Record form today.');
@@ -5345,7 +5590,7 @@ function dailyChecks() {
       }
     });
     if (stale.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Open Urgent Concerns Past 7 Days : ' + stale.length,
         'These urgent concerns have no Resolution entered on tab 04 column K:\n\n' +
         stale.join('\n') + '\n\nDocument the outcome and the close date.');
@@ -5358,7 +5603,7 @@ function dailyChecks() {
     r.forEach(function (c) { if (c === 'FLAG') flagCount++; });
   });
   if (flagCount > 0) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Audit Flags Standing : ' + flagCount,
       flagCount + ' FLAG(s) are burning on 13 AUDIT - EXCEPTION LOG. Review, act, and log each one on the FLAG REVIEW LOG at the bottom of the tab.');
   }
@@ -5379,16 +5624,16 @@ function dailyChecks() {
       }
     });
     if (stuck.length) {
-      sendMail(CONFIG.TCO_EMAIL,
+      sendMail_(CONFIG.TCO_EMAIL,
         'Advancement Approved but Phase Not Updated : ' + stuck.length,
         'These advancements were approved over 48 hours ago and the trainee\'s Current Phase on 01 TRAINEE MASTER has not moved. Phase-scoped counts are stale until it does.\n\n' + stuck.join('\n'));
     }
   }
   // v20.1: keep the trust surfaces current after the daily pass
-  try { refreshAnalyticsV20_1(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
+  try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
   // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt
   // only by interactive menu actions, so it kept showing items closed months ago.
-  try { refreshHomeNowV20_1(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
+  try { refreshHomeNowV20_1_(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
 }
 
 /* ---- ported from master (effective winner) ---- */
@@ -5438,8 +5683,9 @@ function compactEvidenceV19_(trainee, skillId) {
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return '';
   var data = m.getRange(5, 1, m.getLastRow() - 4, 20).getValues();
+  var want = normalizeNameV20_1_(trainee);     // v20.8 (A-R09): the same key on both sides
   for (var i = 0; i < data.length; i++) {
-    if (String(data[i][0]).trim() !== String(trainee).trim()) continue;
+    if (normalizeNameV20_1_(data[i][0]) !== want) continue;
     if (String(data[i][9]).trim() !== String(skillId).trim()) continue;
     return (Number(data[i][10]) || 0) + '  /  ' + (Number(data[i][11]) || 0) +
            '  /  ' + (Number(data[i][12]) || 0) + '  /  ' + (Number(data[i][13]) || 0);
@@ -5570,7 +5816,9 @@ function rebuildSkillMatrixV19_() {
           ' independent / ' + c.minDates + ' date(s) / ' + c.minFtos + ' FTO(s).';
         if (latestDecision && latestDecision[9]) note += ' Latest decision: ' + latestDecision[9];
         output.push([
-          name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
+          // v20.8 (A-R09): the master cell as written (the engine's COUNTIFS
+          // matches it); every join above uses the normalised key.
+          person.raw || name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
           lastEvidence ? lastEvidence[6] : '', person.level, readiness, signoffStatus,
           c.domain, c.id, successful.length, independent.length,
           state.distinctDates, state.distinctFtos, latestOutcome,
@@ -5601,7 +5849,7 @@ function rebuildSkillMatrixV19_() {
                : 'The matrix was already empty; nothing changed.');
     systemLog_('ERROR', 'MATRIX REBUILD PRODUCED NOTHING', why);
     if (hadRows) {
-      try { sendMail(CONFIG.TCO_EMAIL, 'SCEMS : matrix rebuild produced nothing', why +
+      try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : matrix rebuild produced nothing', why +
         '\n\nCheck 01 TRAINEE MASTER for trainees and 15 SKILL CATALOG for rows marked ' +
         'ACTIVE. Nothing was cancelled and no records were touched.'); } catch (e) {}
       return;
@@ -5735,7 +5983,7 @@ function syncSkillQuickLogFormV19_() {
   var form = getStoredFormV19_(SKILL_FORM_TITLE_V19);
   if (!form) return;
   var choices = approvedSkillChoicesV19_();
-  var trainees = traineeList(), ftos = ftoList();
+  var trainees = traineeList_(), ftos = ftoList_();
   form.getItems(FormApp.ItemType.LIST).forEach(function (it) {
     var item = it.asListItem(), title = item.getTitle();
     if (title === 'FTO name' && ftos.length) item.setChoiceValues(ftos);
@@ -6062,6 +6310,7 @@ function evidenceExistsForResponseV20_2_(responseId) {
 /** PUBLIC HANDLER — name preserved; the form-bound triggers on all four
  *  skills forms keep firing. Fully idempotent via the response ID. */
 function onSkillsGridSubmitV20(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onSkillsGridSubmitV20', e); if (deny8) return deny8;
   var responseId = '', formId = '', formTitle = '';
   try { responseId = e.response.getId(); } catch (err0) {}
   try {
@@ -6224,7 +6473,7 @@ function onSkillsGridSubmitV20(e) {
 
       if (!prospective.length) {
         if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', 'no stages tapped; nothing recorded', '0');
-        sendMail(CONFIG.TCO_EMAIL, 'Skills Quick Log : nothing recorded',
+        sendMail_(CONFIG.TCO_EMAIL, 'Skills Quick Log : nothing recorded',
           ftoName + ' submitted the Skills Quick Log for ' + traineeName +
           ' but did not tap a stage for any skill.\n\nNothing was recorded.');
         systemLog_('WARN', 'SKILLS SUBMISSION EMPTY', ftoName + ' for ' + traineeName + ' | ' + key);
@@ -6255,7 +6504,7 @@ function onSkillsGridSubmitV20(e) {
         }
       }
       if (rejected > 0) {
-        sendMail(CONFIG.TCO_EMAIL,
+        sendMail_(CONFIG.TCO_EMAIL,
           'Skill evidence rejected : ' + (traineeName || 'unresolved trainee') + ' : ' + rejected + ' event(s)',
           'Submission ' + key + ' by ' + (ftoName || 'unresolved FTO') + '.\n\n' +
           accepted + ' event(s) accepted, ' + rejected + ' rejected and quarantined with full detail on ' +
@@ -6273,7 +6522,7 @@ function onSkillsGridSubmitV20(e) {
         var unsafeRejected = unsafe.filter(function (ev) {
           return ev.validation !== EV_ACCEPTED_V19;
         });
-        sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+        sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
           'URGENT : Skill Event Unsuccessful / Unsafe : ' + traineeName,
           'FTO ' + ftoName + ' recorded ' + unsafe.length + ' unsuccessful/unsafe skill event(s) on ' +
           dateKeyV20_1_(shiftDate) + ':\n\n' +
@@ -6290,7 +6539,7 @@ function onSkillsGridSubmitV20(e) {
           '\n\nReview the Skill Evidence Log and determine immediate training restrictions.');
       }
       if (unparsedAll.length) {
-        sendMail(CONFIG.TCO_EMAIL, 'Skills Quick Log : repetitions not understood',
+        sendMail_(CONFIG.TCO_EMAIL, 'Skills Quick Log : repetitions not understood',
           ftoName + ' logged skills for ' + traineeName + ' on ' + dateKeyV20_1_(shiftDate) + '.\n\n' +
           'These repetition entries could not be matched to exactly one skill,\n' +
           'so each counted as one:\n\n  ' + unparsedAll.join('\n  ') +
@@ -6334,6 +6583,7 @@ function handleSkillQuickLogV19_(vals, e) {
 /** READ-ONLY: form scope, evidence rules, idempotency wiring, provenance
  *  coverage, and queue agreement. Writes nothing anywhere. */
 function verifySkillsV20_1() {
+  var deny8 = editorOnlyV20_8_('verifySkillsV20_1'); if (deny8) return deny8;
   var L = ['SKILLS VERIFICATION — READ ONLY', ''];
 
   L.push(verifyLevelFormsV20_1());
@@ -6395,7 +6645,10 @@ function verifySkillsV20_1() {
 }
 
 /* Legacy menu names → safe no-ops (pattern retained from v19.0.4). */
-function buildSkillsSystem() { return installSkillsV19(); }
+function buildSkillsSystem() {
+  var deny8 = editorOnlyV20_8_('buildSkillsSystem'); if (deny8) return deny8;
+  return installSkillsV19();
+}
 
 function recordSkillDirectV20_1() {
   if (!gateV20_2_('RECORD WITNESSED SKILL')) return;
@@ -6521,7 +6774,7 @@ function recordSkillDirectV20_1() {
   }
   var out = recordDecisionForRowV20_1_(rowNum);
   var homeNote = '';
-  try { refreshHomeNowV20_1(); homeNote = '\nHOME page updated.'; } catch (eH) {}
+  try { refreshHomeNowV20_1_(); homeNote = '\nHOME page updated.'; } catch (eH) {}
   ui.alert(out + homeNote);
 }
 
@@ -6570,9 +6823,10 @@ function recordSkillDirectV20_1() {
 function openQueueRowV19_(trainee, key) {
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) return -1;
-  var rows = q.getRange(5, 1, 296, 6).getValues();
+  var rows = q.getRange(5, 1, 296, 9).getValues();
   for (var i = 0; i < rows.length; i++) {
-    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !rows[i][5] &&
+    // v20.8 (D-11): open means not closed by the one closure rule.
+    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !decisionQueueRowClosedV20_8_(rows[i]) &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
@@ -6751,6 +7005,7 @@ function deciderAuthorityV20_1_(decidedByText) {
  * ---------------------------------------------------------------- */
 
 function onSheetEdit(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onSheetEdit', e); if (deny8) return deny8;
   try {
     var sh = e.range.getSheet();
     // v20.8: a real edit event carries a Range; google.script.run cannot send one.
@@ -6794,7 +7049,7 @@ function onSheetEdit(e) {
 
     if (name === TAB.TRAINEE_SKILLS && e.range.getRow() === 4 &&
         (e.range.getColumn() === 3 || e.range.getColumn() === 5)) {
-      refreshTraineeSkillsViewV19(
+      refreshTraineeSkillsViewV19_(
         String(sh.getRange('C4').getValue() || ''),
         String(sh.getRange('E4').getValue() || ''));
       return;
@@ -6816,7 +7071,7 @@ function onSheetEdit(e) {
     if (name === 'HOME') {
       var r = e.range.getRow(), c = e.range.getColumn();
       if (r === 10 && c === 11 && e.value === 'TRUE') {
-        e.range.setValue(false); remindOverdue(); return;
+        e.range.setValue(false); remindOverdue_(); return;
       }
       if (r < 26 || r > 27 || e.value !== 'TRUE') return;
       var idx = (r - 26) * 3 + (c - 2) / 3;
@@ -6962,7 +7217,7 @@ function recordDecisionForRowV20_1_(row) {
       (supersedes ? ' | supersedes ' + supersedes : '') +
       (authority.verified ? '' : ' | IDENTITY UNVERIFIED'));
     if (!authority.verified) {
-      sendMail(CONFIG.TCO_EMAIL, 'Decision recorded without verified identity : ' + decisionId,
+      sendMail_(CONFIG.TCO_EMAIL, 'Decision recorded without verified identity : ' + decisionId,
         trainee + ' / ' + skill + ' / ' + decision + ' recorded with DECIDED BY "' + decidedBy +
         '".\nThe platform did not reveal the editing account, so identity is attested, not verified.\n' +
         'If this was not you or your designee, run the revocation workflow.');
@@ -7015,6 +7270,7 @@ function recordPendingDecisionsV20_1() {
  *  type. Reports phantom RECORDED rows, status lag, stranded rows, and
  *  type contradictions. Never "fixes" anything itself. */
 function reconcileDecisionsV20() {
+  var deny8 = editorOnlyV20_8_('reconcileDecisionsV20'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   var idx = signoffIndexV20_1_();
   var L = ['QUEUE ↔ SIGN-OFF RECONCILIATION (ID-matched) — READ ONLY', ''];
@@ -7097,6 +7353,7 @@ function reconcileDecisionsV20() {
 /** READ-ONLY preview of every stranded decision with its proposed
  *  disposition and every governance flag (e.g. closed trainee). */
 function previewStrandedDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('previewStrandedDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   var closed = {}, onMaster = {};
@@ -7237,7 +7494,7 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
     }
     systemLog_('INFO', 'ADVANCEMENT APPLIED',
       rec.name + ' : ' + rec.phase + ' → ' + newPhase + ' effective ' + dateKeyV20_1_(eff) + ' by ' + decidedBy);
-    sendMail(CONFIG.TCO_EMAIL, 'Advancement applied : ' + rec.name + ' → ' + newPhase,
+    sendMail_(CONFIG.TCO_EMAIL, 'Advancement applied : ' + rec.name + ' → ' + newPhase,
       rec.name + ' advanced from ' + rec.phase + ' to ' + newPhase + ' effective ' +
       dateKeyV20_1_(eff) + '.\nDecided by: ' + decidedBy + '\nRationale: ' + (rationale || '(none)') +
       '\n\nMaster, phase-start date, and assignment history were updated together.');
@@ -7327,7 +7584,10 @@ function closeTraineeV20_1() {
 }
 
 /** Legacy menu name preserved; same safe implementation. */
-function archiveTrainee() { return closeTraineeV20_1(); }
+function archiveTrainee() {
+  var deny8 = editorOnlyV20_8_('archiveTrainee'); if (deny8) return deny8;
+  return closeTraineeV20_1();
+}
 
 /* ---------------------------------------------------------------- *
  *  Legacy decision linker : labels pre-v20.1 sign-off rows with the
@@ -7374,6 +7634,7 @@ function legacyLinkPlanV20_1_() {
 
 /** READ-ONLY preview of the legacy linkage. */
 function previewLinkDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('previewLinkDecisionsV20_1'); if (deny8) return deny8;
   var plan = legacyLinkPlanV20_1_();
   var L = ['LEGACY DECISION LINK PREVIEW — READ ONLY. Nothing was written.', ''];
   L.push('Will link : ' + plan.links.length);
@@ -7428,6 +7689,7 @@ function applyLinkDecisionsV20_1(confirmToken) {
  *  Closed-trainee rows are left alone (they go through the stranded
  *  workflow). Shows a count and asks once before doing anything. */
 function approveAllReadyV20_1() {
+  var deny8 = editorOnlyV20_8_('approveAllReadyV20_1'); if (deny8) return deny8;
   // SPEC-v20.2.md #4 — bulk approval of permanent clinical records cannot
   // survive the rule this release exists to draw. It wrote "Evidence
   // thresholds met, FTO recommendation accepted" under a named decider,
@@ -7603,7 +7865,7 @@ function workMyQueueV20_1() {
 
   var homeNote = '';
   if (approved + returned > 0) {
-    try { refreshHomeNowV20_1(); homeNote = '\nHOME page updated.'; } catch (eH) {}
+    try { refreshHomeNowV20_1_(); homeNote = '\nHOME page updated.'; } catch (eH) {}
   }
 
   var summary = 'DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
@@ -7617,11 +7879,21 @@ function workMyQueueV20_1() {
 
 /** Rebuild the HOME action panel + counter tiles right now. */
 function refreshHomeNowV20_1() {
+  var deny8 = editorOnlyV20_8_('refreshHomeNowV20_1'); if (deny8) return deny8;
+  return refreshHomeNowV20_1_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. refreshHomeNowV20_1() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function refreshHomeNowV20_1_() {
   var out = [];
-  try { out.push(String(refreshActionPanelV19())); }
+  try { out.push(String(refreshActionPanelV19_())); }
   catch (e1) { out.push('Action panel refresh failed: ' + e1); }
-  try { out.push(String(homeCountersV20_1())); }
+  try { out.push(String(homeCountersV20_1_())); }
   catch (e2) { out.push('Counter tiles refresh failed: ' + e2); }
+  // v20.8 (A-R10): the status line says where alerts are going (read only).
+  try { out.push('HOME status line: ' + homeStatusLineV20_8_()); }
+  catch (e4) { out.push('HOME status line not written: ' + e4); }
   try {
     if (PropertiesService.getScriptProperties().getProperty('QUEUE_LIVE_VIEW') === '1') {
       queueLiveFilterApplyV20_1_();
@@ -7739,10 +8011,10 @@ function approveTraineeOnViewV20_1() {
 
   var homeNote = '';
   if (approved + returned > 0) {
-    try { refreshHomeNowV20_1(); homeNote = '\nTab 20 live view and HOME updated.'; } catch (eH) {}
+    try { refreshHomeNowV20_1_(); homeNote = '\nTab 20 live view and HOME updated.'; } catch (eH) {}
   }
   try {
-    refreshTraineeSkillsViewV19(picked, String(view.getRange('E4').getValue() || ''));
+    refreshTraineeSkillsViewV19_(picked, String(view.getRange('E4').getValue() || ''));
     if (approved + returned > 0) homeNote += '\nTab 23 repainted.';
   } catch (eV) {}
 
@@ -7797,13 +8069,10 @@ function handoverCardBodyV19_(traineeName) {
   L.push('');
 
   // ---- where they are ----
-  var eng = S.getSheetByName(TAB.ENGINE);
   var e = null;
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
-    }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
   }
   L.push('WHERE THEY ARE');
   L.push('  Phase        : ' + (rec.phase || 'not set') +
@@ -7890,7 +8159,8 @@ function handoverCardBodyV19_(traineeName) {
 }
 
 /** Monday status cards — Active trainees only (Cleared / Closed do not get mail). */
-function traineeStatusCards() {
+function traineeStatusCards(e) {
+  var deny8 = clockTriggerOnlyV20_8_('traineeStatusCards', e); if (deny8) return deny8;
   var S = ss();
   var emailByTrainee = {};
   var skipped = [];
@@ -7916,13 +8186,13 @@ function traineeStatusCards() {
       'Next decision due: ' + due + '\n' +
       'Note: ' + (r[11] || '') + '\n\n' +
       'Questions about your status go to your FTO or the Training and Compliance Officer.';
-    sendMail(emailByTrainee[r[0]], 'Your Field Training Status : Week of ' +
+    sendMail_(emailByTrainee[r[0]], 'Your Field Training Status : Week of ' +
       Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd'), body);
     sentN++;
   });
   reportBulkTruncationV20_2_('Trainee status cards', sentN, unsent);
   if (skipped.length) {
-    sendMail(CONFIG.TCO_EMAIL,
+    sendMail_(CONFIG.TCO_EMAIL,
       'Trainee Cards : ' + skipped.length + ' Trainee(s) Have No Email on File',
       'These Active trainees received no status card because TRAINEE EMAIL on 01 TRAINEE MASTER is blank:\n\n' +
       skipped.join('\n') + '\n\nAdd their email addresses so they get their Monday card.');
@@ -7931,7 +8201,8 @@ function traineeStatusCards() {
 
 /* ---- ported from master (effective winner) ---- */
 /** v3: branded HTML snapshot. */
-function supervisorDigest() {
+function supervisorDigest(e) {
+  var deny8 = clockTriggerOnlyV20_8_('supervisorDigest', e); if (deny8) return deny8;
   var S = ss();
   var ctl = S.getSheetByName(TAB.CONTROL);
   var threshold = ctl.getRange('B5').getValue();
@@ -7962,7 +8233,7 @@ function supervisorDigest() {
   activeTraineesV20_1_().forEach(function (t) { activeNames[t.name] = true; });
 
   var byShift = {};
-  engineRows().forEach(function (r) {
+  engineRows_().forEach(function (r) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
     if (!activeNames[name]) return; // Cleared / Closed stay off the Monday digest
@@ -8025,9 +8296,9 @@ function supervisorDigest() {
     var text = shift + ' SHIFT; FIELD TRAINING SNAPSHOT : Week of ' + week + '\n\n' + textBlocks.join('\n\n');
     var target = supByShift[shift];
     if (shift === 'UNASSIGNED' || !target) {
-      sendHtmlMail(CONFIG.TCO_EMAIL, 'Supervisor Snapshot : trainees with no shift mapping', text, html);
+      sendHtmlMail_(CONFIG.TCO_EMAIL, 'Supervisor Snapshot : trainees with no shift mapping', text, html);
     } else {
-      sendHtmlMail(String(target.email), shift + ' Shift; Field Training Snapshot : ' + week, text, html);
+      sendHtmlMail_(String(target.email), shift + ' Shift; Field Training Snapshot : ' + week, text, html);
     }
     digestSent++;
   });
@@ -8037,7 +8308,8 @@ function supervisorDigest() {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function systemHeartbeat() {
+function systemHeartbeat(e) {
+  var deny8 = clockTriggerOnlyV20_8_('systemHeartbeat', e); if (deny8) return deny8;
   var problems = [];
   var S = ss();
 
@@ -8100,7 +8372,7 @@ function systemHeartbeat() {
   } catch (e) {}
 
   if (problems.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
       'SYSTEM HEALTH : ' + problems.length + ' Issue(s) Need Attention : Field Training Tracker',
       'The weekly self-test found problems. Alerts and automation may not be reliable until these are fixed:\n\n' +
       problems.map(function (p, i) { return (i + 1) + '. ' + p; }).join('\n') +
@@ -8111,7 +8383,8 @@ function systemHeartbeat() {
 
 /* ---- ported from master (effective winner) ---- */
 
-function monthlySnapshot() {
+function monthlySnapshot(e) {
+  var deny8 = clockTriggerOnlyV20_8_('monthlySnapshot', e); if (deny8) return deny8;
   var S = ss();
   var url = 'https://docs.google.com/spreadsheets/d/' + S.getId() + '/export?format=xlsx';
   var blob = UrlFetchApp.fetch(url, {
@@ -8123,7 +8396,7 @@ function monthlySnapshot() {
   var folders = DriveApp.getFoldersByName(BACKUP_FOLDER);
   var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(BACKUP_FOLDER);
   var file = folder.createFile(blob);
-  sendMail(CONFIG.SUPERVISOR_EMAILS,
+  sendMail_(CONFIG.SUPERVISOR_EMAILS,
     'SCEMS Tracker Backup Complete : ' + name,
     'Full workbook snapshot saved:\n' + file.getUrl());
   Logger.log('Backup saved: ' + file.getUrl());
@@ -8186,7 +8459,7 @@ function collectActionItemsV19_() {
     q.getRange(5, 1, Math.min(q.getLastRow() - 4, 296), 9).getValues().forEach(function (r) {
       var who = String(r[1] || '').trim();
       // Positional (DQ_COL_V20_8): F decision, I status. Either one closes it.
-      if (!who || r[5] || /^CLOSED$/i.test(String(r[8] || '').trim())) return;
+      if (!who || decisionQueueRowClosedV20_8_(r)) return;
       var due = r[4] instanceof Date ? r[4] : null;
       var breached = due && due.getTime() < now.getTime();
       var hrs = due ? Math.round((due.getTime() - now.getTime()) / 3600000) : null;
@@ -8364,13 +8637,10 @@ function rollupCardV19_(f) {
 
 function snapshotFactsV19_(name) {
   var rec = traineeRecordV19_(name) || {};
-  var eng = ss().getSheetByName(TAB.ENGINE);
   var e = null;
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
-    }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
   }
   var days = e && e[8] !== '' && e[8] !== null ? Number(e[8]) : null;
   var dayInPhase = e ? Number(e[20]) || 0 : 0;
@@ -8647,6 +8917,21 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
     .setFontColor(TV.MUTE).setWrap(true);
 }
 
+/** v20.8 (CONTRACT Phase 2b rule B; the portal applies the same rule).
+ *  The DECISION values that make a 16 DECISIONS RAW filing a release key.
+ *  Values seen in production: Approved, Released, Reviewed : No Action. Only
+ *  the affirmative two count; adding to this list is a policy decision. */
+var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
+
+/** v20.8 (rule B). True only when a filing is a release key: ITEM TYPE is
+ *  'Advancement review' and DECISION, normalised (trimmed, inner whitespace
+ *  collapsed, case-folded), is exactly 'approved' or 'released'. Anything
+ *  else (e.g. 'Reviewed : No Action', blank, unknown) is not a key. */
+function releaseKeyDecisionV20_8_(itemType, decision) {
+  var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
+  return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
+}
+
 function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var out = {};
   var dec = ss().getSheetByName(TAB.DECISIONS);
@@ -8654,6 +8939,7 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var want = normalizeNameV20_1_(trainee);
   var byRole = {};
   byRole[DUAL_ROLE_TRAINING_V19] = []; byRole[DUAL_ROLE_MEDICAL_V19] = [];
+  out.nonQualifying = [];
   dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues().forEach(function (r) {
     if (!want || normalizeNameV20_1_(r[3]) !== want) return;
     if (String(r[4]).trim() !== String(itemType).trim()) return;
@@ -8661,6 +8947,12 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
     if (sinceMs && ts < sinceMs) return;
     var role = String(r[2] || '').trim();
     if (!byRole[role]) return;
+    // v20.8 (rule B): a filing that does not approve or release is kept on
+    // 16 DECISIONS RAW but is not a key. Fail closed; the caller logs it.
+    if (!releaseKeyDecisionV20_8_(r[4], r[5])) {
+      out.nonQualifying.push({ ts: ts, role: role, by: String(r[1] || '').trim(), decision: String(r[5] || '').trim() });
+      return;
+    }
     byRole[role].push({ ts: ts, by: String(r[1] || '').trim(), byNorm: normalizeNameV20_1_(r[1]),
       decision: String(r[5] || '').trim(), rationale: String(r[6] || '').trim(), effective: r[7] });
   });
@@ -8729,16 +9021,13 @@ function shiftProgressV19_(name) {
     return { ok: false, why: 'no minimum set for ' + (rec.level || 'this level') };
   }
 
-  var eng = ss().getSheetByName(TAB.ENGINE);
   var evals = 0, phaseProgress = '';
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) {
-        evals = Number(rows[i][6]) || 0;
-        phaseProgress = String(rows[i][19] || '').trim();
-        break;
-      }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) {
+      evals = Number(rows[i][6]) || 0;
+      phaseProgress = String(rows[i][19] || '').trim();
+      break;
     }
   }
 
@@ -8773,8 +9062,9 @@ function traineeSkillsV19_(name) {
   var out = { signed: [], ready: [], progress: [], notStarted: [], all: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
+  var want = normalizeNameV20_1_(name);       // v20.8 (A-R09): the same key on both sides
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (String(r[0]).trim() !== String(name).trim()) return;
+    if (normalizeNameV20_1_(r[0]) !== want) return;
     var item = {
       skill: String(r[1] || ''),
       stage: String(r[2] || ''),
@@ -8931,8 +9221,7 @@ function openWorkTotalsV20_1_() {
     var rows = dq.getRange(5, 1, Math.max(dq.getLastRow() - 4, 1), 9).getValues();
     rows.forEach(function (r) {
       if (!r[1]) return;
-      var status = String(r[8] || '').trim();
-      if (status !== 'CLOSED' && !String(r[5] || '').trim()) out.generalDecisionsOpen++;
+      if (!decisionQueueRowClosedV20_8_(r)) out.generalDecisionsOpen++;   // v20.8: the one closure rule
     });
   }
   // v20.8: an urgent concern is open until it has a resolution, a close date
@@ -8958,6 +9247,13 @@ function openWorkTotalsV20_1_() {
  *  the charts read). A failed prerequisite writes 'DATA ERROR' where a
  *  number would go and a health note in the block header. */
 function refreshAnalyticsV20_1() {
+  var deny8 = editorOnlyV20_8_('refreshAnalyticsV20_1'); if (deny8) return deny8;
+  return refreshAnalyticsV20_1_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. refreshAnalyticsV20_1() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function refreshAnalyticsV20_1_() {
   var sh = getSheetOrNullV20_1_(TAB.ANALYTICS);
   if (!sh) return 'Analytics sheet missing.';
   var res = computeAnalyticsV20_1_();
@@ -8999,6 +9295,7 @@ function refreshAnalyticsV20_1() {
 /** READ-ONLY: recomputes source totals and compares them with what the
  *  sheets display right now. Writes nothing, logs nothing, sends nothing. */
 function verifyAnalyticsV20_1() {
+  var deny8 = editorOnlyV20_8_('verifyAnalyticsV20_1'); if (deny8) return deny8;
   var L = ['ANALYTICS VERIFICATION — READ ONLY', ''];
   var res = computeAnalyticsV20_1_();
   var sh = getSheetOrNullV20_1_(TAB.ANALYTICS);
@@ -9053,7 +9350,7 @@ function verifyAnalyticsV20_1() {
   }
   L.push('');
   if (res.problems.length) L.push('DATA ERRORS: ' + res.problems.join('; '));
-  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1() (and see homeCountersV20_1).'
+  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1_() (and see homeCountersV20_1).'
                     : 'Displayed analytics agree with canonical recomputation.');
   var msg = L.join('\n');
   Logger.log(msg);
@@ -9063,6 +9360,13 @@ function verifyAnalyticsV20_1() {
 /** Rewrites the HOME counter tiles from canonical totals so HOME, the
  *  analytics block, the action inbox, and the source tables agree. */
 function homeCountersV20_1() {
+  var deny8 = editorOnlyV20_8_('homeCountersV20_1'); if (deny8) return deny8;
+  return homeCountersV20_1_();
+}
+
+/** v20.8 (TRK-SEC): the work itself. homeCountersV20_1() above is the editor/menu
+ *  entry (editor-only); code, including the daily job, calls this one. */
+function homeCountersV20_1_() {
   var home = getSheetOrNullV20_1_('HOME');
   if (!home) return 'HOME missing.';
   var res = computeAnalyticsV20_1_();
@@ -9084,19 +9388,16 @@ function ftoScoreboardV20_1() {
   } catch (e0) {}
 
   // --- engine facts per trainee ---
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var facts = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var name = String(r[0] || '').trim();
-      if (!name) return;
-      facts[normalizeNameV20_1_(name)] = {
-        evals: Number(r[6]) || 0,
-        daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
-        dayInPhase: Number(r[20]) || 0
-      };
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var name = String(r[0] || '').trim();
+    if (!name) return;
+    facts[normalizeNameV20_1_(name)] = {
+      evals: Number(r[6]) || 0,
+      daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
+      dayInPhase: Number(r[20]) || 0
+    };
+  });
 
   // --- audit flags per trainee ---
   var flags = {};
@@ -9213,7 +9514,7 @@ function ftoScoreboardV20_1() {
   line('Generated from live SCEMS data ' + new Date() + '. Every number traceable on tabs 02 / 21 / 13.');
 
   var to = sessionEmailV20_1_() || CONFIG.TCO_EMAIL;
-  sendHtmlMail(to, 'SCEMS FTO Scoreboard — ' + today, T.join('\n'), H.join('\n'));
+  sendHtmlMail_(to, 'SCEMS FTO Scoreboard — ' + today, T.join('\n'), H.join('\n'));
   var msg = 'Scoreboard sent to ' + to + '.\n\n' + T.join('\n');
   systemLog_('INFO', 'FTO SCOREBOARD SENT',
     totals.active + ' active, ' + totals.overdue + ' overdue, ' + totals.never + ' never evaluated');
@@ -9223,6 +9524,7 @@ function ftoScoreboardV20_1() {
 }
 
 function redoAuditTabV20_1() {
+  var deny8 = editorOnlyV20_8_('redoAuditTabV20_1'); if (deny8) return deny8;
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   var R = [];
@@ -9319,7 +9621,7 @@ function redoAuditTabV20_1() {
 
   // ---- 4. red / amber colors (amber = already in the review log) ----
   try {
-    var styleMsg = ackFlagStyleV20_1(true);
+    var styleMsg = ackFlagStyleV20_1_(true);
     R.push(String(styleMsg).split('\n')[0] || 'Flag colors applied.');
   } catch (eStyle) {
     var matrix = sh.getRange(5, 2, 40, 6);
@@ -9580,6 +9882,7 @@ function installSkillsV19() {
  * ---------------------------------------------------------------- */
 
 function fixAndFinishSkillsV19() {
+  var deny8 = editorOnlyV20_8_('fixAndFinishSkillsV19'); if (deny8) return deny8;
   var m = 'RETIRED in v20.1. The v19.0.7 repair is superseded. Use installSkillsV19() ' +
           '(safe), previewMigrationV20_1(), and applyMigrationV20_1().';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'fixAndFinishSkillsV19');
@@ -9587,6 +9890,7 @@ function fixAndFinishSkillsV19() {
 }
 
 function purgeLegacySkillValidationsV19() {
+  var deny8 = editorOnlyV20_8_('purgeLegacySkillValidationsV19'); if (deny8) return deny8;
   var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively by ' +
           'applySkillsLayoutV19_() and armQueueValidationV20_(); nothing needs purging.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeLegacySkillValidationsV19');
@@ -9594,6 +9898,7 @@ function purgeLegacySkillValidationsV19() {
 }
 
 function purgeExamples() {
+  var deny8 = editorOnlyV20_8_('purgeExamples'); if (deny8) return deny8;
   var m = 'RETIRED in v20.1. Remove example rows by hand if any remain.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeExamples');
   Logger.log(m); return m;
@@ -9644,9 +9949,15 @@ function scemsFixSelfTest() {
   Logger.log(m); return m;
 }
 
-function seedTraineeSkills() { try { rebuildSkillMatrixV19_(); } catch (e) {} }
+function seedTraineeSkills() {
+  var deny8 = editorOnlyV20_8_('seedTraineeSkills'); if (deny8) return deny8;
+  try { rebuildSkillMatrixV19_(); } catch (e) {}
+}
 
-function organizeSkills() { try { rebuildSkillMatrixV19_(); } catch (e) {} }
+function organizeSkills() {
+  var deny8 = editorOnlyV20_8_('organizeSkills'); if (deny8) return deny8;
+  try { rebuildSkillMatrixV19_(); } catch (e) {}
+}
 
 /** Public name for the skill-matrix rebuild. The underscore form is easy to
  *  miss in the Apps Script Run dropdown; this is the one to pick. */
@@ -9660,9 +9971,13 @@ function rebuildSkillMatrix() {
   return msg;
 }
 
-function skillsKey() { try { applySkillsLayoutV19_(); } catch (e) {} }
+function skillsKey() {
+  var deny8 = editorOnlyV20_8_('skillsKey'); if (deny8) return deny8;
+  try { applySkillsLayoutV19_(); } catch (e) {}
+}
 
 function parseSkills(v) {
+  var deny8 = editorOnlyV20_8_('parseSkills'); if (deny8) return deny8;
   systemLog_('WARN', 'LEGACY FREE-TEXT SKILL FIELD IGNORED',
     'Use the structured Skills Quick Log. No competency state was changed.');
 }
@@ -9698,6 +10013,7 @@ function doGet() {
 /** READ-ONLY: validates every portal card, link, accepting state,
  *  identity requirement, and handler wiring. */
 function verifyPortalV20_1() {
+  var deny8 = editorOnlyV20_8_('verifyPortalV20_1'); if (deny8) return deny8;
   var L = ['PORTAL VERIFICATION — READ ONLY', ''];
   var problems = 0;
   var built = portalHtmlV19_();
@@ -9770,6 +10086,7 @@ function applyOperationalTabsV20_1() {
 
 /** READ-ONLY: spreadsheet sharing, protections, and form access audit. */
 function permissionsAuditV20_1() {
+  var deny8 = editorOnlyV20_8_('permissionsAuditV20_1'); if (deny8) return deny8;
   var L = ['PERMISSIONS AUDIT — READ ONLY', ''];
   try {
     var file = DriveApp.getFileById(ss().getId());
@@ -9816,6 +10133,7 @@ function permissionsAuditV20_1() {
 
 /** Complete system audit. Makes no changes of any kind. */
 function auditV20_1() {
+  var deny8 = editorOnlyV20_8_('auditV20_1'); if (deny8) return deny8;
   var L = ['SCEMS SYSTEM AUDIT ' + SCEMS_VERSION + ' — READ ONLY', ''];
   L.push('— MODE —');
   var flag = '(unreadable)';
@@ -9882,6 +10200,7 @@ function reconcileDecisionsReadOnlyV20_1_() {
  *  source/mirror reconciliation, formula hygiene, queues, backup health.
  *  READ-ONLY. */
 function runtimeHealthCheckV20_1() {
+  var deny8 = editorOnlyV20_8_('runtimeHealthCheckV20_1'); if (deny8) return deny8;
   var L = ['RUNTIME HEALTH CHECK ' + SCEMS_VERSION + ' — READ ONLY', ''];
   L.push('mode: ' + (isLiveMode_() ? 'LIVE' : 'TEST'));
   var expectedHandlers = MANAGED_TRIGGER_HANDLERS.slice();
@@ -9995,7 +10314,7 @@ function fullBackupV20_1() {
   systemLog_('INFO', 'FULL BACKUP PACKAGE',
     'workbook copy + manifest ' + stamp + '; form clones archived: ' +
     ((cloneReport.moved && cloneReport.moved.length) || 0));
-  sendMail(CONFIG.SUPERVISOR_EMAILS, 'SCEMS full backup package created : ' + stamp,
+  sendMail_(CONFIG.SUPERVISOR_EMAILS, 'SCEMS full backup package created : ' + stamp,
     'Workbook copy and estate manifest were written to the Drive folder "' + folderName + '".\n' +
     'Form clones created by the copy: ' + ((cloneReport.moved && cloneReport.moved.length) || 0) +
     ' archived (live forms untouched).\n' +
@@ -10014,6 +10333,7 @@ function reviewSectionV20_1_(R, title, fn) {
 
 /** Fast half: everything answerable from the sheets alone. ~1 minute. */
 function reviewCoreV20_1() {
+  var deny8 = editorOnlyV20_8_('reviewCoreV20_1'); if (deny8) return deny8;
   var R = [];
   reviewSectionV20_1_(R, 'VERSION', function () { return versionReportV20_1(); });
   reviewSectionV20_1_(R, 'MASTER NAME HYGIENE (spaces shown in brackets)', function () {
@@ -10045,7 +10365,7 @@ function reviewCoreV20_1() {
       });
     }
     var L = [];
-    eng.getRange(5, 1, 40, 9).getValues().forEach(function (r, i) {
+    engineValuesV20_8_(9).forEach(function (r, i) {     // v20.8 (D-11): every engine row
       var name = String(r[0] || '').trim();
       if (!name) return;
       var engineSays = Number(r[6]) || 0;
@@ -10090,6 +10410,7 @@ function reviewCoreV20_1() {
 
 /** Slow half: everything that talks to Forms, Drive, and the portal. */
 function reviewDeepV20_1() {
+  var deny8 = editorOnlyV20_8_('reviewDeepV20_1'); if (deny8) return deny8;
   var R = [];
   reviewSectionV20_1_(R, 'RUNTIME HEALTH', function () { return runtimeHealthCheckV20_1(); });
   reviewSectionV20_1_(R, 'FORM DELIVERY ADDRESSES', function () {
@@ -10143,6 +10464,7 @@ function fullSystemReviewV20_1() {
  *  with its closest actual match, because the answer is almost always a word
  *  that was added to a tab later and never carried back into the code. */
 function tabNameCheck() {
+  var deny8 = editorOnlyV20_8_('tabNameCheck'); if (deny8) return deny8;
   var have = ss().getSheets().map(function (sh) { return sh.getName(); });
   var want = [];
   Object.keys(TAB).forEach(function (k) { want.push({ where: 'TAB.' + k, name: TAB[k] }); });
@@ -10257,6 +10579,7 @@ function nearestTabV20_6_(want, have) {
  *
  *  This finds it and says so. It changes nothing. */
 function engineHealthCheck() {
+  var deny8 = editorOnlyV20_8_('engineHealthCheck'); if (deny8) return deny8;
   var L = ['ENGINE HEALTH CHECK — READ ONLY, nothing was changed', ''];
 
   var eng = getSheetOrNullV20_1_(TAB.ENGINE);
@@ -10342,7 +10665,10 @@ function engineHealthCheck() {
 }
 
 /** What repairing the engine's key column would do. Writes nothing. */
-function previewEngineRepairV20_6() { return engineRepairV20_6_(''); }
+function previewEngineRepairV20_6() {
+  var deny8 = editorOnlyV20_8_('previewEngineRepairV20_6'); if (deny8) return deny8;
+  return engineRepairV20_6_('');
+}
 
 /** Repair it. Restores each cell of column A to read its own row of the
  *  master, which is what every undamaged cell in that column already does.
@@ -10849,6 +11175,19 @@ var DQ_HEADER_TOKEN_V20_8 = 'REPAIR 12 DECISION QUEUE HEADER ROW ONLY';
 var DQ_COL_V20_8 = Object.freeze({ FILED: 0, TRAINEE: 1, ITEM: 2, OWNER: 3, DUE: 4, DECISION: 5,
                                     DECIDED_BY: 6, DATED: 7, STATUS: 8 });
 
+/** v20.8 (D-11). THE closure rule for a 12 DECISION QUEUE row, read by
+ *  position (DQ_COL_V20_8; pass at least 9 columns): closed when DECISION
+ *  holds anything, or STATUS reads CLOSED (trimmed, any letter case). Every
+ *  reader asks this: the daily BREACH mail, openQueueRowV19_ (which
+ *  decisionAlerts_ writes through), the HOME action panel and the open-work
+ *  totals. They used to disagree, so a STATUS-closed item with no DECISION
+ *  kept drawing breach mail and could be written into. */
+function decisionQueueRowClosedV20_8_(r) {
+  if (!r) return false;
+  if (String(r[DQ_COL_V20_8.DECISION] == null ? '' : r[DQ_COL_V20_8.DECISION]).trim()) return true;
+  return /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]).trim());
+}
+
 /** Classifies a 12 DECISION QUEUE header row. READ-ONLY.
  *  shape: 'aligned' | 'shifted-after-owner' (the live sheet: OWNER, blank,
  *  then labels one to the right) | 'blank-owner' (the cell after ITEM is
@@ -10965,6 +11304,7 @@ function applyDecisionQueueHeaderRepairV20_8(confirmToken) {
  *  system does not guess at a record. It names every disagreement, and
  *  writes the legend once, properly, above the table. */
 function auditEntryProfilesV20_4() {
+  var deny8 = editorOnlyV20_8_('auditEntryProfilesV20_4'); if (deny8) return deny8;
   var t = readTableV20_1_(TAB.MASTER, 4);
   if (!t.ok) return 'Trainee master not found.';
   var cCode = t.col['ENTRY PROFILE'], cKey = t.col['ENTRY PROFILE KEY'], cName = t.col['TRAINEE'];
@@ -11148,6 +11488,7 @@ function groupPlumbingColumnsV20_4() {
 
 /** Puts every hidden column back. */
 function showAllColumnsV20_4() {
+  var deny8 = editorOnlyV20_8_('showAllColumnsV20_4'); if (deny8) return deny8;
   var plan = plumbingColumnsV20_4_();
   var n = 0;
   Object.keys(plan).forEach(function (sheetName) {
@@ -11253,6 +11594,7 @@ var CONSOLE_FIRST_ROW_V20_3 = 3;
 
 /** Opens the TRAINEES tab, building it first if it is not there yet. */
 function openTraineeConsoleV20_3() {
+  var deny8 = editorOnlyV20_8_('openTraineeConsoleV20_3'); if (deny8) return deny8;
   var S = ss();
   var sh = S.getSheetByName(TAB_CONSOLE_V20_3);
   if (!sh) { buildTraineeConsoleV20_3(); sh = S.getSheetByName(TAB_CONSOLE_V20_3); }
@@ -11267,6 +11609,7 @@ function openTraineeConsoleV20_3() {
 /** Builds or refreshes TRAINEES: one row per person, in words rather
  *  than codes. Reads everything, decides nothing, writes no record. */
 function buildTraineeConsoleV20_3() {
+  var deny8 = editorOnlyV20_8_('buildTraineeConsoleV20_3'); if (deny8) return deny8;
   var S = ss();
   var sh = S.getSheetByName(TAB_CONSOLE_V20_3);
   if (!sh) sh = S.insertSheet(TAB_CONSOLE_V20_3, 0);
@@ -11430,6 +11773,7 @@ function applyConsoleLookV20_3_(sh, rows) {
  *
  *  Read-only with respect to the record: it copies, it never changes. */
 function buildTraineeFileV20_3(traineeName) {
+  var deny8 = editorOnlyV20_8_('buildTraineeFileV20_3'); if (deny8) return deny8;
   var name = cleanNameV20_1_(traineeName);
   if (!name) throw new Error('No trainee name given.');
   var norm = normalizeNameV20_1_(name);
@@ -11829,6 +12173,7 @@ function organizeTabsV20_2() {
 
 /** Unhides everything, for when you are working on the system itself. */
 function showAllTabsV20_2() {
+  var deny8 = editorOnlyV20_8_('showAllTabsV20_2'); if (deny8) return deny8;
   var S = ss(), n = 0;
   S.getSheets().forEach(function (sh) {
     try { if (sh.isSheetHidden()) { sh.showSheet(); n++; } } catch (e) {}
@@ -11842,6 +12187,7 @@ function showAllTabsV20_2() {
 }
 
 function makeQueueReadableV20_1() {
+  var deny8 = editorOnlyV20_8_('makeQueueReadableV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) {
     try { SpreadsheetApp.getUi().alert('Queue tab not found; nothing changed.'); } catch (e0) {}
@@ -12036,6 +12382,7 @@ function queueLiveFilterApplyV20_1_() {
 
 /** Turn ON live-work-only view (persists; every flow re-applies it). */
 function queueShowLiveV20_1() {
+  var deny8 = editorOnlyV20_8_('queueShowLiveV20_1'); if (deny8) return deny8;
   PropertiesService.getScriptProperties().setProperty('QUEUE_LIVE_VIEW', '1');
   queueLiveFilterApplyV20_1_();
   var msg = 'Tab 20 now shows LIVE WORK ONLY — OPEN (needs you) and RETURNED (waiting on the FTO).\n\n' +
@@ -12048,6 +12395,7 @@ function queueShowLiveV20_1() {
 
 /** Turn OFF the live-work view: full history visible again. */
 function queueShowAllV20_1() {
+  var deny8 = editorOnlyV20_8_('queueShowAllV20_1'); if (deny8) return deny8;
   PropertiesService.getScriptProperties().setProperty('QUEUE_LIVE_VIEW', '0');
   var t = queueTableV20_1_();
   if (t.ok && t.col['RECORD STATUS'] !== undefined) {
@@ -12062,6 +12410,7 @@ function queueShowAllV20_1() {
 
 /** READ-ONLY: every burning flag explained with its data. */
 function explainFlagsV20_1() {
+  var deny8 = editorOnlyV20_8_('explainFlagsV20_1'); if (deny8) return deny8;
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
@@ -12072,14 +12421,11 @@ function explainFlagsV20_1() {
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
 
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var engRows = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var n = normalizeNameV20_1_(String(r[0] || ''));
-      if (n) engRows[n] = r;
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var n = normalizeNameV20_1_(String(r[0] || ''));
+    if (n) engRows[n] = r;
+  });
 
   var ev = readTableV20_1_(TAB.EVAL, 4);
 
@@ -12147,7 +12493,7 @@ function explainFlagsV20_1() {
 
 /** Run once: logged flags turn AMBER, unlogged stay RED.
  *  Pass true to skip the UI alert (used by redoAuditTabV20_1). */
-function ackFlagStyleV20_1(optSilent) {
+function ackFlagStyleV20_1_(optSilent) {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   // find the review log (same scan the redo used)
@@ -12300,8 +12646,8 @@ function fixAllFlagsNowV20_1() {
   }
 
   // ---- 5. colors + refresh + after-state ----
-  try { R.push(String(ackFlagStyleV20_1())); } catch (e4) {}
-  try { refreshHomeNowV20_1(); } catch (e5) {}
+  try { R.push(String(ackFlagStyleV20_1_())); } catch (e4) {}
+  try { refreshHomeNowV20_1_(); } catch (e5) {}
   SpreadsheetApp.flush();
   var after = au.getRange(5, 2, 40, 6).getDisplayValues();
   var still = [];
@@ -12323,6 +12669,7 @@ function fixAllFlagsNowV20_1() {
 }
 
 function simplifyFlagsV20_1() {
+  var deny8 = editorOnlyV20_8_('simplifyFlagsV20_1'); if (deny8) return deny8;
   // SPEC-v20.2.md #4 — this rewrote the audit tab's detection formulas so they
   // would return "ACK" for any flag it had just logged under the director's
   // name, then hid the tab. A detector that answers to acknowledgements it
@@ -12452,6 +12799,7 @@ function migrationPlanV20_1_() {
 /** READ-ONLY. The exact proposed data/schema changes, plus the identity
  *  and stranded-decision previews. Makes no changes of any kind. */
 function previewMigrationV20_1() {
+  var deny8 = editorOnlyV20_8_('previewMigrationV20_1'); if (deny8) return deny8;
   var plan = migrationPlanV20_1_();
   var L = ['MIGRATION PREVIEW ' + SCEMS_VERSION + ' — READ ONLY. Nothing was written.', ''];
   L.push('NEW SHEETS (' + plan.newSheets.length + '):');
@@ -12555,7 +12903,7 @@ function applyMigrationV20_1(confirmToken) {
         systemLog_('WARN', 'FORMULA ARCHIVE FALLBACK', archive.slice(0, 400));
       }
       done.push('archived ' + plan.formulaSwaps.length + ' original formula(s), then recomputed');
-      refreshAnalyticsV20_1();
+      refreshAnalyticsV20_1_();
     }
 
     done.push('handover: ' + hardenHandoverFormV20_1().split('\n')[1]);
@@ -12722,7 +13070,10 @@ function sheetIsLiveFormDestinationV20_6_(sh) {
 }
 
 /** What a clean-up would remove, and what it would leave. Writes nothing. */
-function freshStartReport() { return freshStartV20_6_(''); }
+function freshStartReport() {
+  var deny8 = editorOnlyV20_8_('freshStartReport'); if (deny8) return deny8;
+  return freshStartV20_6_('');
+}
 
 /** Do it. The token names the spreadsheet so it cannot be run on the wrong one
  *  by pasting a command from somewhere else. */
@@ -12966,6 +13317,7 @@ function formCopyInventoryV20_6_(light) {
 
 /** Read-only: every "Copy of" SCEMS form still sitting in Drive. */
 function formEstateReport() {
+  var deny8 = editorOnlyV20_8_('formEstateReport'); if (deny8) return deny8;
   var L = ['FORM ESTATE REPORT — READ ONLY, nothing was moved', ''];
   var liveIds = [];
   try { liveIds = storedFormIdsV20_1_(); } catch (e) {}
@@ -13358,6 +13710,7 @@ function phantomRowsV20_1_() {
 
 /** READ-ONLY preview: what would be repaired, trainee by trainee. */
 function previewPhantomRepairV20_1() {
+  var deny8 = editorOnlyV20_8_('previewPhantomRepairV20_1'); if (deny8) return deny8;
   var list = phantomRowsV20_1_();
   var L = ['PHANTOM REPAIR PREVIEW — READ ONLY. Nothing was written.', ''];
   if (!list.length) {
@@ -13416,7 +13769,7 @@ function fixPhantomsNowV20_1(confirmToken) {
     '\nPhantoms remaining after repair : ' + after.length +
     '\n\n' + recordResult +
     '\n\nRun reconcileDecisionsV20() to confirm PHANTOM : 0.';
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
@@ -13557,7 +13910,7 @@ function replayMissingSinceV20_1_(cutoffText) {
     });
   });
 
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   var msg = 'LOST-RESPONSE REPLAY — skills + handover forms, ' +
     (cutoff ? 'submitted on/after ' + dateKeyV20_1_(cutoff) : 'ALL responses, no date cutoff') + '\n\n' +
     'Replayed : ' + replayed +
@@ -13767,7 +14120,7 @@ function backfillHubTabV20_1(tabName) {
       out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][1] || '').slice(0, 30));
     } catch (e2) { failed++; out.push('FAILED source row ' + (2 + i) + ' : ' + e2); }
   }
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   var msg = 'HUB BACKFILL — "' + src.getName() + '" (' + kind + ')\n\n' +
     'Processed : ' + processed + '\nAlready mirrored (skipped) : ' + skipped +
     '\nFailed : ' + failed + (out.length ? '\n\n' + out.join('\n') : '');
@@ -13849,6 +14202,7 @@ function backfillCleanupPlanV20_1_() {
 
 /** READ-ONLY preview of the cleanup. */
 function previewBackfillCleanupV20_1() {
+  var deny8 = editorOnlyV20_8_('previewBackfillCleanupV20_1'); if (deny8) return deny8;
   var p = backfillCleanupPlanV20_1_();
   var L = ['BACKFILL CLEANUP PREVIEW — READ ONLY. Nothing was written.', ''];
   L.push('Tab 02 echo rows to delete : ' + p.mirrorDeletes.length + '  (original row kept in every pair)');
@@ -13892,7 +14246,7 @@ function applyBackfillCleanupV20_1(confirmToken) {
         closedN++;
       });
     }
-    try { refreshHomeNowV20_1(); } catch (eH) {}
+    try { refreshHomeNowV20_1_(); } catch (eH) {}
     var msg = 'BACKFILL CLEANUP COMPLETE\n\nEcho rows deleted from tab 02 : ' + deleted +
       '\nTab 12 items closed : ' + closedN +
       '\n\nRun previewBackfillCleanupV20_1 again — it should report 0 and 0.';
@@ -13964,7 +14318,10 @@ function catchUpUnprocessed() {
   return catchUpUnprocessedV20_2_(false);
 }
 
-function catchUpUnprocessedPreview() { return catchUpUnprocessedV20_2_(true); }
+function catchUpUnprocessedPreview() {
+  var deny8 = editorOnlyV20_8_('catchUpUnprocessedPreview'); if (deny8) return deny8;
+  return catchUpUnprocessedV20_2_(true);
+}
 
 function catchUpUnprocessedV20_2_(previewOnly) {
   var L = ['CATCHING UP UNPROCESSED RESPONSES' + (previewOnly ? '  — PREVIEW, nothing written' : ''), ''];
@@ -14284,8 +14641,7 @@ function reconciliationPlanV20_8_() {
         var who = nm(r[DQ_COL_V20_8.TRAINEE]);
         if (!who) return;
         var decision = String(r[DQ_COL_V20_8.DECISION] || '').trim();
-        var closed = decision || /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] || '').trim());
-        if (!closed) return;
+        if (!decisionQueueRowClosedV20_8_(r)) return;
         var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
@@ -14300,13 +14656,15 @@ function reconciliationPlanV20_8_() {
     plan.unbackedClosures = out;
   })();
 
-  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE
+  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE: below the last real row
+  //    (tail) AND inside the data (interior runs with a real row under them).
   (function () {
     var q = getSheetOrNullV20_1_(TAB.SKILL_VALIDATION);
-    plan.padding = { lastReal: 0, lastRow: 0, rows: 0 };
+    plan.padding = { lastReal: 0, lastRow: 0, rows: 0, tail: 0, interior: [], interiorRows: 0 };
     if (!q) return;
-    var lastReal = lastRealRowV20_8_(q, 4), lastRow = q.getLastRow();
-    plan.padding = { lastReal: lastReal, lastRow: lastRow, rows: Math.max(lastRow - lastReal, 0) };
+    var runs = paddingRunsV20_8_(q, 4);
+    plan.padding = { lastReal: runs.lastReal, lastRow: runs.lastRow, rows: runs.tail, tail: runs.tail,
+                     interior: runs.interior, interiorRows: runs.interiorRows };
   })();
   return plan;
 }
@@ -14356,9 +14714,20 @@ function reconciliationPreviewV20_8() {
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
-  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + p.padding.rows + ' row(s) below the last real row (' +
-    p.padding.lastReal + ') hold only an unticked RECORD box (sheet reports last row ' + p.padding.lastRow + ').');
-  L.push('      Proposed: remove those checkboxes (no data) after approval. v20.8 no longer appends below them.');
+  var pd = p.padding;
+  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + (pd.interiorRows + pd.tail) +
+    ' row(s) hold only an unticked RECORD box or nothing (sheet reports last row ' + pd.lastRow + ').');
+  L.push('      Inside the data (a real row below them) : ' + pd.interiorRows + ' row(s)' +
+    (pd.interior.length ? ' in ' + pd.interior.length + ' run(s): rows ' + pd.interior.slice(0, 8).map(function (x) {
+      return x.from + '-' + x.to + ' (' + x.rows + ')'; }).join(', ') + (pd.interior.length > 8 ? ', ...' : '') : ''));
+  L.push('      Below the last real row (' + pd.lastReal + ') : ' + pd.tail + ' row(s)');
+  L.push('      v20.8 appends a new request directly under the last real row (row ' + pd.lastReal + '), so the');
+  L.push('      rows below it are skipped. Rows inside a run are NOT reused: while a real row sits under a run,');
+  L.push('      new requests still land below the padding.');
+  L.push('      Proposed (governed, after approval, on a backup first): delete the rows of each interior run');
+  L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
+  L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
+  L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');
@@ -14681,7 +15050,7 @@ function FIX_MY_SHEETS() {
   step(3, 'Re-tidy the queue and home panel', function () {
     var bits = [];
     try { bits.push(String(makeQueueReadableV20_1())); } catch (e) { bits.push('queue formatting: ' + e); }
-    try { refreshHomeNowV20_1(); bits.push('home panel refreshed'); } catch (e) { bits.push('home: ' + e); }
+    try { refreshHomeNowV20_1_(); bits.push('home panel refreshed'); } catch (e) { bits.push('home: ' + e); }
     return bits.join(' | ');
   });
   step(4, 'Order the tabs and hide the machinery', function () {
@@ -14808,6 +15177,7 @@ function goLiveChecklistV20_2(operatorEmail) {
 /** Read-only companion: what would the checklist find right now? Runs
  *  nothing, changes nothing, and is safe on a live system at any time. */
 function deploymentStatusV20_2() {
+  var deny8 = editorOnlyV20_8_('deploymentStatusV20_2'); if (deny8) return deny8;
   var L = ['SCEMS ' + SCEMS_VERSION + ' — DEPLOYMENT STATUS (read only)', ''];
 
   var id = identityV20_2_();
@@ -14899,8 +15269,8 @@ function deploymentPreflight() {
   if (S.getSpreadsheetTimeZone() !== 'America/New_York') {
     blockers.push('Workbook timezone must be America/New_York.');
   }
-  if (!ftoList().length) blockers.push('No approved FTO roster is loaded on tab 00 column F.');
-  if (!traineeList().length) warnings.push('No active trainees are loaded on tab 01.');
+  if (!ftoList_().length) blockers.push('No approved FTO roster is loaded on tab 00 column F.');
+  if (!traineeList_().length) warnings.push('No active trainees are loaded on tab 01.');
 
   ['TEST_INBOX','TCO_EMAIL','CHIEF_EMAIL','ACHIEF_EMAIL','MD_EMAIL'].forEach(function (key) {
     var value = String(CONFIG[key] || '').trim();
@@ -15074,10 +15444,10 @@ function deploymentPreflight() {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function traineeList() { return getList(TAB.MASTER, 1, 5); }
+function traineeList_() { return getList_(TAB.MASTER, 1, 5); }
 
 /* ---- ported from master (effective winner) ---- */
-function getList(sheetName, col, startRow) {
+function getList_(sheetName, col, startRow) {
   var vals = ss().getSheetByName(sheetName).getRange(startRow, col, 60, 1).getValues();
   var out = [];
   vals.forEach(function (r) { if (r[0] && String(r[0]).trim() !== '') out.push(String(r[0])); });
@@ -15090,7 +15460,7 @@ var MANAGED_TRIGGER_HANDLERS = [
   'traineeStatusCards', 'supervisorDigest', 'systemHeartbeat', 'monthlySnapshot'
 ];
 
-function engineRows() {
+function engineRows_() {
   // v20.8: active trainees only. Its callers (the daily overdue mail, the
   // Monday digest) were mailing about people already cleared or released.
   return activeEngineRowsV20_8_(19);

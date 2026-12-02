@@ -114,6 +114,55 @@ function editorOnlyV20_8_(fnName) {
   return msg;
 }
 
+/** v20.8 (TRK-SEC). True only when `e` is an event the platform delivered to
+ *  `handler`: its triggerUid is the unique id of one of this project's
+ *  installable triggers, and that trigger's handler is `handler`. A
+ *  google.script.run caller can send a plain object carrying any triggerUid
+ *  it likes, but it cannot make that id belong to a trigger here. */
+function triggerEventIsGenuineV20_8_(handler, e) {
+  if (!e || typeof e !== 'object') return false;
+  var uid = e.triggerUid;
+  if (uid === undefined || uid === null || String(uid) === '') return false;
+  var ts = [];
+  try { ts = ScriptApp.getProjectTriggers() || []; } catch (err) { return false; }
+  for (var i = 0; i < ts.length; i++) {
+    try {
+      if (String(ts[i].getUniqueId()) === String(uid) && ts[i].getHandlerFunction() === handler) return true;
+    } catch (e2) {}
+  }
+  return false;
+}
+
+/** v20.8 (TRK-SEC). First statement of every time-driven job (dailyChecks,
+ *  weeklyRollup, traineeStatusCards, supervisorDigest, systemHeartbeat,
+ *  monthlySnapshot). Returns '' when the job was fired by its own clock
+ *  trigger (verified triggerUid), or when editorOnlyV20_8_ allows the caller
+ *  (the owner running it from the script editor). Anything else, including
+ *  google.script.run with no event or a forged one, gets the logged refusal.
+ *  It does not set TRIGGER_CONTEXT_V20_8_: everything a job calls is private
+ *  (a test proves no guarded function is reachable from a clock or form
+ *  trigger), so identity inside a job resolves exactly as it did before. */
+function clockTriggerOnlyV20_8_(handler, e) {
+  if (triggerEventIsGenuineV20_8_(handler, e)) return '';
+  return editorOnlyV20_8_(handler);
+}
+
+/** v20.8 (TRK-SEC). First statement of the form-submit and edit handlers
+ *  (onHubFormSubmit, onSkillsGridSubmitV20, onHandoverSubmitV19,
+ *  onSheetEdit). Passes an event that carries a platform object (a Range, a
+ *  FormResponse): google.script.run can only send plain data, never an
+ *  object with methods, so such an event came from the platform or from this
+ *  project's own replay tools (which are themselves editor-only). Otherwise
+ *  the same rule as the clock jobs: a verified triggerUid, or editorOnlyV20_8_. */
+function eventTriggerOnlyV20_8_(handler, e) {
+  if (e && typeof e === 'object') {
+    if (e.range && typeof e.range.getSheet === 'function') return '';
+    if (e.response && typeof e.response.getItemResponses === 'function') return '';
+  }
+  if (triggerEventIsGenuineV20_8_(handler, e)) return '';
+  return editorOnlyV20_8_(handler);
+}
+
 /** Resolves who is acting. Returns { email, tier, verified, note }.
  *  email is '' only when nothing could identify the session at all.
  *  v20.8: the attested tiers are not consulted outside a spreadsheet UI or
@@ -229,6 +278,23 @@ function deliveryModeBannerV20_8_() {
       'Whether to go live is a leadership decision; this check does not change it.';
   }
   return 'DELIVERY MODE : LIVE. Alerts go to the real recipients (stored flag: ' + stored + ').';
+}
+
+/** v20.8 (A-R10). The HOME status line (H3:J3) leads with the delivery mode
+ *  and keeps the "LAST FORM RECEIVED" text it already showed (or the one
+ *  passed in). The mode is READ here, never changed. Returns the line, or ''
+ *  when there is no HOME tab. */
+function homeStatusLineV20_8_(lastForm) {
+  var home = getSheetOrNullV20_1_('HOME');
+  if (!home) return '';
+  var cell = home.getRange('H3:J3');
+  var was = lastForm;
+  if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
+  var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
+  var line = (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
+    '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
+  cell.setValue(line);
+  return line;
 }
 
 /** Writes one row to the access log, and always to the system log. The access
@@ -616,7 +682,7 @@ function acceptFlagV20_2() {
         .setAllowInvalid(true).build());
   } catch (e) {}
 
-  try { ackFlagStyleV20_1(); } catch (eStyle) {}
+  try { ackFlagStyleV20_1_(); } catch (eStyle) {}
 
   var msg = 'Accepted — not cleared.\n\n' + flag.trainee + ' — ' + flag.flagType +
     '\nAccepted by : ' + who +
@@ -686,6 +752,7 @@ var HEALTH_RANK_V20_2 = { BLOCKER: 0, WARN: 1, INFO: 2, CLEAR: 3 };
  *  every gap-detector in this system is otherwise editor-only and invisible:
  *  the checks were already written, nobody could find them. Writes nothing. */
 function healthCheckV20_2() {
+  var deny8 = editorOnlyV20_8_('healthCheckV20_2'); if (deny8) return deny8;
   var items = [];
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }

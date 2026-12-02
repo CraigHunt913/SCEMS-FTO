@@ -18,8 +18,23 @@ ok(d && d.getFullYear() === 2026 && d.getMonth() === 7 && d.getDate() === 6 && d
 ok(parseDateSafeV20_1_('2026-02-30') === null || parseDateSafeV20_1_('2026-02-30').getMonth() === 2, 'an impossible date does not throw');
 d = parseDateSafeV20_1_('8/6/2026 14:05:00');
 ok(d && d.getDate() === 6 && d.getHours() === 14, 'a timestamp with a time is read as before');
-ok(/parseDateSafeV20_1_\(header\['Shift date'\]/.test(onSkillsGridSubmitV20.toString()),
-   'the skills handler reads Shift date through that parser');
+// Behavioural (was a match on the handler's source text): a Skills Quick Log
+// response whose Shift date is '2026-08-06' is stored as 6 Aug, local midnight.
+F.reset();
+prodTab(TAB.LEDGER, []);
+tab(TAB.SKILL_EVIDENCE, SKILL_EVIDENCE_HEADERS_V19.concat(SKILL_EVIDENCE_V20_1_EXTRA), []);
+prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Fto' }]);
+prodTab(TAB.FTO_ROSTER, [{ 'FTO NAME': 'Syn Fto', 'TRAINS EMT': 'Y', 'TRAINS AEMT': 'N', 'TRAINS PARAMEDIC': 'N', 'ACTIVE': 'Y' }]);
+const skItem = (t, type, v, rows) => ({ getItem: () => ({ getTitle: () => t, getType: () => type, asGridItem: () => ({ getRows: () => rows }) }), getResponse: () => v });
+const skResp = { getId: () => 'R-SD', getRespondentEmail: () => '', getTimestamp: () => new Date(),
+  getItemResponses: () => [skItem('FTO name', 'TEXT', 'Syn Fto'), skItem('Trainee', 'TEXT', 'Syn Trainee'),
+    skItem('Shift date', 'DATE', '2026-08-06'), skItem('Airway', 'GRID', ['Performed with coaching'], ['Synthetic skill']),
+    skItem('Attestation', 'CHECKBOX', ['yes'])] };
+onSkillsGridSubmitV20({ response: skResp, source: { getId: () => 'SKF', getTitle: () => FORM_TITLES.SKILLS_EMT } });
+const evRow = S.SHEETS[TAB.SKILL_EVIDENCE].g[4] || [];
+const sd = evRow[SKILL_EVIDENCE_HEADERS_V19.indexOf('SHIFT DATE')];
+ok(sd instanceof Date && sd.getFullYear() === 2026 && sd.getMonth() === 7 && sd.getDate() === 6 && sd.getHours() === 0,
+   'a skills submission with Shift date 2026-08-06 stores SHIFT DATE 6 Aug 2026 00:00 local');
 
 F.reset();
 const utcMidnight = new Date(Date.UTC(2026, 7, 6));          // what the old parse stored: 5 Aug 20:00 Eastern
@@ -68,11 +83,52 @@ const other = prodTab(TAB.LEDGER, [{ 'LEDGER KEY': 'K-1', 'STATE': 'PROCESSED' }
 other.g.push(['', '', '', '', '', '', '', '', '', '', '=formula-only row']);
 const r2 = appendRowsHeaderMappedV20_1_(TAB.LEDGER, 4, [{ 'LEDGER KEY': 'K-2', 'STATE': 'RECEIVED' }], ['LEDGER KEY']);
 ok(r2.firstRow === 7, 'other tabs keep getLastRow(): a row holding only a formula is never written over');
-ok(/lastRealRowV20_8_\(q\.sheet, 4, q\.rows\)/.test(applyMigrationV20_1.toString()) && !/getMaxRows\(\) - 4, 1\);\s*q\.sheet\.getRange\(5, q\.col\['RECORD'\]/.test(applyMigrationV20_1.toString()),
-   'migration arms RECORD checkboxes on real rows only, not to the last physical row');
-ok(/lastRealRowV20_8_\(queue, 4\)/.test(refreshSkillValidationQueueV19_.toString()) &&
-   /armQueueRecordBoxesV20_8_\(queue, start, add\.length\)/.test(refreshSkillValidationQueueV19_.toString()),
-   'the matrix-driven queue refresh appends under the last real row and arms the new rows');
+// The PRODUCTION shape (Phase-1, VERIFIED on the snapshot): 94 real rows at
+// 5-98, rows 99-2084 hold only an unticked RECORD box, and one real RECORDED
+// row sits at 2085 below the padding. v20.8 keeps appending directly under the
+// last real row, so here that is 2086; what must be true is that the preview
+// reports the interior padding and says so, instead of "no padding".
+F.reset();
+const qp = tab(QN, QH, []);
+const realRow = (i, st) => [daysAgo(30), 'Syn Trainee ' + i, 'SK-' + i, 'D', 'Skill', '1 / 1 / 1 / 1', 'Approve sign-off', 'x', daysAgo(29), '', 'r', st, daysAgo(30), '', 'QR-' + i, false];
+for (let r = 5; r <= 98; r++) qp.g[r - 1] = realRow(r, r % 4 ? 'RECORDED' : 'CANCELLED : CRITERIA CHANGED');
+for (let r = 99; r <= 2084; r++) { qp.g[r - 1] = []; qp.g[r - 1][15] = false; }
+qp.g[2084] = realRow(2085, 'RECORDED');
+const resP = appendRowsHeaderMappedV20_1_(QN, 4, [{ 'TRAINEE': 'Syn Trainee', 'SKILL ID': 'SK-NEW', 'SKILL': 'Skill new', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'QR-NEW' }],
+  ['TRAINEE', 'RECORD STATUS', 'REQUEST ID']);
+ok(resP.firstRow === 2086, 'production shape: the append behaviour is kept (directly under the last real row, 2086)');
+const pad = reconciliationPlanV20_8_().padding;
+ok(pad.interior.length === 1 && pad.interior[0].from === 99 && pad.interior[0].to === 2084 && pad.interior[0].rows === 1986,
+   'the reconciliation plan reports the interior padding run 99-2084 (1986 rows) between real rows');
+ok(pad.lastReal === 2086 && pad.tail === 0, 'and measures the tail below the last real row separately (none here)');
+const prevP = reconciliationPreviewV20_8();
+ok(/99-2084/.test(prevP) && /1986/.test(prevP), 'the preview names the interior run');
+ok(!/no longer appends below them/.test(prevP) && /land below/i.test(prevP),
+   'and no longer claims "v20.8 no longer appends below them": it says new requests still land below a run while a real row sits under it');
+// Behavioural (were matches on the functions' source text).
+// Migration on a queue with 2 real rows and 2,100 physical rows arms 2 boxes.
+F.reset();
+const qm = tab(QN, QH, [[daysAgo(9), 'Syn Trainee', 'SK-1', 'D', 'Skill', '', '', '', '', '', '', 'RECORDED', daysAgo(9), '', 'QR-1', ''],
+  [daysAgo(8), 'Syn Trainee', 'SK-2', 'D', 'Skill 2', '', '', '', '', '', '', 'OPEN', daysAgo(8), '', 'QR-2', '']]);
+qm.maxRows = 2100;
+const realHarden = [hardenHandoverFormV20_1, hardenLevelFormsV20_1, previewIdentityMigrationV20_1];
+hardenHandoverFormV20_1 = () => 'HANDOVER\nnot run in this test'; hardenLevelFormsV20_1 = () => 'not run in this test';
+previewIdentityMigrationV20_1 = () => ({ proposed: [], flagged: [] });
+const mig = applyMigrationV20_1('APPLY V20_1');
+[hardenHandoverFormV20_1, hardenLevelFormsV20_1, previewIdentityMigrationV20_1] = realHarden;
+ok(/armed RECORD checkboxes on 2 queue row\(s\)/.test(mig) && qm.g[4][15] === false && qm.g[5][15] === false && qm.getLastRow() === 6,
+   'migration arms RECORD checkboxes on the 2 real rows only; the queue\'s last row stays 6 (not 2,100)');
+// The matrix-driven refresh on a padded queue appends under the last real row and arms it.
+F.reset();
+tab(TAB.CATALOG, F.PROD_HEADERS['15 SKILL CATALOG'], [['SK-2', 'Airway', 'Synthetic skill 2', 'Y', 'Y', 'Y', 'Y', '', 1, 0, 1, 1, '', '', '', '', 'APPROVED']]);
+const mx2 = SKILL_MATRIX_HEADERS_V19.map(() => '');
+mx2[0] = 'Syn Trainee'; mx2[1] = 'Synthetic skill 2'; mx2[3] = daysAgo(2); mx2[6] = 'READY FOR VALIDATION'; mx2[8] = 'Airway'; mx2[9] = 'SK-2';
+tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, [mx2]);
+const qr = tab(QN, QH, [[daysAgo(9), 'Syn Trainee', 'SK-1', 'D', 'Skill', '', 'Approve sign-off', 'x', daysAgo(8), '', 'r', 'RECORDED', daysAgo(9), '', 'QR-1', false]]);
+for (let r = 6; r <= 2084; r++) { qr.g[r - 1] = []; qr.g[r - 1][15] = false; }
+refreshSkillValidationQueueV19_();
+ok(qr.g[5][1] === 'Syn Trainee' && qr.g[5][2] === 'SK-2' && qr.g[5][11] === 'OPEN' && qr.g[5][15] === false && qr.getLastRow() === 2084,
+   'the matrix-driven queue refresh writes the new request at row 6 (under the last real row), arms its box, and adds nothing below the padding');
 
 // ---------------------------------------------------------------- //
 section('A-R12  the "Ready since" display label is not a header mismatch');
@@ -130,6 +186,19 @@ rec = reconcileIngestionV20_1();
 ok(/1 NOT IN LEDGER/.test(rec) && !/OLD-1/.test(rec) && /OLD-2/.test(rec),
    'a pre-v20.8 card with an access-log record is accounted for; one with no record is still listed');
 ok(/CAUTION: a replay e-mails the card/.test(rec), 'and the listing warns that a replay re-sends the card');
+
+// One access-log row cannot vouch for two responses: two pre-v20.8 cards
+// submitted two minutes apart, one HANDOVER CARD row on 93 ACCESS LOG.
+handoverWorld();
+S.FORMS['HANDOVER-FORM'] = HF; S.PROPS.FORM_IDS = JSON.stringify(['HANDOVER-FORM']);
+const w1 = new Date(Date.now() - 2 * 86400000), w2 = new Date(w1.getTime() + 120000);
+HF.responses = [handoverResponse('PAIR-1', w1), handoverResponse('PAIR-2', w2)];
+S.SHEETS[TAB.ACCESS].g.push(['AC-9', new Date(w2.getTime() + 10000), 'HANDOVER CARD', 'x', 'x', 'YES', 'x', 'x', 'x', 'card delivered']);
+rec = reconcileIngestionV20_1();
+ok(/1 NOT IN LEDGER/.test(rec) && /PAIR-1/.test(rec) && !/PAIR-2/.test(rec),
+   'two responses, one access-log row: the row pairs with the NEAREST response only, and the other is still listed');
+S.SHEETS[TAB.ACCESS].g.push(['AC-10', new Date(w1.getTime() + 30000), 'HANDOVER CARD', 'x', 'x', 'YES', 'x', 'x', 'x', 'card delivered']);
+ok(/No missing downstream/.test(reconcileIngestionV20_1()), 'with a second access-log row both are accounted for');
 
 // ---------------------------------------------------------------- //
 section('B-13 / A-D04  12 DECISION QUEUE header: detect, preview, governed repair');
@@ -195,7 +264,17 @@ prodTab(TAB.SKILL_SIGNOFF, []);
 rewriteEngineSkillMetricV19_ = () => {}; refreshSkillValidationQueueV19_ = () => {}; applySkillsLayoutV19_ = () => {};
 rebuildSkillMatrixV19_();
 const mrow = S.SHEETS[TAB.SKILLS].g[4] || [];
-ok(mrow[0] === 'Syn Trainee' && mrow[9] === 'SK-1', 'the master trainee with a double space gets a matrix row');
+// v20.8 (A-R09 readers): column A carries the master cell EXACTLY as written,
+// because 06 PHASE - STATUS ENGINE column N counts matrix rows with
+// COUNTIFS(matrix!A:A, engine!A) and engine A is the raw master name. The
+// evidence join itself is keyed on the normalised name / PERSON ID.
+ok(mrow[0] === 'Syn  Trainee' && mrow[9] === 'SK-1',
+   'the master trainee with a double space gets a matrix row, named exactly as the master cell (so the engine COUNTIFS matches)');
 ok(Number(mrow[10]) === 2, 'both events count: one by normalised name, one by PERSON ID under an older name');
+ok(traineeSkillsV19_('Syn  Trainee').all.length === 1 && traineeSkillsV19_('syn trainee').all.length === 1 &&
+   traineeSkillsV19_('Syn Trainee').all[0].successful === 2,
+   'the trainee-view reader finds that row whichever way the name is spaced or cased');
+ok(['Syn Trainee', 'Syn  Trainee', 'syn trainee'].every(n => /^2 /.test(compactEvidenceV19_(n, 'SK-1'))),
+   'and so does the queue evidence summary');
 
 F.done();

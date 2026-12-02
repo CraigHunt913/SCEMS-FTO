@@ -426,6 +426,19 @@ var DQ_HEADER_TOKEN_V20_8 = 'REPAIR 12 DECISION QUEUE HEADER ROW ONLY';
 var DQ_COL_V20_8 = Object.freeze({ FILED: 0, TRAINEE: 1, ITEM: 2, OWNER: 3, DUE: 4, DECISION: 5,
                                     DECIDED_BY: 6, DATED: 7, STATUS: 8 });
 
+/** v20.8 (D-11). THE closure rule for a 12 DECISION QUEUE row, read by
+ *  position (DQ_COL_V20_8; pass at least 9 columns): closed when DECISION
+ *  holds anything, or STATUS reads CLOSED (trimmed, any letter case). Every
+ *  reader asks this: the daily BREACH mail, openQueueRowV19_ (which
+ *  decisionAlerts_ writes through), the HOME action panel and the open-work
+ *  totals. They used to disagree, so a STATUS-closed item with no DECISION
+ *  kept drawing breach mail and could be written into. */
+function decisionQueueRowClosedV20_8_(r) {
+  if (!r) return false;
+  if (String(r[DQ_COL_V20_8.DECISION] == null ? '' : r[DQ_COL_V20_8.DECISION]).trim()) return true;
+  return /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]).trim());
+}
+
 /** Classifies a 12 DECISION QUEUE header row. READ-ONLY.
  *  shape: 'aligned' | 'shifted-after-owner' (the live sheet: OWNER, blank,
  *  then labels one to the right) | 'blank-owner' (the cell after ITEM is
@@ -542,6 +555,7 @@ function applyDecisionQueueHeaderRepairV20_8(confirmToken) {
  *  system does not guess at a record. It names every disagreement, and
  *  writes the legend once, properly, above the table. */
 function auditEntryProfilesV20_4() {
+  var deny8 = editorOnlyV20_8_('auditEntryProfilesV20_4'); if (deny8) return deny8;
   var t = readTableV20_1_(TAB.MASTER, 4);
   if (!t.ok) return 'Trainee master not found.';
   var cCode = t.col['ENTRY PROFILE'], cKey = t.col['ENTRY PROFILE KEY'], cName = t.col['TRAINEE'];
@@ -725,6 +739,7 @@ function groupPlumbingColumnsV20_4() {
 
 /** Puts every hidden column back. */
 function showAllColumnsV20_4() {
+  var deny8 = editorOnlyV20_8_('showAllColumnsV20_4'); if (deny8) return deny8;
   var plan = plumbingColumnsV20_4_();
   var n = 0;
   Object.keys(plan).forEach(function (sheetName) {
@@ -830,6 +845,7 @@ var CONSOLE_FIRST_ROW_V20_3 = 3;
 
 /** Opens the TRAINEES tab, building it first if it is not there yet. */
 function openTraineeConsoleV20_3() {
+  var deny8 = editorOnlyV20_8_('openTraineeConsoleV20_3'); if (deny8) return deny8;
   var S = ss();
   var sh = S.getSheetByName(TAB_CONSOLE_V20_3);
   if (!sh) { buildTraineeConsoleV20_3(); sh = S.getSheetByName(TAB_CONSOLE_V20_3); }
@@ -844,6 +860,7 @@ function openTraineeConsoleV20_3() {
 /** Builds or refreshes TRAINEES: one row per person, in words rather
  *  than codes. Reads everything, decides nothing, writes no record. */
 function buildTraineeConsoleV20_3() {
+  var deny8 = editorOnlyV20_8_('buildTraineeConsoleV20_3'); if (deny8) return deny8;
   var S = ss();
   var sh = S.getSheetByName(TAB_CONSOLE_V20_3);
   if (!sh) sh = S.insertSheet(TAB_CONSOLE_V20_3, 0);
@@ -1007,6 +1024,7 @@ function applyConsoleLookV20_3_(sh, rows) {
  *
  *  Read-only with respect to the record: it copies, it never changes. */
 function buildTraineeFileV20_3(traineeName) {
+  var deny8 = editorOnlyV20_8_('buildTraineeFileV20_3'); if (deny8) return deny8;
   var name = cleanNameV20_1_(traineeName);
   if (!name) throw new Error('No trainee name given.');
   var norm = normalizeNameV20_1_(name);
@@ -1406,6 +1424,7 @@ function organizeTabsV20_2() {
 
 /** Unhides everything, for when you are working on the system itself. */
 function showAllTabsV20_2() {
+  var deny8 = editorOnlyV20_8_('showAllTabsV20_2'); if (deny8) return deny8;
   var S = ss(), n = 0;
   S.getSheets().forEach(function (sh) {
     try { if (sh.isSheetHidden()) { sh.showSheet(); n++; } } catch (e) {}
@@ -1419,6 +1438,7 @@ function showAllTabsV20_2() {
 }
 
 function makeQueueReadableV20_1() {
+  var deny8 = editorOnlyV20_8_('makeQueueReadableV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) {
     try { SpreadsheetApp.getUi().alert('Queue tab not found; nothing changed.'); } catch (e0) {}
@@ -1613,6 +1633,7 @@ function queueLiveFilterApplyV20_1_() {
 
 /** Turn ON live-work-only view (persists; every flow re-applies it). */
 function queueShowLiveV20_1() {
+  var deny8 = editorOnlyV20_8_('queueShowLiveV20_1'); if (deny8) return deny8;
   PropertiesService.getScriptProperties().setProperty('QUEUE_LIVE_VIEW', '1');
   queueLiveFilterApplyV20_1_();
   var msg = 'Tab 20 now shows LIVE WORK ONLY — OPEN (needs you) and RETURNED (waiting on the FTO).\n\n' +
@@ -1625,6 +1646,7 @@ function queueShowLiveV20_1() {
 
 /** Turn OFF the live-work view: full history visible again. */
 function queueShowAllV20_1() {
+  var deny8 = editorOnlyV20_8_('queueShowAllV20_1'); if (deny8) return deny8;
   PropertiesService.getScriptProperties().setProperty('QUEUE_LIVE_VIEW', '0');
   var t = queueTableV20_1_();
   if (t.ok && t.col['RECORD STATUS'] !== undefined) {
@@ -1639,6 +1661,7 @@ function queueShowAllV20_1() {
 
 /** READ-ONLY: every burning flag explained with its data. */
 function explainFlagsV20_1() {
+  var deny8 = editorOnlyV20_8_('explainFlagsV20_1'); if (deny8) return deny8;
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
@@ -1649,14 +1672,11 @@ function explainFlagsV20_1() {
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
 
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var engRows = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var n = normalizeNameV20_1_(String(r[0] || ''));
-      if (n) engRows[n] = r;
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var n = normalizeNameV20_1_(String(r[0] || ''));
+    if (n) engRows[n] = r;
+  });
 
   var ev = readTableV20_1_(TAB.EVAL, 4);
 
@@ -1724,7 +1744,7 @@ function explainFlagsV20_1() {
 
 /** Run once: logged flags turn AMBER, unlogged stay RED.
  *  Pass true to skip the UI alert (used by redoAuditTabV20_1). */
-function ackFlagStyleV20_1(optSilent) {
+function ackFlagStyleV20_1_(optSilent) {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   // find the review log (same scan the redo used)
@@ -1877,8 +1897,8 @@ function fixAllFlagsNowV20_1() {
   }
 
   // ---- 5. colors + refresh + after-state ----
-  try { R.push(String(ackFlagStyleV20_1())); } catch (e4) {}
-  try { refreshHomeNowV20_1(); } catch (e5) {}
+  try { R.push(String(ackFlagStyleV20_1_())); } catch (e4) {}
+  try { refreshHomeNowV20_1_(); } catch (e5) {}
   SpreadsheetApp.flush();
   var after = au.getRange(5, 2, 40, 6).getDisplayValues();
   var still = [];
@@ -1900,6 +1920,7 @@ function fixAllFlagsNowV20_1() {
 }
 
 function simplifyFlagsV20_1() {
+  var deny8 = editorOnlyV20_8_('simplifyFlagsV20_1'); if (deny8) return deny8;
   // SPEC-v20.2.md #4 — this rewrote the audit tab's detection formulas so they
   // would return "ACK" for any flag it had just logged under the director's
   // name, then hid the tab. A detector that answers to acknowledgements it

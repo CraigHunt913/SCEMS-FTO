@@ -311,7 +311,7 @@ function FIX_MY_SHEETS() {
   step(3, 'Re-tidy the queue and home panel', function () {
     var bits = [];
     try { bits.push(String(makeQueueReadableV20_1())); } catch (e) { bits.push('queue formatting: ' + e); }
-    try { refreshHomeNowV20_1(); bits.push('home panel refreshed'); } catch (e) { bits.push('home: ' + e); }
+    try { refreshHomeNowV20_1_(); bits.push('home panel refreshed'); } catch (e) { bits.push('home: ' + e); }
     return bits.join(' | ');
   });
   step(4, 'Order the tabs and hide the machinery', function () {
@@ -438,6 +438,7 @@ function goLiveChecklistV20_2(operatorEmail) {
 /** Read-only companion: what would the checklist find right now? Runs
  *  nothing, changes nothing, and is safe on a live system at any time. */
 function deploymentStatusV20_2() {
+  var deny8 = editorOnlyV20_8_('deploymentStatusV20_2'); if (deny8) return deny8;
   var L = ['SCEMS ' + SCEMS_VERSION + ' — DEPLOYMENT STATUS (read only)', ''];
 
   var id = identityV20_2_();
@@ -529,8 +530,8 @@ function deploymentPreflight() {
   if (S.getSpreadsheetTimeZone() !== 'America/New_York') {
     blockers.push('Workbook timezone must be America/New_York.');
   }
-  if (!ftoList().length) blockers.push('No approved FTO roster is loaded on tab 00 column F.');
-  if (!traineeList().length) warnings.push('No active trainees are loaded on tab 01.');
+  if (!ftoList_().length) blockers.push('No approved FTO roster is loaded on tab 00 column F.');
+  if (!traineeList_().length) warnings.push('No active trainees are loaded on tab 01.');
 
   ['TEST_INBOX','TCO_EMAIL','CHIEF_EMAIL','ACHIEF_EMAIL','MD_EMAIL'].forEach(function (key) {
     var value = String(CONFIG[key] || '').trim();
@@ -704,10 +705,10 @@ function deploymentPreflight() {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function traineeList() { return getList(TAB.MASTER, 1, 5); }
+function traineeList_() { return getList_(TAB.MASTER, 1, 5); }
 
 /* ---- ported from master (effective winner) ---- */
-function getList(sheetName, col, startRow) {
+function getList_(sheetName, col, startRow) {
   var vals = ss().getSheetByName(sheetName).getRange(startRow, col, 60, 1).getValues();
   var out = [];
   vals.forEach(function (r) { if (r[0] && String(r[0]).trim() !== '') out.push(String(r[0])); });
@@ -720,7 +721,7 @@ var MANAGED_TRIGGER_HANDLERS = [
   'traineeStatusCards', 'supervisorDigest', 'systemHeartbeat', 'monthlySnapshot'
 ];
 
-function engineRows() {
+function engineRows_() {
   // v20.8: active trainees only. Its callers (the daily overdue mail, the
   // Monday digest) were mailing about people already cleared or released.
   return activeEngineRowsV20_8_(19);

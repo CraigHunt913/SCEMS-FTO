@@ -48,6 +48,7 @@ function phantomRowsV20_1_() {
 
 /** READ-ONLY preview: what would be repaired, trainee by trainee. */
 function previewPhantomRepairV20_1() {
+  var deny8 = editorOnlyV20_8_('previewPhantomRepairV20_1'); if (deny8) return deny8;
   var list = phantomRowsV20_1_();
   var L = ['PHANTOM REPAIR PREVIEW — READ ONLY. Nothing was written.', ''];
   if (!list.length) {
@@ -106,7 +107,7 @@ function fixPhantomsNowV20_1(confirmToken) {
     '\nPhantoms remaining after repair : ' + after.length +
     '\n\n' + recordResult +
     '\n\nRun reconcileDecisionsV20() to confirm PHANTOM : 0.';
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
@@ -247,7 +248,7 @@ function replayMissingSinceV20_1_(cutoffText) {
     });
   });
 
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   var msg = 'LOST-RESPONSE REPLAY — skills + handover forms, ' +
     (cutoff ? 'submitted on/after ' + dateKeyV20_1_(cutoff) : 'ALL responses, no date cutoff') + '\n\n' +
     'Replayed : ' + replayed +
@@ -457,7 +458,7 @@ function backfillHubTabV20_1(tabName) {
       out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][1] || '').slice(0, 30));
     } catch (e2) { failed++; out.push('FAILED source row ' + (2 + i) + ' : ' + e2); }
   }
-  try { refreshHomeNowV20_1(); } catch (eH) {}
+  try { refreshHomeNowV20_1_(); } catch (eH) {}
   var msg = 'HUB BACKFILL — "' + src.getName() + '" (' + kind + ')\n\n' +
     'Processed : ' + processed + '\nAlready mirrored (skipped) : ' + skipped +
     '\nFailed : ' + failed + (out.length ? '\n\n' + out.join('\n') : '');
@@ -539,6 +540,7 @@ function backfillCleanupPlanV20_1_() {
 
 /** READ-ONLY preview of the cleanup. */
 function previewBackfillCleanupV20_1() {
+  var deny8 = editorOnlyV20_8_('previewBackfillCleanupV20_1'); if (deny8) return deny8;
   var p = backfillCleanupPlanV20_1_();
   var L = ['BACKFILL CLEANUP PREVIEW — READ ONLY. Nothing was written.', ''];
   L.push('Tab 02 echo rows to delete : ' + p.mirrorDeletes.length + '  (original row kept in every pair)');
@@ -582,7 +584,7 @@ function applyBackfillCleanupV20_1(confirmToken) {
         closedN++;
       });
     }
-    try { refreshHomeNowV20_1(); } catch (eH) {}
+    try { refreshHomeNowV20_1_(); } catch (eH) {}
     var msg = 'BACKFILL CLEANUP COMPLETE\n\nEcho rows deleted from tab 02 : ' + deleted +
       '\nTab 12 items closed : ' + closedN +
       '\n\nRun previewBackfillCleanupV20_1 again — it should report 0 and 0.';
@@ -654,7 +656,10 @@ function catchUpUnprocessed() {
   return catchUpUnprocessedV20_2_(false);
 }
 
-function catchUpUnprocessedPreview() { return catchUpUnprocessedV20_2_(true); }
+function catchUpUnprocessedPreview() {
+  var deny8 = editorOnlyV20_8_('catchUpUnprocessedPreview'); if (deny8) return deny8;
+  return catchUpUnprocessedV20_2_(true);
+}
 
 function catchUpUnprocessedV20_2_(previewOnly) {
   var L = ['CATCHING UP UNPROCESSED RESPONSES' + (previewOnly ? '  — PREVIEW, nothing written' : ''), ''];
@@ -974,8 +979,7 @@ function reconciliationPlanV20_8_() {
         var who = nm(r[DQ_COL_V20_8.TRAINEE]);
         if (!who) return;
         var decision = String(r[DQ_COL_V20_8.DECISION] || '').trim();
-        var closed = decision || /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] || '').trim());
-        if (!closed) return;
+        if (!decisionQueueRowClosedV20_8_(r)) return;
         var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
@@ -990,13 +994,15 @@ function reconciliationPlanV20_8_() {
     plan.unbackedClosures = out;
   })();
 
-  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE
+  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE: below the last real row
+  //    (tail) AND inside the data (interior runs with a real row under them).
   (function () {
     var q = getSheetOrNullV20_1_(TAB.SKILL_VALIDATION);
-    plan.padding = { lastReal: 0, lastRow: 0, rows: 0 };
+    plan.padding = { lastReal: 0, lastRow: 0, rows: 0, tail: 0, interior: [], interiorRows: 0 };
     if (!q) return;
-    var lastReal = lastRealRowV20_8_(q, 4), lastRow = q.getLastRow();
-    plan.padding = { lastReal: lastReal, lastRow: lastRow, rows: Math.max(lastRow - lastReal, 0) };
+    var runs = paddingRunsV20_8_(q, 4);
+    plan.padding = { lastReal: runs.lastReal, lastRow: runs.lastRow, rows: runs.tail, tail: runs.tail,
+                     interior: runs.interior, interiorRows: runs.interiorRows };
   })();
   return plan;
 }
@@ -1046,9 +1052,20 @@ function reconciliationPreviewV20_8() {
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
-  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + p.padding.rows + ' row(s) below the last real row (' +
-    p.padding.lastReal + ') hold only an unticked RECORD box (sheet reports last row ' + p.padding.lastRow + ').');
-  L.push('      Proposed: remove those checkboxes (no data) after approval. v20.8 no longer appends below them.');
+  var pd = p.padding;
+  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + (pd.interiorRows + pd.tail) +
+    ' row(s) hold only an unticked RECORD box or nothing (sheet reports last row ' + pd.lastRow + ').');
+  L.push('      Inside the data (a real row below them) : ' + pd.interiorRows + ' row(s)' +
+    (pd.interior.length ? ' in ' + pd.interior.length + ' run(s): rows ' + pd.interior.slice(0, 8).map(function (x) {
+      return x.from + '-' + x.to + ' (' + x.rows + ')'; }).join(', ') + (pd.interior.length > 8 ? ', ...' : '') : ''));
+  L.push('      Below the last real row (' + pd.lastReal + ') : ' + pd.tail + ' row(s)');
+  L.push('      v20.8 appends a new request directly under the last real row (row ' + pd.lastReal + '), so the');
+  L.push('      rows below it are skipped. Rows inside a run are NOT reused: while a real row sits under a run,');
+  L.push('      new requests still land below the padding.');
+  L.push('      Proposed (governed, after approval, on a backup first): delete the rows of each interior run');
+  L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
+  L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
+  L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');

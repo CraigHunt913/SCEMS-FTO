@@ -113,6 +113,7 @@ function backToTestMode() {
  *  with in v20.1, so the only reportable conflict is an unreadable
  *  Properties store — which itself forces test mode. */
 function whichMode() {
+  var deny8 = editorOnlyV20_8_('whichMode'); if (deny8) return deny8;
   var flag = '(unreadable)';
   var readable = true;
   try {
@@ -153,10 +154,14 @@ function whichMode() {
   return msg;
 }
 
-function whichModeV19() { return whichMode(); }
+function whichModeV19() {
+  var deny8 = editorOnlyV20_8_('whichModeV19'); if (deny8) return deny8;
+  return whichMode();
+}
 
 /** Version report: source constant plus runtime facts. */
 function versionReportV20_1() {
+  var deny8 = editorOnlyV20_8_('versionReportV20_1'); if (deny8) return deny8;
   var msg = [
     'SCEMS source version : ' + SCEMS_VERSION,
     'Writer version stamp : ' + SCEMS_WRITER_VERSION,
@@ -350,6 +355,41 @@ function lastRealRowV20_8_(sheet, headerRow, rows) {
   return hr;
 }
 
+/** v20.8 (B-15). READ-ONLY. Where a sheet's padding sits: rows below the
+ *  header that hold only '' or FALSE (an unticked checkbox). `interior` lists
+ *  each run of such rows that has a real row somewhere below it (appends never
+ *  reuse those rows); `tail` counts the padding rows below the last real row.
+ *  Returns { lastReal, lastRow, tail, interior: [{ from, to, rows }], interiorRows }. */
+function paddingRunsV20_8_(sheet, headerRow) {
+  var hr = headerRow || 4;
+  var out = { lastReal: hr, lastRow: 0, tail: 0, interior: [], interiorRows: 0 };
+  if (!sheet) return out;
+  var last = sheet.getLastRow();
+  out.lastRow = last;
+  if (last <= hr) return out;
+  var vals = sheet.getRange(hr + 1, 1, last - hr, Math.max(sheet.getLastColumn(), 1)).getValues();
+  var runStart = 0;
+  for (var i = 0; i < vals.length; i++) {
+    var row = hr + 1 + i, r = vals[i] || [], real = false;
+    for (var j = 0; j < r.length && !real; j++) {
+      var v = r[j];
+      if (v !== '' && v !== null && v !== undefined && v !== false) real = true;
+    }
+    if (real) {
+      if (runStart) {
+        out.interior.push({ from: runStart, to: row - 1, rows: row - runStart });
+        out.interiorRows += row - runStart;
+      }
+      runStart = 0;
+      out.lastReal = row;
+    } else if (!runStart) {
+      runStart = row;
+    }
+  }
+  out.tail = last - out.lastReal;
+  return out;
+}
+
 /** v20.8 (B-15): RECORD checkboxes go on real queue rows only, as they are
  *  written. Harmless when the queue has no RECORD column. */
 function armQueueRecordBoxesV20_8_(sheet, firstRow, count) {
@@ -385,9 +425,13 @@ function appendRowsHeaderMappedV20_1_(sheetName, headerRow, objects, requiredHea
     });
     return row;
   });
-  // v20.8 (B-15): on the skill queue, directly under the last REAL row, not
-  // under its checkbox padding. Other tabs keep getLastRow(): a row of formulas
-  // that evaluate to '' reads as empty and must never be written over.
+  // v20.8 (B-15): on the skill queue, directly under the last REAL row, so
+  // checkbox padding BELOW the last real row is skipped. A padding run with a
+  // real row under it (the live queue: 99-2084, real row at 2085) is NOT
+  // reused, so appends still land below it until that run is dealt with by
+  // the governed step reconciliationPreviewV20_8 (item 6) describes.
+  // Other tabs keep getLastRow(): a row of formulas that evaluate to '' reads
+  // as empty and must never be written over.
   var lastUsed = sheetName === TAB.SKILL_VALIDATION
     ? lastRealRowV20_8_(sh, headerRow || 4, t.rows) : sh.getLastRow();
   var start = Math.max(lastUsed + 1, (headerRow || 4) + 1);
@@ -417,7 +461,7 @@ function safeRecipientList_(to) {
   return clean.join(',');
 }
 
-function sendMail(to, subject, body) {
+function sendMail_(to, subject, body) {
   var clean = safeRecipientList_(to);
   if (!clean) {
     Logger.log('sendMail skipped, no valid recipient for: ' + subject);
@@ -439,7 +483,7 @@ function sendMail(to, subject, body) {
   }
 }
 
-function sendHtmlMail(to, subject, textBody, htmlBody) {
+function sendHtmlMail_(to, subject, textBody, htmlBody) {
   var clean = safeRecipientList_(to);
   if (!clean) {
     systemLog_('WARN', 'MAIL SKIPPED', subject);

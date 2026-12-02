@@ -35,8 +35,9 @@ function compactEvidenceV19_(trainee, skillId) {
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return '';
   var data = m.getRange(5, 1, m.getLastRow() - 4, 20).getValues();
+  var want = normalizeNameV20_1_(trainee);     // v20.8 (A-R09): the same key on both sides
   for (var i = 0; i < data.length; i++) {
-    if (String(data[i][0]).trim() !== String(trainee).trim()) continue;
+    if (normalizeNameV20_1_(data[i][0]) !== want) continue;
     if (String(data[i][9]).trim() !== String(skillId).trim()) continue;
     return (Number(data[i][10]) || 0) + '  /  ' + (Number(data[i][11]) || 0) +
            '  /  ' + (Number(data[i][12]) || 0) + '  /  ' + (Number(data[i][13]) || 0);
@@ -167,7 +168,9 @@ function rebuildSkillMatrixV19_() {
           ' independent / ' + c.minDates + ' date(s) / ' + c.minFtos + ' FTO(s).';
         if (latestDecision && latestDecision[9]) note += ' Latest decision: ' + latestDecision[9];
         output.push([
-          name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
+          // v20.8 (A-R09): the master cell as written (the engine's COUNTIFS
+          // matches it); every join above uses the normalised key.
+          person.raw || name, c.skill, stage, lastEvidence ? lastEvidence[2] : '',
           lastEvidence ? lastEvidence[6] : '', person.level, readiness, signoffStatus,
           c.domain, c.id, successful.length, independent.length,
           state.distinctDates, state.distinctFtos, latestOutcome,
@@ -198,7 +201,7 @@ function rebuildSkillMatrixV19_() {
                : 'The matrix was already empty; nothing changed.');
     systemLog_('ERROR', 'MATRIX REBUILD PRODUCED NOTHING', why);
     if (hadRows) {
-      try { sendMail(CONFIG.TCO_EMAIL, 'SCEMS : matrix rebuild produced nothing', why +
+      try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : matrix rebuild produced nothing', why +
         '\n\nCheck 01 TRAINEE MASTER for trainees and 15 SKILL CATALOG for rows marked ' +
         'ACTIVE. Nothing was cancelled and no records were touched.'); } catch (e) {}
       return;
@@ -332,7 +335,7 @@ function syncSkillQuickLogFormV19_() {
   var form = getStoredFormV19_(SKILL_FORM_TITLE_V19);
   if (!form) return;
   var choices = approvedSkillChoicesV19_();
-  var trainees = traineeList(), ftos = ftoList();
+  var trainees = traineeList_(), ftos = ftoList_();
   form.getItems(FormApp.ItemType.LIST).forEach(function (it) {
     var item = it.asListItem(), title = item.getTitle();
     if (title === 'FTO name' && ftos.length) item.setChoiceValues(ftos);
@@ -659,6 +662,7 @@ function evidenceExistsForResponseV20_2_(responseId) {
 /** PUBLIC HANDLER — name preserved; the form-bound triggers on all four
  *  skills forms keep firing. Fully idempotent via the response ID. */
 function onSkillsGridSubmitV20(e) {
+  var deny8 = eventTriggerOnlyV20_8_('onSkillsGridSubmitV20', e); if (deny8) return deny8;
   var responseId = '', formId = '', formTitle = '';
   try { responseId = e.response.getId(); } catch (err0) {}
   try {
@@ -821,7 +825,7 @@ function onSkillsGridSubmitV20(e) {
 
       if (!prospective.length) {
         if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', 'no stages tapped; nothing recorded', '0');
-        sendMail(CONFIG.TCO_EMAIL, 'Skills Quick Log : nothing recorded',
+        sendMail_(CONFIG.TCO_EMAIL, 'Skills Quick Log : nothing recorded',
           ftoName + ' submitted the Skills Quick Log for ' + traineeName +
           ' but did not tap a stage for any skill.\n\nNothing was recorded.');
         systemLog_('WARN', 'SKILLS SUBMISSION EMPTY', ftoName + ' for ' + traineeName + ' | ' + key);
@@ -852,7 +856,7 @@ function onSkillsGridSubmitV20(e) {
         }
       }
       if (rejected > 0) {
-        sendMail(CONFIG.TCO_EMAIL,
+        sendMail_(CONFIG.TCO_EMAIL,
           'Skill evidence rejected : ' + (traineeName || 'unresolved trainee') + ' : ' + rejected + ' event(s)',
           'Submission ' + key + ' by ' + (ftoName || 'unresolved FTO') + '.\n\n' +
           accepted + ' event(s) accepted, ' + rejected + ' rejected and quarantined with full detail on ' +
@@ -870,7 +874,7 @@ function onSkillsGridSubmitV20(e) {
         var unsafeRejected = unsafe.filter(function (ev) {
           return ev.validation !== EV_ACCEPTED_V19;
         });
-        sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+        sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
           'URGENT : Skill Event Unsuccessful / Unsafe : ' + traineeName,
           'FTO ' + ftoName + ' recorded ' + unsafe.length + ' unsuccessful/unsafe skill event(s) on ' +
           dateKeyV20_1_(shiftDate) + ':\n\n' +
@@ -887,7 +891,7 @@ function onSkillsGridSubmitV20(e) {
           '\n\nReview the Skill Evidence Log and determine immediate training restrictions.');
       }
       if (unparsedAll.length) {
-        sendMail(CONFIG.TCO_EMAIL, 'Skills Quick Log : repetitions not understood',
+        sendMail_(CONFIG.TCO_EMAIL, 'Skills Quick Log : repetitions not understood',
           ftoName + ' logged skills for ' + traineeName + ' on ' + dateKeyV20_1_(shiftDate) + '.\n\n' +
           'These repetition entries could not be matched to exactly one skill,\n' +
           'so each counted as one:\n\n  ' + unparsedAll.join('\n  ') +
@@ -931,6 +935,7 @@ function handleSkillQuickLogV19_(vals, e) {
 /** READ-ONLY: form scope, evidence rules, idempotency wiring, provenance
  *  coverage, and queue agreement. Writes nothing anywhere. */
 function verifySkillsV20_1() {
+  var deny8 = editorOnlyV20_8_('verifySkillsV20_1'); if (deny8) return deny8;
   var L = ['SKILLS VERIFICATION — READ ONLY', ''];
 
   L.push(verifyLevelFormsV20_1());
@@ -992,7 +997,10 @@ function verifySkillsV20_1() {
 }
 
 /* Legacy menu names → safe no-ops (pattern retained from v19.0.4). */
-function buildSkillsSystem() { return installSkillsV19(); }
+function buildSkillsSystem() {
+  var deny8 = editorOnlyV20_8_('buildSkillsSystem'); if (deny8) return deny8;
+  return installSkillsV19();
+}
 
 function recordSkillDirectV20_1() {
   if (!gateV20_2_('RECORD WITNESSED SKILL')) return;
@@ -1118,6 +1126,6 @@ function recordSkillDirectV20_1() {
   }
   var out = recordDecisionForRowV20_1_(rowNum);
   var homeNote = '';
-  try { refreshHomeNowV20_1(); homeNote = '\nHOME page updated.'; } catch (eH) {}
+  try { refreshHomeNowV20_1_(); homeNote = '\nHOME page updated.'; } catch (eH) {}
   ui.alert(out + homeNote);
 }

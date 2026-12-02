@@ -131,13 +131,26 @@ function engineRowIsActiveV20_8_(r, closedNorms) {
   return !(closedNorms || closedTraineeNormsV20_8_())[normalizeNameV20_1_(name)];
 }
 
-/** Engine rows (every row, not just the first 40) for active trainees only. */
-function activeEngineRowsV20_8_(width) {
+/** v20.8 (D-11). Every engine row from row 5 to the last row, `width`
+ *  columns wide. The engine holds one row per master row, so a reader that
+ *  stops at row 44 silently loses everyone below it. [] when there is none. */
+function engineValuesV20_8_(width) {
   var sh = getSheetOrNullV20_1_(TAB.ENGINE);
   if (!sh || sh.getLastRow() < 5) return [];
+  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues();
+}
+
+/** Engine rows (every row, not just the first 40) for active trainees only.
+ *  Pass an array as `sheetRows` to receive each kept row's sheet row number. */
+function activeEngineRowsV20_8_(width, sheetRows) {
   var closed = closedTraineeNormsV20_8_();
-  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues()
-    .filter(function (r) { return engineRowIsActiveV20_8_(r, closed); });
+  var out = [];
+  engineValuesV20_8_(width).forEach(function (r, i) {
+    if (!engineRowIsActiveV20_8_(r, closed)) return;
+    out.push(r);
+    if (sheetRows) sheetRows.push(5 + i);
+  });
+  return out;
 }
 
 /** Active (not closed/cleared/released) trainees. ZZ TEST rows appear only in
@@ -180,7 +193,7 @@ function rosterFtoRecordsV20_1_() {
 
 /** Active FTO display names. Name and behavior preserved from v19/v20 —
  *  this remains the single effective definition. */
-function ftoList() {
+function ftoList_() {
   var out = [];
   rosterFtoRecordsV20_1_().forEach(function (f) {
     if (f.active && out.indexOf(f.name) < 0) out.push(f.name);
@@ -441,6 +454,7 @@ function identityIssuesV20_1_() {
  *  Ambiguous people are marked NEEDS HUMAN REVIEW and are excluded from
  *  any later apply step until resolved. */
 function previewIdentityMigrationV20_1() {
+  var deny8 = editorOnlyV20_8_('previewIdentityMigrationV20_1'); if (deny8) return deny8;
   var trainees = masterTraineeRowsV20_1_();
   var ftos = rosterFtoRecordsV20_1_();
   var issues = identityIssuesV20_1_();
@@ -543,7 +557,11 @@ function masterTraineeMapV19_() {
     map[name] = {
       level: String(r[2] || '').trim(),
       phase: String(r[6] || '').trim(),
-      status: String(r[7] || '').trim()
+      status: String(r[7] || '').trim(),
+      // v20.8 (A-R09): the cell exactly as written. The skill matrix writes
+      // this into its column A because the engine's COUNTIFS compares that
+      // column with its own column A, which is the raw master name.
+      raw: String(r[0])
     };
   });
   return map;

@@ -178,6 +178,7 @@ function installSkillsV19() {
  * ---------------------------------------------------------------- */
 
 function fixAndFinishSkillsV19() {
+  var deny8 = editorOnlyV20_8_('fixAndFinishSkillsV19'); if (deny8) return deny8;
   var m = 'RETIRED in v20.1. The v19.0.7 repair is superseded. Use installSkillsV19() ' +
           '(safe), previewMigrationV20_1(), and applyMigrationV20_1().';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'fixAndFinishSkillsV19');
@@ -185,6 +186,7 @@ function fixAndFinishSkillsV19() {
 }
 
 function purgeLegacySkillValidationsV19() {
+  var deny8 = editorOnlyV20_8_('purgeLegacySkillValidationsV19'); if (deny8) return deny8;
   var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively by ' +
           'applySkillsLayoutV19_() and armQueueValidationV20_(); nothing needs purging.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeLegacySkillValidationsV19');
@@ -192,6 +194,7 @@ function purgeLegacySkillValidationsV19() {
 }
 
 function purgeExamples() {
+  var deny8 = editorOnlyV20_8_('purgeExamples'); if (deny8) return deny8;
   var m = 'RETIRED in v20.1. Remove example rows by hand if any remain.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeExamples');
   Logger.log(m); return m;
@@ -242,9 +245,15 @@ function scemsFixSelfTest() {
   Logger.log(m); return m;
 }
 
-function seedTraineeSkills() { try { rebuildSkillMatrixV19_(); } catch (e) {} }
+function seedTraineeSkills() {
+  var deny8 = editorOnlyV20_8_('seedTraineeSkills'); if (deny8) return deny8;
+  try { rebuildSkillMatrixV19_(); } catch (e) {}
+}
 
-function organizeSkills() { try { rebuildSkillMatrixV19_(); } catch (e) {} }
+function organizeSkills() {
+  var deny8 = editorOnlyV20_8_('organizeSkills'); if (deny8) return deny8;
+  try { rebuildSkillMatrixV19_(); } catch (e) {}
+}
 
 /** Public name for the skill-matrix rebuild. The underscore form is easy to
  *  miss in the Apps Script Run dropdown; this is the one to pick. */
@@ -258,9 +267,13 @@ function rebuildSkillMatrix() {
   return msg;
 }
 
-function skillsKey() { try { applySkillsLayoutV19_(); } catch (e) {} }
+function skillsKey() {
+  var deny8 = editorOnlyV20_8_('skillsKey'); if (deny8) return deny8;
+  try { applySkillsLayoutV19_(); } catch (e) {}
+}
 
 function parseSkills(v) {
+  var deny8 = editorOnlyV20_8_('parseSkills'); if (deny8) return deny8;
   systemLog_('WARN', 'LEGACY FREE-TEXT SKILL FIELD IGNORED',
     'Use the structured Skills Quick Log. No competency state was changed.');
 }
@@ -296,6 +309,7 @@ function doGet() {
 /** READ-ONLY: validates every portal card, link, accepting state,
  *  identity requirement, and handler wiring. */
 function verifyPortalV20_1() {
+  var deny8 = editorOnlyV20_8_('verifyPortalV20_1'); if (deny8) return deny8;
   var L = ['PORTAL VERIFICATION — READ ONLY', ''];
   var problems = 0;
   var built = portalHtmlV19_();
@@ -368,6 +382,7 @@ function applyOperationalTabsV20_1() {
 
 /** READ-ONLY: spreadsheet sharing, protections, and form access audit. */
 function permissionsAuditV20_1() {
+  var deny8 = editorOnlyV20_8_('permissionsAuditV20_1'); if (deny8) return deny8;
   var L = ['PERMISSIONS AUDIT — READ ONLY', ''];
   try {
     var file = DriveApp.getFileById(ss().getId());
@@ -414,6 +429,7 @@ function permissionsAuditV20_1() {
 
 /** Complete system audit. Makes no changes of any kind. */
 function auditV20_1() {
+  var deny8 = editorOnlyV20_8_('auditV20_1'); if (deny8) return deny8;
   var L = ['SCEMS SYSTEM AUDIT ' + SCEMS_VERSION + ' — READ ONLY', ''];
   L.push('— MODE —');
   var flag = '(unreadable)';
@@ -480,6 +496,7 @@ function reconcileDecisionsReadOnlyV20_1_() {
  *  source/mirror reconciliation, formula hygiene, queues, backup health.
  *  READ-ONLY. */
 function runtimeHealthCheckV20_1() {
+  var deny8 = editorOnlyV20_8_('runtimeHealthCheckV20_1'); if (deny8) return deny8;
   var L = ['RUNTIME HEALTH CHECK ' + SCEMS_VERSION + ' — READ ONLY', ''];
   L.push('mode: ' + (isLiveMode_() ? 'LIVE' : 'TEST'));
   var expectedHandlers = MANAGED_TRIGGER_HANDLERS.slice();
@@ -593,7 +610,7 @@ function fullBackupV20_1() {
   systemLog_('INFO', 'FULL BACKUP PACKAGE',
     'workbook copy + manifest ' + stamp + '; form clones archived: ' +
     ((cloneReport.moved && cloneReport.moved.length) || 0));
-  sendMail(CONFIG.SUPERVISOR_EMAILS, 'SCEMS full backup package created : ' + stamp,
+  sendMail_(CONFIG.SUPERVISOR_EMAILS, 'SCEMS full backup package created : ' + stamp,
     'Workbook copy and estate manifest were written to the Drive folder "' + folderName + '".\n' +
     'Form clones created by the copy: ' + ((cloneReport.moved && cloneReport.moved.length) || 0) +
     ' archived (live forms untouched).\n' +
@@ -612,6 +629,7 @@ function reviewSectionV20_1_(R, title, fn) {
 
 /** Fast half: everything answerable from the sheets alone. ~1 minute. */
 function reviewCoreV20_1() {
+  var deny8 = editorOnlyV20_8_('reviewCoreV20_1'); if (deny8) return deny8;
   var R = [];
   reviewSectionV20_1_(R, 'VERSION', function () { return versionReportV20_1(); });
   reviewSectionV20_1_(R, 'MASTER NAME HYGIENE (spaces shown in brackets)', function () {
@@ -643,7 +661,7 @@ function reviewCoreV20_1() {
       });
     }
     var L = [];
-    eng.getRange(5, 1, 40, 9).getValues().forEach(function (r, i) {
+    engineValuesV20_8_(9).forEach(function (r, i) {     // v20.8 (D-11): every engine row
       var name = String(r[0] || '').trim();
       if (!name) return;
       var engineSays = Number(r[6]) || 0;
@@ -688,6 +706,7 @@ function reviewCoreV20_1() {
 
 /** Slow half: everything that talks to Forms, Drive, and the portal. */
 function reviewDeepV20_1() {
+  var deny8 = editorOnlyV20_8_('reviewDeepV20_1'); if (deny8) return deny8;
   var R = [];
   reviewSectionV20_1_(R, 'RUNTIME HEALTH', function () { return runtimeHealthCheckV20_1(); });
   reviewSectionV20_1_(R, 'FORM DELIVERY ADDRESSES', function () {
@@ -741,6 +760,7 @@ function fullSystemReviewV20_1() {
  *  with its closest actual match, because the answer is almost always a word
  *  that was added to a tab later and never carried back into the code. */
 function tabNameCheck() {
+  var deny8 = editorOnlyV20_8_('tabNameCheck'); if (deny8) return deny8;
   var have = ss().getSheets().map(function (sh) { return sh.getName(); });
   var want = [];
   Object.keys(TAB).forEach(function (k) { want.push({ where: 'TAB.' + k, name: TAB[k] }); });
@@ -855,6 +875,7 @@ function nearestTabV20_6_(want, have) {
  *
  *  This finds it and says so. It changes nothing. */
 function engineHealthCheck() {
+  var deny8 = editorOnlyV20_8_('engineHealthCheck'); if (deny8) return deny8;
   var L = ['ENGINE HEALTH CHECK — READ ONLY, nothing was changed', ''];
 
   var eng = getSheetOrNullV20_1_(TAB.ENGINE);
@@ -940,7 +961,10 @@ function engineHealthCheck() {
 }
 
 /** What repairing the engine's key column would do. Writes nothing. */
-function previewEngineRepairV20_6() { return engineRepairV20_6_(''); }
+function previewEngineRepairV20_6() {
+  var deny8 = editorOnlyV20_8_('previewEngineRepairV20_6'); if (deny8) return deny8;
+  return engineRepairV20_6_('');
+}
 
 /** Repair it. Restores each cell of column A to read its own row of the
  *  master, which is what every undamaged cell in that column already does.

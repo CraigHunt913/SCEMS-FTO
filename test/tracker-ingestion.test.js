@@ -55,6 +55,20 @@ let rec = reconcileIngestionV20_1();
 ok(!/No missing downstream responses detected/.test(rec), 'reconcileIngestionV20_1 now reports the lost hub response');
 ok(/ledger row 5 : urgent FAILED/.test(rec), 'from the FAILED ledger row');
 ok(/Form Responses 28 \(urgent\) : 1 response\(s\) NOT ON 04 URGENT CONCERNS RAW/.test(rec), 'and from the response tab itself');
+ok(/^1 response\(s\) need replay\./m.test(rec), 'but it is ONE lost response, counted once (the FAILED ledger row and the tab row are the same response)');
+ok(S.SENT.some(m => /Form Submission Not Processed/.test(m.subject) && /again/i.test(m.body) && /backfillHubTabV20_1/.test(m.body)),
+   'the TCO notice says a later backfill will send the urgent alert again');
+const outB = backfillHubTabV20_1('Form Responses 28');
+rec = reconcileIngestionV20_1();
+ok(/Processed : 1/.test(outB) && /No missing downstream responses detected/.test(rec),
+   'once the response is backfilled the tab scan (the race-free record) clears it, although the ledger row still says FAILED');
+// A ledger row left FAILED although its response did reach the RAW tab (for
+// example the lock holder's append overwrote it, or a hand copy): the tab
+// scan says the response is there, so it is not counted as lost.
+S.SHEETS[TAB.LEDGER].g[4][ledgerCol('STATE')] = 'FAILED';
+rec = reconcileIngestionV20_1();
+ok(/No missing downstream responses detected/.test(rec) && /ledger row 5 : urgent FAILED/.test(rec) && /RECONCILED/.test(rec),
+   'a FAILED ledger row whose response IS on the RAW tab is shown (mark it RECONCILED) but not counted as lost');
 
 // a loss from BEFORE this fix (no ledger row at all) is still found
 resp = urgentWorld();
@@ -73,8 +87,11 @@ ok(/No missing downstream responses detected/.test(rec), 'after which reconcile 
 section('B-04  normal processing is unchanged; a repeat delivery is not an alarm');
 // ---------------------------------------------------------------- //
 resp = urgentWorld();
+tab('HOME', null, [], 1);
 const ev2 = submitUrgent(resp, daysAgo(0));
 onHubFormSubmit(ev2);
+ok(/^DELIVERY : TEST MODE .*LAST FORM RECEIVED : /.test(String(S.SHEETS.HOME.g[2][7])),
+   'the HOME status line a form submission writes keeps the delivery mode in front (A-R10)');
 lr = ledgerRows();
 ok(lr.length === 1 && lr[0][ledgerCol('STATE')] === 'PROCESSED' && S.SHEETS[TAB.URGENT].getLastRow() === 5,
    'with the lock free: mirrored once, ledger PROCESSED');

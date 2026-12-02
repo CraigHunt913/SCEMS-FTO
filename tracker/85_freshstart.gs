@@ -52,7 +52,10 @@ function sheetIsLiveFormDestinationV20_6_(sh) {
 }
 
 /** What a clean-up would remove, and what it would leave. Writes nothing. */
-function freshStartReport() { return freshStartV20_6_(''); }
+function freshStartReport() {
+  var deny8 = editorOnlyV20_8_('freshStartReport'); if (deny8) return deny8;
+  return freshStartV20_6_('');
+}
 
 /** Do it. The token names the spreadsheet so it cannot be run on the wrong one
  *  by pasting a command from somewhere else. */

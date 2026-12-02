@@ -65,7 +65,7 @@ ok(!items.some(it => INACTIVE.indexOf(it.who) >= 0),
 ok(items.some(it => it.who === 'Syn Echo' && it.sev === 'OVERDUE'), 'an active trainee who is overdue is still listed');
 ok(!items.some(it => (it.sev === 'DUE' || it.sev === 'BREACHED') && /h left|PAST DEADLINE|NRT outcome|Advancement review/.test(it.detail)),
    'no DUE decision item while every 12 DECISION QUEUE row is CLOSED (STATUS read, not only DECISION)');
-ok(engineRows().every(r => ACTIVE.indexOf(r[0]) >= 0) && engineRows().length === 4, 'engineRows() returns the 4 active trainees only');
+ok(engineRows_().every(r => ACTIVE.indexOf(r[0]) >= 0) && engineRows_().length === 4, 'engineRows_() returns the 4 active trainees only');
 
 const work = openWorkTotalsV20_1_();
 ok(work.urgentOpen === 1, 'an urgent concern with blank STATUS, no resolution and no close date is OPEN work (HOME said 0)');
@@ -75,11 +75,11 @@ ok(openWorkTotalsV20_1_().urgentOpen === 0, 'once it has a resolution it is no l
 
 book();
 let panelRebuilt = 0;
-const realPanel = refreshActionPanelV19;
-refreshActionPanelV19 = function () { panelRebuilt++; return 'ok'; };
-refreshAnalyticsV20_1 = () => {};
+const realPanel = refreshActionPanelV19_;
+refreshActionPanelV19_ = function () { panelRebuilt++; return 'ok'; };
+refreshAnalyticsV20_1_ = () => {};
 dailyChecks();
-refreshActionPanelV19 = realPanel;
+refreshActionPanelV19_ = realPanel;
 ok(panelRebuilt === 1, 'the daily job rebuilds the HOME action panel (it went stale: "67h left" on items closed months ago)');
 const overdueMail = S.SENT.filter(m => /^\[TEST MODE\] Overdue|^Overdue/.test(m.subject));
 ok(overdueMail.length === 1 && INACTIVE.every(n => overdueMail[0].body.indexOf(n) < 0) && /Syn Echo/.test(overdueMail[0].body),
@@ -92,6 +92,45 @@ ok(/REGEXMATCH\(LOWER\(' \+ E \+ '!\$F\$' \+ er/.test(boardSrc) && /closed\|rele
    'the ORIENTATION BOARD formulas leave Cleared/Closed rows blank (takes effect when the HOME layout is next rebuilt)');
 
 // ---------------------------------------------------------------- //
+section('D-11 leftovers  the HOME reminder box, the queue closure rule, engine rows past 44');
+// ---------------------------------------------------------------- //
+book();
+remindOverdue_();
+const reminders = S.SENT.filter(m => /Evaluation Overdue/.test(m.subject));
+ok(reminders.length === 2 && reminders.every(m => /Syn Echo|Syn Kilo/.test(m.subject)),
+   'the HOME "remind overdue" box mails only about ACTIVE overdue trainees (it mailed about the cleared ones): ' +
+   reminders.map(m => m.subject.replace(/^.*Overdue : /, '')).join(' | '));
+const ENG = S.SHEETS[TAB.ENGINE].g;
+ok(ENG[8][22] instanceof Date && ENG[14][22] instanceof Date && !(ENG[6][22] instanceof Date),
+   'and the snooze stamp lands on each reminded trainee\'s own engine row, not a cleared one');
+
+const CLOSED_ROW = [daysAgo(6), 'Syn Echo', 'Advancement review', 'Division Chief of Training', daysAgo(3), '', '', '', 'CLOSED'];
+book();
+tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], [CLOSED_ROW, [daysAgo(6), 'Syn Kilo', 'Advancement review', 'Division Chief of Training', daysAgo(3), '', '', '', ' closed ']]).maxRows = 300;
+refreshActionPanelV19_ = () => 'ok'; refreshAnalyticsV20_1_ = () => {};
+dailyChecks();
+ok(!S.SENT.some(m => /72-Hour/.test(m.subject)), 'an item whose STATUS reads CLOSED (blank DECISION) gets no 72-hour BREACH mail');
+ok(openQueueRowV19_('Syn Echo', 'Advancement') === -1, 'decisionAlerts_ will not write into it (openQueueRowV19_ skips it)');
+ok(!collectActionItemsV19_().some(it => /Advancement review/.test(it.detail)), 'HOME lists no action for it');
+ok(openWorkTotalsV20_1_().generalDecisionsOpen === 0, 'and the open-work total does not count it (any letter case)');
+ok(decisionQueueRowClosedV20_8_(['', 'x', 'y', '', '', 'Approved', '', '', '']) && decisionQueueRowClosedV20_8_(CLOSED_ROW) &&
+   !decisionQueueRowClosedV20_8_(['', 'x', 'y', '', '', '', '', '', 'OPEN']), 'one closure rule: DECISION filled, or STATUS reads CLOSED');
+refreshActionPanelV19_ = realPanel;
+
+book();
+const far = [];
+for (let i = 0; i < 45; i++) far.push({ 'Trainee': 'Syn Filler ' + i, 'Level': 'EMT', 'Current Phase': 'Phase 1', 'Program status': 'Active' });
+far.push({ 'Trainee': 'Syn Zulu', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Fto' });
+prodTab(TAB.MASTER, far);
+prodTab(TAB.ENGINE, far.map((p, i) => ({ 'Trainee': p['Trainee'], 'Level': 'EMT', 'Phase': p['Current Phase'],
+  'Shifts Logged': i === 45 ? 7 : 1, 'Days Since Eval': i === 45 ? 3 : 1, 'DAYS IN PHASE': 10 })));
+ok(S.SHEETS[TAB.ENGINE].getLastRow() === 50, 'a trainee on engine row 50 (past the old 40-row window)');
+ok(snapshotFactsV19_('Syn Zulu').evals === 7, 'is read by the snapshot facts (status cards)');
+ok(/Evaluations  : 7/.test(handoverCardBodyV19_('Syn Zulu') || ''), 'by the handover card');
+ok(shiftProgressV19_('Syn Zulu').evals === 7, 'and by the shift-progress line');
+ok(engineValuesV20_8_(22).length === 46, 'every engine reader goes through one helper that reads to the last row');
+
+// ---------------------------------------------------------------- //
 section('A-R10  the health check puts the delivery mode first');
 // ---------------------------------------------------------------- //
 book();
@@ -101,6 +140,21 @@ ok(S.PROPS[LIVE_FLAG_KEY] === undefined, 'and the check did not change the mode'
 S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
 hc = healthCheckV20_2();
 ok(/^DELIVERY MODE : LIVE/.test(hc.split('\n')[1]) && S.PROPS[LIVE_FLAG_KEY] === 'LIVE', 'LIVE is reported as LIVE, unchanged');
+
+// A-R10 asks for the mode on HOME too: the status line (H3:J3) that the HOME
+// refresh writes now leads with it. It reads the mode; it never sets it.
+book();
+refreshActionPanelV19_ = () => 'ok';
+refreshHomeNowV20_1_();
+const h3 = () => String((S.SHEETS.HOME.g[2] || [])[7] || '');
+ok(/^DELIVERY : TEST MODE/.test(h3()) && /LAST FORM RECEIVED : none yet$/.test(h3()), 'HOME status line shows TEST MODE: ' + h3());
+ok(S.PROPS[LIVE_FLAG_KEY] === undefined, 'and refreshing HOME did not change the mode');
+(S.SHEETS.HOME.g[2] = S.SHEETS.HOME.g[2] || [])[7] = 'LAST FORM RECEIVED : 12/01 3:04 PM';
+S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
+refreshHomeNowV20_1_();
+ok(/^DELIVERY : LIVE/.test(h3()) && /LAST FORM RECEIVED : 12\/01 3:04 PM$/.test(h3()) && S.PROPS[LIVE_FLAG_KEY] === 'LIVE',
+   'in LIVE it says LIVE, keeps the last-form time, and leaves the stored flag alone: ' + h3());
+refreshActionPanelV19_ = realPanel;
 
 // ---------------------------------------------------------------- //
 section('reconciliationPreviewV20_8  proposes, never applies');
