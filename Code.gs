@@ -3530,7 +3530,9 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
       return 'no tab';
     }
     var iWho = t.col['TRAINEE'];
-    var iPhase = t.col['PHASE'] !== undefined ? t.col['PHASE'] : t.col['PHASE AT DECISION'];
+    // v20.8 (rule B' R3): PHASE AT DECISION first, then PHASE - the column the
+    // release-key reader reads (decisionPhaseColumnV20_8_). It preferred PHASE.
+    var iPhase = decisionPhaseColumnV20_8_(t.col);
     if (iWho === undefined || iPhase === undefined) {
       systemLog_('WARN', 'DECISION PHASE NOT STAMPED',
         TAB.DECISIONS + ' has no ' + (iWho === undefined ? 'TRAINEE' : 'PHASE') +
@@ -3627,6 +3629,8 @@ function decisionAlerts_(v) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
     } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
       notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
+    } else if (!cleanNameV20_1_(filedBy)) {
+      notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
     }
     var thisIsKey = !notKeyWhy;
     if (!thisIsKey) {
@@ -3637,10 +3641,6 @@ function decisionAlerts_(v) {
       // one person filed under both roles. That is one key, not two.
       systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
         trainee + ' | ' + rk.keys[TR].by + ' filed as both ' + TR + ' and ' + MDR + '; counted once');
-    }
-    if (rk.blankFiler) {
-      systemLog_('WARN', 'PARAMEDIC RELEASE : FILED BY BLANK ON A KEY',
-        trainee + ' | two different people cannot be confirmed; the ' + MDR + ' key is not counted');
     }
 
     if (rk.complete) {
@@ -6975,12 +6975,24 @@ function openQueueRowV19_(trainee, key) {
   return -1;
 }
 
+/** v20.8 (rule B' R1). Does this CURRENT PHASE read as the release phase?
+ *  The normalised text must match /^(phase\s*)?4\b/: 'Phase 4', '4', 'phase4'
+ *  and 'Phase 4 (extended)' do; 'Phase 14' and 'Phase 3' do not. The number
+ *  comes from DUAL_SIGNOFF_PHASE_V19. It used to be an exact match with
+ *  'phase 4', so a master cell reading '4' released on one key. */
+function dualSignoffPhaseV20_8_(phase) {
+  var num = String(DUAL_SIGNOFF_PHASE_V19).replace(/\D+/g, '');
+  if (!num) return false;
+  return new RegExp('^(phase\\s*)?' + num + '\\b').test(normalizeNameV20_1_(phase));
+}
+
 /** v20.8 (rule B' R1; owner decision D-2). Does a trainee at this LEVEL and
- *  CURRENT PHASE need two release keys? Only a Paramedic in Phase 4. A blank
- *  or unrecognised LEVEL in Phase 4 is treated as needing them (fail closed);
- *  EMT and Advanced EMT do not. Every comparison is normalised. */
+ *  CURRENT PHASE need two release keys? Only a Paramedic whose phase reads as
+ *  Phase 4 (dualSignoffPhaseV20_8_). A blank or unrecognised LEVEL in Phase 4
+ *  is treated as needing them (fail closed); EMT and Advanced EMT do not.
+ *  Every comparison is normalised. */
 function dualSignoffRequiredV20_8_(level, phase) {
-  if (normalizeNameV20_1_(phase) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) return false;
+  if (!dualSignoffPhaseV20_8_(phase)) return false;
   var lvl = normalizeNameV20_1_(level);
   var same = function (l) { return normalizeNameV20_1_(l) === lvl; };
   if (DUAL_SIGNOFF_LEVELS_V19.some(same)) return true;
@@ -7011,27 +7023,30 @@ function releaseWhenV20_8_(d) {
  *  normative statement of the rule; the portal implements the same rule.
  *
  *    R1 required: LEVEL Paramedic (or blank / unrecognised) and CURRENT PHASE
- *       Phase 4. A trainee who cannot be found stays required (fail closed)
- *       and never completes.
+ *       reading as Phase 4 (/^(phase\s*)?4\b/ on the normalised text). A
+ *       trainee who cannot be found stays required (fail closed) and never
+ *       completes.
  *    R2 window: Raised time of the FIRST open Advancement row on the queue
- *       (the row decisionAlerts_ closes); else local midnight of PHASE START
- *       DATE; else nothing counts.
- *    R3 per role, the NEWEST Advancement review filing in the window decides:
- *       a key only if DECISION is Approved / Released and PHASE AT DECISION
- *       reads Phase 4.
- *    R4 two different FILED BY values (a blank one cannot be shown to be a
- *       second person).
+ *       (the row decisionAlerts_ closes); if that row's Raised time cannot be
+ *       read, nothing counts. With no open row, local midnight of PHASE START
+ *       DATE; else nothing counts. Inclusive.
+ *    R3 per role, the NEWEST Advancement review filing in the window decides
+ *       (on equal TIMESTAMPs the lower row): a key only if DECISION is
+ *       Approved / Released, PHASE AT DECISION reads Phase 4 and FILED BY is
+ *       not blank.
+ *    R4 the two keys' FILED BY values must differ; if they are the same
+ *       person, the Medical Director key does not count.
  *    R5 complete = required && division && medical.
  *
  *  Returns { required, division, medical, complete, why } plus, for the
  *  release messages: found, level, phase, queueRow, windowStart, windowFrom,
  *  filings (newest per role, each with key / whyNot), keys (role -> filing),
- *  sameFiler, blankFiler. `why` names each missing key and the reason. */
+ *  sameFiler. `why` names each missing key and the reason. */
 function releaseKeysV20_8_(trainee) {
   var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
   var out = { required: true, division: false, medical: false, complete: false, why: '',
               found: false, level: '', phase: '', queueRow: -1, windowStart: null, windowFrom: '',
-              filings: {}, keys: {}, sameFiler: false, blankFiler: false };
+              filings: {}, keys: {}, sameFiler: false };
   out.filings[TR] = null; out.filings[MDR] = null;
   var name = cleanNameV20_1_(trainee);
   out.queueRow = name ? openQueueRowV19_(name, 'Advancement') : -1;
@@ -7046,25 +7061,33 @@ function releaseKeysV20_8_(trainee) {
   out.required = dualSignoffRequiredV20_8_(rec.level, rec.phase);
   if (!out.required) return out;
 
-  // R2 : the window
+  // R2 : the window. The first open Advancement row decides it; only when
+  // there is no such row does PHASE START DATE stand in. An open row whose
+  // Raised time cannot be read is not "no row": nothing counts (fail closed).
+  // v20.8 (Phase 2d): it used to fall back to PHASE START DATE here, which
+  // could let keys filed before the review was raised complete the release.
   var start = null, from = '';
   if (out.queueRow > 0) {
     var raised = parseDateSafeV20_1_(ss().getSheetByName(TAB.QUEUE).getRange(out.queueRow, 1).getValue());
-    if (raised) {
-      start = new Date(raised.getTime());
-      from = 'the open Advancement review on ' + TAB.QUEUE + ' row ' + out.queueRow + ' was raised (' + releaseWhenV20_8_(start) + ')';
+    if (!raised) {
+      out.why = 'No filing can count: the open Advancement review for ' + rec.name + ' on ' + TAB.QUEUE + ' row ' +
+        out.queueRow + ' has no Raised time (column A) the tracker can read, so it cannot tell which filings belong ' +
+        'to this review. Enter the date it was raised in column A of that row (fail closed).';
+      return out;
     }
-  }
-  if (!start && rec.phaseStart) {
+    start = new Date(raised.getTime());
+    from = 'the open Advancement review on ' + TAB.QUEUE + ' row ' + out.queueRow + ' was raised (' + releaseWhenV20_8_(start) + ')';
+  } else if (rec.phaseStart) {
+    // a date-only text cell is already that local day (parseDateSafeV20_1_);
+    // a value with a time of day starts at local midnight of its day
     start = new Date(rec.phaseStart.getTime());
     start.setHours(0, 0, 0, 0);
     from = 'the PHASE START DATE on ' + TAB.MASTER + ' (' + releaseWhenV20_8_(start) + ')';
   }
   if (!start) {
     out.why = 'No filing can count: there is no open Advancement review on ' + TAB.QUEUE +
-      (out.queueRow > 0 ? ' with a readable Raised time' : '') + ' and the PHASE START DATE on ' + TAB.MASTER +
-      ' is blank for ' + rec.name + ', so the tracker cannot tell which filings belong to this ' +
-      DUAL_SIGNOFF_PHASE_V19 + ' (fail closed).';
+      ' and the PHASE START DATE on ' + TAB.MASTER + ' is blank or unreadable for ' + rec.name +
+      ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + ' (fail closed).';
     return out;
   }
   out.windowStart = start; out.windowFrom = from;
@@ -7073,7 +7096,7 @@ function releaseKeysV20_8_(trainee) {
   var sig = signaturesOnFileV19_(name, start.getTime());
   if (!sig.ok) { out.why = sig.problem; return out; }
   out.filings = sig.newest; out.keys = sig.keys;
-  out.sameFiler = sig.sameFiler; out.blankFiler = sig.blankFiler;
+  out.sameFiler = sig.sameFiler;
   out.division = !!sig.keys[TR];
   out.medical = !!sig.keys[MDR];
   out.complete = out.required && out.division && out.medical;      // R5
@@ -7091,9 +7114,6 @@ function releaseKeysV20_8_(trainee) {
     } else if (role === MDR && sig.sameFiler) {
       why.push('the ' + MDR + ' key does not count: it was filed by the same person as the ' + TR +
         ' key, and one person cannot supply both keys');
-    } else if (role === MDR && sig.blankFiler) {
-      why.push('the ' + MDR + ' key does not count: FILED BY is blank on one of the two keys, so they cannot be ' +
-        'shown to come from two different people');
     }
   });
   out.why = why.join('; ') + '.';
@@ -9188,15 +9208,32 @@ function releaseKeyDecisionV20_8_(itemType, decision) {
   return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
 }
 
+/** v20.8 (rule B' R3). The 16 DECISIONS RAW column that holds the phase a
+ *  decision was made at: the one headed PHASE AT DECISION when there is one,
+ *  else one headed PHASE. `col` is readTableV20_1_(...).col. The release-key
+ *  reader and the stamp (stampDecisionPhaseV20_6_) both use it, so they never
+ *  read and write different columns. They used to prefer PHASE. */
+function decisionPhaseColumnV20_8_(col) {
+  if (!col) return undefined;
+  return col['PHASE AT DECISION'] !== undefined ? col['PHASE AT DECISION'] : col['PHASE'];
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
- *  TIMESTAMP is at or after sinceMs. That filing alone is the role's word: it
- *  is a key only if DECISION is Approved / Released (releaseKeyDecisionV20_8_)
- *  AND PHASE AT DECISION reads Phase 4. An earlier affirmative filing does not
- *  survive a later non-qualifying one from the same role. Then the two keys
- *  must come from two different FILED BY values; when they do not, or either
- *  is blank, the Medical Director key does not count.
+ *  TIMESTAMP is at or after sinceMs; on equal TIMESTAMPs the row lower on the
+ *  sheet is the newer. That filing alone is the role's word: it is a key only
+ *  if DECISION is Approved / Released (releaseKeyDecisionV20_8_), PHASE AT
+ *  DECISION reads Phase 4, and FILED BY is not blank. An earlier affirmative
+ *  filing does not survive a later non-qualifying one from the same role, and
+ *  a newest filing with a blank FILED BY is not a key in its own role (the
+ *  role whose filing it is must re-file with a name). Then the two keys must
+ *  come from two different FILED BY values; when they are the same person,
+ *  the Medical Director key does not count.
+ *
+ *  v20.8 (Phase 2d): a blank FILED BY used to void the Medical Director key
+ *  whichever role's filing was blank, so a blank Division filing sent the
+ *  Medical Director a request that no Medical Director filing could satisfy.
  *
  *  It used to take every affirmative filing since the queue row (or every
  *  filing ever, when there was no open row), skip the non-qualifying ones,
@@ -9204,14 +9241,14 @@ function releaseKeyDecisionV20_8_(itemType, decision) {
  *  same Division Chief's "Reviewed : No Action" still counted, and the Phase 3
  *  -> 4 entry approval could stand in for the release key.
  *
- *  Columns are found by header (PHASE first, then PHASE AT DECISION, exactly
+ *  Columns are found by header (PHASE AT DECISION first, then PHASE, exactly
  *  as stampDecisionPhaseV20_6_ writes it); a missing column fails closed.
  *  Returns { ok, problem, newest: {role: filing|null}, keys: {role: filing},
- *  sameFiler, blankFiler }. A filing is { row, ts, when, role, by, byNorm,
+ *  sameFiler }. A filing is { row, ts, when, role, by, byNorm,
  *  decision, rationale, effective, phaseAtDecision, key, whyNot }. */
 function signaturesOnFileV19_(trainee, sinceMs) {
   var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
-  var out = { ok: false, problem: '', newest: {}, keys: {}, sameFiler: false, blankFiler: false };
+  var out = { ok: false, problem: '', newest: {}, keys: {}, sameFiler: false };
   out.newest[TR] = null; out.newest[MDR] = null;
   if (typeof sinceMs !== 'number' || !isFinite(sinceMs)) {
     out.problem = 'No window was given, so no filing on ' + TAB.DECISIONS + ' can count (fail closed).';
@@ -9226,7 +9263,7 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   var col = {
     'TIMESTAMP': c['TIMESTAMP'], 'FILED BY': c['FILED BY'], 'ROLE': c['ROLE'], 'TRAINEE': c['TRAINEE'],
     'ITEM TYPE': c['ITEM TYPE'], 'DECISION': c['DECISION'],
-    'PHASE AT DECISION': c['PHASE'] !== undefined ? c['PHASE'] : c['PHASE AT DECISION']
+    'PHASE AT DECISION': decisionPhaseColumnV20_8_(c)
   };
   var missing = Object.keys(col).filter(function (k) { return col[k] === undefined; });
   if (missing.length) {
@@ -9267,18 +9304,16 @@ function signaturesOnFileV19_(trainee, sinceMs) {
         ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
         : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
     }
+    if (!f.byNorm) {
+      no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
+    }
     f.key = !no.length;
     f.whyNot = no.join(', and ');
     if (f.key) out.keys[role] = f;
   });
-  if (out.keys[TR] && out.keys[MDR]) {
-    if (!out.keys[TR].byNorm || !out.keys[MDR].byNorm) {
-      out.blankFiler = true;
-      delete out.keys[MDR];
-    } else if (out.keys[TR].byNorm === out.keys[MDR].byNorm) {
-      out.sameFiler = true;                // one person filed under both roles: one key, not two
-      delete out.keys[MDR];
-    }
+  if (out.keys[TR] && out.keys[MDR] && out.keys[TR].byNorm === out.keys[MDR].byNorm) {
+    out.sameFiler = true;                  // one person filed under both roles: one key, not two
+    delete out.keys[MDR];
   }
   return out;
 }

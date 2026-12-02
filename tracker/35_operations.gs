@@ -40,7 +40,9 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
       return 'no tab';
     }
     var iWho = t.col['TRAINEE'];
-    var iPhase = t.col['PHASE'] !== undefined ? t.col['PHASE'] : t.col['PHASE AT DECISION'];
+    // v20.8 (rule B' R3): PHASE AT DECISION first, then PHASE - the column the
+    // release-key reader reads (decisionPhaseColumnV20_8_). It preferred PHASE.
+    var iPhase = decisionPhaseColumnV20_8_(t.col);
     if (iWho === undefined || iPhase === undefined) {
       systemLog_('WARN', 'DECISION PHASE NOT STAMPED',
         TAB.DECISIONS + ' has no ' + (iWho === undefined ? 'TRAINEE' : 'PHASE') +
@@ -137,6 +139,8 @@ function decisionAlerts_(v) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
     } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
       notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
+    } else if (!cleanNameV20_1_(filedBy)) {
+      notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
     }
     var thisIsKey = !notKeyWhy;
     if (!thisIsKey) {
@@ -147,10 +151,6 @@ function decisionAlerts_(v) {
       // one person filed under both roles. That is one key, not two.
       systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
         trainee + ' | ' + rk.keys[TR].by + ' filed as both ' + TR + ' and ' + MDR + '; counted once');
-    }
-    if (rk.blankFiler) {
-      systemLog_('WARN', 'PARAMEDIC RELEASE : FILED BY BLANK ON A KEY',
-        trainee + ' | two different people cannot be confirmed; the ' + MDR + ' key is not counted');
     }
 
     if (rk.complete) {

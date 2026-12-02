@@ -6,7 +6,8 @@
 // vector and holds releaseKeysV20_8_ to the vector's `expect`. It then runs the
 // real form path (decisionAlerts_) for V01, V02, V03 and V10 so the release
 // behaviour itself - queue closure, mail subject and recipients in TEST mode -
-// is proven, not only the helper. All people are synthetic.
+// is proven, not only the helper; V27 (a blank FILED BY) and V29 (an open row
+// with no readable Raised time) also run end to end. All people are synthetic.
 //   node test/tracker-release-keys.test.js
 process.env.TZ = 'America/New_York';          // the vectors' timestamps are local to the programme
 const fs = require('fs');
@@ -23,15 +24,22 @@ const MASTER = TAB.MASTER, QUEUE = TAB.QUEUE, DEC = TAB.DECISIONS;
 /** 'YYYY-MM-DDTHH:MM:SS' (no offset) is local time; a date-only cell is local midnight, as Sheets holds it. */
 const at = s => new Date(s);
 const day = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); return new Date(+m[1], +m[2] - 1, +m[3]); };
+/** The vectors' fixture notes: PHASE START DATE is the plain text given when
+ *  phaseStartAsText is set; otherwise a Date for local midnight of that day,
+ *  or for the given local date-time. A queue row with raised '' has an empty
+ *  Raised cell. */
+const phaseStartCell = v => !v.phaseStart ? '' : v.phaseStartAsText ? v.phaseStart
+  : (/T/.test(v.phaseStart) ? at(v.phaseStart) : day(v.phaseStart));
+const raisedCell = r => r === '' || r == null ? '' : at(r);
 
 function build(v, filings) {
   F.reset();
   prodTab(MASTER, [{ 'Trainee': v.trainee, 'Level': v.level, 'Training officer': 'Syn Fto', 'Current Phase': v.phase,
-    'Program status': 'Active', 'Phase started': v.phaseStart ? day(v.phaseStart) : '' }]);
+    'Program status': 'Active', 'Phase started': phaseStartCell(v) }]);
   // 12 DECISION QUEUE is read by position (A raised .. F decision .. I status), whatever its labels say.
-  tab(QUEUE, F.PROD_HEADERS[QUEUE], (v.queue || []).map((q, i) => [at(q.raised), q.trainee, q.item, 'Division Chief of Training',
+  tab(QUEUE, F.PROD_HEADERS[QUEUE], (v.queue || []).map((q, i) => [raisedCell(q.raised), q.trainee, q.item, 'Division Chief of Training',
     '=IF(A' + (5 + i) + '="","",A' + (5 + i) + '+3)', q.decision, q.decision ? 'Division Chief of Training' : '',
-    q.decision ? at(q.raised) : '', q.status])).maxRows = 300;
+    q.decision ? raisedCell(q.raised) : '', q.status])).maxRows = 300;
   prodTab(DEC, (filings || v.filings).map(f => ({ 'TIMESTAMP': at(f.ts), 'FILED BY': f.filedBy, 'ROLE': f.role, 'TRAINEE': f.trainee,
     'ITEM TYPE': f.itemType, 'DECISION': f.decision, 'RATIONALE': 'synthetic rationale', 'EFFECTIVE DATE': at(f.ts),
     'PHASE AT DECISION': f.phaseAtDecision })));
@@ -48,7 +56,7 @@ ok(VEC.roles.division === DUAL_ROLE_TRAINING_V19 && VEC.roles.medical === DUAL_R
 // ---------------------------------------------------------------- //
 section('Rule B\'  every shared vector (test/fixtures/release-key-vectors.json)');
 // ---------------------------------------------------------------- //
-ok(Array.isArray(VEC.vectors) && VEC.vectors.length >= 20, 'the vectors file loads (' + VEC.vectors.length + ' vectors)');
+ok(Array.isArray(VEC.vectors) && VEC.vectors.length >= 32, 'the vectors file loads (' + VEC.vectors.length + ' vectors)');
 VEC.vectors.forEach(v => {
   build(v);
   const r = releaseKeysV20_8_(v.trainee);
@@ -93,6 +101,62 @@ build(byId('V01'), byId('V01').filings.map((f, i) => Object.assign({}, f, i === 
 r = releaseKeysV20_8_('Syn Medic');
 ok(r.complete === false && /FILED BY/.test(r.why),
    'a key with a blank FILED BY cannot be shown to come from a second person, so the release does not complete');
+build(byId('V27'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division === true && r.medical === false && /no Medical Director key/.test(r.why) && /blank FILED BY/.test(r.why) &&
+   !/Division Chief of Training key/.test(r.why),
+   'V27: a blank FILED BY on the Medical Director\'s newest filing names the Medical Director key as missing, and why');
+build(byId('V28'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division === false && r.medical === true && /no Division Chief of Training key/.test(r.why) && /blank FILED BY/.test(r.why) &&
+   !/Medical Director key/.test(r.why),
+   'V28: a blank FILED BY on the Division\'s newest filing names the Division key as missing, not the Medical Director\'s');
+build(byId('V29'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.windowStart === null && /12 DECISION QUEUE row 5/.test(r.why) && /Raised/.test(r.why) && !/PHASE START DATE on/.test(r.why),
+   'V29: an open review row with no readable Raised time opens no window - the PHASE START DATE does not stand in');
+build(Object.assign({}, byId('V29'), { queue: [{ raised: 'pending', trainee: 'Syn Medic', item: 'Advancement review', decision: '', status: '' }] }));
+ok(releaseKeysV20_8_('Syn Medic').complete === false, 'V29: a Raised cell holding text that is not a date fails closed the same way');
+build(byId('V24'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.filings[DUAL_ROLE_TRAINING_V19].row === 6 && /Reviewed : No Action/.test(r.why),
+   'V24: on equal TIMESTAMPs the lower row is the newer, and its "Reviewed : No Action" is named');
+build(byId('V25'));
+ok(releaseKeysV20_8_('Syn Medic').windowStart.getTime() === at('2026-11-10T09:00:00').getTime(),
+   'V25: the window starts exactly at the Raised time, and a filing at that instant counts');
+build(byId('V30'));
+ok(typeof S.SHEETS[MASTER].g[4][9] === 'string' && releaseKeysV20_8_('Syn Medic').windowStart.getTime() === day('2026-10-01').getTime(),
+   'V30: a PHASE START DATE held as the text "2026-10-01" opens the window at local midnight of that day');
+build(byId('V21'));
+ok(dualSignoffPhaseV20_8_('4') && dualSignoffPhaseV20_8_(' phase4 ') && dualSignoffPhaseV20_8_('Phase  4 (extended)') &&
+   !dualSignoffPhaseV20_8_('Phase 14') && !dualSignoffPhaseV20_8_('Phase 3') && !dualSignoffPhaseV20_8_('') &&
+   !dualSignoffPhaseV20_8_('Phase 40'),
+   'R1: the phase reads as Phase 4 by /^(phase\\s*)?4\\b/ on the normalised text, and Phase 14 / Phase 40 do not');
+
+// ---------------------------------------------------------------- //
+section('Rule B\'  PHASE AT DECISION is read and stamped in the same column');
+// ---------------------------------------------------------------- //
+// A 16 DECISIONS RAW holding both a PHASE and a PHASE AT DECISION column: the
+// stamp and the reader must agree, and R3 names PHASE AT DECISION first.
+F.reset();
+prodTab(MASTER, [{ 'Trainee': 'Syn Medic', 'Level': 'Paramedic', 'Training officer': 'Syn Fto', 'Current Phase': 'Phase 4',
+  'Program status': 'Active', 'Phase started': day('2026-10-01') }]);
+tab(QUEUE, F.PROD_HEADERS[QUEUE], []).maxRows = 300;
+const BOTH = F.PROD_HEADERS[DEC].concat(['PHASE']);
+tab(DEC, BOTH, byId('V01').filings.map(f => [at(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'synthetic rationale',
+  at(f.ts), f.phaseAtDecision, '']));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.complete === true, 'with both headers, the keys are read from PHASE AT DECISION (the stamp there counts; PHASE is blank)');
+S.SHEETS[DEC].g.forEach((row, i) => { if (i >= 4) { row[8] = ''; row[9] = 'Phase 4'; } });
+ok(releaseKeysV20_8_('Syn Medic').complete === false, 'and a stamp only in PHASE does not count when PHASE AT DECISION is there');
+S.SHEETS[DEC].g.push([at('2026-11-14T10:00:00'), 'Staging Division Chief', 'Division Chief of Training', 'Syn Medic',
+  'Advancement review', 'Approved', 'synthetic rationale', at('2026-11-14T10:00:00'), '', '']);
+ok(stampDecisionPhaseV20_6_('Syn Medic', 'Phase 4') === 'stamped' &&
+   S.SHEETS[DEC].g[6][8] === 'Phase 4' && S.SHEETS[DEC].g[6][9] === '',
+   'stampDecisionPhaseV20_6_ writes PHASE AT DECISION, the column the reader reads, and leaves PHASE alone');
+tab(DEC, ['TIMESTAMP', 'FILED BY', 'ROLE', 'TRAINEE', 'ITEM TYPE', 'DECISION', 'RATIONALE', 'EFFECTIVE DATE', 'PHASE'],
+  byId('V01').filings.map(f => [at(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'r', at(f.ts), f.phaseAtDecision]));
+ok(releaseKeysV20_8_('Syn Medic').complete === true, 'a sheet with only a PHASE column is still read (the fallback)');
 
 // ---------------------------------------------------------------- //
 section('Rule B\'  the release itself, through decisionAlerts_ (TEST mode)');
@@ -107,7 +171,9 @@ const SUP = String(CONFIG.SUPERVISOR_EMAILS).toLowerCase().split(',')[0];
 const intended = m => (String(m.body).match(/^Would have gone to: (.*)$/m) || ['', ''])[1].toLowerCase().split(',');
 const qrow = () => S.SHEETS[QUEUE].g[4];
 function replay(v, filings) {
-  build(Object.assign({}, v, { queue: [{ raised: '2026-11-11T09:00:00', trainee: v.trainee, item: 'Advancement review', decision: '', status: '' }] }), []);
+  // a vector's own queue rows are kept (V29); otherwise one open item raised before the first filing
+  build(Object.assign({}, v, (v.queue && v.queue.length) ? {} :
+    { queue: [{ raised: '2026-11-11T09:00:00', trainee: v.trainee, item: 'Advancement review', decision: '', status: '' }] }), []);
   (filings || v.filings).forEach(f => {
     const row = [at(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'synthetic rationale', at(f.ts)];
     S.SHEETS[DEC].g.push(row.concat(['']));
@@ -161,5 +227,47 @@ ok(S.SENT.length === 1 && /Decision Recorded : Syn Aemt : Advancement review : A
 ok(!S.SENT.some(m => /Paramedic/.test(m.subject)) && !S.SYSLOG.some(l => /PARAMEDIC RELEASE/.test(l.kind)),
    'V10: nothing calls it a Paramedic release');
 ok(allTest(), 'V10: the mail went to the TEST inbox');
+
+const v27 = byId('V27');
+replay(v27);
+ok(!qrow()[5] && qrow()[6] === 'AWAITING MEDICAL DIRECTOR' && !S.SENT.some(m => /Release Authorised/.test(m.subject)),
+   'V27: a Medical Director "Released" with a blank FILED BY leaves the item open, AWAITING MEDICAL DIRECTOR, with no release mail');
+last = S.SENT[S.SENT.length - 1];
+ok(/Paramedic Release Needs Your Authorisation/.test(last.subject) && intended(last).indexOf(MD) >= 0 &&
+   /Still needed: Medical Director\.\n/.test(last.body) && /NOT A RELEASE KEY: its FILED BY is blank/.test(last.body) &&
+   /Why: no Medical Director key/.test(last.body),
+   'V27: the mail goes to the Medical Director, names the Medical Director key as the one still needed, and says FILED BY is blank');
+ok(S.SYSLOG.some(l => /NOT A RELEASE KEY/.test(l.kind) && /FILED BY is blank/.test(l.detail)), 'V27: the blank FILED BY is logged');
+ok(allTest() && noAemtText(), 'V27: every mail went to the TEST inbox, and no text names Advanced EMT');
+{
+  const named = { ts: '2026-11-14T10:00:00', filedBy: 'Staging Medical Director', role: 'Medical Director', trainee: 'Syn Medic',
+    itemType: 'Advancement review', decision: 'Released', phaseAtDecision: 'Phase 4' };
+  const row = [at(named.ts), named.filedBy, named.role, named.trainee, named.itemType, named.decision, 'synthetic rationale', at(named.ts)];
+  S.SHEETS[DEC].g.push(row.concat(['']));
+  decisionAlerts_(row.slice());
+  ok(qrow()[5] === 'Released' && qrow()[6] === 'Training + Medical Director' &&
+     S.SENT.filter(m => /Paramedic Release Authorised : Syn Medic$/.test(m.subject)).length === 1,
+     'V27: when the Medical Director files again with a name, that newest filing is the key and the release completes');
+}
+
+replay(byId('V28'));
+last = S.SENT[S.SENT.length - 1];
+ok(!qrow()[5] && qrow()[6] === 'AWAITING DIVISION CHIEF OF TRAINING' && !S.SENT.some(m => /Release Authorised/.test(m.subject)) &&
+   intended(last).indexOf(TCO) >= 0 && intended(last).indexOf(MD) < 0 &&
+   /Still needed: Division Chief of Training\.\n/.test(last.body) && /Why: no Division Chief of Training key/.test(last.body) &&
+   /blank FILED BY/.test(last.body),
+   'V28: a Division filing with a blank FILED BY asks the Division Chief (not the Medical Director) to file again with a name');
+
+const v29 = byId('V29');
+replay(v29);
+ok(!qrow()[5] && /^AWAITING /.test(qrow()[6]) && !S.SENT.some(m => /Release Authorised/.test(m.subject)) &&
+   !S.SYSLOG.some(l => /DUAL SIGN-OFF COMPLETE/.test(l.kind)),
+   'V29: with the open row\'s Raised time unreadable, both affirmative keys leave the item open and nothing is released');
+last = S.SENT[S.SENT.length - 1];
+ok(/Paramedic Release Needs Your Authorisation/.test(last.subject) && intended(last).indexOf(TCO) >= 0 &&
+   /Still needed: Division Chief of Training and Medical Director\./.test(last.body) &&
+   /Why: No filing can count: the open Advancement review for Syn Medic on 12 DECISION QUEUE row 5 has no Raised time/.test(last.body),
+   'V29: the mail names both keys as still needed and says why: the open row on 12 DECISION QUEUE has no readable Raised time');
+ok(allTest() && noAemtText(), 'V29: every mail went to the TEST inbox, and no text names Advanced EMT');
 
 F.done();
