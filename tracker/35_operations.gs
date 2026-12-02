@@ -122,6 +122,12 @@ function decisionAlerts(v) {
     var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
     var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
     var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
+    if (sigs.sameFiler) {
+      // v20.8: one person filed under both roles. That is one key, not two.
+      systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
+        trainee + ' | ' + filedBy + ' filed as both ' + DUAL_ROLE_TRAINING_V19 + ' and ' +
+        DUAL_ROLE_MEDICAL_V19 + '; counted once');
+    }
 
     if (haveTraining && haveMedical) {
       if (qRow > 0) {
@@ -177,6 +183,28 @@ function decisionAlerts(v) {
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
       trainee + ' | have ' + role + ' | need ' + missingRole);
     return;
+  }
+
+  // ---------- clinical disagreement : the Medical Director decides ----------
+  // evalAlerts tells the Medical Director "Your decision governs per the FTO
+  // Guide" and raises a "Medical Director review" item. v20.8: only a filing
+  // in the Medical Director role closes that item; any other filing is kept
+  // on 16 DECISIONS RAW, the item stays open, and the Medical Director is told.
+  if (key === 'Clinical' && qRow > 0) {
+    var itemText = String(S.getSheetByName(TAB.QUEUE).getRange(qRow, 3).getValue() || '');
+    if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
+      systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
+        trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
+      sendMail(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+        'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
+        'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
+        filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
+        '\n\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
+        'The 72-hour Decision Queue item stays OPEN until the Medical Director files on the\n' +
+        'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
+        'Their filing is kept on 16 DECISIONS RAW.');
+      return;
+    }
   }
 
   // ---------- everything else, unchanged behaviour ----------
@@ -1944,7 +1972,7 @@ function evalAlerts(v) {
     sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
       'Clinical Readiness Disagreement : ' + t + ' : Medical Director Review',
       'Filed by ' + fto + ' on ' + dt + '.\nStrength noted: ' + v[EV.STRENGTH] + '\nImprovement noted: ' + v[EV.IMPROVE] + '\nYour decision governs per the FTO Guide.');
-    queueAdd(t, 'Clinical disagreement : Medical Director review');
+    queueAdd(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
   }
   if (v[EV.NRT] === 'Yes') {
     sendMail(CONFIG.TCO_EMAIL,
@@ -1994,15 +2022,17 @@ function urgentAlerts(v) {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function queueAdd(trainee, type) {
+function queueAdd(trainee, type, owner) {
   // First empty row inside the seeded 300-row queue; never append outside its formulas.
+  // v20.8: the owner is the person the item waits on. A Medical Director review
+  // belongs to the Medical Director; everything else stays with the Division Chief.
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) throw new Error('Decision Queue is missing.');
   var colA = q.getRange(5, 1, 296, 1).getValues();
   for (var i = 0; i < colA.length; i++) {
     if (!colA[i][0]) {
       var row = 5 + i;
-      q.getRange(row, 1, 1, 4).setValues([[new Date(), trainee, type, 'Division Chief of Training']]);
+      q.getRange(row, 1, 1, 4).setValues([[new Date(), trainee, type, owner || 'Division Chief of Training']]);
       q.getRange(row, 5).setFormula('=IF(A' + row + '="","",A' + row + '+3)');
       return;
     }
@@ -2100,17 +2130,19 @@ function dailyChecks() {
   var q = S.getSheetByName(TAB.QUEUE);
   var qv = q.getRange(5, 1, 296, 6).getValues();
   var today = new Date(); today.setHours(0, 0, 0, 0);
-  var breached = [];
+  var breached = [], mdBreached = false;
   qv.forEach(function (r) {
     var trainee = r[1], due = r[4], decision = r[5];
     if (!trainee || decision) return;
     if (due instanceof Date && due < today) {
       breached.push(trainee + ' : ' + r[2] + ' : was due ' +
         Utilities.formatDate(due, 'America/New_York', 'MM/dd'));
+      // v20.8: a Medical Director item's breach goes to the Medical Director too.
+      if (/medical director/i.test(String(r[2] || '')) || /medical director/i.test(String(r[3] || ''))) mdBreached = true;
     }
   });
   if (breached.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
       'BREACH : 72-Hour Decision Window Missed : ' + breached.length + ' Item(s)',
       'These Decision-Required items are past their 72-hour window with no documented decision. The 72-hour promise is the credibility of the reporting system.\n\n' +
       breached.join('\n') + '\n\nFile the decision through the Decision Record form today.');

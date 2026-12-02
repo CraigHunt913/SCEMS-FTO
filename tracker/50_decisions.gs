@@ -43,7 +43,7 @@ function openQueueRowV19_(trainee, key) {
   if (!q) return -1;
   var rows = q.getRange(5, 1, 296, 6).getValues();
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][1]) === String(trainee) && !rows[i][5] &&
+    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !rows[i][5] &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
@@ -52,9 +52,15 @@ function openQueueRowV19_(trainee, key) {
 function needsDualSignoffV19_(trainee, itemType) {
   if (String(itemType) !== 'Advancement review') return false;
   var rec = traineeRecordV19_(trainee);
-  if (!rec) return false;
-  if (DUAL_SIGNOFF_LEVELS_V19.indexOf(rec.level) < 0) return false;
-  return rec.phase === DUAL_SIGNOFF_PHASE_V19;
+  // v20.8: fail CLOSED. If the trainee cannot be found, nobody can say the
+  // release is not a two-key one, so it is treated as one. It used to return
+  // false here, which let one signature close a Paramedic release whenever a
+  // name differed by a space or sat below master row 44.
+  if (!rec) return true;
+  var lvl = normalizeNameV20_1_(rec.level);
+  var dualLevel = DUAL_SIGNOFF_LEVELS_V19.some(function (l) { return normalizeNameV20_1_(l) === lvl; });
+  if (!dualLevel) return false;
+  return normalizeNameV20_1_(rec.phase) === normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19);
 }
 
 /* ---- ported round 4 : preflight + matrix metric helpers ---- */

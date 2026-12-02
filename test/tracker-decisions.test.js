@@ -1,0 +1,127 @@
+// SCEMS v20.8 — two-key release and Medical Director items (B-08, B-10).
+//
+// The documented rules, as the code already states them:
+//   * A Phase-4 release at a DUAL_SIGNOFF_LEVELS_V19 level needs BOTH the
+//     Division Chief of Training and the Medical Director (two people).
+//   * A clinical-readiness disagreement goes to the Medical Director: "Your
+//     decision governs per the FTO Guide" (evalAlerts).
+// Neither rule is new here; these tests hold the code to them. Synthetic people.
+//   node test/tracker-decisions.test.js
+const F = require('./tracker-fakes.js');
+const { S, ok, section, tab, prodTab, daysAgo } = F;
+F.install();
+eval(F.code());
+systemLog_ = function (lvl, kind, detail) { S.SYSLOG.push({ lvl, kind, detail: String(detail) }); };
+
+const MASTER = TAB.MASTER, QUEUE = TAB.QUEUE, DEC = TAB.DECISIONS;
+function world(masterName, opts) {
+  F.reset(); opts = opts || {};
+  const rows = [];
+  for (let i = 5; i < (opts.row || 5); i++) rows.push({ 'Trainee': 'Filler ' + i, 'Level': 'EMT', 'Current Phase': 'Phase 1', 'Program status': 'Active' });
+  rows.push({ 'Trainee': masterName, 'Level': opts.level || 'Paramedic', 'Training officer': 'Syn Fto', 'Current Phase': opts.phase || 'Phase 4',
+    'Program status': 'Active', 'Phase started': daysAgo(30) });
+  prodTab(MASTER, rows);
+  tab(QUEUE, F.PROD_HEADERS[QUEUE], [[daysAgo(2), 'Syn Paramedic', opts.item || 'Advancement review', 'Division Chief of Training',
+    '=IF(A5="","",A5+3)', '', '', '', '']]).maxRows = 300;
+  prodTab(DEC, []);
+}
+function file(filedBy, role, decision, item) {
+  const v = [new Date(), filedBy, role, 'Syn Paramedic', item || 'Advancement review', decision, 'synthetic rationale', new Date()];
+  S.SHEETS[DEC].g.push(v.concat(['']));
+  decisionAlerts(v.slice());
+}
+const q = () => S.SHEETS[QUEUE].g[4];
+// TEST delivery mode (the default) reroutes mail to the test inbox and names the
+// intended recipients in the body; read them from there.
+const intended = m => (String(m.to) + ' ' + (String(m.body).match(/^Would have gone to: (.*)$/m) || ['', ''])[1]).toLowerCase();
+const MD = String(CONFIG.MD_EMAIL).toLowerCase();
+
+// ---------------------------------------------------------------- //
+section('B-08  the two keys must be two different people');
+// ---------------------------------------------------------------- //
+world('Syn Paramedic');
+file('Any Form User', 'Division Chief of Training', 'Released');
+file('Any Form User', 'Medical Director', 'Released');
+ok(q()[6] !== 'Training + Medical Director' && !q()[5], 'one filer choosing both roles on the form does not close the release');
+ok(/AWAITING MEDICAL DIRECTOR/.test(String(q()[6])), 'the item stays AWAITING MEDICAL DIRECTOR');
+ok(S.SYSLOG.some(l => /SAME FILER/.test(l.kind)), 'and the same-filer attempt is logged');
+
+world('Syn Paramedic');
+file('Chief Synthetic', 'Division Chief of Training', 'Released');
+file('Doctor Synthetic', 'Medical Director', 'Released');
+ok(q()[6] === 'Training + Medical Director' && q()[5] === 'Released', 'two different filers, one per role, still close the release');
+
+world('Syn Paramedic');
+file('Chief  Synthetic', 'Division Chief of Training', 'Released');
+file(' chief synthetic', 'Medical Director', 'Released');
+ok(!q()[5], 'the same filer is recognised through spacing and case differences');
+
+// ---------------------------------------------------------------- //
+section('B-08  the check fails closed when the trainee lookup misses');
+// ---------------------------------------------------------------- //
+world('Syn  Paramedic');                       // interior double space on the master
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === true, 'a master name with irregular spacing still requires two keys');
+file('Chief Synthetic', 'Division Chief of Training', 'Released');
+ok(!q()[5], 'so one signature does not close it');
+
+world('Syn Paramedic', { row: 45 });           // below the old 40-row window
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === true, 'a trainee below master row 44 still requires two keys');
+file('Chief Synthetic', 'Division Chief of Training', 'Released');
+ok(!q()[5], 'so one signature does not close it');
+
+world('Someone Else');                          // trainee not on the master at all
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === true,
+   'an Advancement review for a trainee the tracker cannot resolve requires two keys (fail closed)');
+
+world('Syn Paramedic', { level: 'EMT' });
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === false, 'an EMT release keeps its single signature');
+world('Syn Paramedic', { level: 'Advanced EMT' });
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === true,
+   'Advanced EMT stays in DUAL_SIGNOFF_LEVELS_V19 as configured (policy question for the Medical Director)');
+world('Syn Paramedic', { phase: 'Phase 2' });
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === false, 'a Phase-2 advancement keeps its single signature');
+
+// ---------------------------------------------------------------- //
+section('B-10  a Medical Director review is closed only by the Medical Director');
+// ---------------------------------------------------------------- //
+world('Syn Paramedic', { phase: 'Phase 2', item: 'Clinical disagreement : Medical Director review' });
+file('Any Form User', 'FTO', 'Reviewed : No Action', 'Clinical disagreement');
+ok(!q()[5] && !q()[6], 'a filing whose role is not Medical Director does not close it');
+ok(S.SENT.some(m => intended(m).indexOf(MD) >= 0 && /Medical Director Decision Still Needed/i.test(m.subject)),
+   'and the Medical Director is told a decision is still needed');
+ok(S.SYSLOG.some(l => /NOT CLOSED/.test(l.kind)), 'and the refusal is logged');
+file('Division Chief', 'Division Chief of Training', 'Reviewed : No Action', 'Clinical disagreement');
+ok(!q()[5], 'nor does the Division Chief of Training');
+file('Doctor Synthetic', 'Medical Director', 'Reviewed : No Action', 'Clinical disagreement');
+ok(q()[5] === 'Reviewed : No Action' && q()[6] === 'Medical Director', 'the Medical Director\'s filing closes it');
+
+// ---------------------------------------------------------------- //
+section('B-10  ownership and the 72-hour breach notice');
+// ---------------------------------------------------------------- //
+F.reset();
+tab(QUEUE, F.PROD_HEADERS[QUEUE], []).maxRows = 300;
+queueAdd('Syn Paramedic', 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
+ok(S.SHEETS[QUEUE].g[4][3] === 'Medical Director', 'queueAdd records the Medical Director as owner when told to');
+queueAdd('Syn Paramedic', 'Advancement review');
+ok(S.SHEETS[QUEUE].g[5][3] === 'Division Chief of Training', 'other items keep the Division Chief of Training as owner');
+ok(/queueAdd\(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19\)/.test(evalAlerts.toString()),
+   'evalAlerts raises the clinical-disagreement item with the Medical Director as owner');
+
+F.reset();
+tab(TAB.CONTROL, null, [], 1); S.SHEETS[TAB.CONTROL].g[4] = ['', 14];
+prodTab(MASTER, []); prodTab(TAB.EVAL, []); prodTab(TAB.URGENT, []); tab('13 AUDIT - EXCEPTION LOG', ['x'], []); prodTab(DEC, []);
+tab(QUEUE, F.PROD_HEADERS[QUEUE], [[daysAgo(6), 'Syn Paramedic', 'Clinical disagreement : Medical Director review', 'Medical Director', daysAgo(3), '']]);
+engineRows = () => []; refreshAnalyticsV20_1 = () => {}; homeCountersV20_1 = () => {};
+dailyChecks();
+const breach = S.SENT.filter(m => /72-Hour/.test(m.subject));
+ok(breach.length > 0 && breach.some(m => intended(m).indexOf(MD) >= 0),
+   'the breach notice for an overdue Medical Director review reaches the Medical Director');
+F.reset();
+tab(TAB.CONTROL, null, [], 1); S.SHEETS[TAB.CONTROL].g[4] = ['', 14];
+prodTab(MASTER, []); prodTab(TAB.EVAL, []); prodTab(TAB.URGENT, []); tab('13 AUDIT - EXCEPTION LOG', ['x'], []); prodTab(DEC, []);
+tab(QUEUE, F.PROD_HEADERS[QUEUE], [[daysAgo(6), 'Syn Trainee', 'Advancement review', 'Division Chief of Training', daysAgo(3), '']]);
+dailyChecks();
+ok(S.SENT.filter(m => /72-Hour/.test(m.subject)).length > 0 && S.SENT.filter(m => /72-Hour/.test(m.subject)).every(m => intended(m).indexOf(MD) < 0),
+   'an ordinary advancement breach is unchanged (TCO and supervisors only)');
+
+F.done();

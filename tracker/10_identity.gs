@@ -502,9 +502,16 @@ function masterTraineeMapV19_() {
 function traineeRecordV19_(name) {
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return null;
-  var rows = sh.getRange(5, 1, 40, 10).getValues();
+  // v20.8: every master row (it used to stop at row 44), and the name compared
+  // the way every other join compares it — trimmed, inner spaces collapsed,
+  // case-folded — so a double space in a cell is not a different person.
+  var n = Math.max(sh.getLastRow() - 4, 0);
+  if (!n) return null;
+  var rows = sh.getRange(5, 1, n, 10).getValues();
+  var want = normalizeNameV20_1_(name);
+  if (!want) return null;
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === String(name).trim()) {
+    if (normalizeNameV20_1_(rows[i][0]) === want) {
       return {
         row: i + 5,
         name: String(rows[i][0]).trim(),

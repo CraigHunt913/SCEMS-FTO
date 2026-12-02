@@ -890,19 +890,40 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var out = {};
   var dec = ss().getSheetByName(TAB.DECISIONS);
   if (!dec || dec.getLastRow() < 5) return out;
+  var want = normalizeNameV20_1_(trainee);
+  var byRole = {};
+  byRole[DUAL_ROLE_TRAINING_V19] = []; byRole[DUAL_ROLE_MEDICAL_V19] = [];
   dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues().forEach(function (r) {
-    if (String(r[3]).trim() !== String(trainee).trim()) return;
-    if (String(r[4]) !== String(itemType)) return;
+    if (!want || normalizeNameV20_1_(r[3]) !== want) return;
+    if (String(r[4]).trim() !== String(itemType).trim()) return;
     var ts = r[0] instanceof Date ? r[0].getTime() : 0;
     if (sinceMs && ts < sinceMs) return;
     var role = String(r[2] || '').trim();
-    if (role === DUAL_ROLE_TRAINING_V19 || role === DUAL_ROLE_MEDICAL_V19) {
-      if (!out[role] || ts > out[role].ts) {
-        out[role] = { ts: ts, by: String(r[1] || '').trim(), decision: String(r[5] || '').trim(),
-                      rationale: String(r[6] || '').trim(), effective: r[7] };
+    if (!byRole[role]) return;
+    byRole[role].push({ ts: ts, by: String(r[1] || '').trim(), byNorm: normalizeNameV20_1_(r[1]),
+      decision: String(r[5] || '').trim(), rationale: String(r[6] || '').trim(), effective: r[7] });
+  });
+  // v20.8: the two keys must come from two different filers. FILED BY is the
+  // only attribution 16 DECISIONS RAW carries (there is no email column), so
+  // it is compared normalised. The newest training key is kept; the medical
+  // key counts only when a different person filed it.
+  var newest = function (list) { return list.slice().sort(function (a, b) { return b.ts - a.ts; }); };
+  var tr = newest(byRole[DUAL_ROLE_TRAINING_V19]), md = newest(byRole[DUAL_ROLE_MEDICAL_V19]);
+  if (tr.length && md.length) {
+    for (var i = 0; i < tr.length; i++) {
+      for (var j = 0; j < md.length; j++) {
+        if (tr[i].byNorm && md[j].byNorm && tr[i].byNorm !== md[j].byNorm) {
+          out[DUAL_ROLE_TRAINING_V19] = tr[i]; out[DUAL_ROLE_MEDICAL_V19] = md[j];
+          return out;
+        }
       }
     }
-  });
+    out[DUAL_ROLE_TRAINING_V19] = tr[0];
+    out.sameFiler = true;      // both roles filed, by one person: one key, not two
+    return out;
+  }
+  if (tr.length) out[DUAL_ROLE_TRAINING_V19] = tr[0];
+  if (md.length) out[DUAL_ROLE_MEDICAL_V19] = md[0];
   return out;
 }
 

@@ -2009,9 +2009,16 @@ function masterTraineeMapV19_() {
 function traineeRecordV19_(name) {
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return null;
-  var rows = sh.getRange(5, 1, 40, 10).getValues();
+  // v20.8: every master row (it used to stop at row 44), and the name compared
+  // the way every other join compares it — trimmed, inner spaces collapsed,
+  // case-folded — so a double space in a cell is not a different person.
+  var n = Math.max(sh.getLastRow() - 4, 0);
+  if (!n) return null;
+  var rows = sh.getRange(5, 1, n, 10).getValues();
+  var want = normalizeNameV20_1_(name);
+  if (!want) return null;
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === String(name).trim()) {
+    if (normalizeNameV20_1_(rows[i][0]) === want) {
       return {
         row: i + 5,
         name: String(rows[i][0]).trim(),
@@ -2961,6 +2968,12 @@ function decisionAlerts(v) {
     var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
     var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
     var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
+    if (sigs.sameFiler) {
+      // v20.8: one person filed under both roles. That is one key, not two.
+      systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
+        trainee + ' | ' + filedBy + ' filed as both ' + DUAL_ROLE_TRAINING_V19 + ' and ' +
+        DUAL_ROLE_MEDICAL_V19 + '; counted once');
+    }
 
     if (haveTraining && haveMedical) {
       if (qRow > 0) {
@@ -3016,6 +3029,28 @@ function decisionAlerts(v) {
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
       trainee + ' | have ' + role + ' | need ' + missingRole);
     return;
+  }
+
+  // ---------- clinical disagreement : the Medical Director decides ----------
+  // evalAlerts tells the Medical Director "Your decision governs per the FTO
+  // Guide" and raises a "Medical Director review" item. v20.8: only a filing
+  // in the Medical Director role closes that item; any other filing is kept
+  // on 16 DECISIONS RAW, the item stays open, and the Medical Director is told.
+  if (key === 'Clinical' && qRow > 0) {
+    var itemText = String(S.getSheetByName(TAB.QUEUE).getRange(qRow, 3).getValue() || '');
+    if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
+      systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
+        trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
+      sendMail(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+        'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
+        'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
+        filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
+        '\n\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
+        'The 72-hour Decision Queue item stays OPEN until the Medical Director files on the\n' +
+        'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
+        'Their filing is kept on 16 DECISIONS RAW.');
+      return;
+    }
   }
 
   // ---------- everything else, unchanged behaviour ----------
@@ -4783,7 +4818,7 @@ function evalAlerts(v) {
     sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
       'Clinical Readiness Disagreement : ' + t + ' : Medical Director Review',
       'Filed by ' + fto + ' on ' + dt + '.\nStrength noted: ' + v[EV.STRENGTH] + '\nImprovement noted: ' + v[EV.IMPROVE] + '\nYour decision governs per the FTO Guide.');
-    queueAdd(t, 'Clinical disagreement : Medical Director review');
+    queueAdd(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
   }
   if (v[EV.NRT] === 'Yes') {
     sendMail(CONFIG.TCO_EMAIL,
@@ -4833,15 +4868,17 @@ function urgentAlerts(v) {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function queueAdd(trainee, type) {
+function queueAdd(trainee, type, owner) {
   // First empty row inside the seeded 300-row queue; never append outside its formulas.
+  // v20.8: the owner is the person the item waits on. A Medical Director review
+  // belongs to the Medical Director; everything else stays with the Division Chief.
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) throw new Error('Decision Queue is missing.');
   var colA = q.getRange(5, 1, 296, 1).getValues();
   for (var i = 0; i < colA.length; i++) {
     if (!colA[i][0]) {
       var row = 5 + i;
-      q.getRange(row, 1, 1, 4).setValues([[new Date(), trainee, type, 'Division Chief of Training']]);
+      q.getRange(row, 1, 1, 4).setValues([[new Date(), trainee, type, owner || 'Division Chief of Training']]);
       q.getRange(row, 5).setFormula('=IF(A' + row + '="","",A' + row + '+3)');
       return;
     }
@@ -4939,17 +4976,19 @@ function dailyChecks() {
   var q = S.getSheetByName(TAB.QUEUE);
   var qv = q.getRange(5, 1, 296, 6).getValues();
   var today = new Date(); today.setHours(0, 0, 0, 0);
-  var breached = [];
+  var breached = [], mdBreached = false;
   qv.forEach(function (r) {
     var trainee = r[1], due = r[4], decision = r[5];
     if (!trainee || decision) return;
     if (due instanceof Date && due < today) {
       breached.push(trainee + ' : ' + r[2] + ' : was due ' +
         Utilities.formatDate(due, 'America/New_York', 'MM/dd'));
+      // v20.8: a Medical Director item's breach goes to the Medical Director too.
+      if (/medical director/i.test(String(r[2] || '')) || /medical director/i.test(String(r[3] || ''))) mdBreached = true;
     }
   });
   if (breached.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
       'BREACH : 72-Hour Decision Window Missed : ' + breached.length + ' Item(s)',
       'These Decision-Required items are past their 72-hour window with no documented decision. The 72-hour promise is the credibility of the reporting system.\n\n' +
       breached.join('\n') + '\n\nFile the decision through the Decision Record form today.');
@@ -6167,7 +6206,7 @@ function openQueueRowV19_(trainee, key) {
   if (!q) return -1;
   var rows = q.getRange(5, 1, 296, 6).getValues();
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][1]) === String(trainee) && !rows[i][5] &&
+    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !rows[i][5] &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
@@ -6176,9 +6215,15 @@ function openQueueRowV19_(trainee, key) {
 function needsDualSignoffV19_(trainee, itemType) {
   if (String(itemType) !== 'Advancement review') return false;
   var rec = traineeRecordV19_(trainee);
-  if (!rec) return false;
-  if (DUAL_SIGNOFF_LEVELS_V19.indexOf(rec.level) < 0) return false;
-  return rec.phase === DUAL_SIGNOFF_PHASE_V19;
+  // v20.8: fail CLOSED. If the trainee cannot be found, nobody can say the
+  // release is not a two-key one, so it is treated as one. It used to return
+  // false here, which let one signature close a Paramedic release whenever a
+  // name differed by a space or sat below master row 44.
+  if (!rec) return true;
+  var lvl = normalizeNameV20_1_(rec.level);
+  var dualLevel = DUAL_SIGNOFF_LEVELS_V19.some(function (l) { return normalizeNameV20_1_(l) === lvl; });
+  if (!dualLevel) return false;
+  return normalizeNameV20_1_(rec.phase) === normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19);
 }
 
 /* ---- ported round 4 : preflight + matrix metric helpers ---- */
@@ -8238,19 +8283,40 @@ function signaturesOnFileV19_(trainee, itemType, sinceMs) {
   var out = {};
   var dec = ss().getSheetByName(TAB.DECISIONS);
   if (!dec || dec.getLastRow() < 5) return out;
+  var want = normalizeNameV20_1_(trainee);
+  var byRole = {};
+  byRole[DUAL_ROLE_TRAINING_V19] = []; byRole[DUAL_ROLE_MEDICAL_V19] = [];
   dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues().forEach(function (r) {
-    if (String(r[3]).trim() !== String(trainee).trim()) return;
-    if (String(r[4]) !== String(itemType)) return;
+    if (!want || normalizeNameV20_1_(r[3]) !== want) return;
+    if (String(r[4]).trim() !== String(itemType).trim()) return;
     var ts = r[0] instanceof Date ? r[0].getTime() : 0;
     if (sinceMs && ts < sinceMs) return;
     var role = String(r[2] || '').trim();
-    if (role === DUAL_ROLE_TRAINING_V19 || role === DUAL_ROLE_MEDICAL_V19) {
-      if (!out[role] || ts > out[role].ts) {
-        out[role] = { ts: ts, by: String(r[1] || '').trim(), decision: String(r[5] || '').trim(),
-                      rationale: String(r[6] || '').trim(), effective: r[7] };
+    if (!byRole[role]) return;
+    byRole[role].push({ ts: ts, by: String(r[1] || '').trim(), byNorm: normalizeNameV20_1_(r[1]),
+      decision: String(r[5] || '').trim(), rationale: String(r[6] || '').trim(), effective: r[7] });
+  });
+  // v20.8: the two keys must come from two different filers. FILED BY is the
+  // only attribution 16 DECISIONS RAW carries (there is no email column), so
+  // it is compared normalised. The newest training key is kept; the medical
+  // key counts only when a different person filed it.
+  var newest = function (list) { return list.slice().sort(function (a, b) { return b.ts - a.ts; }); };
+  var tr = newest(byRole[DUAL_ROLE_TRAINING_V19]), md = newest(byRole[DUAL_ROLE_MEDICAL_V19]);
+  if (tr.length && md.length) {
+    for (var i = 0; i < tr.length; i++) {
+      for (var j = 0; j < md.length; j++) {
+        if (tr[i].byNorm && md[j].byNorm && tr[i].byNorm !== md[j].byNorm) {
+          out[DUAL_ROLE_TRAINING_V19] = tr[i]; out[DUAL_ROLE_MEDICAL_V19] = md[j];
+          return out;
+        }
       }
     }
-  });
+    out[DUAL_ROLE_TRAINING_V19] = tr[0];
+    out.sameFiler = true;      // both roles filed, by one person: one key, not two
+    return out;
+  }
+  if (tr.length) out[DUAL_ROLE_TRAINING_V19] = tr[0];
+  if (md.length) out[DUAL_ROLE_MEDICAL_V19] = md[0];
   return out;
 }
 
