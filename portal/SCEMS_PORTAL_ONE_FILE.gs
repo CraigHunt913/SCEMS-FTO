@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 1a4aad4b
+ * Build eac52f47
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12418,6 +12418,15 @@ var PORTAL_PAGE_HTML = [
   "  // \"Saving…\" until the desk replaces it.\n",
   "  if (movedOn_(w)) syncSendButtons_();\n",
   "}\n",
+  "/* Whether a send button is held off whatever is typed: a write is in flight,\n",
+  "   or one has answered and its own refresh is out while the screen it was\n",
+  "   sent from is still up. That screen gives way to the desk when the refresh\n",
+  "   answers, and until then its button stays as the write left it (on\n",
+  "   \"Saving…\"): a keystroke there must not turn it back on, or one press sends\n",
+  "   the same thing again (review6 UI 2). A screen opened since is not held. */\n",
+  "function sendHeld_(){\n",
+  "  return S.busy || (readingDesk_() && !!S.readFrom && !movedOn_(S.readFrom));\n",
+  "}\n",
   "/* The send buttons of the screen that is up, enabled or not by what is typed. */\n",
   "function syncSendButtons_(){\n",
   "  var s = S.screen;\n",
@@ -12965,7 +12974,8 @@ var PORTAL_PAGE_HTML = [
   "();\n",
   "}\n",
   "function syncReflectBtn(){\n",
-  "  if (el('send')) el('send').disabled = S.busy || reflectionEmpty_(reflectionText_());\n",
+  "  if (el('send')) el('send').disabled = sendHeld_() || reflectionEmpty_(reflectionText_())",
+  ";\n",
   "}\n",
   "function sendReflection(){\n",
   "  if (writeBlocked_()) return;\n",
@@ -13228,7 +13238,7 @@ var PORTAL_PAGE_HTML = [
   "    detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });\n",
   "  }\n",
   "  why = why.trim();\n",
-  "  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;\n",
+  "  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || sendHeld_();\n",
   "}\n",
   "function submitCoaching(name){\n",
   "  if (writeBlocked_()) return;\n",
@@ -14251,7 +14261,7 @@ var PORTAL_PAGE_HTML = [
   "  if (kind === 'rel') { id = 'rel-why'; btn = 'rel-go'; }\n",
   "  if (kind === 'close') { id = 'close-why'; btn = 'close-go'; }\n",
   "  var why = (el(id) && el(id).value || '').trim();\n",
-  "  if (el(btn)) el(btn).disabled = why.length < 8 || S.busy;\n",
+  "  if (el(btn)) el(btn).disabled = why.length < 8 || sendHeld_();\n",
   "}\n",
   "function openAck(name, finding){\n",
   "  // The person sheet keeps its own context in `prev`; Back puts it back (as for the recor",
@@ -14349,7 +14359,7 @@ var PORTAL_PAGE_HTML = [
   "\n",
   "function syncAcceptBtn(){\n",
   "  var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();\n",
-  "  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || S.busy;\n",
+  "  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || sendHeld_();\n",
   "}\n",
   "\n",
   "function submitAcceptSkill(){\n",
@@ -14568,8 +14578,8 @@ var PORTAL_PAGE_HTML = [
   "function syncDecideBtns(){\n",
   "  var why = (el('why') && el('why').value || '').trim();\n",
   "  var ok = why.length >= 8;\n",
-  "  if (el('ap')) el('ap').disabled = !ok || S.busy;\n",
-  "  if (el('ret')) el('ret').disabled = !ok || S.busy;\n",
+  "  if (el('ap')) el('ap').disabled = !ok || sendHeld_();\n",
+  "  if (el('ret')) el('ret').disabled = !ok || sendHeld_();\n",
   "}\n",
   "/* The server refused because the row is no longer what this screen shows:\n",
   "   someone else decided it, or the queue moved. Nothing was written, and this\n",
@@ -15158,7 +15168,7 @@ var PORTAL_PAGE_HTML = [
   "function syncSettleBtns(){\n",
   "  var why = (el('settleWhy') && el('settleWhy').value || '').trim();\n",
   "  if (S.ctx) S.ctx.whyText = why;\n",
-  "  var ok = why.length >= 8 && !S.busy;\n",
+  "  var ok = why.length >= 8 && !sendHeld_();\n",
   "  var keepOk = ok && S.ctx && Number(S.ctx.keepRow) > 0;\n",
   "  if (el('sbBoth')) el('sbBoth').disabled = !ok;\n",
   "  if (el('sbNot')) el('sbNot').disabled = !ok;\n",
@@ -15330,6 +15340,8 @@ var PORTAL_PAGE_HTML = [
   "  // screen down; left up, a filed note sat in its box one keystroke from\n",
   "  // being filed again (review5 UI 1).\n",
   "  S.readingSeq = seq;\n",
+  "  // A write's own refresh: its screen's send buttons stay off meanwhile (sendHeld_).\n",
+  "  S.readFrom = (opt && opt.from) || null;\n",
   "  if (S.stale) showNotice_(stripHtml_());\n",
   "  // Where the person was: where the write that asked for this was sent from\n",
   "  // (beginWrite_), or else here. A person still there is shown the desk;\n",
@@ -15436,6 +15448,7 @@ var PORTAL_PAGE_HTML = [
   "  if (S.busy || readingDesk_()) return;\n",
   "  var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one\n",
   "  S.readingSeq = seq;\n",
+  "  S.readFrom = null;\n",
   "  showNotice_(stripHtml_());\n",
   "  google.script.run\n",
   "    .withSuccessHandler(function(r){\n",
@@ -15532,7 +15545,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '1a4aad4b';
+var PORTAL_BUILD = 'eac52f47';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

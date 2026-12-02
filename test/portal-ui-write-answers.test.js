@@ -26,6 +26,11 @@
 //      came back with the filed sentences in it and File coaching on. Now a
 //      draft or box that begins with the filed note keeps only what was typed
 //      after it, wherever the FTO is.
+//   2  Once a write answered on a page that was not out of date, a keystroke
+//      on the screen it was sent from turned that screen's send button
+//      (still on "Saving...") back on while the write's own refresh was out,
+//      and a press sent the same thing again. It now stays off until that
+//      refresh has answered.
 //
 //   node test/portal-ui-write-answers.test.js
 
@@ -709,6 +714,105 @@ guard(function () {
      'still on its sheet: the sheet opened again does not hold the filed note, and File coaching is off');
   pressCoach(p, 'Jamie Rivers');
   ok(p.count('createCoachingV1') === 1, 'still on its sheet: so it is not filed a second time');
+});
+
+// ---------------------------------------------------------------- //
+section('review6 UI 2  While a write\'s own refresh is out, typing does not turn its screen\'s send button back on');
+// ---------------------------------------------------------------- //
+/* The reviewer's b6 window / r6b: a page that is not out of date; the write
+   answers and its own refresh is out, with the screen it was sent from still
+   up. One keystroke turned the send button (still on "Saving...") back on,
+   and a press sent the same thing again. */
+const PAIR6 = { trainee: 'Jamie Rivers', tab: '02 FTO SHIFT EVAL RAW', dupKey: 'k1', source: '02 FTO SHIFT EVAL RAW',
+  why: 'Two evaluations for the same shift', sides: [
+    { row: 3, when: 'Aug 18', by: 'Dana Whitlock', fields: [{ label: 'Strength', value: 'Calm.' }] },
+    { row: 4, when: 'Aug 18', by: 'Dana Whitlock', fields: [{ label: 'Strength', value: 'Calm on scene.' }] }] };
+const OWN_SCREEN = [
+  { name: 'coaching', boot: ftoBoot, open: p => p.api.run('openTrainee(0)'),
+    box: 'coach-note', text: 'Lead the radio report with the vitals, then the story.', sync: 'syncCoachBtn()',
+    call: "submitCoaching('Jamie Rivers')", fn: 'createCoachingV1', answer: { message: 'Coaching filed.' },
+    buttons: { 'coach-go': "submitCoaching('Jamie Rivers')" }, screen: 'trainee' },
+  { name: 'Advance', boot: divBoot, open: p => { p.api.run('openPerson(0)'); p.api.run('openAdvance()'); },
+    box: 'adv-why', text: 'All Phase 1 evaluations at standard.', sync: 'syncLifeBtns("adv")',
+    call: 'submitAdvance()', fn: 'advanceTraineePhaseV1', answer: { message: 'Sam Ledger is now in Phase 2.' },
+    buttons: { 'adv-go': 'submitAdvance()' }, screen: 'advance' },
+  { name: 'Release', boot: phase4Boot, open: p => { p.api.run('openPerson(0)'); p.api.run('openRelease()'); },
+    box: 'rel-why', text: 'Completed all phases and every required skill.', sync: 'syncLifeBtns("rel")',
+    call: 'submitRelease()', fn: 'releaseTraineeV1', answer: { message: 'Rosa Quill is released.' },
+    buttons: { 'rel-go': 'submitRelease()' }, screen: 'release' },
+  { name: 'Close', boot: divBoot, open: p => { p.api.run('openPerson(0)'); p.api.run('openCloseTrainee()'); },
+    box: 'close-why', text: 'Resigned from the service.', sync: 'syncLifeBtns("close")',
+    call: 'submitCloseTrainee()', fn: 'closeTraineeV1', answer: { message: 'Sam Ledger is closed.' },
+    buttons: { 'close-go': 'submitCloseTrainee()' }, screen: 'closeTrainee' },
+  { name: 'Accept on tracker', boot: divBoot,
+    open: p => { p.api.run('openPerson(0)'); p.api.run(onclickFor(p.html(), /^Accept on tracker$/)); },
+    box: 'acceptWhy', text: 'Four successful attempts on separate shifts.', sync: 'syncAcceptBtn()',
+    call: 'submitAcceptSkill()', fn: 'acceptSkillV1', answer: 'Accepted on the tracker.',
+    buttons: { acceptGo: 'submitAcceptSkill()' }, screen: 'acceptSkill' },
+  { name: 'Approve sign-off', boot: divBoot, open: p => p.api.run(onclickFor(p.html(), /^Decide$/)),
+    box: 'why', text: 'Evidence meets the bar on separate days.', sync: 'syncDecideBtns()',
+    call: 'approve()', fn: 'approveSignoffV1', answer: 'Signed off.', buttons: { ap: 'approve()', ret: 'returnSkill()' }, screen: 'signoff' },
+  { name: 'Return for more evidence', boot: divBoot, open: p => p.api.run(onclickFor(p.html(), /^Decide$/)),
+    box: 'why', text: 'Two of the attempts were on the same shift.', sync: 'syncDecideBtns()',
+    call: 'returnSkill()', fn: 'returnSignoffV1', answer: 'Returned.', buttons: { ap: 'approve()', ret: 'returnSkill()' }, screen: 'signoff' },
+  { name: 'Settle', boot: divBoot, open: p => { p.api.run('openSettle(0)'); p.last('duplicatePairDetailV1').ok(PAIR6); },
+    box: 'settleWhy', text: 'The same shift filed twice by mistake.', sync: 'syncSettleBtns()',
+    call: "doSettle('BOTH_STAND')", fn: 'settleDuplicateV1', answer: { message: 'Settled.' },
+    buttons: { sbBoth: "doSettle('BOTH_STAND')", sbNot: "doSettle('NOT_CONFLICT')" }, screen: 'settle' }
+];
+OWN_SCREEN.forEach(function (e) {
+  guard(function () {
+    const p = boot(e.boot());
+    e.open(p);
+    p.nodes[e.box].value = e.text;
+    p.api.run(e.sync);
+    p.api.run(e.call);
+    ok(p.count(e.fn) === 1, e.name + ': sent');
+    p.last(e.fn).ok(e.answer);
+    ok(p.api.S.screen === e.screen && p.api.S.stale === false && p.api.S.busy === false && p.count('refreshV1') === 1,
+       e.name + ': answered on a page that is not out of date; its own refresh is out, its screen still up');
+    p.nodes[e.box].value += ' Another sentence typed now.';   // a keystroke, as the box's oninput runs
+    p.api.run(e.sync);
+    const ids = Object.keys(e.buttons);
+    ok(ids.every(id => p.nodes[id].disabled === true),
+       e.name + ': typing then does not turn ' + ids.join(' / ') + ' back on');
+    const sent = p.calls.length;
+    // Pressed as a browser would: a button that is off does nothing.
+    ids.forEach(function (id) { if (p.nodes[id].disabled === false) p.api.run(e.buttons[id]); });
+    ok(p.calls.length === sent && p.count(e.fn) === 1, e.name + ': so a press sends nothing a second time');
+    p.last('refreshV1').ok(refreshed(e.boot()));
+    ok(p.api.S.screen === 'main', e.name + ': its refresh shows the desk, as before');
+  });
+});
+guard(function () {
+  // Only the write's own screen: a form opened since is put right when the write answers, as before.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = NOTE1;
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note for Alex, about scene size-up.';
+  p.api.run('syncCoachBtn()');
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.count('refreshV1') === 1 && p.nodes['coach-go'].disabled === false,
+     'another trainee\'s sheet, opened since: File coaching is on while the first note\'s refresh is out');
+  p.nodes['coach-note'].value += ' More.';
+  p.api.run('syncCoachBtn()');
+  ok(p.nodes['coach-go'].disabled === false, 'and typing there keeps it on');
+});
+guard(function () {
+  // Once the refresh has answered, the own-screen hold is over (here the screen is kept: a newer write started).
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = NOTE1;
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed' && !p.api.run('readingDesk_()'),
+     'its refresh answering (here, failing) ends the read, so nothing is held for it any more');
 });
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

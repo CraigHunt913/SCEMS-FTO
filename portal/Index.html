@@ -423,6 +423,15 @@ function endWrite_(){
   // "Saving…" until the desk replaces it.
   if (movedOn_(w)) syncSendButtons_();
 }
+/* Whether a send button is held off whatever is typed: a write is in flight,
+   or one has answered and its own refresh is out while the screen it was
+   sent from is still up. That screen gives way to the desk when the refresh
+   answers, and until then its button stays as the write left it (on
+   "Saving…"): a keystroke there must not turn it back on, or one press sends
+   the same thing again (review6 UI 2). A screen opened since is not held. */
+function sendHeld_(){
+  return S.busy || (readingDesk_() && !!S.readFrom && !movedOn_(S.readFrom));
+}
 /* The send buttons of the screen that is up, enabled or not by what is typed. */
 function syncSendButtons_(){
   var s = S.screen;
@@ -912,7 +921,7 @@ function reflectionEmpty_(r){
   return !String(r.wentWell).trim() && !String(r.wasHard).trim() && !String(r.workOn).trim();
 }
 function syncReflectBtn(){
-  if (el('send')) el('send').disabled = S.busy || reflectionEmpty_(reflectionText_());
+  if (el('send')) el('send').disabled = sendHeld_() || reflectionEmpty_(reflectionText_());
 }
 function sendReflection(){
   if (writeBlocked_()) return;
@@ -1149,7 +1158,7 @@ function syncCoachBtn(){
     detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });
   }
   why = why.trim();
-  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;
+  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || sendHeld_();
 }
 function submitCoaching(name){
   if (writeBlocked_()) return;
@@ -2059,7 +2068,7 @@ function syncLifeBtns(kind){
   if (kind === 'rel') { id = 'rel-why'; btn = 'rel-go'; }
   if (kind === 'close') { id = 'close-why'; btn = 'close-go'; }
   var why = (el(id) && el(id).value || '').trim();
-  if (el(btn)) el(btn).disabled = why.length < 8 || S.busy;
+  if (el(btn)) el(btn).disabled = why.length < 8 || sendHeld_();
 }
 function openAck(name, finding){
   // The person sheet keeps its own context in `prev`; Back puts it back (as for the record).
@@ -2145,7 +2154,7 @@ function backFromAcceptSkill(){
 
 function syncAcceptBtn(){
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
-  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || S.busy;
+  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || sendHeld_();
 }
 
 function submitAcceptSkill(){
@@ -2347,8 +2356,8 @@ function paintSignoff(){
 function syncDecideBtns(){
   var why = (el('why') && el('why').value || '').trim();
   var ok = why.length >= 8;
-  if (el('ap')) el('ap').disabled = !ok || S.busy;
-  if (el('ret')) el('ret').disabled = !ok || S.busy;
+  if (el('ap')) el('ap').disabled = !ok || sendHeld_();
+  if (el('ret')) el('ret').disabled = !ok || sendHeld_();
 }
 /* The server refused because the row is no longer what this screen shows:
    someone else decided it, or the queue moved. Nothing was written, and this
@@ -2869,7 +2878,7 @@ function paintSettle(){
 function syncSettleBtns(){
   var why = (el('settleWhy') && el('settleWhy').value || '').trim();
   if (S.ctx) S.ctx.whyText = why;
-  var ok = why.length >= 8 && !S.busy;
+  var ok = why.length >= 8 && !sendHeld_();
   var keepOk = ok && S.ctx && Number(S.ctx.keepRow) > 0;
   if (el('sbBoth')) el('sbBoth').disabled = !ok;
   if (el('sbNot')) el('sbNot').disabled = !ok;
@@ -3028,6 +3037,8 @@ function reload(opt){
   // screen down; left up, a filed note sat in its box one keystroke from
   // being filed again (review5 UI 1).
   S.readingSeq = seq;
+  // A write's own refresh: its screen's send buttons stay off meanwhile (sendHeld_).
+  S.readFrom = (opt && opt.from) || null;
   if (S.stale) showNotice_(stripHtml_());
   // Where the person was: where the write that asked for this was sent from
   // (beginWrite_), or else here. A person still there is shown the desk;
@@ -3128,6 +3139,7 @@ function readDeskAgain(){
   if (S.busy || readingDesk_()) return;
   var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one
   S.readingSeq = seq;
+  S.readFrom = null;
   showNotice_(stripHtml_());
   google.script.run
     .withSuccessHandler(function(r){
