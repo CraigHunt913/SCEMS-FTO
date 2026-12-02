@@ -137,7 +137,7 @@ function decisionAlerts_(v) {
       notKeyWhy = 'the role "' + role + '" is not one of the two release roles (' + TR + ', ' + MDR + ')';
     } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
-    } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+    } else if (!dualSignoffPhaseV20_8_(phaseNow)) {          // the R1 reading (rule B' R3)
       notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
     } else if (!cleanNameV20_1_(filedBy)) {
       notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';

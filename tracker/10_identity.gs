@@ -590,8 +590,9 @@ function traineeRecordV19_(name) {
         phase: String(rows[i][6] || '').trim(),
         status: String(rows[i][7] || '').trim(),
         email: String(rows[i][8] || '').trim(),
-        // v20.8 (rule B' R2): column J, PHASE START DATE; null when blank or unreadable
-        phaseStart: parseDateSafeV20_1_(rows[i][9])
+        // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
+        // unreadable. Read strictly: its only reader is the release rule.
+        phaseStart: readableDateV20_8_(rows[i][9])
       };
     }
   }

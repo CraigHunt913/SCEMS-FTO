@@ -6,8 +6,9 @@
 // vector and holds releaseKeysV20_8_ to the vector's `expect`. It then runs the
 // real form path (decisionAlerts_) for V01, V02, V03 and V10 so the release
 // behaviour itself - queue closure, mail subject and recipients in TEST mode -
-// is proven, not only the helper; V27 (a blank FILED BY) and V29 (an open row
-// with no readable Raised time) also run end to end. All people are synthetic.
+// is proven, not only the helper; V27 (a blank FILED BY), V29 and V39 (an open
+// row with no readable Raised time) and V36 (CURRENT PHASE '4', stamps '4')
+// also run end to end. All people are synthetic.
 //   node test/tracker-release-keys.test.js
 process.env.TZ = 'America/New_York';          // the vectors' timestamps are local to the programme
 const fs = require('fs');
@@ -27,19 +28,22 @@ const day = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); return new Dat
 /** The vectors' fixture notes: PHASE START DATE is the plain text given when
  *  phaseStartAsText is set; otherwise a Date for local midnight of that day,
  *  or for the given local date-time. A queue row with raised '' has an empty
- *  Raised cell. */
+ *  Raised cell; with raisedAsText its Raised cell is the plain text given, and
+ *  with raisedAsNumber the plain number given; otherwise a Date for the given
+ *  local date-time. */
 const phaseStartCell = v => !v.phaseStart ? '' : v.phaseStartAsText ? v.phaseStart
   : (/T/.test(v.phaseStart) ? at(v.phaseStart) : day(v.phaseStart));
-const raisedCell = r => r === '' || r == null ? '' : at(r);
+const raisedCell = q => q.raised === '' || q.raised == null ? '' : q.raisedAsText ? String(q.raised)
+  : q.raisedAsNumber ? Number(q.raised) : at(q.raised);
 
 function build(v, filings) {
   F.reset();
   prodTab(MASTER, [{ 'Trainee': v.trainee, 'Level': v.level, 'Training officer': 'Syn Fto', 'Current Phase': v.phase,
     'Program status': 'Active', 'Phase started': phaseStartCell(v) }]);
   // 12 DECISION QUEUE is read by position (A raised .. F decision .. I status), whatever its labels say.
-  tab(QUEUE, F.PROD_HEADERS[QUEUE], (v.queue || []).map((q, i) => [raisedCell(q.raised), q.trainee, q.item, 'Division Chief of Training',
+  tab(QUEUE, F.PROD_HEADERS[QUEUE], (v.queue || []).map((q, i) => [raisedCell(q), q.trainee, q.item, 'Division Chief of Training',
     '=IF(A' + (5 + i) + '="","",A' + (5 + i) + '+3)', q.decision, q.decision ? 'Division Chief of Training' : '',
-    q.decision ? raisedCell(q.raised) : '', q.status])).maxRows = 300;
+    q.decision ? raisedCell(q) : '', q.status])).maxRows = 300;
   prodTab(DEC, (filings || v.filings).map(f => ({ 'TIMESTAMP': at(f.ts), 'FILED BY': f.filedBy, 'ROLE': f.role, 'TRAINEE': f.trainee,
     'ITEM TYPE': f.itemType, 'DECISION': f.decision, 'RATIONALE': 'synthetic rationale', 'EFFECTIVE DATE': at(f.ts),
     'PHASE AT DECISION': f.phaseAtDecision })));
@@ -59,6 +63,12 @@ section('Rule B\'  every shared vector (test/fixtures/release-key-vectors.json)'
 ok(Array.isArray(VEC.vectors) && VEC.vectors.length >= 32, 'the vectors file loads (' + VEC.vectors.length + ' vectors)');
 VEC.vectors.forEach(v => {
   build(v);
+  (v.queue || []).forEach((q, i) => {
+    const cell = S.SHEETS[QUEUE].g[4 + i][0];
+    if (q.raisedAsText) ok(typeof cell === 'string', v.id + '  fixture: queue row ' + (5 + i) + ' holds Raised as text, as the vector says');
+    if (q.raisedAsNumber) ok(typeof cell === 'number', v.id + '  fixture: queue row ' + (5 + i) + ' holds Raised as a plain number, as the vector says');
+  });
+  if (v.phaseStartAsText) ok(typeof S.SHEETS[MASTER].g[4][9] === 'string', v.id + '  fixture: PHASE START DATE is held as text, as the vector says');
   const r = releaseKeysV20_8_(v.trainee);
   const e = v.expect;
   const good = r.required === e.required && r.complete === e.complete &&
@@ -115,8 +125,9 @@ build(byId('V29'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(r.windowStart === null && /12 DECISION QUEUE row 5/.test(r.why) && /Raised/.test(r.why) && !/PHASE START DATE on/.test(r.why),
    'V29: an open review row with no readable Raised time opens no window - the PHASE START DATE does not stand in');
-build(Object.assign({}, byId('V29'), { queue: [{ raised: 'pending', trainee: 'Syn Medic', item: 'Advancement review', decision: '', status: '' }] }));
-ok(releaseKeysV20_8_('Syn Medic').complete === false, 'V29: a Raised cell holding text that is not a date fails closed the same way');
+build(Object.assign({}, byId('V29'), { queue: [{ raised: 'pending', raisedAsText: true, trainee: 'Syn Medic', item: 'Advancement review', decision: '', status: '' }] }));
+ok(S.SHEETS[QUEUE].g[4][0] === 'pending' && releaseKeysV20_8_('Syn Medic').complete === false,
+   'V29: a Raised cell holding text that is not a date fails closed the same way');
 build(byId('V24'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(r.filings[DUAL_ROLE_TRAINING_V19].row === 6 && /Reviewed : No Action/.test(r.why),
@@ -129,9 +140,51 @@ ok(typeof S.SHEETS[MASTER].g[4][9] === 'string' && releaseKeysV20_8_('Syn Medic'
    'V30: a PHASE START DATE held as the text "2026-10-01" opens the window at local midnight of that day');
 build(byId('V21'));
 ok(dualSignoffPhaseV20_8_('4') && dualSignoffPhaseV20_8_(' phase4 ') && dualSignoffPhaseV20_8_('Phase  4 (extended)') &&
+   dualSignoffPhaseV20_8_('P4') && dualSignoffPhaseV20_8_('p 4') && dualSignoffPhaseV20_8_('Phase 04') && dualSignoffPhaseV20_8_(4) &&
+   dualSignoffPhaseV20_8_('\u200bPhase\u00a04') && dualSignoffPhaseV20_8_('Phase \u00c24') &&
    !dualSignoffPhaseV20_8_('Phase 14') && !dualSignoffPhaseV20_8_('Phase 3') && !dualSignoffPhaseV20_8_('') &&
-   !dualSignoffPhaseV20_8_('Phase 40'),
-   'R1: the phase reads as Phase 4 by /^(phase\\s*)?4\\b/ on the normalised text, and Phase 14 / Phase 40 do not');
+   !dualSignoffPhaseV20_8_('Phase 40') && !dualSignoffPhaseV20_8_('4th') && !dualSignoffPhaseV20_8_('Ph4') &&
+   !dualSignoffPhaseV20_8_('Phase-4'),
+   'R1: the phase reads as Phase 4 by /^(p|phase)?\\s*0*4\\b/ on the normalised text (P4, Phase 04, 4 do; Phase 14, Phase 40, 4th do not)');
+ok(dualSignoffRequiredV20_8_('Paramedic', 'Phase 4') && dualSignoffRequiredV20_8_('', 'Phase 4') &&
+   dualSignoffRequiredV20_8_('EMT-P', 'Phase 4') && dualSignoffRequiredV20_8_('Advanced  EMT x', 'Phase 4') &&
+   !dualSignoffRequiredV20_8_('EMT', 'Phase 4') && !dualSignoffRequiredV20_8_(' emt ', 'P4') &&
+   !dualSignoffRequiredV20_8_('Advanced EMT', '4') && !dualSignoffRequiredV20_8_('AEMT', 'Phase 4') &&
+   !dualSignoffRequiredV20_8_('aemt', 'Phase 4') && !dualSignoffRequiredV20_8_('Paramedic', 'Phase 3'),
+   'R1: only EMT, Advanced EMT and AEMT are one-key levels; Paramedic, blank and unrecognised levels need two keys');
+
+// ---------------------------------------------------------------- //
+section('Rule B\'  R6 readable dates and the Normalise rule');
+// ---------------------------------------------------------------- //
+const ms = d => (d instanceof Date ? d.getTime() : d);
+ok(ms(readableDateV20_8_('2026-10-01')) === day('2026-10-01').getTime() &&
+   ms(readableDateV20_8_('2026-10-01T15:00')) === new Date(2026, 9, 1, 15, 0).getTime() &&
+   ms(readableDateV20_8_('2026-10-01T15:00:30')) === new Date(2026, 9, 1, 15, 0, 30).getTime() &&
+   ms(readableDateV20_8_(new Date(2026, 9, 1, 8))) === new Date(2026, 9, 1, 8).getTime(),
+   'R6: a Date value and ISO text (yyyy-mm-dd, yyyy-mm-ddThh:mm, yyyy-mm-ddThh:mm:ss) read as local time');
+ok(['2026-13-01', '2026-10-00', '2026-02-30', '2026-10-32', '2026-10-01T24:00', '2026-10-01T12:60', '2026-10-01T12:00:60',
+    '11/10', '10/01/2026', '2026-10-01 15:00', '2026-1-01', ' 2026-10-01', 'pending', '', 46000, 0, true, null, undefined,
+    new Date(NaN)].every(x => readableDateV20_8_(x) === null),
+   'R6: impossible dates (no roll-over), other text, plain numbers, blanks and an invalid Date are unreadable');
+build(byId('V01'));
+S.SHEETS[DEC].g[4][0] = '2026-11-12T10:00:00';
+ok(releaseKeysV20_8_('Syn Medic').complete === true, 'R6: a 16 TIMESTAMP held as ISO text is read and the filing counts');
+[ '11/12/2026 10:00', 46338, new Date(NaN), '' ].forEach(x => {
+  build(byId('V01'));
+  S.SHEETS[DEC].g[4][0] = x;
+  const k = releaseKeysV20_8_('Syn Medic');
+  ok(k.division === false && k.medical === true && k.filings[DUAL_ROLE_TRAINING_V19] === null,
+     'R6: a filing whose 16 TIMESTAMP is unreadable (' + (x instanceof Date ? 'an invalid Date' : JSON.stringify(x)) + ') is ignored');
+});
+ok(parseDateSafeV20_1_('10/01/2026') instanceof Date,
+   'R6 is the release rule\'s own reader: parseDateSafeV20_1_ (forms, logs, reminders) still reads other date text as before');
+ok(normalizeNameV20_1_('\u200bSyn\u00a0 \u00c2Medic\ufeff ') === 'syn medic' && normalizeNameV20_1_('Syn\u200cMedic') === 'synmedic' &&
+   normalizeNameV20_1_('Syn\ufeffMedic') === 'synmedic' && normalizeNameV20_1_('Syn\u200d Medic') === 'syn medic' &&
+   normalizeNameV20_1_(null) === '' && normalizeNameV20_1_(4) === '4',
+   'Normalise: U+00C2 and the zero-width characters are removed (not read as spaces), U+00A0 is a space, then collapse, trim, lower-case');
+ok(releaseKeyDecisionV20_8_('Advancement\u00a0review', '\u200bApproved') && releaseKeyDecisionV20_8_('ADVANCEMENT  REVIEW', ' released\ufeff') &&
+   !releaseKeyDecisionV20_8_('Advancement review', 'Reviewed : No Action'),
+   'Normalise: ITEM TYPE and DECISION are normalised by the same rule before R3 reads them');
 
 // ---------------------------------------------------------------- //
 section('Rule B\'  PHASE AT DECISION is read and stamped in the same column');
@@ -269,5 +322,23 @@ ok(/Paramedic Release Needs Your Authorisation/.test(last.subject) && intended(l
    /Why: No filing can count: the open Advancement review for Syn Medic on 12 DECISION QUEUE row 5 has no Raised time/.test(last.body),
    'V29: the mail names both keys as still needed and says why: the open row on 12 DECISION QUEUE has no readable Raised time');
 ok(allTest() && noAemtText(), 'V29: every mail went to the TEST inbox, and no text names Advanced EMT');
+
+replay(byId('V39'));
+ok(S.SHEETS[QUEUE].g[4][0] === '11/10' && !qrow()[5] && /^AWAITING /.test(qrow()[6]) &&
+   !S.SENT.some(m => /Release Authorised/.test(m.subject)) && !S.SYSLOG.some(l => /DUAL SIGN-OFF COMPLETE/.test(l.kind)),
+   'V39: with the open row\'s Raised held as the text "11/10" (R6: unreadable), both affirmative keys leave the item open');
+last = S.SENT[S.SENT.length - 1];
+ok(/Why: No filing can count: the open Advancement review for Syn Medic on 12 DECISION QUEUE row 5 has no Raised time/.test(last.body),
+   'V39: the mail says the open row has no readable Raised time');
+ok(allTest() && noAemtText(), 'V39: every mail went to the TEST inbox, and no text names Advanced EMT');
+
+replay(byId('V36'));
+ok(S.SHEETS[DEC].g.slice(4).map(r => r[8]).join('|') === '4|4',
+   'V36: both filings are stamped PHASE AT DECISION "4", copied from CURRENT PHASE as written');
+ok(qrow()[5] === 'Released' && qrow()[6] === 'Training + Medical Director' &&
+   S.SENT.filter(m => /Paramedic Release Authorised : Syn Medic$/.test(m.subject)).length === 1 &&
+   !S.SYSLOG.some(l => /NOT A RELEASE KEY/.test(l.kind)),
+   'V36: CURRENT PHASE "4" and stamps "4" read as Phase 4 (R1, R3): the two keys close the item and the release is authorised');
+ok(allTest() && noAemtText(), 'V36: every mail went to the TEST inbox, and no text names Advanced EMT');
 
 F.done();

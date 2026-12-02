@@ -222,9 +222,17 @@ function cleanNameV20_1_(s) {
   return stripStrayV19_(String(s == null ? '' : s)).replace(/\s+/g, ' ').trim();
 }
 
-/** Join key: cleaned, case-folded. Names are for people; keys are for code. */
+/** Join key: cleaned, case-folded. Names are for people; keys are for code.
+ *  v20.8 (rule B' Normalise, shared with the portal): String; remove the stray
+ *  U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF
+ *  (invisible, so a key drops them); U+00A0 is a space; collapse internal
+ *  whitespace; trim; lower-case. The zero-width characters used to survive
+ *  (U+200B..U+200D) or become a space (U+FEFF), so a CURRENT PHASE pasted with
+ *  a leading U+200B did not read as Phase 4. Display text (cleanNameV20_1_) is
+ *  unchanged. */
 function normalizeNameV20_1_(s) {
-  return cleanNameV20_1_(s).toLowerCase();
+  // the regex is inline (not a top-level var) so no load order can leave it undefined
+  return cleanNameV20_1_(String(s == null ? '' : s).replace(/[\u200B\u200C\u200D\uFEFF]/g, '')).toLowerCase();
 }
 
 /** Formula-injection guard. A leading = + - @ or tab becomes a literal. */
@@ -253,6 +261,30 @@ function parseDateSafeV20_1_(v) {
   }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
+}
+
+/** v20.8 (rule B' R6, shared with the portal). The release rule's date reader,
+ *  deliberately stricter than parseDateSafeV20_1_. A cell is readable as a date
+ *  only when it holds a valid Date, or text in ISO form - yyyy-mm-dd,
+ *  yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss, local (script time zone) time -
+ *  that names a real calendar date and time. Anything else returns null: other
+ *  text ('11/10', '10/01/2026', a date with a space before the time), a plain
+ *  number, an invalid Date, or an impossible date such as '2026-13-01' or
+ *  '2026-10-00' (no roll-over). parseDateSafeV20_1_ reads '11/10' as
+ *  2001-11-10 and 46000 as a moment in 1970, which opened the release window
+ *  years early (fail open). It is used for the 12 DECISION QUEUE Raised time,
+ *  PHASE START DATE and the 16 DECISIONS RAW TIMESTAMP; every other caller
+ *  keeps parseDateSafeV20_1_. */
+function readableDateV20_8_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v !== 'string') return null;
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(v);
+  if (!m) return null;
+  var p = [1, 2, 3, 4, 5, 6].map(function (i) { return m[i] === undefined ? 0 : Number(m[i]); });
+  var d = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5]);
+  if (isNaN(d.getTime()) || d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2] ||
+      d.getHours() !== p[3] || d.getMinutes() !== p[4] || d.getSeconds() !== p[5]) return null;
+  return d;
 }
 
 function dateKeyV20_1_(d) {
@@ -2373,8 +2405,9 @@ function traineeRecordV19_(name) {
         phase: String(rows[i][6] || '').trim(),
         status: String(rows[i][7] || '').trim(),
         email: String(rows[i][8] || '').trim(),
-        // v20.8 (rule B' R2): column J, PHASE START DATE; null when blank or unreadable
-        phaseStart: parseDateSafeV20_1_(rows[i][9])
+        // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
+        // unreadable. Read strictly: its only reader is the release rule.
+        phaseStart: readableDateV20_8_(rows[i][9])
       };
     }
   }
@@ -3627,7 +3660,7 @@ function decisionAlerts_(v) {
       notKeyWhy = 'the role "' + role + '" is not one of the two release roles (' + TR + ', ' + MDR + ')';
     } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
-    } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+    } else if (!dualSignoffPhaseV20_8_(phaseNow)) {          // the R1 reading (rule B' R3)
       notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
     } else if (!cleanNameV20_1_(filedBy)) {
       notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
@@ -6975,28 +7008,37 @@ function openQueueRowV19_(trainee, key) {
   return -1;
 }
 
-/** v20.8 (rule B' R1). Does this CURRENT PHASE read as the release phase?
- *  The normalised text must match /^(phase\s*)?4\b/: 'Phase 4', '4', 'phase4'
- *  and 'Phase 4 (extended)' do; 'Phase 14' and 'Phase 3' do not. The number
- *  comes from DUAL_SIGNOFF_PHASE_V19. It used to be an exact match with
- *  'phase 4', so a master cell reading '4' released on one key. */
+/** v20.8 (rule B' R1). Does this phase text read as the release phase? The
+ *  normalised text must match /^(p|phase)?\s*0*4\b/: 'Phase 4', '4', 'phase4',
+ *  'P4', 'Phase 04' and 'Phase 4 (extended)' do; 'Phase 14', 'Phase 3' and
+ *  '4th' do not. The number comes from DUAL_SIGNOFF_PHASE_V19. It is the one
+ *  reading for CURRENT PHASE (R1) and for PHASE AT DECISION (R3). It used to be
+ *  an exact match with 'phase 4', so a master cell reading '4' released on one
+ *  key; in Phase 2d it read /^(phase\s*)?4\b/ for CURRENT PHASE only, so a
+ *  stamp copied as '4' could never be a key. */
 function dualSignoffPhaseV20_8_(phase) {
-  var num = String(DUAL_SIGNOFF_PHASE_V19).replace(/\D+/g, '');
+  var num = String(DUAL_SIGNOFF_PHASE_V19).replace(/\D+/g, '').replace(/^0+/, '');
   if (!num) return false;
-  return new RegExp('^(phase\\s*)?' + num + '\\b').test(normalizeNameV20_1_(phase));
+  return new RegExp('^(p|phase)?\\s*0*' + num + '\\b').test(normalizeNameV20_1_(phase));
 }
 
+/** v20.8 (rule B' R1; owner decision D-2, 2026-12-02). The LEVEL values,
+ *  normalised, that are released on the Training Division key alone. Every
+ *  other LEVEL - Paramedic, blank, unreadable or unrecognised (e.g. 'EMT-P') -
+ *  needs two keys (fail closed). */
+var ONE_KEY_RELEASE_LEVELS_V20_8 = ['emt', 'advanced emt', 'aemt'];
+
 /** v20.8 (rule B' R1; owner decision D-2). Does a trainee at this LEVEL and
- *  CURRENT PHASE need two release keys? Only a Paramedic whose phase reads as
- *  Phase 4 (dualSignoffPhaseV20_8_). A blank or unrecognised LEVEL in Phase 4
- *  is treated as needing them (fail closed); EMT and Advanced EMT do not.
- *  Every comparison is normalised. */
+ *  CURRENT PHASE need two release keys? Only when the phase reads as Phase 4
+ *  (dualSignoffPhaseV20_8_) and LEVEL is not a one-key level (EMT, Advanced
+ *  EMT, AEMT). A blank or unrecognised LEVEL in Phase 4 needs them (fail
+ *  closed). Every comparison is normalised. 'AEMT' used to count as
+ *  unrecognised and so needed two keys. */
 function dualSignoffRequiredV20_8_(level, phase) {
   if (!dualSignoffPhaseV20_8_(phase)) return false;
   var lvl = normalizeNameV20_1_(level);
-  var same = function (l) { return normalizeNameV20_1_(l) === lvl; };
-  if (DUAL_SIGNOFF_LEVELS_V19.some(same)) return true;
-  return !SKILL_LEVELS_V20.some(same);
+  if (DUAL_SIGNOFF_LEVELS_V19.some(function (l) { return normalizeNameV20_1_(l) === lvl; })) return true;
+  return ONE_KEY_RELEASE_LEVELS_V20_8.indexOf(lvl) < 0;
 }
 
 function needsDualSignoffV19_(trainee, itemType) {
@@ -7022,31 +7064,35 @@ function releaseWhenV20_8_(d) {
  *  16 DECISIONS RAW. READ-ONLY. test/fixtures/release-key-vectors.json is the
  *  normative statement of the rule; the portal implements the same rule.
  *
- *    R1 required: LEVEL Paramedic (or blank / unrecognised) and CURRENT PHASE
- *       reading as Phase 4 (/^(phase\s*)?4\b/ on the normalised text). A
- *       trainee who cannot be found stays required (fail closed) and never
- *       completes.
+ *    R1 required: LEVEL not a one-key level (EMT, Advanced EMT, AEMT) and
+ *       CURRENT PHASE reading as Phase 4 (/^(p|phase)?\s*0*4\b/ on the
+ *       normalised text). A trainee who cannot be found stays required (fail
+ *       closed) and never completes.
  *    R2 window: Raised time of the FIRST open Advancement row on the queue
  *       (the row decisionAlerts_ closes); if that row's Raised time cannot be
  *       read, nothing counts. With no open row, local midnight of PHASE START
  *       DATE; else nothing counts. Inclusive.
  *    R3 per role, the NEWEST Advancement review filing in the window decides
  *       (on equal TIMESTAMPs the lower row): a key only if DECISION is
- *       Approved / Released, PHASE AT DECISION reads Phase 4 and FILED BY is
- *       not blank.
+ *       Approved / Released, PHASE AT DECISION reads as Phase 4 (the R1
+ *       reading) and FILED BY is not blank.
  *    R4 the two keys' FILED BY values must differ; if they are the same
  *       person, the Medical Director key does not count.
  *    R5 complete = required && division && medical.
+ *    R6 Raised, PHASE START DATE and TIMESTAMP are read by readableDateV20_8_
+ *       (a Date, or ISO text naming a real date and time); anything else is
+ *       unreadable.
  *
  *  Returns { required, division, medical, complete, why } plus, for the
  *  release messages: found, level, phase, queueRow, windowStart, windowFrom,
+ *  windowBlocked ('' | 'raised' | 'phaseStart': why no window could be set),
  *  filings (newest per role, each with key / whyNot), keys (role -> filing),
  *  sameFiler. `why` names each missing key and the reason. */
 function releaseKeysV20_8_(trainee) {
   var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
   var out = { required: true, division: false, medical: false, complete: false, why: '',
               found: false, level: '', phase: '', queueRow: -1, windowStart: null, windowFrom: '',
-              filings: {}, keys: {}, sameFiler: false };
+              windowBlocked: '', filings: {}, keys: {}, sameFiler: false };
   out.filings[TR] = null; out.filings[MDR] = null;
   var name = cleanNameV20_1_(trainee);
   out.queueRow = name ? openQueueRowV19_(name, 'Advancement') : -1;
@@ -7066,28 +7112,35 @@ function releaseKeysV20_8_(trainee) {
   // Raised time cannot be read is not "no row": nothing counts (fail closed).
   // v20.8 (Phase 2d): it used to fall back to PHASE START DATE here, which
   // could let keys filed before the review was raised complete the release.
+  // v20.8 (rule B' R6): Raised and PHASE START DATE are read strictly
+  // (readableDateV20_8_). The lenient reader took '11/10' as 2001-11-10 and a
+  // plain number as a moment in 1970, which opened the window years early.
   var start = null, from = '';
   if (out.queueRow > 0) {
-    var raised = parseDateSafeV20_1_(ss().getSheetByName(TAB.QUEUE).getRange(out.queueRow, 1).getValue());
+    var raised = readableDateV20_8_(ss().getSheetByName(TAB.QUEUE).getRange(out.queueRow, 1).getValue());
     if (!raised) {
+      out.windowBlocked = 'raised';
       out.why = 'No filing can count: the open Advancement review for ' + rec.name + ' on ' + TAB.QUEUE + ' row ' +
         out.queueRow + ' has no Raised time (column A) the tracker can read, so it cannot tell which filings belong ' +
-        'to this review. Enter the date it was raised in column A of that row (fail closed).';
+        'to this review. Enter the date it was raised in column A of that row, as a date or as text such as ' +
+        '2026-11-10 or 2026-11-10T09:00 (fail closed).';
       return out;
     }
     start = new Date(raised.getTime());
     from = 'the open Advancement review on ' + TAB.QUEUE + ' row ' + out.queueRow + ' was raised (' + releaseWhenV20_8_(start) + ')';
   } else if (rec.phaseStart) {
-    // a date-only text cell is already that local day (parseDateSafeV20_1_);
+    // a date-only text cell is already that local day (readableDateV20_8_);
     // a value with a time of day starts at local midnight of its day
     start = new Date(rec.phaseStart.getTime());
     start.setHours(0, 0, 0, 0);
     from = 'the PHASE START DATE on ' + TAB.MASTER + ' (' + releaseWhenV20_8_(start) + ')';
   }
   if (!start) {
+    out.windowBlocked = 'phaseStart';
     out.why = 'No filing can count: there is no open Advancement review on ' + TAB.QUEUE +
       ' and the PHASE START DATE on ' + TAB.MASTER + ' is blank or unreadable for ' + rec.name +
-      ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + ' (fail closed).';
+      ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + '. Enter it in ' +
+      'column J as a date or as text such as 2026-10-01 (fail closed).';
     return out;
   }
   out.windowStart = start; out.windowFrom = from;
@@ -9198,14 +9251,16 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
 var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
 
 /** v20.8 (rule B'). True only when a filing's DECISION can make it a release
- *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised (trimmed,
- *  inner whitespace collapsed, case-folded), is exactly 'approved' or
+ *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised by the
+ *  rule's Normalise (normalizeNameV20_1_), is exactly 'approved' or
  *  'released'. Anything else (e.g. 'Reviewed : No Action', blank, unknown) is
- *  not a key. Rule B' also requires PHASE AT DECISION Phase 4 and that the
- *  filing be its role's newest in the window: see signaturesOnFileV19_. */
+ *  not a key. Rule B' also requires PHASE AT DECISION to read as Phase 4 and
+ *  the filing to be its role's newest in the window: see signaturesOnFileV19_.
+ *  It used its own trim / collapse / lower-case, which kept U+00C2 and the
+ *  zero-width characters the rule removes. */
 function releaseKeyDecisionV20_8_(itemType, decision) {
-  var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
-  return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
+  return normalizeNameV20_1_(itemType) === 'advancement review' &&
+    RELEASE_KEY_DECISIONS_V20_8.indexOf(normalizeNameV20_1_(decision)) >= 0;
 }
 
 /** v20.8 (rule B' R3). The 16 DECISIONS RAW column that holds the phase a
@@ -9224,7 +9279,9 @@ function decisionPhaseColumnV20_8_(col) {
  *  TIMESTAMP is at or after sinceMs; on equal TIMESTAMPs the row lower on the
  *  sheet is the newer. That filing alone is the role's word: it is a key only
  *  if DECISION is Approved / Released (releaseKeyDecisionV20_8_), PHASE AT
- *  DECISION reads Phase 4, and FILED BY is not blank. An earlier affirmative
+ *  DECISION reads as Phase 4 (dualSignoffPhaseV20_8_, the R1 reading), and
+ *  FILED BY is not blank. A TIMESTAMP that readableDateV20_8_ cannot read
+ *  leaves the filing out (R6). An earlier affirmative
  *  filing does not survive a later non-qualifying one from the same role, and
  *  a newest filing with a blank FILED BY is not a key in its own role (the
  *  role whose filing it is must re-file with a name). Then the two keys must
@@ -9279,7 +9336,8 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   t.rows.forEach(function (r, i) {
     if (normalizeNameV20_1_(r[col['TRAINEE']]) !== want) return;
     if (normalizeNameV20_1_(r[col['ITEM TYPE']]) !== 'advancement review') return;
-    var when = parseDateSafeV20_1_(r[col['TIMESTAMP']]);
+    // v20.8 (rule B' R6): a filing whose TIMESTAMP is not readable is ignored
+    var when = readableDateV20_8_(r[col['TIMESTAMP']]);
     if (!when || when.getTime() < sinceMs) return;
     var role = roleByNorm[normalizeNameV20_1_(r[col['ROLE']])];
     if (!role) return;
@@ -9299,7 +9357,8 @@ function signaturesOnFileV19_(trainee, sinceMs) {
       no.push('reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') +
         ', which is not a release key: only Approved or Released counts');
     }
-    if (normalizeNameV20_1_(f.phaseAtDecision) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+    // v20.8 (rule B' R3): the R1 reading, so a stamp copied as '4' or 'P4' counts
+    if (!dualSignoffPhaseV20_8_(f.phaseAtDecision)) {
       no.push(f.phaseAtDecision
         ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
         : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
