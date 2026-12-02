@@ -9439,7 +9439,9 @@ function signaturesOnFileV19_(trainee, sinceMs) {
           TAB.MASTER + ' when the filing arrived)'
         : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
           DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
-          'row on ' + TAB.MASTER + ' or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+          // review5 finding 3: a blank CURRENT PHASE is stamped '' and writes no log row
+          'row on ' + TAB.MASTER + ', or CURRENT PHASE was blank on ' + TAB.MASTER + ' when the filing arrived, ' +
+          'or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
       fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {

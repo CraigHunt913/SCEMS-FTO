@@ -103,6 +103,10 @@ r = releaseKeysV20_8_('Syn Medic');
 ok(/has a blank PHASE AT DECISION \(16 DECISIONS RAW row 5\)/.test(r.why) && /DECISION PHASE NOT STAMPED/.test(r.why) &&
    /To correct it: make sure the TRAINEE name on the filing matches 01 TRAINEE MASTER and CURRENT PHASE there reads Phase 4, then the Division Chief of Training must file the Advancement review again/.test(r.why),
    'V07: a blank stamp says why it can be blank and what to correct before the Division Chief files again');
+// review5:TRACKER finding 3: a trainee on the master with a blank CURRENT PHASE is
+// stamped '' with no log row, so the reason must list that cause as well.
+ok(/matched no row on 01 TRAINEE MASTER, or CURRENT PHASE was blank on 01 TRAINEE MASTER when the filing arrived, or the stamp failed: see DECISION PHASE NOT STAMPED/.test(r.why),
+   'V07: the blank-stamp reason also lists a blank CURRENT PHASE on the master when the filing arrived (that cause writes no log row)');
 build(byId('V05'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(/same person/i.test(r.why), 'V05: one person supplying both keys is given as the reason');
