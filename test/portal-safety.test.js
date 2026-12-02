@@ -313,6 +313,27 @@ ok(JSON.stringify(tr.data) === '{}', 'and its frozen contents are not shown as c
 tr = load('md@example.invalid');
 ok(tr.errorCode === 'BOOK_TRASHED', 'the Medical Director gets the same answer');
 
+// B-03 (2b): when Drive cannot answer, the trash state is unknown. The book
+// still opens (as a trashed one does), so the screen is shown, but it says so.
+const TRASH_UNKNOWN = /could not confirm the tracker is not in the Drive trash/;
+const realDrive = global.DriveApp;
+world(PORTAL.MODE_PRODUCTION);
+TRASHED['PROD-BOOK'] = true;
+global.DriveApp = { getFileById: () => { throw new Error('Service error: Drive (synthetic)'); } };
+[['Division', 'chief@example.invalid'], ['Medical Director', 'md@example.invalid'],
+ ['FTO', 'dana@example.invalid'], ['Trainee', 'pat@example.invalid']].forEach(([who, email]) => {
+  const r = load(email);
+  ok(r.error === '' && r.errorCode === '' && (r.data.warnings || []).some(w => TRASH_UNKNOWN.test(w)),
+     who + ': Drive not answering adds the non-blocking warning "could not confirm the tracker is not in the Drive trash"');
+});
+global.DriveApp = realDrive;
+world(PORTAL.MODE_PRODUCTION);
+const drOk = load('chief@example.invalid');
+ok(drOk.error === '' && !(drOk.data.warnings || []).some(w => TRASH_UNKNOWN.test(w)),
+   'when Drive answers "not trashed", there is no such warning');
+TRASHED['PROD-BOOK'] = true;
+ok(load('chief@example.invalid').errorCode === 'BOOK_TRASHED', 'and a trashed answer is still BOOK_TRASHED');
+
 world(PORTAL.MODE_PRODUCTION);
 delete PROPS[PORTAL.PROPERTY_TARGET];
 const nc = load('chief@example.invalid');

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 5c228946
+ * Build 32ac03f1
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -168,8 +168,9 @@ function targetBookV1_() {
     if (memo.error) throw memo.error;
     return memo.book;
   }
-  var out = { id: id, book: null, error: null };
+  var out = { id: id, book: null, error: null, trashUnconfirmed: '' };
   var trashed = bookTrashStateV1_(id);
+  if (trashed.unknown) out.trashUnconfirmed = trashed.why || 'no answer';
   if (trashed.trashed) {
     out.error = portalBookErrorV1_('BOOK_TRASHED',
       'The tracker spreadsheet' + (trashed.name ? ' "' + trashed.name + '"' : '') +
@@ -191,18 +192,35 @@ function targetBookV1_() {
   return out.book;
 }
 
-/** Is this file in the Drive trash? Only when Drive is there to say; a Drive
- *  failure here is not evidence either way, and openById decides the rest. */
+/** Is this file in the Drive trash? { trashed, name } when Drive says;
+ *  { trashed: false, unknown: true, why } when the Drive call fails (a scope
+ *  or service error). That is not evidence either way: openById decides
+ *  whether anything is shown, and the screen carries a warning that the
+ *  trash could not be checked (trashUnconfirmedWarningV1_). DriveApp is always
+ *  there in Apps Script; a harness without it is not asked. */
 function bookTrashStateV1_(id) {
+  if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
   try {
-    if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
     var f = DriveApp.getFileById(id);
     if (!f || typeof f.isTrashed !== 'function') return { trashed: false };
     if (!f.isTrashed()) return { trashed: false };
     var name = '';
     try { name = String(f.getName() || ''); } catch (eN) {}
     return { trashed: true, name: name };
-  } catch (e) { return { trashed: false }; }
+  } catch (e) {
+    return { trashed: false, unknown: true, why: String((e && e.message) || e || 'no answer') };
+  }
+}
+
+/** The non-blocking warning for a book that opened but whose trash state
+ *  Drive would not give, or '' when there is nothing to say. Reads the book
+ *  this execution already opened; opens nothing. */
+function trashUnconfirmedWarningV1_() {
+  var memo = (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  if (!memo || memo.error || !memo.book || !memo.trashUnconfirmed) return '';
+  return 'The portal could not confirm the tracker is not in the Drive trash (Drive did not answer: ' +
+    String(memo.trashUnconfirmed).slice(0, 160) + '). If it has been trashed, what is shown here is a ' +
+    'frozen copy and not current. The owner can check the spreadsheet in Google Drive.';
 }
 
 /** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
@@ -3189,6 +3207,12 @@ function refreshV1() {
   try {
     viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
+    // Drive would not say whether the tracker is in the trash. The book
+    // opened, so the screen is shown, with that said beside it.
+    var trashWarn = trashUnconfirmedWarningV1_();
+    if (trashWarn && payload && typeof payload === 'object') {
+      payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat([trashWarn]);
+    }
   } catch (ex) {
     // An unreachable, trashed or unconfigured tracker lands here with a code.
     // The page gets the reason and NO payload: an empty programme, zeros, or
@@ -14714,7 +14738,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '5c228946';
+var PORTAL_BUILD = '32ac03f1';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

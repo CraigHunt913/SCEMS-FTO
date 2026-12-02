@@ -321,6 +321,12 @@ function refreshV1() {
   try {
     viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
+    // Drive would not say whether the tracker is in the trash. The book
+    // opened, so the screen is shown, with that said beside it.
+    var trashWarn = trashUnconfirmedWarningV1_();
+    if (trashWarn && payload && typeof payload === 'object') {
+      payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat([trashWarn]);
+    }
   } catch (ex) {
     // An unreachable, trashed or unconfigured tracker lands here with a code.
     // The page gets the reason and NO payload: an empty programme, zeros, or
