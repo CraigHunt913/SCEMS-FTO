@@ -187,8 +187,8 @@ function fixAndFinishSkillsV19() {
 
 function purgeLegacySkillValidationsV19() {
   var deny8 = editorOnlyV20_8_('purgeLegacySkillValidationsV19'); if (deny8) return deny8;
-  var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively by ' +
-          'applySkillsLayoutV19_() and armQueueValidationV20_(); nothing needs purging.';
+  var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively every time ' +
+          'the skill matrix is rebuilt (rebuildSkillMatrix()); nothing needs purging.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeLegacySkillValidationsV19');
   Logger.log(m); return m;
 }

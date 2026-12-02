@@ -480,7 +480,7 @@ function deploymentStatusV20_2() {
     var m = getSheetOrNullV20_1_(TAB.SKILLS);
     var rows = m && m.getLastRow() >= 5 ? m.getLastRow() - 4 : 0;
     L.push('Matrix     : ' + rows + ' row(s)');
-    if (!rows) L.push('             → run rebuildSkillMatrixV19_()');
+    if (!rows) L.push('             → run rebuildSkillMatrix()');
   } catch (e) { L.push('Matrix     : unreadable — ' + e); }
 
   var unprot = [TAB.DECISIONS, TAB.SKILL_EVIDENCE, TAB.SKILL_SIGNOFF].filter(function (n) {
@@ -688,7 +688,7 @@ function deploymentPreflight() {
   } catch (e) { warnings.push('Backup age could not be verified: ' + e); }
 
   if (isTestMode_()) {
-    blockers.push('isTestMode_() is true; outbound messages are still rerouted. Clear only after every other blocker is resolved.');
+    blockers.push('Delivery mode is TEST; outbound messages are still rerouted to the test inbox. Switch with goLive() only after every other blocker is resolved.');
   }
 
   var result = blockers.length ? 'NOT READY' : 'READY FOR GO-LIVE';

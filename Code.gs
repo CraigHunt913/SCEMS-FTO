@@ -4935,7 +4935,7 @@ function sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRowCount, queue
       'Affected rows: ' + stale.slice(0, 20).map(function (x) { return x.row; }).join(', ') +
       (stale.length > 20 ? ' …' : '') + '\n\n' +
       'Check 01 TRAINEE MASTER, 15 SKILL CATALOG and 16 SKILLS, then re-run ' +
-      'rebuildSkillMatrixV19_(). The requests are still OPEN and safe.';
+      'rebuildSkillMatrix(). The requests are still OPEN and safe.';
     systemLog_('ERROR', 'QUEUE SWEEP REFUSED', why.slice(0, 400));
     try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
     return 0;
@@ -5200,7 +5200,7 @@ function setupQueueReviewV20() {
   var msg = 'REVIEW column added to the validation queue.\n\n' +
     'It sits to the right of everything the existing code reads, so the\n' +
     'recording process is unaffected.\n\n' +
-    'Now run runSkillAuditV20_().';
+    'Now run runSkillAuditV20().';
   Logger.log(msg);
   systemLog_('INFO', 'QUEUE REVIEW COLUMN ADDED', 'column ' + QUEUE_REVIEW_COL_V20);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
@@ -9537,7 +9537,7 @@ function verifyAnalyticsV20_1() {
   }
   L.push('');
   if (res.problems.length) L.push('DATA ERRORS: ' + res.problems.join('; '));
-  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1_() (and see homeCountersV20_1).'
+  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1() (and see homeCountersV20_1).'
                     : 'Displayed analytics agree with canonical recomputation.');
   var msg = L.join('\n');
   Logger.log(msg);
@@ -10078,8 +10078,8 @@ function fixAndFinishSkillsV19() {
 
 function purgeLegacySkillValidationsV19() {
   var deny8 = editorOnlyV20_8_('purgeLegacySkillValidationsV19'); if (deny8) return deny8;
-  var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively by ' +
-          'applySkillsLayoutV19_() and armQueueValidationV20_(); nothing needs purging.';
+  var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively every time ' +
+          'the skill matrix is rebuilt (rebuildSkillMatrix()); nothing needs purging.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeLegacySkillValidationsV19');
   Logger.log(m); return m;
 }
@@ -15406,7 +15406,7 @@ function deploymentStatusV20_2() {
     var m = getSheetOrNullV20_1_(TAB.SKILLS);
     var rows = m && m.getLastRow() >= 5 ? m.getLastRow() - 4 : 0;
     L.push('Matrix     : ' + rows + ' row(s)');
-    if (!rows) L.push('             → run rebuildSkillMatrixV19_()');
+    if (!rows) L.push('             → run rebuildSkillMatrix()');
   } catch (e) { L.push('Matrix     : unreadable — ' + e); }
 
   var unprot = [TAB.DECISIONS, TAB.SKILL_EVIDENCE, TAB.SKILL_SIGNOFF].filter(function (n) {
@@ -15614,7 +15614,7 @@ function deploymentPreflight() {
   } catch (e) { warnings.push('Backup age could not be verified: ' + e); }
 
   if (isTestMode_()) {
-    blockers.push('isTestMode_() is true; outbound messages are still rerouted. Clear only after every other blocker is resolved.');
+    blockers.push('Delivery mode is TEST; outbound messages are still rerouted to the test inbox. Switch with goLive() only after every other blocker is resolved.');
   }
 
   var result = blockers.length ? 'NOT READY' : 'READY FOR GO-LIVE';

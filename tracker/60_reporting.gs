@@ -1368,7 +1368,7 @@ function verifyAnalyticsV20_1() {
   }
   L.push('');
   if (res.problems.length) L.push('DATA ERRORS: ' + res.problems.join('; '));
-  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1_() (and see homeCountersV20_1).'
+  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1() (and see homeCountersV20_1).'
                     : 'Displayed analytics agree with canonical recomputation.');
   var msg = L.join('\n');
   Logger.log(msg);

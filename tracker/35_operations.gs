@@ -1560,7 +1560,7 @@ function sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRowCount, queue
       'Affected rows: ' + stale.slice(0, 20).map(function (x) { return x.row; }).join(', ') +
       (stale.length > 20 ? ' …' : '') + '\n\n' +
       'Check 01 TRAINEE MASTER, 15 SKILL CATALOG and 16 SKILLS, then re-run ' +
-      'rebuildSkillMatrixV19_(). The requests are still OPEN and safe.';
+      'rebuildSkillMatrix(). The requests are still OPEN and safe.';
     systemLog_('ERROR', 'QUEUE SWEEP REFUSED', why.slice(0, 400));
     try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
     return 0;
@@ -1825,7 +1825,7 @@ function setupQueueReviewV20() {
   var msg = 'REVIEW column added to the validation queue.\n\n' +
     'It sits to the right of everything the existing code reads, so the\n' +
     'recording process is unaffected.\n\n' +
-    'Now run runSkillAuditV20_().';
+    'Now run runSkillAuditV20().';
   Logger.log(msg);
   systemLog_('INFO', 'QUEUE REVIEW COLUMN ADDED', 'column ' + QUEUE_REVIEW_COL_V20);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
