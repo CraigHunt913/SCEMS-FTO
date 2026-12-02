@@ -18,12 +18,19 @@
 
 /** Every tab in the target that looks like a Google Forms response sheet.
  *
- *  The signature: the header sits on ROW 1 and its first column is
- *  Timestamp, as Google writes it. A tab this portal already knows by name is
- *  never one of these. An Email Address column is NOT required (A-R13): forms
- *  that do not collect addresses - the combined skills log among them - have
- *  none, and requiring it made their responses invisible to this scan. A book
- *  that cannot be opened is an error, never "nothing waiting". */
+ *  The signature: the header sits on ROW 1, its first column is Timestamp,
+ *  as Google writes it, and there is an Email Address column. A tab this
+ *  portal already knows by name is never one of these. A book that cannot be
+ *  opened is an error, never "nothing waiting".
+ *
+ *  A-R13: a skills-shaped tab (skillsResponseTabV1_) does not need the Email
+ *  Address column. The combined skills log does not collect addresses, and
+ *  requiring it made its responses invisible to this scan. The relaxation is
+ *  for skills tabs only: the hub forms (shift evaluation, self-reflection,
+ *  urgent concern, decision record) do not collect addresses either, but
+ *  their answers go to 02/03/04/16, never to the skill evidence log, so a
+ *  response-id match could never mark them processed and every one of them
+ *  would show as waiting on the Division desk. */
 function formResponseTabsV1_() {
   var out = [];
   var book = targetBookV1_();
@@ -42,6 +49,8 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
+    var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
+    if (!hasEmail && !skillsResponseTabV1_({ name: name, headers: headers })) return;
 
     var col = {};
     headers.forEach(function (h, i) { if (h) col[h.toUpperCase()] = i; });
