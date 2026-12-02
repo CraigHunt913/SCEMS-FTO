@@ -709,12 +709,12 @@ function buttonText(h) { const m = h.match(/<button\b[^>]*>([\s\S]*?)<\/button>/
      'while the desk is read, the note and the button both say so, and the button is off');
   p.api.run('readDeskAgain()');
   ok(p.count('refreshV1') === 2, 'a second press while reading sends no second read');
-  p.last('refreshV1').fail({ message: 'Timed out' });
+  p.last('refreshV1').fail({ message: 'Timed out.' });   // a reason that ends its own sentence
   n = p.notice();
   ok(p.api.S.stale === true && p.api.S.screen === 'advance' && p.nodes['adv-why'].value === 'Second advance from a stale sheet.',
      'a read that fails leaves the page out of date and the form as typed');
   ok(/Reading the desk again did not work \(Timed out\)/.test(n) && !/Earlier/.test(n),
-     'and says this read failed just now, with its reason');
+     'and says this read failed just now, with its reason (no doubled full stop)');
   ok(pressNamed(n) === 'Read the desk again' && buttonText(n) === 'Read the desk again' &&
      !/\sdisabled/.test(n.match(/<button\b[^>]*>/)[0]), 'with the button back on, named as the note names it');
 }
@@ -957,6 +957,34 @@ section('review4 UI 3  A person who moved on while a write was in flight keeps w
   q.last('addFtoV1').ok({ message: 'Pat Example is on the roster.' });
   q.last('refreshV1').ok(refreshed(divBoot()));
   ok(q.api.S.screen === 'main' && q.api.S.divTab === 'menu', 'and Add an FTO still lands on the Menu tab');
+}
+
+{
+  // A form typed into while a write was in flight had its send button held off (busy). Once the write
+  // answers, it can be sent - without a further keystroke.
+  [['openAdvance()', 'adv-why', 'adv-go', 'syncLifeBtns("adv")'],
+   ['openCloseTrainee()', 'close-why', 'close-go', 'syncLifeBtns("close")']].forEach(function (c) {
+    ['ok', 'fail'].forEach(function (how) {
+      const p = boot(divBoot());
+      p.api.run('refreshQueue(null)');
+      p.api.run('openPerson(0)'); p.api.run(c[0]);
+      p.node(c[1]).value = 'A reason that is long enough.';
+      p.api.run(c[3]);                                     // as the textarea's oninput does
+      ok(p.node(c[2]).disabled === true, c[2] + ': held off while the tool is running');
+      if (how === 'ok') p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+      else p.last('refreshValidationQueueV1').fail({ message: 'The queue could not be opened.' });
+      ok(p.node(c[2]).disabled === false, c[2] + ': on once the tool ' + (how === 'ok' ? 'succeeds' : 'fails'));
+    });
+  });
+  // The write's own button, on the screen it was sent from, stays off until the desk replaces it.
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('syncLifeBtns("adv")');
+  p.api.run('submitAdvance()');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  ok(p.node('adv-go').disabled === true && p.count('refreshV1') === 1,
+     'a write that succeeded does not turn its own button back on while its refresh is out');
 }
 
 // ---------------------------------------------------------------- //

@@ -387,7 +387,7 @@ var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0, sta
    and the write's own handlers use it (movedOn_) instead of sending the
    page to the desk, so a form opened and typed into meanwhile is never
    repainted or taken over (review4 UI 3). */
-function beginWrite_(){ S.busy = true; S.act++; return { screen: S.screen, ctx: S.ctx }; }
+function beginWrite_(){ S.busy = true; S.act++; S.write = { screen: S.screen, ctx: S.ctx }; return S.write; }
 /* Whether the person has gone somewhere since write w was sent: another
    screen, or the same kind of screen for something else. */
 function movedOn_(w){ return !!w && (S.screen !== w.screen || S.ctx !== w.ctx); }
@@ -396,8 +396,27 @@ function movedOn_(w){ return !!w && (S.screen !== w.screen || S.ctx !== w.ctx); 
    asked for meanwhile could land after it - review4 UI 2); if the page went
    out of date in the meantime, the note is shown again with it on. */
 function endWrite_(){
+  var w = S.write;
+  S.write = null;
   S.busy = false;
   if (S.stale) showNotice_(stripHtml_());
+  // A form opened and typed into while the write was in flight had its send
+  // button held off (S.busy); it is put right now, without waiting for a
+  // keystroke. The write's own screen is left alone: its button stays on
+  // "Saving…" until the desk replaces it.
+  if (movedOn_(w)) syncSendButtons_();
+}
+/* The send buttons of the screen that is up, enabled or not by what is typed. */
+function syncSendButtons_(){
+  var s = S.screen;
+  if (s === 'reflect') syncReflectBtn();
+  else if (s === 'trainee') syncCoachBtn();
+  else if (s === 'advance') syncLifeBtns('adv');
+  else if (s === 'release') syncLifeBtns('rel');
+  else if (s === 'closeTrainee') syncLifeBtns('close');
+  else if (s === 'acceptSkill') syncAcceptBtn();
+  else if (s === 'signoff') syncDecideBtns();
+  else if (s === 'settle') syncSettleBtns();
 }
 
 /* Whether a write must not start. One is already in flight (S.busy), or the
@@ -583,7 +602,7 @@ function noticeHtml_(){
      held (writeBlocked_) the note says it was not sent and that what was
      typed is still there. The note names the button it offers, as that
      button is labelled (review4 UI 5). */
-  var why = S.staleWhy ? ' ('+esc(S.staleWhy)+')' : '';
+  var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\s]+$/, ''))+')' : '';
   var failed = S.staleNow ? 'Reading the desk again did not work'+why
                           : 'Earlier, the desk could not be read again'+why;
   var reading = readingDesk_();

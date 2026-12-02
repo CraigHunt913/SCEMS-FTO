@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 6d3404c3
+ * Build f96c5266
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12275,8 +12275,8 @@ var PORTAL_PAGE_HTML = [
   "   and the write's own handlers use it (movedOn_) instead of sending the\n",
   "   page to the desk, so a form opened and typed into meanwhile is never\n",
   "   repainted or taken over (review4 UI 3). */\n",
-  "function beginWrite_(){ S.busy = true; S.act++; return { screen: S.screen, ctx: S.ctx }; }",
-  "\n",
+  "function beginWrite_(){ S.busy = true; S.act++; S.write = { screen: S.screen, ctx: S.ctx }",
+  "; return S.write; }\n",
   "/* Whether the person has gone somewhere since write w was sent: another\n",
   "   screen, or the same kind of screen for something else. */\n",
   "function movedOn_(w){ return !!w && (S.screen !== w.screen || S.ctx !== w.ctx); }\n",
@@ -12285,8 +12285,27 @@ var PORTAL_PAGE_HTML = [
   "   asked for meanwhile could land after it - review4 UI 2); if the page went\n",
   "   out of date in the meantime, the note is shown again with it on. */\n",
   "function endWrite_(){\n",
+  "  var w = S.write;\n",
+  "  S.write = null;\n",
   "  S.busy = false;\n",
   "  if (S.stale) showNotice_(stripHtml_());\n",
+  "  // A form opened and typed into while the write was in flight had its send\n",
+  "  // button held off (S.busy); it is put right now, without waiting for a\n",
+  "  // keystroke. The write's own screen is left alone: its button stays on\n",
+  "  // \"Saving…\" until the desk replaces it.\n",
+  "  if (movedOn_(w)) syncSendButtons_();\n",
+  "}\n",
+  "/* The send buttons of the screen that is up, enabled or not by what is typed. */\n",
+  "function syncSendButtons_(){\n",
+  "  var s = S.screen;\n",
+  "  if (s === 'reflect') syncReflectBtn();\n",
+  "  else if (s === 'trainee') syncCoachBtn();\n",
+  "  else if (s === 'advance') syncLifeBtns('adv');\n",
+  "  else if (s === 'release') syncLifeBtns('rel');\n",
+  "  else if (s === 'closeTrainee') syncLifeBtns('close');\n",
+  "  else if (s === 'acceptSkill') syncAcceptBtn();\n",
+  "  else if (s === 'signoff') syncDecideBtns();\n",
+  "  else if (s === 'settle') syncSettleBtns();\n",
   "}\n",
   "\n",
   "/* Whether a write must not start. One is already in flight (S.busy), or the\n",
@@ -12482,7 +12501,7 @@ var PORTAL_PAGE_HTML = [
   "     held (writeBlocked_) the note says it was not sent and that what was\n",
   "     typed is still there. The note names the button it offers, as that\n",
   "     button is labelled (review4 UI 5). */\n",
-  "  var why = S.staleWhy ? ' ('+esc(S.staleWhy)+')' : '';\n",
+  "  var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\\s]+$/, ''))+')' : '';\n",
   "  var failed = S.staleNow ? 'Reading the desk again did not work'+why\n",
   "                          : 'Earlier, the desk could not be read again'+why;\n",
   "  var reading = readingDesk_();\n",
@@ -15340,7 +15359,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '6d3404c3';
+var PORTAL_BUILD = 'f96c5266';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
