@@ -12,6 +12,8 @@
  *   node staging/server.js --clock 2026-08-19T10:00:00-04:00
  *   node staging/server.js --source onefile   # run SCEMS_PORTAL_ONE_FILE.gs instead
  *   node staging/server.js --fresh --fixtures prod-urgent   # 04 URGENT CONCERNS RAW in its production shape
+ *   node staging/server.js --fresh --fixtures md-decisions  # 12 DECISION QUEUE / 16 / 02 in production shape
+ *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured)
  *   node staging/server.js --port 0 --state-dir /tmp/x   # (prints the port)
  *
  * The workbook, script properties, captured outbox and execution journal
@@ -49,6 +51,7 @@ const FRESH = !!argv('fresh', false);
 const CLOCK = argv('clock', '');
 const QUIET = !!argv('quiet', false);
 const FIXTURES = String(argv('fixtures', '') || '').split(',').map(x => x.trim()).filter(Boolean);
+const BOOK = String(argv('book', '') || '');
 
 const portal = page.loadPortal(SOURCE_MODE);
 const STATE_FILES = {
@@ -98,6 +101,10 @@ if (FRESH || !rt.state().books || !Object.keys(rt.state().books).length) {
   if (!QUIET) console.log('[staging] sandbox built: ' + seed.how);
 } else if (CLOCK) {
   rt.setClock(CLOCK === true ? '' : CLOCK);
+}
+if (BOOK) {
+  const b = rt.setBookState(BOOK);
+  if (!QUIET) console.log('[staging] tracker book: ' + b.state);
 }
 saveState(rt.state());
 
@@ -155,7 +162,8 @@ function shellPage(identity) {
     outbox: function(){ return get('/__staging/outbox'); },
     setMode: function(m){ return post('/__staging/mode',{mode:m}); },
     setClock: function(iso){ return post('/__staging/clock',{iso:iso}); },
-    failNext: function(n){ return post('/__staging/failnext',{n:n}); }
+    failNext: function(n){ return post('/__staging/failnext',{n:n}); },
+    setBook: function(s){ return post('/__staging/book',{state:s}); }
   };
   window.__stagingTransport = transport;
   StagingShell.start({ transport: transport, identities: BOOT.identities, shimSource: BOOT.shim, defaultLatency: 400 });
@@ -231,6 +239,13 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, clock: c });
       }
       if (p === '/__staging/failnext') return send(res, 200, { ok: true, failNext: rt.failNextCall(body.n || 1) });
+      if (p === '/__staging/book') {
+        const want = String(body.state || '');
+        if (PR.BOOK_STATES.indexOf(want) < 0) return send(res, 400, { error: 'state must be one of ' + PR.BOOK_STATES.join(', ') });
+        const b = rt.setBookState(want);
+        saveState(rt.state());
+        return send(res, 200, { ok: true, book: b });
+      }
       return send(res, 404, { error: 'not found' });
     }
     return send(res, 404, 'Not found', 'text/plain; charset=utf-8');

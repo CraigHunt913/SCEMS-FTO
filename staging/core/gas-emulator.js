@@ -44,7 +44,7 @@
     return {
       schema: 1,
       seq: 1,
-      books: {},           // id -> { id, name, tz, trashed, sheets: [sheetData] }
+      books: {},           // id -> { id, name, tz, trashed, unavailable, sheets: [sheetData] }
       drive: { files: {}, folders: { root: { id: 'root', name: 'My Drive', parent: null } } },
       forms: {},           // staging-created forms only (none by default)
       scriptProperties: {},
@@ -787,6 +787,13 @@
         var key = String(id || '');
         var b = knownBook(key);
         ctx.stats.opens++;
+        if (b && b.unavailable) {
+          // A sandbox book the harness control made unopenable (deleted or
+          // unshared, as far as this script can tell). Not a tripwire: the
+          // portal is reaching for its own target, not for production.
+          throw gasError('You do not have access to the requested document. ' +
+            '[STAGING: the harness made this sandbox book unavailable - Staging controls > Tracker book.]');
+        }
         if (!b) {
           ctx.tripwire('SpreadsheetApp.openById', key);
           throw gasError('Unexpected error while getting the method or property openById on object SpreadsheetApp. ' +
@@ -1282,6 +1289,10 @@
       getFileById: function (id) {
         var key = String(id || '');
         var f = state.drive.files[key];
+        if (f && f.unavailable) {
+          throw gasError('No item with the given ID could be found. Or you do not have permission to access it. ' +
+            '[STAGING: the harness made this sandbox file unavailable.]');
+        }
         if (!f) {
           ctx.tripwire('DriveApp.getFileById', key);
           throw gasError('No item with the given ID could be found. Or you do not have permission to access it. ' +

@@ -21,6 +21,7 @@
  *   setMode(m)         -> Promise
  *   setClock(isoOrEmpty) -> Promise
  *   failNext(n)        -> Promise
+ *   setBook(state)     -> Promise   'available' | 'trashed' | 'unavailable' | 'unconfigured'
  * }
  */
 (function (root) {
@@ -100,6 +101,11 @@
     };
     var modeSel = $('stg-mode');
     modeSel.onchange = function () { t.setMode(modeSel.value).then(function () { load(); refreshInspector(); }); };
+    var bookSel = $('stg-book');
+    if (bookSel) bookSel.onchange = function () {
+      if (!t.setBook) return;
+      t.setBook(bookSel.value).then(function () { load(); refreshInspector(); });
+    };
     var clockSel = $('stg-clock');
     clockSel.onchange = function () {
       t.setClock(clockSel.value === 'real' ? '' : SANDBOX_CLOCK).then(function () { load(); refreshInspector(); });
@@ -180,12 +186,14 @@
         var s = res[0] || {}, ob = res[1] || [];
         modeSel.value = s.mode === 'LIVE' || s.mode === 'PRODUCTION' ? s.mode : 'STAGING';
         clockSel.value = s.clock ? 'sandbox' : 'real';
+        if (bookSel) bookSel.value = s.book || 'available';
         $('stg-tripcount').textContent = String((s.tripwires || []).length);
         $('stg-outcount').textContent = String(ob.length);
         if ($('stg-panel').hidden) return;
         var h = '';
         h += '<h3>Sandbox</h3><table><tr><th>Mode</th><td>' + esc(s.mode) + '</td></tr>' +
              '<tr><th>Workbook</th><td>' + esc(s.targetName) + '</td></tr>' +
+             '<tr><th>Tracker book</th><td>' + esc(s.book || 'available') + '</td></tr>' +
              '<tr><th>Server clock</th><td>' + esc(s.now) + (s.clock ? ' (sandbox clock)' : ' (real)') + '</td></tr>' +
              '<tr><th>Division</th><td>' + esc(s.leadership && s.leadership.division) + '</td></tr>' +
              '<tr><th>Medical</th><td>' + esc(s.leadership && s.leadership.medical) + '</td></tr>' +
