@@ -823,7 +823,7 @@ divPeople.push({ name: 'Latavia Cole', level: 'EMT', levelKey: 'emt', phase: 'Ph
 
 const divBoot = { version: PORTAL.VERSION, mode: 'LIVE',
   viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION',
-            name: 'C. Hunt', ok: true, why: '' },
+            name: 'Staging Division Chief', ok: true, why: '' },
   data: { mode: 'LIVE', activeCount: 10, closedCount: 4,
           queue: [], queueCount: 0,
           people: divPeople,
