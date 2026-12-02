@@ -126,10 +126,14 @@ function vectorWorld(v) {
   tab(B, PORTAL.TAB.MASTER, MASTER_HEADERS,
     [[v.trainee, 'SYN-1', v.level, 'A', 'Syn Fto', local('2026-01-05'), v.phase, 'Active', 'syn@example.invalid',
       phaseStartCell, '', '', '', '']]);
+  // A queue row with "raisedAsText" stores Raised as the plain text given
+  // ('11/10', or ISO text), and one with "raisedAsNumber" as that plain number
+  // (a column reformatted as Number); otherwise Raised is a local Date, or
+  // empty for "raised": "".
   tab(B, PORTAL.TAB.DECISION_QUEUE, DQ_HEADERS, v.queue.map(q => {
-    const raised = local(q.raised);
-    return [raised, q.trainee, q.item, 'Division Chief of Training', raised ? new Date(raised.getTime() + 72 * 3600000) : '',
-      q.decision, '', '', q.status];
+    const raised = q.raisedAsText ? String(q.raised) : (q.raisedAsNumber ? Number(q.raised) : local(q.raised));
+    return [raised, q.trainee, q.item, 'Division Chief of Training',
+      raised instanceof Date ? new Date(raised.getTime() + 72 * 3600000) : '', q.decision, '', '', q.status];
   }));
   tab(B, '16 DECISIONS RAW', DEC_HEADERS, v.filings.map(f =>
     [local(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'synthetic', '', f.phaseAtDecision]));
@@ -327,7 +331,7 @@ ok(clearanceAssessmentV1_(traineeOf(shortPhase)).phase4 === true && dualReleaseR
    'CURRENT PHASE "4" reads as Phase 4 under R1 (V21), for the release screen and the two keys alike');
 
 /* ================================================================== */
-section('R1 phase reading: the rule\'s /^(phase\\s*)?4\\b/ on the normalised CURRENT PHASE (review3 1)');
+section('R1 phase reading: the rule\'s regex on the normalised CURRENT PHASE (review3 1; v3 regex below)');
 /* ================================================================== */
 // The two-key requirement reads the phase exactly as the rule (and the
 // tracker) does, not as phaseIndexV1_ does (any first number 4). The release
@@ -346,6 +350,108 @@ ok(dualReleaseRequiredV1_(traineeOf(offRule)) === false && offClear.dualAuth.req
    'a Paramedic whose CURRENT PHASE reads "Phase-4" needs one key under R1 as written');
 ok(offClear.phase4 === true,
    'while the release screen\'s own Phase 4 gate still reads "Phase-4" as Phase 4 (unchanged; listed as a policy question)');
+
+/* ================================================================== */
+section('R1 v3: one-key levels and the phase reading /^(p|phase)?\\s*0*4\\b/');
+/* ================================================================== */
+[['Phase 4', true], ['4', true], ['phase4', true], ['P4', true], ['p 4', true], ['Phase 04', true], ['004', true],
+ ['Phase 4 (extended)', true], ['Phase\u00a04', true], ['\u200bPhase 4', true], ['Phase\u200b 4', true],
+ ['\ufeffPhase 4', true], ['Phase 14', false], ['Phase 3', false], ['4th', false], ['Phase 40', false],
+ ['Phase #4', false], ['Ph. 4', false], ['Pre 4', false]].forEach(([ph, want]) => {
+  ok(dualReleasePhaseV1_(ph) === want, 'R1: CURRENT PHASE ' + JSON.stringify(ph) + (want ? ' reads' : ' does not read') + ' as Phase 4');
+});
+[['EMT', false], ['Advanced EMT', false], ['AEMT', false], [' aemt ', false], [' emt ', false], ['Paramedic', true],
+ ['', true], ['EMT-P', true], ['Paramedic\u00c2\u00a0', true], ['\ufeffAEMT', false], ['Advanced\u00a0EMT', false]]
+  .forEach(([lv, want]) => {
+    ok(dualReleaseLevelV1_(lv) === want, 'R1: LEVEL ' + JSON.stringify(lv) + (want ? ' needs two keys' : ' is a one-key level'));
+  });
+
+/* ================================================================== */
+section('Normalise: U+00C2, zero-width characters and U+00A0 (the release path\'s normaliser)');
+/* ================================================================== */
+ok(releaseNormV1_('Paramedic\u00c2\u00a0') === 'paramedic', 'a stray U+00C2 and a no-break space are dropped');
+ok(releaseNormV1_('\u200b Syn\u200c \u200dMEDIC\ufeff ') === 'syn medic', 'zero-width characters are removed, spacing collapsed');
+ok(releaseNormV1_('Syn\u00a0\u00a0Medic') === 'syn medic', 'no-break spaces are spaces');
+ok(releaseNormV1_(null) === '' && releaseNormV1_(undefined) === '', 'nothing normalises to blank');
+ok(normNameV1_('\u200bSyn Medic') !== 'syn medic',
+   'normNameV1_ (names everywhere else in the portal) is unchanged; only the release path uses the wider rule');
+const zwFiler = JSON.parse(JSON.stringify(byId('V01')));
+zwFiler.filings[1].filedBy = '\u200b';
+vectorWorld(zwFiler);
+d = dualAuthForV1_(traineeOf(zwFiler));
+ok(d.division === true && d.medical === false && /FILED BY/.test(d.why),
+   'a FILED BY holding only a zero-width space is blank: not a key, and said');
+
+/* ================================================================== */
+section('R6 readable dates: valid Date, or ISO text naming a real local date and time (review4 3, 4)');
+/* ================================================================== */
+const r6 = releaseDateV1_('2026-10-01');
+ok(r6 instanceof Date && r6.getFullYear() === 2026 && r6.getMonth() === 9 && r6.getDate() === 1 && r6.getHours() === 0,
+   'R6: "2026-10-01" is local midnight of that day');
+ok(releaseDateV1_('2026-10-01T15:07').getHours() === 15 && releaseDateV1_('2026-10-01T15:07').getMinutes() === 7,
+   'R6: "yyyy-mm-ddThh:mm" is read as local time');
+ok(releaseDateV1_('2026-10-01T15:07:09').getSeconds() === 9, 'R6: "yyyy-mm-ddThh:mm:ss" is read as local time');
+ok(releaseDateV1_(' 2026-10-01 ').getTime() === r6.getTime(), 'R6: surrounding spaces do not matter');
+const realDate = new Date(2026, 9, 1, 8, 30);
+ok(releaseDateV1_(realDate) === realDate, 'R6: a valid Date is itself');
+['2026-13-01', '2026-10-00', '2026-00-15', '2026-02-30', '2026-10-32', '2026-10-01T24:00', '2026-10-01T12:60',
+ '2026-10-01T12:00:60', '2026-10-01 15:00', '2026-10-01T15', '11/10', '10/01/2026', 'Oct 1 2026', '46000',
+ '2026-10-01Z', '', '   '].forEach(x => {
+  ok(releaseDateV1_(x) === null, 'R6: text ' + JSON.stringify(x) + ' is unreadable');
+});
+[46000, 0, 1767225600000, true, null, undefined, new Date('nonsense')].forEach(x => {
+  ok(releaseDateV1_(x) === null, 'R6: ' + (x instanceof Date ? 'an invalid Date' : typeof x + ' ' + String(x)) + ' is unreadable');
+});
+// The general reader (display and evidence dates elsewhere in the portal)
+// keeps reading what it read before, except that it no longer rolls an
+// impossible ISO date over into the next month (review4 3).
+ok(asDateV1_('2026-10-00') === null && asDateV1_('2026-13-01') === null && asDateV1_('2026-00-15') === null &&
+   asDateV1_('2026-02-30') === null, 'asDateV1_: an impossible ISO date is null, never rolled over');
+ok(asDateV1_('10/01/2026') instanceof Date && asDateV1_('10/01/2026').getDate() === 1,
+   'asDateV1_: other callers still read "10/01/2026" for display (the release path does not)');
+
+// Review4 3 (Y25): PHASE START DATE text '2026-10-00' with both keys filed
+// on 2026-09-30 used to open the window early and release.
+const rollOver = JSON.parse(JSON.stringify(byId('V01')));
+rollOver.phaseStart = '2026-10-00';
+rollOver.phaseStartAsText = true;
+rollOver.filings[0].ts = '2026-09-30T10:00:00';
+rollOver.filings[1].ts = '2026-09-30T11:00:00';
+vectorWorld(rollOver);
+d = dualAuthForV1_(traineeOf(rollOver));
+ok(d.complete === false && d.division === false && d.medical === false,
+   'R6: PHASE START DATE text "2026-10-00" is unreadable, so no key counts (it used to read as 2026-09-30)');
+ok(/PHASE START DATE/.test(d.why) && /2026-10-00/.test(d.why) && /cannot read|can read/.test(d.why) && !/is blank/.test(d.why),
+   'and the reason says the start date cannot be read, not that it is blank (' + d.why.slice(0, 150) + ')');
+let beforeRoll = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g);
+msg = threw(() => releaseTraineeV1(rollOver.trainee, REASON));
+ok(/two authorisations/.test(msg) && /Nothing was written/.test(msg) &&
+   JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g) === beforeRoll,
+   'releaseTraineeV1 refuses and writes nothing (review4 3)');
+
+// Review4 4 (Y07): an open review whose Raised is a plain number (a column
+// reformatted as Number) used to read as 1970 and count every Phase 4 key.
+const numRaised = JSON.parse(JSON.stringify(byId('V45')));
+vectorWorld(numRaised);
+d = dualAuthForV1_(traineeOf(numRaised));
+ok(d.complete === false && /Raised/.test(d.why), 'R6: a numeric Raised is unreadable; nothing counts, and said');
+beforeRoll = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g);
+msg = threw(() => releaseTraineeV1(numRaised.trainee, REASON));
+ok(/two authorisations/.test(msg) && /Nothing was written/.test(msg) &&
+   JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g) === beforeRoll,
+   'releaseTraineeV1 refuses and writes nothing (review4 4)');
+
+// A filing whose TIMESTAMP is unreadable text is ignored (R6), so the role's
+// older filing is its newest readable one.
+const textTs = JSON.parse(JSON.stringify(byId('V01')));
+textTs.filings.push({ ts: '2026-11-14T10:00:00', filedBy: 'Staging Medical Director', role: 'Medical Director',
+  trainee: 'Syn Medic', itemType: 'Advancement review', decision: 'Reviewed : No Action', phaseAtDecision: 'Phase 4' });
+vectorWorld(textTs);
+BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g[HR + 2][0] = '11/14/2026 10:00';
+reset();
+d = dualAuthForV1_(traineeOf(textTs));
+ok(d.medical === true && d.complete === true,
+   'R6: a filing with an unreadable TIMESTAMP ("11/14/2026 10:00") is ignored, so the earlier Released stands');
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;

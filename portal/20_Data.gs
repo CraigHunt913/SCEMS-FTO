@@ -20,13 +20,23 @@ function asDateV1_(v) {
   // same way). new Date('2026-10-01') reads it as midnight UTC, which in
   // Eastern time is 8 PM the evening BEFORE: a PHASE START DATE typed as text
   // opened the two-key window a day early, and displays showed the day before.
+  // An impossible day ('2026-10-00', '2026-13-01') is null, never rolled over
+  // into the next or previous month (review4 3).
   var ymd = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(String(v == null ? '' : v));
-  if (ymd) {
-    var dl = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
-    return isNaN(dl.getTime()) ? null : dl;
-  }
+  if (ymd) return localDateTimeV1_(ymd[1], ymd[2], ymd[3], 0, 0, 0);
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
+}
+/** A local (script time zone) Date from calendar parts, or null when the parts
+ *  do not name a real date and time: the Date constructor would roll
+ *  '2026-10-00' back to 30 September and '2026-13-01' on to next January. */
+function localDateTimeV1_(y, mo, d, h, mi, s) {
+  var p = [y, mo, d, h, mi, s].map(Number);
+  var dt = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5]);
+  if (isNaN(dt.getTime())) return null;
+  if (dt.getFullYear() !== p[0] || dt.getMonth() !== p[1] - 1 || dt.getDate() !== p[2] ||
+      dt.getHours() !== p[3] || dt.getMinutes() !== p[4] || dt.getSeconds() !== p[5]) return null;
+  return dt;
 }
 function levelKeyV1_(level) {
   var l = String(level || '').toLowerCase();
@@ -79,7 +89,10 @@ function traineeRowsV1_() {
       'TRAINEE EMAIL', 'EMAIL ADDRESS', 'EMAIL', 'PERSONAL EMAIL', 'WORK EMAIL'
     ]) || '').trim().toLowerCase();
     var started = asDateV1_(pickV1_(t, r, ['START DATE', 'STARTED']));
-    var phaseStart = asDateV1_(pickV1_(t, r, ['PHASE START DATE', 'PHASE STARTED']));
+    // The cell as it is, for the two-key window: rule B' R6 reads it more
+    // strictly than the displays do (releaseDateV1_).
+    var phaseStartCell = pickV1_(t, r, ['PHASE START DATE', 'PHASE STARTED']);
+    var phaseStart = asDateV1_(phaseStartCell);
     var level = String(pickV1_(t, r, ['LEVEL', 'CERT LEVEL', 'CERTIFICATION']) || '').trim();
     var phase = String(pickV1_(t, r, ['CURRENT PHASE', 'PHASE']) || '').trim();
     return {
@@ -95,6 +108,7 @@ function traineeRowsV1_() {
       email: email,
       started: started,
       phaseStart: phaseStart,
+      phaseStartCell: phaseStartCell,
       status: status,
       closed: /closed|released|cleared|independent|withdraw|archiv/i.test(status),
       setupComplete: !!(level && phase && fto && started)
@@ -276,39 +290,47 @@ function dayInPhaseV1_(t) {
    released on the Training Division key alone.
 
    Rule B' is shared with the tracker, and test/fixtures/release-key-vectors.json
-   pins it (test/portal-release-keys.test.js). Normalised means whitespace
-   collapsed, trimmed and lower-cased (normNameV1_).
+   pins it (test/portal-release-keys.test.js). Normalised is the rule's
+   Normalise (releaseNormV1_): the stray U+00C2 and the zero-width characters
+   U+200B, U+200C, U+200D and U+FEFF removed, U+00A0 read as a space,
+   whitespace collapsed, trimmed and lower-cased.
    R1 Two keys are required when CURRENT PHASE reads as Phase 4 and LEVEL is
-      Paramedic. CURRENT PHASE reads as Phase 4 when, normalised, it matches
-      /^(phase\s*)?4\b/ ('Phase 4', '4', 'phase4', 'Phase 4 (extended)'; not
-      'Phase 14'), exactly as the rule says; the release screen's own Phase 4
-      gate (phaseIndexV1_) is a separate check and is unchanged. A blank LEVEL,
-      or one that is not EMT, Advanced EMT or Paramedic, is unreadable and
-      needs two keys too (fail closed).
+      not a one-key level. CURRENT PHASE reads as Phase 4 when, normalised, it
+      matches /^(p|phase)?\s*0*4\b/ ('Phase 4', '4', 'phase4', 'P4',
+      'Phase 04', 'Phase 4 (extended)'; not 'Phase 14', 'Phase 3', '4th'),
+      exactly as the rule says. One-key levels: 'EMT', 'Advanced EMT', 'AEMT'.
+      A blank LEVEL, or any other ('Paramedic', 'EMT-P'), needs two keys (fail
+      closed). The release screen's own Phase 4 gate (phaseIndexV1_) is a
+      separate, wider check.
    R2 The window opens at the Raised time of the FIRST open 12 DECISION QUEUE
       row for the trainee whose item contains 'Advancement', scanning from the
       top, as the tracker's openQueueRowV19_ does. Open is the tracker's one
       closure rule: DECISION blank and STATUS not CLOSED. With no open row, the
       window opens at local midnight of the PHASE START DATE (date-only text
-      such as '2026-10-01' is that local calendar day, asDateV1_; a value with
-      a time of day still opens at midnight of its day). With neither,
-      nothing counts. When 12 DECISION QUEUE cannot be read (no tab, or not in
+      such as '2026-10-01' is that local calendar day; a value with a time of
+      day still opens at midnight of its day). With neither, nothing counts. When 12 DECISION QUEUE cannot be read (no tab, or not in
       the tracker's layout), the PHASE START DATE window is used and
       dualAuth.why says that it is the wider one.
    R3 For each role, only the NEWEST 'Advancement review' filing for the
       trainee in the window counts: it is that role's key only if its DECISION
-      is 'Approved' or 'Released' AND its PHASE AT DECISION is 'Phase 4' AND
-      its FILED BY is not blank. Anything else ('Reviewed : No Action', a
+      is 'Approved' or 'Released' AND its PHASE AT DECISION reads as Phase 4
+      (R1's reading) AND its FILED BY is not blank. Anything else ('Reviewed : No Action', a
       Phase 3 stamp, a blank stamp, a blank FILED BY) means that role has no
       key. On equal timestamps the row lower on the sheet is the newer.
    R4 One person cannot turn both keys: when the two FILED BY values are the
       same, the Medical Director key does not count.
+   R6 A date is readable only as a valid Date, or as ISO text yyyy-mm-dd,
+      yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss naming a real local date and
+      time (releaseDateV1_). Other text ('11/10', '10/01/2026'), a plain
+      number and an impossible date ('2026-13-01') are unreadable. That
+      applies to the queue Raised time, PHASE START DATE and the 16 TIMESTAMP;
+      a filing with an unreadable TIMESTAMP is ignored.
    An open review whose Raised time cannot be read counts nothing (R2). Every
    refusal says why. */
 var DUAL_RELEASE_LEVELS_V1        = ['Paramedic'];            // owner decision D-2
-var DUAL_RELEASE_ONE_KEY_LEVELS_V1 = ['EMT', 'Advanced EMT'];  // released on the Division key alone
+var DUAL_RELEASE_ONE_KEY_LEVELS_V1 = ['EMT', 'Advanced EMT', 'AEMT'];  // released on the Division key alone
 var DUAL_RELEASE_PHASE_V1         = 'Phase 4';
-var DUAL_RELEASE_PHASE_READING_V1 = /^(phase\s*)?4\b/;        // rule B' R1, on the normalised CURRENT PHASE
+var DUAL_RELEASE_PHASE_READING_V1 = /^(p|phase)?\s*0*4\b/;   // rule B' R1, on the normalised CURRENT PHASE
 var DUAL_RELEASE_QUEUE_KEY_V1     = 'Advancement';            // the tracker's queue key (openQueueRowV19_)
 var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
 var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
@@ -323,25 +345,42 @@ var DECISIONS_WHAT_HEADERS_V1  = ['DECISION'];
 // The tracker stamps the phase into PHASE (or PHASE AT DECISION) by name.
 var DECISIONS_PHASE_HEADERS_V1 = ['PHASE AT DECISION', 'PHASE'];
 
-function inNormListV1_(v, list) {
-  var n = normNameV1_(v);
-  return list.some(function (x) { return normNameV1_(x) === n; });
+/** Rule B' Normalise, for every value the release path compares: String;
+ *  remove U+00C2 (what a no-break space becomes when UTF-8 is read as
+ *  Latin-1) and the zero-width characters U+200B, U+200C, U+200D and U+FEFF;
+ *  U+00A0 is a space; collapse whitespace; trim; lower-case. A zero-width
+ *  space cannot be seen on screen or in the sheet, so it must not change
+ *  what a cell reads as. Names elsewhere in the portal keep normNameV1_. */
+function releaseNormV1_(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\u00C2\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
-/** Does this LEVEL need both keys? Paramedic does; EMT and Advanced EMT do not
- *  (D-2). Blank, or anything else, is unreadable and does (fail closed). */
+function inNormListV1_(v, list) {
+  var n = releaseNormV1_(v);
+  return list.some(function (x) { return releaseNormV1_(x) === n; });
+}
+
+/** Does this LEVEL need both keys? Paramedic does; EMT, Advanced EMT and
+ *  AEMT do not (D-2, R1). Blank, or anything else, is unreadable and does
+ *  (fail closed). */
 function dualReleaseLevelV1_(level) {
   if (inNormListV1_(level, DUAL_RELEASE_LEVELS_V1)) return true;
   return !inNormListV1_(level, DUAL_RELEASE_ONE_KEY_LEVELS_V1);
 }
 
-/** Does this CURRENT PHASE read as Phase 4 for the two keys? Rule B' R1,
- *  word for word and as the tracker reads it: the normalised value matches
- *  /^(phase\s*)?4\b/. Not phaseIndexV1_, which takes the first number it
- *  finds ('Phase-4', 'Step 4'), so the portal and the tracker cannot disagree
- *  about whether the Medical Director is needed. */
+/** Does this phase read as Phase 4 for the two keys? Rule B' R1, word for
+ *  word and as the tracker reads it: the normalised value matches
+ *  /^(p|phase)?\s*0*4\b/. Used for CURRENT PHASE and, by R3, for PHASE AT
+ *  DECISION. Not phaseIndexV1_, which takes the first number it finds
+ *  ('Phase-4', 'Step 4'), so the portal and the tracker cannot disagree about
+ *  whether the Medical Director is needed. */
 function dualReleasePhaseV1_(phase) {
-  return DUAL_RELEASE_PHASE_READING_V1.test(normNameV1_(phase));
+  return DUAL_RELEASE_PHASE_READING_V1.test(releaseNormV1_(phase));
 }
 
 /** R1: does releasing this trainee need both keys? */
@@ -353,14 +392,24 @@ function dualReleaseRequiredV1_(trainee) {
 /** Is this DECISION value a release key? Exactly one of
  *  DUAL_RELEASE_DECISIONS_V1, ignoring case and spacing; nothing else. */
 function releaseDecisionQualifiesV1_(v) {
-  var d = normNameV1_(v);
-  return !!d && DUAL_RELEASE_DECISIONS_V1.some(function (x) { return normNameV1_(x) === d; });
+  var d = releaseNormV1_(v);
+  return !!d && DUAL_RELEASE_DECISIONS_V1.some(function (x) { return releaseNormV1_(x) === d; });
 }
 
-/** A date cell, or null. A blank cell is null, never 1970. */
-function cellDateOrNullV1_(cell) {
+/** Rule B' R6: a cell as a date for the two-key window, or null. Readable
+ *  only as a valid Date, or as ISO text 'yyyy-mm-dd', 'yyyy-mm-ddThh:mm' or
+ *  'yyyy-mm-ddThh:mm:ss' (local time) naming a real date and time. Anything
+ *  else is unreadable: other text ('11/10', '10/01/2026'), a plain number
+ *  (a sheet serial read as milliseconds is 1970, which would count every
+ *  key ever filed), and an impossible date ('2026-13-01', '2026-10-00').
+ *  A blank cell is null, never 1970. Stricter than asDateV1_, which the
+ *  displays keep. */
+function releaseDateV1_(cell) {
   if (cell instanceof Date) return isNaN(cell.getTime()) ? null : cell;
-  return String(cell == null ? '' : cell).trim() ? asDateV1_(cell) : null;
+  if (typeof cell !== 'string') return null;
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(cell.trim());
+  if (!m) return null;
+  return localDateTimeV1_(m[1], m[2], m[3], m[4] || 0, m[5] || 0, m[6] || 0);
 }
 
 /** R2: where the keys are counted from, for one trainee.
@@ -374,10 +423,10 @@ function dualReleaseWindowV1_(trainee, want) {
   if (readable) {
     for (var i = 0; i < q.rows.length; i++) {
       var r = q.rows[i];
-      if (normNameV1_(r[DQ_POS_V1.trainee]) !== want) continue;
+      if (releaseNormV1_(r[DQ_POS_V1.trainee]) !== want) continue;
       if (String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]).indexOf(DUAL_RELEASE_QUEUE_KEY_V1) < 0) continue;
       if (!decisionQueueRowOpenV1_(r)) continue;
-      var raised = cellDateOrNullV1_(r[DQ_POS_V1.raised]);
+      var raised = releaseDateV1_(r[DQ_POS_V1.raised]);
       if (!raised) {
         out.why = 'the open ' + DUAL_RELEASE_ITEM_V1 + ' on ' + PORTAL.TAB.DECISION_QUEUE + ' (row ' +
           realRowV1_(q, i) + ') has no Raised time the portal can read, so it cannot tell which ' +
@@ -389,12 +438,20 @@ function dualReleaseWindowV1_(trainee, want) {
       return out;
     }
   }
-  var start = trainee.phaseStart instanceof Date && !isNaN(trainee.phaseStart.getTime())
-    ? new Date(trainee.phaseStart.getTime()) : null;
+  // R6 on the cell as it is on the master (phaseStartCell); a record built
+  // without it falls back to the Date the record holds.
+  var cell = trainee.hasOwnProperty('phaseStartCell') ? trainee.phaseStartCell : trainee.phaseStart;
+  var read = releaseDateV1_(cell);
+  var start = read ? new Date(read.getTime()) : null;
   if (!start) {
+    var given = cell instanceof Date || String(cell == null ? '' : cell).trim() !== '';
     out.why = 'there is no open ' + DUAL_RELEASE_ITEM_V1 + ' on ' + PORTAL.TAB.DECISION_QUEUE +
-      (readable ? '' : ' the portal can read') + ' and the Phase 4 start date is blank on ' +
-      PORTAL.TAB.MASTER + ', so the portal cannot tell which authorisations were filed in Phase 4';
+      (readable ? '' : ' the portal can read') + ' and ' +
+      (given ? 'the PHASE START DATE on ' + PORTAL.TAB.MASTER + ' (' +
+        (cell instanceof Date ? 'an invalid date' : '"' + String(cell).trim() + '"') +
+        ') is not a date the portal can read (a date, or text written like 2026-10-01)'
+        : 'the Phase 4 start date is blank on ' + PORTAL.TAB.MASTER) +
+      ', so the portal cannot tell which authorisations were filed in Phase 4';
     return out;
   }
   start.setHours(0, 0, 0, 0);
@@ -417,7 +474,7 @@ function dualAuthForV1_(trainee) {
   out.required = dualReleaseRequiredV1_(trainee);
   if (!out.required) return out;
 
-  var want = trainee.norm || normNameV1_(trainee.name);
+  var want = releaseNormV1_(trainee.name || trainee.norm);
   var win = dualReleaseWindowV1_(trainee, want);
   var withNote = function (s) { return [win.note, s].filter(Boolean).join('; '); };
   if (!win.at) {
@@ -447,22 +504,21 @@ function dualAuthForV1_(trainee) {
 
   // R3: the newest filing of each role in the window. On an equal timestamp
   // the lower row (filed later) is the newer.
-  var roleDiv = normNameV1_(DUAL_RELEASE_ROLE_DIVISION_V1);
-  var roleMd = normNameV1_(DUAL_RELEASE_ROLE_MEDICAL_V1);
-  var item = normNameV1_(DUAL_RELEASE_ITEM_V1);
-  var phase4 = normNameV1_(DUAL_RELEASE_PHASE_V1);
+  var roleDiv = releaseNormV1_(DUAL_RELEASE_ROLE_DIVISION_V1);
+  var roleMd = releaseNormV1_(DUAL_RELEASE_ROLE_MEDICAL_V1);
+  var item = releaseNormV1_(DUAL_RELEASE_ITEM_V1);
   var newest = { division: null, medical: null };
   t.rows.forEach(function (r) {
-    if (normNameV1_(r[iWho]) !== want) return;
-    if (normNameV1_(r[iItem]) !== item) return;
-    var when = cellDateOrNullV1_(r[iWhen]);
+    if (releaseNormV1_(r[iWho]) !== want) return;
+    if (releaseNormV1_(r[iItem]) !== item) return;
+    var when = releaseDateV1_(r[iWhen]);          // R6: unreadable TIMESTAMP, ignored
     if (!when || when < win.at) return;
-    var role = normNameV1_(r[iRole]);
+    var role = releaseNormV1_(r[iRole]);
     var slot = role === roleDiv ? 'division' : (role === roleMd ? 'medical' : '');
     if (!slot) return;
-    var f = { by: normNameV1_(r[iBy]), when: when, decision: atV1_(r, iWhat), phase: atV1_(r, iPhase) };
+    var f = { by: releaseNormV1_(r[iBy]), when: when, decision: atV1_(r, iWhat), phase: atV1_(r, iPhase) };
     f.decides = releaseDecisionQualifiesV1_(f.decision);
-    f.inPhase4 = normNameV1_(f.phase) === phase4;
+    f.inPhase4 = dualReleasePhaseV1_(f.phase);    // R3: R1's reading
     f.key = f.decides && f.inPhase4 && !!f.by;
     if (!newest[slot] || when.getTime() >= newest[slot].when.getTime()) newest[slot] = f;
   });
