@@ -146,10 +146,17 @@ section('deciderAuthorityV20_1_ no longer trusts a typed name  (check 2)');
 // ---------------------------------------------------------------- //
 reset();
 SESSION_EMAIL = '';
-['Medical Director', 'medical director', 'Division Chief of Training', 'C. Hunt', ''].forEach(name => {
+['Medical Director', 'medical director', 'Division Chief of Training', 'Staging Division Chief', ''].forEach(name => {
   const a = deciderAuthorityV20_1_(name);
   ok(a.allowed === false, 'typing "' + (name || '(blank)') + '" into DECIDED BY grants nothing');
 });
+// Every display name in the production identity map (currentDeciderV19_), read
+// from the shipped code so that no staff member's name is written into this
+// test. None is printed.
+const MAP_NAMES = ((currentDeciderV19_.toString().match(/var map = \{([\s\S]*?)\};/) || ['', ''])[1]
+  .match(/:\s*'([^']+)'/g) || []).map(x => x.replace(/^:\s*'|'$/g, ''));
+ok(MAP_NAMES.length >= 1 && MAP_NAMES.every(n => deciderAuthorityV20_1_(n).allowed === false),
+   'typing any of the ' + MAP_NAMES.length + ' display names in the production identity map grants nothing');
 ok(deciderAuthorityV20_1_('Medical Director').verified === false,
    'and it is never reported as a verified identity');
 ok(!/leaders/.test(deciderAuthorityV20_1_.toString()),

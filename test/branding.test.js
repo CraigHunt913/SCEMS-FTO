@@ -134,7 +134,7 @@ SHEETS = {}; SYSLOG = [];
 const m = sheet(TAB.MASTER,
   ['Trainee','Employee ID','Level','Entry Profile','Assigned FTO','Start Date'],
   [['Jamie More','EMS 70','Paramedic','A','K. Stuckey','2026-06-01'],
-   ['Alex Reed','EMS 71','EMT','B','C. Hunt','2026-05-01']]);
+   ['Alex Reed','EMS 71','EMT','B','Staging FTO Bravo','2026-05-01']]);
 const headerBefore = m.g[3].slice();
 const row1Before = m.g[4].slice();
 const row2Before = m.g[5].slice();
