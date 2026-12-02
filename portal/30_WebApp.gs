@@ -17,7 +17,8 @@ function doGet(e) {
     viewer: { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false, why: '' },
     data: {},
     error: '',
-    errorCode: ''
+    errorCode: '',
+    mayWrite: false
   };
   // Whether a target is configured is a script property, not a spreadsheet
   // open, so it is safe here. Whether the book opens is refreshV1's to say.
@@ -26,6 +27,8 @@ function doGet(e) {
     boot.error = String((exT && exT.message) || exT);
     boot.errorCode = (exT && exT.portalCode) || '';
   }
+  // Script properties only, so also safe here. refreshV1 keeps it current.
+  boot.mayWrite = !boot.error && safeMayWriteV1_();
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -43,6 +46,12 @@ function doGet(e) {
 }
 
 function safeModeV1_() { try { return modeV1_(); } catch (e) { return 'UNSET'; } }
+
+/** For the page: would an everyday write be accepted? mayWriteV1_() is what
+ *  every write checks (LIVE, or STAGING on the remembered sandbox); the mode
+ *  name alone is not the answer, because STAGING pointed anywhere else is read
+ *  only. Reads script properties only. False when it cannot be worked out. */
+function safeMayWriteV1_() { try { return mayWriteV1_() === true; } catch (e) { return false; } }
 
 /** The page, from wherever it lives.
  *
@@ -300,7 +309,12 @@ function recordV1(traineeName) {
 }
 
 /** Refreshes the current role's payload without a page reload.
- *  Also the first real load after doGet's deferred shell. */
+ *  Also the first real load after doGet's deferred shell.
+ *
+ *  Returns { viewer, data, mode, mayWrite, portalUrl, error, errorCode }.
+ *  mayWrite is true only when an everyday write would be accepted (LIVE, or
+ *  STAGING on the remembered sandbox, and the tracker readable); the page
+ *  keeps BOOT.mayWrite current from it rather than guessing from the mode. */
 function refreshV1() {
   var viewer, payload = {}, err = '', code = '', email = '';
   try { email = whoIsVisitingV1_(); } catch (exE) { email = ''; }
@@ -321,6 +335,8 @@ function refreshV1() {
               ok: viewer.ok, why: viewer.why },
     data: payload,
     mode: safeModeV1_(),
+    // No write can be accepted while the tracker cannot be read.
+    mayWrite: !err && safeMayWriteV1_(),
     portalUrl: portalPublicUrlV1_(),
     error: err,
     errorCode: code

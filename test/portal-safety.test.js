@@ -214,6 +214,41 @@ ok(/practice spreadsheet/i.test(threw(() => { PROPS[PORTAL.PROPERTY_MODE] = PORT
    'goLive refuses to switch the sandbox to LIVE');
 
 /* ================================================================== */
+section('B-11 (2b)  refreshV1 and the BOOT object say whether a write would be accepted (mayWrite)');
+/* ================================================================== */
+function bootOf() { return JSON.parse(doGet({}).t.boot); }
+[[PORTAL.MODE_LIVE, 'PROD-BOOK', true], [PORTAL.MODE_PRODUCTION, 'PROD-BOOK', false], [null, 'PROD-BOOK', false],
+ [PORTAL.MODE_STAGING, 'STG-BOOK', true], [PORTAL.MODE_STAGING, 'PROD-BOOK', false]].forEach(([mode, target, want]) => {
+  world(mode, { target: target });
+  as('chief@example.invalid');
+  const r = refreshV1(), b = bootOf();
+  ok(r.mayWrite === want && b.mayWrite === want && typeof r.mayWrite === 'boolean',
+     (mode || 'unset') + ' -> ' + target + ': refreshV1.mayWrite and BOOT.mayWrite are ' + want +
+     ' (mode reads ' + r.mode + ')');
+  ok(r.mayWrite === mayWriteV1_(), '  and match mayWriteV1_(), which every write checks');
+});
+world(PORTAL.MODE_LIVE);
+TRASHED['PROD-BOOK'] = true;
+as('chief@example.invalid');
+let rTr = refreshV1();
+ok(rTr.errorCode === 'BOOK_TRASHED' && rTr.mayWrite === false, 'with the tracker in error, mayWrite is false');
+world(PORTAL.MODE_LIVE);
+delete PROPS[PORTAL.PROPERTY_TARGET];
+as('chief@example.invalid');
+ok(bootOf().errorCode === 'NOT_CONFIGURED' && bootOf().mayWrite === false && refreshV1().mayWrite === false,
+   'with no target configured, BOOT.mayWrite and refreshV1.mayWrite are false');
+
+world(PORTAL.MODE_STAGING, { target: 'PROD-BOOK' });
+asOwner();
+const roNote = String(goReadOnly());
+ok(!/practice spreadsheet/i.test(roNote) && PROPS[PORTAL.PROPERTY_MODE] === PORTAL.MODE_PRODUCTION,
+   'goReadOnly on STAGING pointed at a non-sandbox book does not claim "practice spreadsheet": it sets PRODUCTION');
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+asOwner();
+ok(/practice spreadsheet/i.test(String(goReadOnly())) && PROPS[PORTAL.PROPERTY_MODE] === PORTAL.MODE_STAGING,
+   'goReadOnly on the remembered sandbox still says it is the practice spreadsheet and changes nothing');
+
+/* ================================================================== */
 section('D1  STAGING never opens the production forms');
 /* ================================================================== */
 world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
