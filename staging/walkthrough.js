@@ -1,0 +1,932 @@
+#!/usr/bin/env node
+/*
+ * Playwright walk of every role on desktop, tablet and phone against the
+ * local staging server (real portal code, emulated Google, synthetic data).
+ *
+ *   node staging/walkthrough.js --out /path/to/shots [--devices desktop,tablet,phone] [--real-clock]
+ *
+ * Starts its own server on a free port with a throwaway state directory,
+ * resets the sandbox before each device pass, and writes:
+ *   <out>/*.png                   screenshots (deviceScaleFactor 1)
+ *   <out>/walkthrough-report.json every check, dialog, console error,
+ *                                 blocked external request and tripwire
+ * Uses require('playwright') and the installed Chromium; installs nothing.
+ * Exit code 1 if any check failed.
+ */
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { fork } = require('child_process');
+const { chromium, devices } = require('playwright');
+const GE = require('./core/gas-emulator.js');
+
+function argv(name, dflt) {
+  const i = process.argv.indexOf('--' + name);
+  if (i < 0) return dflt;
+  const v = process.argv[i + 1];
+  return v === undefined || v.startsWith('--') ? true : v;
+}
+const OUT = path.resolve(String(argv('out', path.join(__dirname, '.state', 'shots'))));
+const DEVICES = String(argv('devices', 'desktop,tablet,phone')).split(',');
+const SANDBOX_CLOCK = argv('real-clock', false) ? '' : '2026-08-19T10:00:00-04:00';
+fs.mkdirSync(OUT, { recursive: true });
+
+const ID = {
+  trainee: 'jamie.rivers@staging.invalid', trainee2: 'alex.bramble@staging.invalid',
+  trainee3: 'sam.ledger@staging.invalid', fto: 'dana.whitlock@staging.invalid',
+  fto2: 'marcus.vane@staging.invalid', division: 'division.lead@staging.invalid',
+  supervisor: 'supervisor.a@staging.invalid', medical: 'medical.director@staging.invalid',
+  stranger: 'stranger@staging.invalid', unnamed: ''
+};
+
+const report = { started: new Date().toISOString(), clock: SANDBOX_CLOCK || 'real', checks: [], dialogs: [],
+                 console: [], external: [], popups: [], tripwires: [], screenshots: [], timings: [], notes: [] };
+let CUR = { device: '', role: '', step: '' };
+function check(id, pass, detail) {
+  report.checks.push({ id, device: CUR.device, role: CUR.role, step: CUR.step, pass: !!pass, detail: detail || '' });
+  console.log((pass ? '  PASS ' : '  FAIL ') + CUR.device + ' ' + CUR.role + ' ' + id + (detail ? ' — ' + String(detail).slice(0, 160) : ''));
+}
+function note(msg) { report.notes.push({ device: CUR.device, role: CUR.role, step: CUR.step, msg }); }
+
+function startServer(stateDir) {
+  return new Promise((resolve, reject) => {
+    const child = fork(path.join(__dirname, 'server.js'),
+      ['--port', '0', '--fresh', '--state-dir', stateDir, '--quiet'].concat(SANDBOX_CLOCK ? ['--clock', SANDBOX_CLOCK] : []),
+      { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    child.on('message', m => { if (m && m.port) resolve({ child, port: m.port }); });
+    child.on('exit', code => reject(new Error('server exited ' + code)));
+    child.stderr.on('data', d => process.stderr.write('[server] ' + d));
+  });
+}
+
+async function main() {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scems-staging-walk-'));
+  let { child, port } = await startServer(stateDir);
+  const BASE = 'http://127.0.0.1:' + port;
+  const browser = await chromium.launch();
+
+  const DEV = {
+    desktop: { viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1 },
+    tablet: Object.assign({}, devices['iPad (gen 7)'], { deviceScaleFactor: 1 }),
+    phone: Object.assign({}, devices['iPhone 13'], { deviceScaleFactor: 1 })
+  };
+  Object.keys(DEV).forEach(k => { delete DEV[k].defaultBrowserType; });
+
+  async function newCtx(dev) {
+    const ctx = await browser.newContext(Object.assign({}, DEV[dev], { timezoneId: 'America/New_York', locale: 'en-US' }));
+    await ctx.route('**/*', route => {
+      const u = route.request().url();
+      if (u.startsWith(BASE) || /^(data|about|blob):/.test(u)) return route.continue();
+      report.external.push({ device: CUR.device, role: CUR.role, url: u });
+      return route.abort();
+    });
+    return ctx;
+  }
+  async function api(ctx, p, body) {
+    const r = await ctx.request.post(BASE + p, { headers: { 'x-staging': '1', 'content-type': 'application/json' },
+                                                data: JSON.stringify(body || {}) });
+    return r.json();
+  }
+  async function serverState(ctx) {
+    const r = await ctx.request.get(BASE + '/__staging/state', { headers: { 'x-staging': '1' } });
+    return GE.decodeState(await r.text());
+  }
+  function tabRows(state, name) {
+    const target = state.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID;
+    const sd = state.books[target].sheets.find(s => s.name === name);
+    if (!sd) return null;
+    const headers = (sd.grid[3] || []).map(String);
+    const rows = sd.grid.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+    return { headers, rows, col: h => headers.indexOf(h) };
+  }
+  function wire(page) {
+    page.on('dialog', async d => {
+      report.dialogs.push({ device: CUR.device, role: CUR.role, step: CUR.step, type: d.type(), message: d.message() });
+      try { await d.accept(); } catch (e) {}
+    });
+    page.on('console', m => {
+      if (m.type() === 'error' || m.type() === 'warning') {
+        const t = m.text();
+        if (/allow-scripts and allow-same-origin/.test(t)) return;           // the harness's own sandbox notice
+        if (/Failed to load resource: net::ERR_FAILED/.test(t)) return;       // blocked Google Fonts (recorded as external)
+        report.console.push({ device: CUR.device, role: CUR.role, step: CUR.step, type: m.type(), text: t });
+      }
+    });
+    page.on('pageerror', e => report.console.push({ device: CUR.device, role: CUR.role, step: CUR.step, type: 'pageerror', text: e.message }));
+    page.on('popup', async pop => {
+      try {
+        await pop.waitForLoadState('domcontentloaded');
+        await pop.waitForTimeout(400);
+        const file = name('popup-' + (CUR.step || 'report'));
+        await pop.screenshot({ path: file, fullPage: true });
+        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file });
+        report.screenshots.push(file);
+        await pop.close();
+      } catch (e) { note('popup error ' + e.message); }
+    });
+  }
+  let shotN = 0;
+  function name(slug) {
+    shotN++;
+    return path.join(OUT, [CUR.device, CUR.role, String(shotN).padStart(3, '0'), slug].join('-')
+      .replace(/[^A-Za-z0-9._-]+/g, '_') + '.png');
+  }
+  function F(page) { return page.frameLocator('#stg-app'); }
+  function appFrame(page) { return page.frames().find(f => f.parentFrame() === page.mainFrame()); }
+  async function settle(page, timeout) {
+    const t0 = Date.now();
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-loaded') === '1', null, { timeout: timeout || 20000 });
+    await F(page).locator('#view').waitFor({ timeout: timeout || 20000 });
+    await page.waitForFunction(() => {
+      const fr = document.getElementById('stg-app');
+      const d = fr && fr.contentDocument;
+      if (!d) return false;
+      const v = d.getElementById('view');
+      if (!v) return false;
+      const txt = v.innerText || '';
+      return !/Opening…|Loading Field Training|Starting…/.test(txt) &&
+             document.documentElement.getAttribute('data-stg-inflight') === '0';
+    }, null, { timeout: timeout || 20000 });
+    await page.waitForTimeout(250);
+    return Date.now() - t0;
+  }
+  async function idle(page) {
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-inflight') === '0', null, { timeout: 20000 });
+    await page.waitForTimeout(250);
+  }
+  async function shot(page, slug, full) {
+    const file = name(slug);
+    if (full) {
+      const h = await page.evaluate(() => {
+        const d = document.getElementById('stg-app').contentDocument;
+        return Math.max(d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0);
+      });
+      await page.evaluate(h => {
+        document.documentElement.style.setProperty('--stg-capture-h', h + 'px');
+        document.documentElement.setAttribute('data-stg-capture', '1');
+      }, h);
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: file, fullPage: true });
+      await page.evaluate(() => document.documentElement.removeAttribute('data-stg-capture'));
+      await page.waitForTimeout(100);
+    } else {
+      await page.screenshot({ path: file });
+    }
+    report.screenshots.push(file);
+    return file;
+  }
+  async function viewText(page) { return F(page).locator('#view').innerText(); }
+  async function setLatency(page, ms) {
+    await page.evaluate(ms => { const s = document.getElementById('stg-latency'); s.value = String(ms); s.dispatchEvent(new Event('change')); }, ms);
+  }
+  async function as(ctx, page, who) {
+    await api(ctx, '/__staging/identity', { email: ID[who] });
+    await page.goto(BASE + '/');
+    const ms = await settle(page);
+    report.timings.push({ device: CUR.device, role: who, what: 'first paint after doGet+refreshV1', ms });
+  }
+  async function rpcIn(page, fn, args) {
+    const fr = appFrame(page);
+    return fr.evaluate(({ fn, args }) => new Promise(res => {
+      const r = google.script.run.withSuccessHandler(v => res({ ok: true, v }))
+        .withFailureHandler(e => res({ ok: false, m: e.message }));
+      r[fn].apply(r, args);
+    }), { fn, args });
+  }
+  async function step(label, fn) {
+    CUR.step = label;
+    try { await fn(); }
+    catch (e) {
+      check('step-completed:' + label, false, e.message.split('\n')[0]);
+      try { await shot(arguments[2] || globalPage, 'ERROR-' + label); } catch (e2) {}
+    }
+  }
+  let globalPage = null;
+
+  for (const dev of DEVICES) {
+    CUR = { device: dev, role: '', step: '' };
+    console.log('\n=== ' + dev + ' ===');
+    const ctx = await newCtx(dev);
+    await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    const page = await ctx.newPage();
+    globalPage = page;
+    wire(page);
+    await setLatency(page, 0).catch(() => {});
+
+    /* ------------------------------ trainee ------------------------------ */
+    CUR.role = 'trainee';
+    await step('loading-state', async () => {
+      await api(ctx, '/__staging/identity', { email: ID.trainee });
+      await page.goto(BASE + '/');
+      await setLatency(page, 4000);
+      await page.reload();
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-loaded') === '1');
+      await F(page).locator('.hero h1').waitFor();
+      await page.waitForTimeout(600);
+      const t = await viewText(page);
+      check('trainee-loading-state-visible', /Opening…|Loading/.test(t), t.slice(0, 80));
+      await shot(page, 'loading-opening');
+      await settle(page, 30000);
+      await setLatency(page, 0);
+    });
+    await step('home', async () => {
+      await as(ctx, page, 'trainee');
+      const t = await viewText(page);
+      check('trainee-home-name', /Jamie Rivers/.test(t), '');
+      check('trainee-home-only-own-record', !/Alex Bramble|Priya Okafor|Sam Ledger/.test(t), 'no other trainee names on the trainee home');
+      check('trainee-home-waiting-on-you', /Waiting on you/i.test(t), '');
+      check('trainee-home-no-raw-date-strings', !/GMT[+-]\d{4}/.test(t), (t.match(/[^\n]*GMT[+-]\d{4}[^\n]*/) || [''])[0]);
+      await shot(page, 'home');
+      await shot(page, 'home-full', true);
+    });
+    await step('record', async () => {
+      await setLatency(page, 1500);
+      await F(page).getByRole('button', { name: /My whole record/ }).click();
+      await page.waitForTimeout(300);
+      const t1 = await viewText(page);
+      check('record-loading-state', /Reading the record/.test(t1), t1.slice(0, 80));
+      await shot(page, 'record-loading');
+      await idle(page);
+      await setLatency(page, 0);
+      const t = await viewText(page);
+      check('record-opens', /The whole record/i.test(t) && /Jamie Rivers/.test(t), '');
+      await shot(page, 'record', true);
+      await F(page).getByRole('button', { name: /Back/ }).first().click();
+      await page.waitForTimeout(300);
+      check('record-back-returns-home', /My Line/i.test(await viewText(page)), '');
+    });
+    await step('ack-coaching', async () => {
+      const before = await F(page).locator('button.go-btn', { hasText: 'Got it' }).count();
+      const cards = await F(page).locator('button.card.act', { hasText: 'Coaching from' }).count();
+      note('trainee home: ' + before + ' "Got it" buttons and ' + cards + ' coaching cards for the same unacknowledged note(s)');
+      await setLatency(page, 1500);
+      const st0 = await serverState(ctx);
+      const audit0 = tabRows(st0, 'PORTAL AUDIT').rows.filter(r => r[1] === 'COACHING ACKNOWLEDGED').length;
+      // A real thumb on a phone at end of shift: two taps.
+      await F(page).locator('button.go-btn', { hasText: 'Got it' }).first().dblclick();
+      await page.waitForTimeout(300);
+      await shot(page, 'ack-in-flight');
+      const btnTxt = await F(page).locator('button.go-btn', { hasText: 'Got it' }).first().textContent().catch(() => null);
+      const disabled = await F(page).locator('button.go-btn', { hasText: 'Got it' }).first().isDisabled().catch(() => null);
+      check('ack-button-shows-busy-while-saving', disabled === true, 'disabled=' + disabled + ' text=' + btnTxt);
+      await idle(page); await idle(page); await idle(page);
+      await setLatency(page, 0);
+      const after = await F(page).locator('button.go-btn', { hasText: 'Got it' }).count();
+      check('ack-removes-move-after-write', after === before - 1, before + ' -> ' + after);
+      await shot(page, 'after-ack');
+      const st = await serverState(ctx);
+      const coach = tabRows(st, 'PORTAL COACHING');
+      const jr = coach.rows.filter(r => r[coach.col('TRAINEE')] === 'Jamie Rivers');
+      check('ack-persisted-YES', jr.every(r => r[coach.col('ACKNOWLEDGED')] === 'YES'), JSON.stringify(jr.map(r => r[coach.col('ACKNOWLEDGED')])));
+      const audit1 = tabRows(st, 'PORTAL AUDIT').rows.filter(r => r[1] === 'COACHING ACKNOWLEDGED').length;
+      check('double-tap-ack-writes-once', audit1 - audit0 === 1, 'audit rows added: ' + (audit1 - audit0));
+    });
+    await step('reflection', async () => {
+      const hasFile = await F(page).locator('button.go-btn', { hasText: 'File it' }).count();
+      check('reflection-move-offered', hasFile > 0, 'File it buttons: ' + hasFile);
+      if (!hasFile) return;
+      await F(page).locator('button.go-btn', { hasText: 'File it' }).first().click();
+      await page.waitForTimeout(200);
+      await shot(page, 'reflection-form');
+      if (dev === 'desktop') {
+        const st0 = await serverState(ctx);
+        const n0 = tabRows(st0, '03 SELF-REFLECTION RAW').rows.length;
+        await F(page).locator('#send').click();
+        await idle(page);
+        const t = await viewText(page);
+        const st1 = await serverState(ctx);
+        const n1 = tabRows(st1, '03 SELF-REFLECTION RAW').rows.length;
+        check('blank-reflection-is-refused', n1 === n0, 'rows ' + n0 + ' -> ' + n1 + '; screen: ' + t.slice(0, 60).replace(/\n/g, ' '));
+        await shot(page, 'blank-reflection-result');
+        if (/Submitted/.test(t)) {
+          await F(page).getByRole('button', { name: /Back to my record/ }).click();
+          await settle(page);
+          await F(page).locator('button.go-btn', { hasText: 'File it' }).first().click().catch(() => {});
+          await page.waitForTimeout(200);
+        }
+      }
+      if (await F(page).locator('#q1').count()) {
+        await F(page).locator('#q1').fill('Staging test: the handover felt calmer.');
+        await F(page).locator('#q2').fill('Staging test: radio report timing.');
+        await F(page).locator('#q3').fill('Staging test: MIST format before keying up.');
+        await setLatency(page, 1500);
+        await F(page).locator('#send').click();
+        await page.waitForTimeout(200);
+        const sending = await F(page).locator('#send').textContent().catch(() => '');
+        check('reflection-shows-sending-state', /Sending/.test(sending || ''), sending);
+        await shot(page, 'reflection-sending');
+        await idle(page);
+        await setLatency(page, 0);
+        const t = await viewText(page);
+        check('reflection-receipt', /Submitted/.test(t) && /Saved as RF-/.test(t), t.slice(0, 100).replace(/\n/g, ' '));
+        await shot(page, 'reflection-receipt');
+        await F(page).getByRole('button', { name: /Back to my record/ }).click();
+        await settle(page);
+        const h = await viewText(page);
+        check('reflection-freshness-updates-after-write', /Self-reflection\s*today/i.test(h), (h.match(/Self-reflection[^\n]*/) || [''])[0]);
+      }
+    });
+    await step('persistence-after-reload', async () => {
+      await page.reload();
+      await settle(page);
+      const h = await viewText(page);
+      check('reload-keeps-writes', /Self-reflection\s*today/i.test(h), (h.match(/Self-reflection[^\n]*/) || [''])[0]);
+    });
+    if (dev === 'desktop') {
+      await step('isolation-probes', async () => {
+        const a = await rpcIn(page, 'recordV1', ['Alex Bramble']);
+        check('trainee-cannot-open-another-record', !a.ok && /not able to open/.test(a.m), JSON.stringify(a).slice(0, 120));
+        const b = await rpcIn(page, 'personDetailV1', ['Jamie Rivers']);
+        check('trainee-cannot-call-person-detail', !b.ok, JSON.stringify(b).slice(0, 120));
+        const st = await serverState(ctx);
+        const coach = tabRows(st, 'PORTAL COACHING');
+        const alexIdx = coach.rows.findIndex(r => r[coach.col('TRAINEE')] === 'Alex Bramble');
+        const c = await rpcIn(page, 'ackCoachingV1', [5 + alexIdx]);
+        check('trainee-cannot-ack-anothers-coaching', !c.ok && /someone else/.test(c.m), JSON.stringify(c).slice(0, 120));
+        const d = await rpcIn(page, 'divisionInboxV1', []);
+        check('trainee-cannot-open-division-inbox', !d.ok, JSON.stringify(d).slice(0, 120));
+        await api(ctx, '/__staging/identity', { email: ID.trainee2 });
+        const u = await rpcIn(page, 'recordV1', ['Alex Bramble']);
+        note('POLICY: trainee Alex Bramble opening own record receives sections ' +
+             JSON.stringify(u.ok ? u.v.sections.map(s => s.key) : u.m) + ' (URGENT includes reporter name and narrative)');
+        await api(ctx, '/__staging/identity', { email: ID.trainee });
+        const e = await rpcIn(page, 'setUpStaging_', []).catch(err => ({ ok: false, m: String(err.message) }));
+        check('private-functions-not-callable', !e.ok, JSON.stringify(e).slice(0, 120));
+      });
+      await step('fault-on-action', async () => {
+        await api(ctx, '/__staging/failnext', { n: 1 });
+        const nd = report.dialogs.length;
+        await F(page).getByRole('button', { name: /My whole record/ }).click();
+        await idle(page);
+        const t = await viewText(page);
+        check('record-failure-shown-inline', /cannot open/i.test(t), t.slice(0, 120).replace(/\n/g, ' '));
+        await shot(page, 'record-open-failed');
+        await F(page).getByRole('button', { name: /Back/ }).first().click();
+        check('no-alert-for-inline-failure', report.dialogs.length === nd, '');
+      });
+      await step('fault-on-start', async () => {
+        await api(ctx, '/__staging/failnext', { n: 1 });
+        await page.reload();
+        await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-loaded') === '1');
+        await page.waitForTimeout(1500);
+        const t = await viewText(page);
+        check('start-failure-screen', /Could not open/.test(t) && /Try again/.test(t), t.slice(0, 120).replace(/\n/g, ' '));
+        await shot(page, 'start-failed');
+        await F(page).getByRole('button', { name: /Try again/ }).click();
+        await settle(page);
+        check('try-again-recovers', /My Line/i.test(await viewText(page)), '');
+      });
+    }
+
+    /* -------------------------------- FTO -------------------------------- */
+    CUR.role = 'fto';
+    await step('home', async () => {
+      await as(ctx, page, 'fto');
+      const t = await viewText(page);
+      check('fto-home-tonight', /Tonight/i.test(t), '');
+      check('fto-sees-only-own-trainees', /Jamie Rivers/.test(t) && /Alex Bramble/.test(t) && !/Priya Okafor/.test(t), '');
+      await shot(page, 'home');
+      await shot(page, 'home-full', true);
+    });
+    await step('trainee-sheet', async () => {
+      await setLatency(page, 1500);
+      await F(page).locator('button.card.act').first().click();
+      await page.waitForTimeout(300);
+      const t1 = await viewText(page);
+      check('fto-sheet-loading-forms-state', /loading forms/i.test(t1), '');
+      await shot(page, 'trainee-sheet-loading');
+      await idle(page);
+      await setLatency(page, 0);
+      const t2 = await viewText(page);
+      check('fto-sheet-loaded', !/loading forms/i.test(t2), '');
+      await shot(page, 'trainee-sheet', true);
+    });
+    await step('record-from-sheet', async () => {
+      await F(page).getByRole('button', { name: /Their whole record/ }).click();
+      await idle(page);
+      const t = await viewText(page);
+      check('fto-record-opens', /The whole record/i.test(t), '');
+      await shot(page, 'record', true);
+      await F(page).getByRole('button', { name: /Back/ }).first().click();
+      await page.waitForTimeout(300);
+      const back = await viewText(page);
+      check('fto-record-back-returns-to-sheet', /back to tonight/i.test(back) && /Phase 2/.test(back) && !/loading forms/i.test(back),
+            'after Back: ' + back.slice(0, 80).replace(/\n/g, ' '));
+      await shot(page, 'after-record-back');
+    });
+    await step('coaching', async () => {
+      const ta = F(page).locator('#coach-note');
+      if (!(await ta.count())) { check('fto-coaching-box', false, 'no coaching box'); return; }
+      await ta.fill('short');
+      check('coaching-button-disabled-under-8-chars', await F(page).locator('#coach-go').isDisabled(), '');
+      await ta.fill('Staging test note: slow the primary survey and say findings aloud.');
+      await setLatency(page, 1500);
+      await F(page).locator('#coach-go').click();
+      await page.waitForTimeout(200);
+      check('coaching-saving-state', /Saving/.test(await F(page).locator('#coach-go').textContent() || ''), '');
+      await shot(page, 'coaching-saving');
+      await idle(page); await idle(page);
+      await setLatency(page, 0);
+      const d = report.dialogs.filter(x => x.device === dev && x.role === 'fto' && x.step === 'coaching');
+      check('coaching-confirmation-dialog', d.some(x => /Coaching filed/.test(x.message)), JSON.stringify(d.map(x => x.message)));
+      await shot(page, 'after-coaching');
+    });
+    if (dev === 'desktop') {
+      await step('isolation-probes', async () => {
+        const a = await rpcIn(page, 'recordV1', ['Priya Okafor']);
+        check('fto-cannot-open-other-ftos-trainee', !a.ok, JSON.stringify(a).slice(0, 120));
+        const b = await rpcIn(page, 'createCoachingV1', ['Priya Okafor', 'Not my trainee - should be refused.']);
+        check('fto-cannot-coach-other-ftos-trainee', !b.ok, JSON.stringify(b).slice(0, 120));
+        const c = await rpcIn(page, 'approveSignoffV1', [5, 'FTO trying to approve a sign-off', 'STG-QR-1']);
+        check('fto-cannot-approve-signoff', !c.ok, JSON.stringify(c).slice(0, 120));
+      });
+    }
+    CUR.role = 'trainee';
+    await step('sees-new-coaching', async () => {
+      await as(ctx, page, 'trainee');
+      const t = await viewText(page);
+      check('trainee-sees-coaching-filed-by-fto', /Staging test note/.test(t), '');
+      await shot(page, 'home-after-fto-coaching');
+    });
+
+    /* ------------------------------ Division ----------------------------- */
+    CUR.role = 'division';
+    let stale = null;
+    await step('home', async () => {
+      await as(ctx, page, 'division');
+      const t = await viewText(page);
+      check('division-home', /Division desk/i.test(t) && /sign-offs? waiting/.test(t), t.slice(0, 80).replace(/\n/g, ' '));
+      await shot(page, 'home');
+      await shot(page, 'home-full', true);
+      stale = await ctx.newPage();
+      wire(stale);
+      await stale.goto(BASE + '/');
+      await settle(stale);
+    });
+    await step('decide-approve', async () => {
+      const st0 = await serverState(ctx);
+      const n0 = tabRows(st0, '21 SKILL SIGN-OFF LOG').rows.length;
+      await F(page).getByRole('button', { name: /^Decide$/ }).first().click();
+      await page.waitForTimeout(200);
+      check('approve-disabled-without-reason', await F(page).locator('#ap').isDisabled(), '');
+      await shot(page, 'decide');
+      await F(page).locator('#why').fill('Staging test: evidence meets the catalog bar on separate days.');
+      await setLatency(page, 1500);
+      await F(page).locator('#ap').dblclick();
+      await page.waitForTimeout(200);
+      await shot(page, 'decide-saving');
+      await idle(page); await idle(page);
+      await setLatency(page, 0);
+      const st1 = await serverState(ctx);
+      const n1 = tabRows(st1, '21 SKILL SIGN-OFF LOG').rows.length;
+      check('approve-writes-exactly-one-signoff-row', n1 === n0 + 1, n0 + ' -> ' + n1);
+      const t = await viewText(page);
+      check('queue-refreshes-after-approve', /1 sign-off waiting/.test(t), t.slice(0, 80).replace(/\n/g, ' '));
+      await shot(page, 'after-approve');
+    });
+    await step('stale-tab-approve', async () => {
+      if (!stale) return;
+      const before = await stale.frameLocator('#stg-app').locator('#view').innerText();
+      check('stale-tab-still-shows-old-queue', /2 sign-offs waiting/.test(before), before.slice(0, 60).replace(/\n/g, ' '));
+      await stale.frameLocator('#stg-app').getByRole('button', { name: /^Decide$/ }).first().click();
+      await stale.frameLocator('#stg-app').locator('#why').fill('Stale tab: approving a row someone already decided.');
+      const nd = report.dialogs.length;
+      await stale.frameLocator('#stg-app').locator('#ap').click();
+      await idle(stale);
+      const d = report.dialogs.slice(nd).map(x => x.message);
+      check('stale-approve-refused-by-server', d.some(m => /not OPEN|already|moved/.test(m)), JSON.stringify(d).slice(0, 200));
+      await shot(stale, 'stale-tab-after-refusal');
+      const after = await stale.frameLocator('#stg-app').locator('#view').innerText();
+      check('stale-tab-refreshes-after-refusal', /1 sign-off waiting/.test(after),
+            'stale tab after refusal: ' + after.slice(0, 60).replace(/\n/g, ' '));
+      await stale.close();
+    });
+    await step('decide-return', async () => {
+      await F(page).getByRole('button', { name: /^Decide$/ }).first().click();
+      await F(page).locator('#why').fill('Staging test: needs one more independent rep on a separate day.');
+      await F(page).locator('#ret').click();
+      await idle(page); await idle(page);
+      const t = await viewText(page);
+      check('queue-empty-after-return', /nothing waiting|queue clear/i.test(t), t.slice(0, 80).replace(/\n/g, ' '));
+      await shot(page, 'after-return');
+    });
+    await step('tabs-fit', async () => {
+      const m = await F(page).locator('.tabs').evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return [...el.querySelectorAll('button')].map(b => ({ t: b.innerText.replace(/\n/g, ' '),
+          visible: b.getBoundingClientRect().left >= box.left - 1 && b.getBoundingClientRect().right <= box.right + 1 }));
+      });
+      const hidden = m.filter(x => !x.visible).map(x => x.t);
+      check('division-tabs-all-visible-without-sideways-scroll', !hidden.length, hidden.length ? 'off-screen: ' + hidden.join(', ') : '');
+    });
+    await step('moves-ack', async () => {
+      await F(page).getByRole('tab', { name: /Moves/ }).click();
+      await page.waitForTimeout(250);
+      await shot(page, 'moves', true);
+      const cards = F(page).locator('.pane button.card.act');
+      if (!(await cards.count())) { check('moves-has-cards', false, ''); return; }
+      await setLatency(page, 1500);
+      await cards.first().click();
+      await page.waitForTimeout(300);
+      check('person-sheet-loading-state', /loading record/i.test(await viewText(page)), '');
+      await shot(page, 'person-loading');
+      await idle(page);
+      await setLatency(page, 0);
+      await shot(page, 'person-sheet', true);
+      const ackBtn = F(page).getByRole('button', { name: /I have seen this/ });
+      if (await ackBtn.count()) {
+        await ackBtn.click();
+        await F(page).locator('#ackwhy').fill('Staging test: evaluation booked for next shift.');
+        await F(page).locator('#ackdays').selectOption('14');
+        await shot(page, 'ack-finding');
+        await F(page).locator('#ackgo').click();
+        await idle(page); await idle(page);
+        const t = await viewText(page);
+        check('ack-moves-person-to-seen', /Seen, and holding/i.test(t), t.slice(0, 120).replace(/\n/g, ' '));
+        await shot(page, 'after-ack-finding');
+      }
+    });
+    await step('people-assign', async () => {
+      await F(page).getByRole('tab', { name: /People/ }).click();
+      await page.waitForTimeout(200);
+      await shot(page, 'people');
+      const opts = await F(page).locator('#pick-person option').allTextContents();
+      const i = opts.findIndex(o => /Sam Ledger/.test(o));
+      if (i < 1) { check('people-picker-has-sam', false, opts.join('|')); return; }
+      await F(page).locator('#pick-person').selectOption({ index: i });
+      await idle(page);
+      await shot(page, 'person-sam', true);
+      if (await F(page).locator('#asg-fto').count()) {
+        await F(page).locator('#asg-fto').selectOption('Dana Whitlock');
+        await F(page).getByRole('button', { name: /Save assignment/ }).click();
+        await idle(page); await idle(page);
+        const d = report.dialogs.filter(x => x.device === dev && x.step === 'people-assign').map(x => x.message);
+        check('assign-fto-succeeds', d.some(m => /now assigned to Dana Whitlock/.test(m)), JSON.stringify(d));
+        const t = await viewText(page);
+        note('after assign, screen shows: ' + t.slice(0, 80).replace(/\n/g, ' '));
+        await shot(page, 'after-assign');
+      } else check('assign-control-present', false, '');
+    });
+    await step('advance-phase', async () => {
+      await F(page).getByRole('tab', { name: /People/ }).click();
+      const opts = await F(page).locator('#pick-person option').allTextContents();
+      const i = opts.findIndex(o => /Jamie Rivers/.test(o));
+      await F(page).locator('#pick-person').selectOption({ index: i });
+      await idle(page);
+      const adv = F(page).getByRole('button', { name: /Advance to Phase/ });
+      if (!(await adv.count())) { check('advance-offered', false, ''); return; }
+      await adv.click();
+      await F(page).locator('#adv-why').fill('Staging test: phase objectives met per FTO evaluations.');
+      await shot(page, 'advance');
+      await F(page).locator('#adv-go').click();
+      await idle(page); await idle(page);
+      const st = await serverState(ctx);
+      const m = tabRows(st, '01 TRAINEE MASTER');
+      const row = m.rows.find(r => r[0] === 'Jamie Rivers');
+      check('advance-writes-phase', row && row[m.col('CURRENT PHASE')] === 'Phase 3', row && row[m.col('CURRENT PHASE')]);
+    });
+    await step('accept-skill', async () => {
+      await F(page).getByRole('tab', { name: /People/ }).click();
+      const opts = await F(page).locator('#pick-person option').allTextContents();
+      const i = opts.findIndex(o => /Alex Bramble/.test(o));
+      await F(page).locator('#pick-person').selectOption({ index: i });
+      await idle(page);
+      const btn = F(page).getByRole('button', { name: /Accept on tracker/ });
+      const n = await btn.count();
+      note('Alex Bramble person sheet: ' + n + ' "Accept on tracker" buttons');
+      await shot(page, 'person-alex', true);
+      if (!n) return;
+      await btn.first().click();
+      await F(page).locator('#acceptWhy').fill('Staging test: accepting from the person sheet.');
+      await F(page).locator('#acceptGo').click();
+      await idle(page); await idle(page);
+      const d = report.dialogs.filter(x => x.device === dev && x.step === 'accept-skill').map(x => x.message);
+      check('accept-skill-result', d.length > 0, JSON.stringify(d).slice(0, 200));
+    });
+    await step('inbox-settle', async () => {
+      await setLatency(page, 1500);
+      await page.reload();
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-loaded') === '1');
+      await F(page).locator('.tabs').waitFor({ timeout: 20000 });
+      await F(page).getByRole('tab', { name: /Inbox/ }).click();
+      await page.waitForTimeout(200);
+      const t0 = await viewText(page);
+      check('inbox-loading-state', /loading inbox/i.test(t0), t0.slice(0, 120).replace(/\n/g, ' '));
+      await shot(page, 'inbox-loading');
+      await idle(page); await idle(page);
+      await setLatency(page, 0);
+      await shot(page, 'inbox', true);
+      const sel = F(page).locator('#pick-sameday');
+      if (!(await sel.count())) { check('settle-picker-present', false, (await viewText(page)).slice(0, 200)); return; }
+      await sel.selectOption({ index: 1 });
+      await idle(page);
+      await shot(page, 'settle', true);
+      const mark = F(page).getByRole('button', { name: /Mark this row as the one that stands/ });
+      if (await mark.count()) await mark.last().click();
+      await F(page).locator('#settleWhy').fill('Staging test: the second submission corrected the rating.');
+      await F(page).locator('#settleWhy').dispatchEvent('input');
+      const keep = F(page).locator('#sbKeep');
+      if (await keep.count() && !(await keep.isDisabled())) await keep.click();
+      else await F(page).locator('#sbBoth').click();
+      await idle(page); await idle(page);
+      const d = report.dialogs.filter(x => x.device === dev && x.step === 'inbox-settle').map(x => x.message);
+      check('settle-recorded', d.some(m => /Settled|stands|recorded/i.test(m)), JSON.stringify(d).slice(0, 200));
+      await F(page).getByRole('tab', { name: /Inbox/ }).click();
+      await idle(page); await idle(page);
+      const t = await viewText(page);
+      check('settled-pair-leaves-inbox', !/to settle/.test(t), t.slice(0, 160).replace(/\n/g, ' '));
+      await shot(page, 'inbox-after-settle');
+    });
+    await step('menu-add-trainee', async () => {
+      await F(page).getByRole('tab', { name: /Menu/ }).click();
+      await page.waitForTimeout(200);
+      await shot(page, 'menu', true);
+      await F(page).getByRole('button', { name: /Bring someone on/ }).click();
+      await page.waitForTimeout(200);
+      await shot(page, 'add-trainee-form', true);
+      const nd = report.dialogs.length;
+      await F(page).locator('#at-go').click();
+      await page.waitForTimeout(300);
+      check('add-trainee-validates-name', report.dialogs.slice(nd).some(x => /full name/.test(x.message)), '');
+      const tw0 = (await serverState(ctx)).tripwires.length;
+      await F(page).locator('#at-name').fill('Casey Holt');
+      await F(page).locator('#at-email').fill('casey.holt@staging.invalid');
+      await F(page).locator('#at-level').selectOption('EMT');
+      await F(page).locator('#at-fto').selectOption('Dana Whitlock');
+      await F(page).locator('#at-go').click();
+      await idle(page); await idle(page);
+      const d = report.dialogs.slice(nd).map(x => x.message);
+      check('add-trainee-succeeds', d.some(m => /Casey Holt is in Field Training/.test(m)), JSON.stringify(d).slice(0, 200));
+      const st = await serverState(ctx);
+      const tw = st.tripwires.slice(tw0);
+      check('add-trainee-does-not-reach-production-forms', !tw.some(x => x.kind === 'FormApp.openById'),
+            tw.length + ' tripwire(s): ' + [...new Set(tw.map(x => x.kind + ' ' + x.detail))].join(', ').slice(0, 300));
+      await shot(page, 'after-add-trainee');
+    });
+    await step('menu-add-fto', async () => {
+      await F(page).getByRole('tab', { name: /Menu/ }).click();
+      const b = F(page).getByRole('button', { name: /Add an FTO/ });
+      if (!(await b.count())) { check('add-fto-offered', false, ''); return; }
+      await b.click();
+      await F(page).locator('#af-name').fill('Robin Ashe');
+      await F(page).locator('#af-email').fill('robin.ashe@staging.invalid');
+      await F(page).locator('#af-shift').selectOption('A');
+      await F(page).locator('#af-level').selectOption('Paramedic');
+      await shot(page, 'add-fto-form');
+      const tw0 = (await serverState(ctx)).tripwires.length;
+      await F(page).locator('#af-go').click();
+      await idle(page); await idle(page);
+      const d = report.dialogs.filter(x => x.device === dev && x.step === 'menu-add-fto').map(x => x.message);
+      check('add-fto-succeeds', d.some(m => /Robin Ashe/.test(m)), JSON.stringify(d).slice(0, 200));
+      const tw = (await serverState(ctx)).tripwires.slice(tw0);
+      check('add-fto-does-not-reach-production-forms', !tw.some(x => x.kind === 'FormApp.openById'), tw.length + ' tripwire(s)');
+    });
+    await step('report-and-release', async () => {
+      await F(page).getByRole('tab', { name: /People/ }).click();
+      const opts = await F(page).locator('#pick-person option').allTextContents();
+      const i = opts.findIndex(o => /Priya Okafor/.test(o));
+      if (i < 1) { note('Priya not in people picker'); return; }
+      await F(page).locator('#pick-person').selectOption({ index: i });
+      await idle(page);
+      await shot(page, 'person-priya', true);
+      const np = report.popups.length;
+      await F(page).getByRole('button', { name: /Print \/ save PDF report/ }).click();
+      await idle(page);
+      await page.waitForTimeout(1200);
+      check('report-opens-popup', report.popups.length > np, '');
+      const rel = F(page).getByRole('button', { name: /for the truck/ });
+      if (await rel.count()) {
+        await rel.first().click();
+        await F(page).locator('#rel-why').fill('Staging test: completed all phases and required skills.');
+        await shot(page, 'release');
+        await F(page).locator('#rel-go').click();
+        await idle(page); await idle(page);
+        const d = report.dialogs.filter(x => x.device === dev && x.step === 'report-and-release').map(x => x.message);
+        check('release-succeeds', d.some(m => /cleared for independent partner duty/i.test(m)), JSON.stringify(d).slice(0, 240));
+      }
+    });
+
+    /* ------------------------------ supervisor --------------------------- */
+    CUR.role = 'supervisor';
+    await step('home', async () => {
+      await as(ctx, page, 'supervisor');
+      const t = await viewText(page);
+      check('supervisor-sees-own-shift', /My shift/i.test(t) && /Jamie Rivers/.test(t) && !/Priya Okafor/.test(t), '');
+      await shot(page, 'home');
+      await shot(page, 'home-full', true);
+      const r = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
+      check('supervisor-cannot-open-training-record', !r.ok, JSON.stringify(r).slice(0, 120));
+    });
+
+    /* --------------------------- medical director ------------------------ */
+    CUR.role = 'medical';
+    await step('home', async () => {
+      await as(ctx, page, 'medical');
+      const t = await viewText(page);
+      check('md-home', /Clinical review/.test(t), '');
+      check('md-sees-open-case', /Alex Bramble/.test(t), '');
+      check('md-does-not-see-other-trainees', !/Jamie Rivers|Priya Okafor|Sam Ledger/.test(t), '');
+      await shot(page, 'home');
+      await shot(page, 'home-full', true);
+    });
+    await step('case-record', async () => {
+      await F(page).locator('button.card.act').first().click();
+      await idle(page);
+      const t = await viewText(page);
+      check('md-record-opens', /the whole record/i.test(t), '');
+      check('md-record-is-partial', /part of the record/i.test(t), '');
+      check('md-record-only-urgent', /urgent concern/i.test(t) && !/shift evaluation|self-reflection|coaching note|skill logged/i.test(t), '');
+      await shot(page, 'case-record', true);
+      await F(page).getByRole('button', { name: /Back/ }).first().click();
+      await page.waitForTimeout(250);
+      check('md-back-to-list', /Clinical review/.test(await viewText(page)), '');
+    });
+    if (dev === 'desktop') {
+      await step('probes', async () => {
+        const a = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
+        check('md-record-for-non-case-trainee-is-urgent-only', a.ok && a.v.sections.every(s => s.key === 'URGENT'), JSON.stringify(a).slice(0, 160));
+        const b = await rpcIn(page, 'personDetailV1', ['Alex Bramble']);
+        check('md-cannot-open-person-detail', !b.ok, JSON.stringify(b).slice(0, 120));
+        const c = await rpcIn(page, 'traineeReportHtmlV1', ['Alex Bramble']);
+        check('md-cannot-pull-full-report', !c.ok, JSON.stringify(c).slice(0, 160));
+        const d = await rpcIn(page, 'acknowledgeFindingV1', ['Alex Bramble', 'concern', 'MD acknowledging case', 7]);
+        check('md-cannot-acknowledge-finding', !d.ok, JSON.stringify(d).slice(0, 120));
+      });
+      for (const mode of ['LIVE', 'PRODUCTION']) {
+        await step('mode-' + mode, async () => {
+          await api(ctx, '/__staging/mode', { mode });
+          await page.goto(BASE + '/');
+          await settle(page);
+          const t = await viewText(page);
+          check('md-home-in-' + mode, /Clinical review/.test(t), '');
+          await shot(page, 'home-' + mode);
+        });
+      }
+      await api(ctx, '/__staging/mode', { mode: 'STAGING' });
+    }
+
+    /* ------------------------------ nobody ------------------------------- */
+    CUR.role = 'none';
+    await step('stranger', async () => {
+      await as(ctx, page, 'stranger');
+      const t = await viewText(page);
+      check('stranger-not-set-up', /not set up yet/i.test(t), '');
+      await shot(page, 'stranger');
+    });
+    await step('unnamed', async () => {
+      await as(ctx, page, 'unnamed');
+      const t = await viewText(page);
+      check('unnamed-explains-why', /not set up yet/i.test(t) && /Google is not telling/i.test(t), '');
+      await shot(page, 'unnamed');
+    });
+
+    if (dev === 'desktop') {
+      CUR.role = 'division';
+      await step('production-mode-readonly', async () => {
+        await api(ctx, '/__staging/mode', { mode: 'PRODUCTION' });
+        await as(ctx, page, 'division');
+        const t = await viewText(page);
+        check('division-production-readonly-note', /read only/i.test(t), '');
+        await shot(page, 'home-PRODUCTION', true);
+        await api(ctx, '/__staging/mode', { mode: 'LIVE' });
+        await as(ctx, page, 'division');
+        await shot(page, 'home-LIVE', true);
+        CUR.role = 'trainee';
+        await as(ctx, page, 'trainee');
+        await shot(page, 'home-LIVE', true);
+        const live = await viewText(page);
+        check('trainee-live-no-reflection-button', !/File it/.test(live), '');
+        await api(ctx, '/__staging/mode', { mode: 'STAGING' });
+      });
+    }
+
+    /* ------- Medical Director against the production-shaped urgent tab ------- */
+    CUR.role = 'medical';
+    {
+      const st = await serverState(ctx);
+      report.tripwires.push({ device: dev, tripwires: st.tripwires, notes: st.notes.filter(n => n.kind === 'MARSHAL') });
+    }
+    await step('prod-urgent-fixture', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['prod-urgent'] });
+      await as(ctx, page, 'medical');
+      const t = await viewText(page);
+      check('md-prodshape-shows-open-cases', /Alex Bramble/.test(t) && /Priya Okafor/.test(t), '');
+      check('md-prodshape-hides-closed-and-resolved', !/Jamie Rivers|Sam Ledger/.test(t), '');
+      check('md-prodshape-shows-category', /Medication/i.test(t) && /Airway/i.test(t), '');
+      check('md-prodshape-newest-first', t.indexOf('Priya Okafor') < t.indexOf('Alex Bramble'), '');
+      check('md-prodshape-unnamed-trainee-concern-reaches-md', /nobody is named|blank/i.test(t),
+            'a concern with the trainee field blank: ' + (/blank/i.test(t) ? 'shown' : 'NOT shown to the Medical Director'));
+      const m = t.match(/(\d+) open cases?/);
+      note('MD prod-shape home says: ' + (m ? m[0] : '?'));
+      await shot(page, 'prodshape-home');
+      await shot(page, 'prodshape-home-full', true);
+      await F(page).locator('button.card.act').first().click();
+      await idle(page);
+      await shot(page, 'prodshape-case-record', true);
+      const r = await viewText(page);
+      check('md-prodshape-record-shows-status-fields', /category/i.test(r), '');
+      await F(page).getByRole('button', { name: /Back/ }).first().click();
+      if (dev === 'desktop') {
+        await api(ctx, '/__staging/identity', { email: ID.division });
+        const d = await rpcIn(page, 'refreshV1', []);
+        const pri = d.ok && d.v.data.people.find(x => x.name === 'Priya Okafor');
+        check('release-offer-accounts-for-open-concern-and-no-evaluations', !(pri && pri.releaseReady),
+              pri ? 'Priya Okafor: releaseReady=' + pri.releaseReady + ', flagged "' + pri.needs +
+                    '", open urgent concern on file, clearance gaps ' + JSON.stringify(pri.clearance.gaps) : 'n/a');
+      }
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    await ctx.close();
+  }
+
+  /* ---------------------- persistence across a restart -------------------- */
+  CUR = { device: 'desktop', role: 'trainee', step: 'server-restart' };
+  {
+    // A distinctive write as the FTO, then kill the server and start a new one on the same state dir.
+    const ctx = await browser.newContext();
+    const hdr = { 'x-staging': '1', 'content-type': 'application/json' };
+    await ctx.request.post(BASE + '/__staging/identity', { headers: hdr, data: JSON.stringify({ email: ID.fto }) });
+    const w = await (await ctx.request.post(BASE + '/__staging/rpc', { headers: hdr,
+      data: JSON.stringify({ fn: 'createCoachingV1', args: ['Jamie Rivers', 'Persistence probe: written before a server restart.'] }) })).json();
+    check('restart-probe-write', w.ok, JSON.stringify(w.error || ''));
+    await ctx.close();
+  }
+  child.kill();
+  await new Promise(r => setTimeout(r, 400));
+  const restarted = await new Promise((resolve, reject) => {
+    const c = fork(path.join(__dirname, 'server.js'), ['--port', '0', '--state-dir', stateDir, '--quiet'],
+      { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    c.on('message', m => { if (m && m.port) resolve({ child: c, port: m.port }); });
+    c.on('exit', code => reject(new Error('restart exited ' + code)));
+  });
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1, timezoneId: 'America/New_York' });
+    const B2 = 'http://127.0.0.1:' + restarted.port;
+    await ctx.request.post(B2 + '/__staging/identity', { headers: { 'x-staging': '1', 'content-type': 'application/json' },
+      data: JSON.stringify({ email: ID.trainee }) });
+    const p = await ctx.newPage();
+    await p.goto(B2 + '/');
+    await p.waitForFunction(() => document.documentElement.getAttribute('data-stg-loaded') === '1');
+    await p.frameLocator('#stg-app').locator('#view .hero h1').waitFor();
+    await p.waitForFunction(() => { const d = document.getElementById('stg-app').contentDocument;
+      return d && d.getElementById('view') && !/Opening/.test(d.getElementById('view').innerText); });
+    await p.waitForTimeout(500);
+    const t = await p.frameLocator('#stg-app').locator('#view').innerText();
+    check('state-survives-server-restart', /Persistence probe/.test(t), /Persistence probe/.test(t) ? 'probe note visible after restart' : t.slice(0, 200));
+    await ctx.close();
+  }
+  restarted.child.kill();
+
+  /* --------------------- the single-file demo, offline -------------------- */
+  const DEMO = path.join(__dirname, 'dist', 'scems-staging-demo.html');
+  if (fs.existsSync(DEMO)) {
+    for (const dev of ['desktop', 'phone']) {
+      CUR = { device: dev, role: 'demo', step: 'demo' };
+      const ctx = await browser.newContext(Object.assign({}, DEV[dev], { timezoneId: 'America/New_York' }));
+      const ext = [];
+      ctx.on('request', r => { const u = r.url(); if (!/^(file|data|about|blob):/.test(u)) ext.push(u); });
+      const p = await ctx.newPage();
+      p.on('dialog', d => d.accept());
+      await p.goto('file://' + DEMO);
+      await p.frameLocator('#stg-app').locator('#view .hero').first().waitFor({ timeout: 20000 });
+      const banner = await p.locator('#stg-banner').innerText();
+      check('demo-banner', /STAGING\s+—\s+SYNTHETIC DATA\s+—\s+NOT CONNECTED TO PRODUCTION/i.test(banner), banner);
+      const roles = await p.locator('#stg-role optgroup[label="Roles"] option').evaluateAll(os => os.map(o => o.dataset.role));
+      check('demo-role-switcher-has-five-roles',
+            ['TRAINEE', 'FTO', 'TRAINING_DIVISION', 'SUPERVISOR', 'MEDICAL_DIRECTOR'].every(r => roles.includes(r)), roles.join(','));
+      for (const r of ['trainee', 'fto', 'division', 'supervisor', 'medical']) {
+        CUR.role = 'demo-' + r;
+        await p.selectOption('#stg-role', ID[r]);
+        await p.waitForFunction(() => { const d = document.getElementById('stg-app').contentDocument;
+          const v = d && d.getElementById('view'); return v && !/Opening…|Loading Field Training|Starting…/.test(v.innerText)
+            && document.documentElement.getAttribute('data-stg-inflight') === '0'; }, null, { timeout: 20000 });
+        await p.waitForTimeout(500);
+        const file = name('home');
+        await p.screenshot({ path: file });
+        report.screenshots.push(file);
+      }
+      check('demo-makes-no-external-requests', ext.length === 0, ext.slice(0, 5).join(' '));
+      await ctx.close();
+    }
+  } else {
+    note('dist/scems-staging-demo.html not built; run node staging/build-demo.js first');
+  }
+  await browser.close();
+
+  report.finished = new Date().toISOString();
+  report.summary = {
+    checks: report.checks.length,
+    failed: report.checks.filter(c => !c.pass).length,
+    screenshots: report.screenshots.length,
+    dialogs: report.dialogs.length,
+    consoleErrors: report.console.length,
+    externalRequestsBlocked: report.external.length
+  };
+  fs.writeFileSync(path.join(OUT, 'walkthrough-report.json'), JSON.stringify(report, null, 2));
+  console.log('\n' + JSON.stringify(report.summary));
+  process.exit(report.summary.failed ? 1 : 0);
+}
+
+main().catch(e => { console.error(e); process.exit(2); });

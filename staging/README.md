@@ -1,0 +1,170 @@
+# Local staging harness for the Field Training portal
+
+This directory runs the **real portal server code** (`portal/*.gs`, unmodified,
+evaluated in the same order `test/portal.test.js` uses) and the real page
+(`portal/Index.html`) against an emulation of the Apps Script services, over a
+**synthetic** workbook.
+
+Nothing here can reach Google. The emulator only knows the workbooks it built
+itself, every person in them is invented and has an `@staging.invalid` address,
+and `MailApp`/`GmailApp` messages are captured to an outbox and never sent. When
+portal code tries to open a spreadsheet, form or file that is not part of the
+sandbox, the call fails the way an inaccessible id fails on Google, and the
+attempt is recorded as a **tripwire**.
+
+You can run it two ways:
+
+| | `server.js` | `dist/scems-staging-demo.html` |
+|---|---|---|
+| Runs the portal code in | Node (`America/New_York`, like the project) | your browser tab |
+| Workbook state | `staging/.state/*.json`, shared by every browser session | this browser's `localStorage` only |
+| Who you are | the `stg_identity` cookie, set by the switcher | the switcher, kept in `localStorage` |
+| Network | localhost only | none at all (blocked by a Content-Security-Policy) |
+| Used by | `walkthrough.js` (Playwright) | anyone you send the one file to |
+
+Both show the same banner, **STAGING — synthetic data — not connected to
+production**, and the same role switcher.
+
+## Quick start
+
+```bash
+# 1. The server. Open http://127.0.0.1:8790/
+node staging/server.js                    # reuses staging/.state if present
+node staging/server.js --fresh            # rebuild the sandbox first
+node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00   # see the sandbox "as of" its own dates
+node staging/server.js --fresh --fixtures prod-urgent              # 04 URGENT CONCERNS RAW in its production shape
+node staging/server.js --source onefile   # run portal/SCEMS_PORTAL_ONE_FILE.gs instead of the split files
+
+# 2. The single-file demo. Open the file in any browser; no server needed.
+node staging/build-demo.js                # -> staging/dist/scems-staging-demo.html
+
+# 3. The Playwright walk of every role on desktop, iPad and iPhone 13.
+node staging/build-demo.js && node staging/walkthrough.js --out /some/dir
+```
+
+`walkthrough.js` uses `require('playwright')` and the Chromium that is already
+installed; it installs nothing. It starts its own server on a free port with a
+throwaway state directory, resets the sandbox before each device, writes PNGs
+(device scale factor 1) and `walkthrough-report.json` into `--out`, and exits 1
+if any check failed. A failing check is a finding, not a harness error: the
+report says what was expected and what the screen or the workbook showed.
+
+## The sandbox
+
+The seed is the portal's **own** `setUpStaging()`, run inside the emulator as if
+from the Apps Script editor by the Training Division test identity. It builds a
+book of invented people (five trainees, two FTOs) and points the portal at it
+in STAGING mode. The harness then does three things to that synthetic book,
+and nothing else:
+
+1. rewrites every `@example.org` address the portal's seed writes to `@staging.invalid`;
+2. sets the leadership script properties an operator would set
+   (`PORTAL_DIVISION_EMAILS`, `PORTAL_MEDICAL_EMAILS`, `PORTAL_SUPERVISORS`);
+3. optionally applies a fixture. `prod-urgent` replaces
+   `04 URGENT CONCERNS RAW` with the **production header row** (header names
+   only, taken from the 2026-12-02 snapshot schema) and invented rows that
+   exercise every branch of the Medical Director screen: open, closed by date,
+   closed by status, and a concern filed with no trainee named.
+
+### Test identities
+
+| Switcher | Address | Resolves to |
+|---|---|---|
+| Trainee — Jamie Rivers | `jamie.rivers@staging.invalid` | TRAINEE |
+| FTO — Dana Whitlock | `dana.whitlock@staging.invalid` | FTO |
+| Training Division | `division.lead@staging.invalid` | TRAINING_DIVISION |
+| Supervisor (A shift) | `supervisor.a@staging.invalid` | SUPERVISOR |
+| Medical Director | `medical.director@staging.invalid` | MEDICAL_DIRECTOR |
+| Trainee — Alex Bramble / Sam Ledger, FTO — Marcus Vane, Supervisor (B shift) | `…@staging.invalid` | as named |
+| Unrecognised account | `stranger@staging.invalid` | NONE |
+| Google does not name the visitor | (empty) | NONE |
+
+The role is decided by the **portal's own** `resolveViewerV1_()` from
+`Session.getActiveUser()`. The switcher changes only what the emulated
+`Session` reports. It never calls `switchRoleForTestingV1` and never edits
+portal code or the roster.
+
+### Staging controls
+
+Under **Staging controls** in the bar:
+
+- **Portal mode**: sets `PORTAL_MODE` on the synthetic book to STAGING, LIVE or PRODUCTION, so you can see the
+  LIVE and read-only screens without any real data;
+- **Clock**: the real clock, or the sandbox's own date (2026-08-19 10:00 ET). The setUpStaging data is dated
+  August 2026, so with the real clock everyone reads "100+ days ago";
+- **Latency**: how long each `google.script.run` call takes to come back (0 to 4 s), for testing loading states and
+  double taps;
+- **Fail next call**: the next server call fails before it runs (nothing written), for testing error handling;
+- **Reset sandbox**: runs the seed again;
+- **Inspector**: tabs and row counts, the captured outbox, tripwires, fidelity notes and the last executions with
+  their sheet-read counts.
+
+### State on disk (server)
+
+`staging/.state/` (gitignored) holds `books.json` (workbooks, Drive), `properties.json`
+(script/user properties, cache, triggers, harness settings), `outbox.json`, and
+`journal.json` (executions, logs, tripwires, notes). Dates are stored as
+`{"$date": iso}`. Every request that writes saves before it responds, so a page
+refresh, a new browser, or a server restart sees what was written.
+
+Server endpoints (all under `/__staging/`, localhost only, POSTs need
+`x-staging: 1` and a JSON body): `doget`, `rpc`, `identity`, `reset`, `mode`,
+`clock`, `failnext`, `summary`, `outbox`, `state`.
+
+## Layout
+
+```
+core/gas-emulator.js    Apps Script services. Environment-agnostic: no Node or DOM APIs.
+core/portal-runtime.js  Loads the .gs sources, runs one execution per call, seeds. Environment-agnostic.
+client/gsr-shim.js      google.script.run / host / url / history inside the app iframe.
+client/shell.js         The outer page: banner, switcher, controls, inspector, RPC bridge.
+lib/page.js             Node helpers shared by the server and the demo build.
+server.js               localhost HTTP server.
+build-demo.js           The single-file demo.
+walkthrough.js          Playwright walk of every role on three devices.
+```
+
+## How faithful it is
+
+**Emulated the way the platform behaves** (each one matters to this code):
+
+- one **execution per call**: every `doGet`, `google.script.run` call and editor run re-evaluates the whole
+  script, so `PEOPLE_CACHE_V1`, `TAB_CACHE_V1` and the rest start empty each time, as on Google;
+- only top-level functions not ending in `_` are callable from the page;
+- `google.script.run` marshalling: a `Date` anywhere in a return value makes the page receive `null` (reported
+  in the inspector and as a flash), `undefined` array items become `null`, and a `Date` or function argument
+  fails the call;
+- the page is served in a sandboxed iframe with the same sandbox flags Apps Script uses, `<base target="_top">`,
+  `alert`/`confirm` and pop-ups (the PDF report) work as they do there; the title and viewport meta tag from
+  `doGet` are applied to the outer page;
+- HtmlService templates scan the raw page for `<? ?>` markers (including inside comments) like the real one;
+- Sheets: `getLastRow()` is the last row with content, ranges outside the grid throw, `setValues` dimension
+  mismatches throw the real message, a written string is parsed like typed input (numbers, `TRUE`/`FALSE`,
+  ISO and US dates, a leading apostrophe forces text), and list data validation with "reject input" is
+  enforced on script writes;
+- `Session.getActiveUser()` is the visitor; `getEffectiveUser()` is the deployer (`portal.owner@staging.invalid`),
+  as with "Execute as: me";
+- `SpreadsheetApp.getUi()` throws "Cannot call SpreadsheetApp.getUi() from this context", as in a web app.
+
+**Not emulated, or only approximately** — results in these areas prove nothing about Google:
+
+- No live Google service is involved. Passing here does not show the deployed web app works; the deployed
+  build, its OAuth grants and its `/exec` URL are BLOCKED from this container.
+- **Concurrency**: one execution at a time. `LockService` always grants. Two people writing at once cannot be
+  reproduced here.
+- **Quotas and timing**: no 6-minute limit, no Sheets latency. Execution times in the inspector are Node times;
+  read counts are a better guide to real cost.
+- **Formulas** are stored as text, never evaluated. Number formats, conditional formatting, protections,
+  filters and charts are no-ops.
+- **FormApp/DriveApp** only know staging resources. Every registered production form id fails (recorded as a
+  tripwire), so form-link cards always fall back to "switched off" or no link, and anything that would write
+  to a real form is shown as an attempt, not performed.
+- **Error text**: a server exception reaches the page as `Error.message` without a prefix. Whether the live
+  runtime prefixes it ("Error: …") is unverified.
+- `Date`-in-return → `null` follows Google's documented restriction on legal return types and widely reported
+  behaviour; it has not been re-checked against the live runtime from here.
+- The demo runs in the **browser's** time zone; the server and the walkthrough use `America/New_York`.
+- The demo removes the page's Google Fonts `<link>` tags (system fonts are used instead); the server serves
+  the page byte-for-byte and the walkthrough blocks and records the font request.
+- Google's own chrome around a web app (the "created by another user" banner, account chooser, OAuth consent)
+  is not reproduced.

@@ -1,0 +1,364 @@
+/*
+ * SCEMS staging harness — runs the REAL portal server code against the
+ * emulator, one Apps Script "execution" at a time.
+ *
+ * ENVIRONMENT-AGNOSTIC (Node and browser). The host supplies the .gs source
+ * text, the Index.html text, and a state object; this file never touches a
+ * filesystem or a network.
+ *
+ * Execution model, chosen to match Apps Script:
+ *   - every doGet / google.script.run call / editor run re-evaluates the whole
+ *     script from the top, so script-level globals (PEOPLE_CACHE_V1,
+ *     TAB_CACHE_V1, ...) start fresh each time, exactly as they do on Google;
+ *   - only top-level functions whose names do not end in "_" can be called
+ *     from the browser;
+ *   - return values pass through the google.script.run marshalling rules
+ *     (a Date anywhere in the value makes the browser receive null).
+ *
+ * Identity: Session.getActiveUser() is whatever the HOST says the signed-in
+ * test identity is. The portal code is never edited to change who you are.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./gas-emulator'));
+  else root.PortalRuntime = factory(root.GasEmulator);
+}(typeof globalThis !== 'undefined' ? globalThis : this, function (GE) {
+  'use strict';
+
+  /** The order test/portal.test.js evals the split sources in. */
+  var PORTAL_FILE_ORDER = ['00_Config', '01_Start', '10_Identity', '20_Data', '30_WebApp', '40_Forms',
+    '50_Production', '60_History', '70_Backfill', '80_Import', '85_Merge', '87_Settle', '88_Report',
+    '90_Staging', '91_Record', '92_Lifecycle', '93_Acknowledge', '94_Assign', '95_Unprocessed',
+    '96_Roster', '97_Rename', '98_Retire', '99_AddFto', '99_AddTrainee'];
+
+  var SERVICE_NAMES = ['SpreadsheetApp', 'Session', 'PropertiesService', 'CacheService', 'LockService',
+    'Utilities', 'Logger', 'HtmlService', 'FormApp', 'DriveApp', 'ScriptApp', 'MailApp', 'GmailApp',
+    'UrlFetchApp', 'ContentService', 'console', 'Date'];
+
+  /* Host globals that do not exist in Apps Script. Shadowed to undefined so
+     server code that leans on one fails here the way it would on Google. */
+  var SHADOWED = ['window', 'document', 'self', 'navigator', 'location', 'alert', 'require', 'module',
+    'exports', 'process', 'fetch', 'XMLHttpRequest', 'localStorage', 'sessionStorage', 'setTimeout',
+    'setInterval', 'clearTimeout', 'clearInterval', 'setImmediate', 'queueMicrotask', 'GasEmulator',
+    'PortalRuntime', 'StagingShell', 'google', 'Buffer', '__dirname', '__filename'];
+
+  /* -------------------- synthetic people (staging only) -------------------- */
+  var DOMAIN = 'staging.invalid';
+  var OWNER = 'portal.owner@' + DOMAIN;
+  var IDENTITIES = [
+    { key: 'trainee',    role: 'TRAINEE',           label: 'Trainee — Jamie Rivers',   email: 'jamie.rivers@' + DOMAIN, primary: true },
+    { key: 'fto',        role: 'FTO',               label: 'FTO — Dana Whitlock',      email: 'dana.whitlock@' + DOMAIN, primary: true },
+    { key: 'division',   role: 'TRAINING_DIVISION', label: 'Training Division',        email: 'division.lead@' + DOMAIN, primary: true },
+    { key: 'supervisor', role: 'SUPERVISOR',        label: 'Supervisor (A shift)',     email: 'supervisor.a@' + DOMAIN, primary: true },
+    { key: 'medical',    role: 'MEDICAL_DIRECTOR',  label: 'Medical Director',         email: 'medical.director@' + DOMAIN, primary: true },
+    { key: 'trainee2',   role: 'TRAINEE',           label: 'Trainee — Alex Bramble',   email: 'alex.bramble@' + DOMAIN },
+    { key: 'trainee3',   role: 'TRAINEE',           label: 'Trainee — Sam Ledger (no FTO)', email: 'sam.ledger@' + DOMAIN },
+    { key: 'fto2',       role: 'FTO',               label: 'FTO — Marcus Vane',        email: 'marcus.vane@' + DOMAIN },
+    { key: 'supervisorb',role: 'SUPERVISOR',        label: 'Supervisor (B shift)',     email: 'supervisor.b@' + DOMAIN },
+    { key: 'stranger',   role: 'NONE',              label: 'Unrecognised account',     email: 'stranger@' + DOMAIN },
+    { key: 'unnamed',    role: 'NONE',              label: 'Google does not name the visitor', email: '' }
+  ];
+  function identityByKey(k) {
+    for (var i = 0; i < IDENTITIES.length; i++) if (IDENTITIES[i].key === k) return IDENTITIES[i];
+    return null;
+  }
+
+  function topLevelFunctionNames(code) {
+    var re = /^function\s+([A-Za-z_$][\w$]*)\s*\(/gm, m, seen = {}, out = [];
+    while ((m = re.exec(code)) !== null) {
+      if (!seen[m[1]]) { seen[m[1]] = true; out.push(m[1]); }
+    }
+    return out;
+  }
+
+  /**
+   * opts:
+   *   sources   [{ name, code }] in load order
+   *   files     { Index: '<html…>' }
+   *   state     a GasEmulator state (mutated in place); omitted = empty
+   *   serviceUrl what ScriptApp.getService().getUrl() returns
+   *   onCommit  function (state, execRecord) — host persists here
+   *   echo      optional function (level, msg) for Logger/console
+   */
+  function createRuntime(opts) {
+    var state = opts.state || GE.emptyState();
+    state.harness = state.harness || {};
+    var code = opts.sources.map(function (s) { return s.code; }).join('\n');
+    var names = topLevelFunctionNames(code);
+    var publicNames = names.filter(function (n) { return !/_$/.test(n); });
+    var body = code + '\n;return {' + names.map(function (n) {
+      return JSON.stringify(n) + ': (typeof ' + n + ' === "function" ? ' + n + ' : undefined)';
+    }).join(',\n') + '};';
+    var factory;
+    try {
+      // eslint-disable-next-line no-new-func
+      factory = new Function(SERVICE_NAMES.concat(SHADOWED).join(','), body);
+    } catch (e) {
+      throw new Error('The portal sources did not compile: ' + e.message);
+    }
+    var failNext = 0;
+
+    function clockFn() {
+      var c = state.harness.clock;
+      if (!c || !c.anchor) return null;
+      var anchor = new GE.RealDate(c.anchor).getTime(), setAt = Number(c.setAtRealMs) || GE.RealDate.now();
+      return function () { return anchor + (GE.RealDate.now() - setAt); };
+    }
+
+    function execution(kind, activeUser, effectiveUser, fnName, args) {
+      var started = GE.RealDate.now();
+      var built = GE.createServices({
+        state: state, activeUser: activeUser, effectiveUser: effectiveUser,
+        files: opts.files, serviceUrl: opts.serviceUrl || '', nowMs: clockFn(),
+        label: kind + ' ' + fnName, echo: opts.echo, userAgent: opts.userAgent || ''
+      });
+      var svc = built.services;
+      var argv = SERVICE_NAMES.map(function (n) { return svc[n]; })
+        .concat(SHADOWED.map(function () { return undefined; }));
+      var result, error = null;
+      try {
+        var api = factory.apply(null, argv);
+        var fn = api[fnName];
+        if (typeof fn !== 'function') throw GE.gasError('Script function not found: ' + fnName);
+        result = fn.apply(null, args || []);
+      } catch (e) {
+        error = e;
+      }
+      var rec = {
+        at: new GE.RealDate().toISOString(), kind: kind, fn: fnName, user: activeUser || '(unnamed)',
+        ms: GE.RealDate.now() - started, ok: !error,
+        error: error ? String((error && error.message) || error).slice(0, 600) : '',
+        wrote: built.ctx.dirty, stats: built.ctx.stats
+      };
+      state.executions.push(rec);
+      if (state.executions.length > 400) state.executions.splice(0, state.executions.length - 400);
+      if (opts.onCommit) opts.onCommit(state, rec);
+      return { result: result, error: error, rec: rec };
+    }
+
+    var rt = {
+      state: function () { return state; },
+      replaceState: function (s) {
+        Object.keys(state).forEach(function (k) { delete state[k]; });
+        Object.keys(s).forEach(function (k) { state[k] = s[k]; });
+        state.harness = state.harness || {};
+      },
+      publicFunctions: function () { return publicNames.slice(); },
+      allFunctions: function () { return names.slice(); },
+
+      /** The web app's doGet, as the given signed-in identity. */
+      doGet: function (identity, params) {
+        var p = params || {}, parameters = {};
+        Object.keys(p).forEach(function (k) { parameters[k] = [String(p[k])]; });
+        var e = { parameter: p, parameters: parameters, queryString: '', contextPath: '', contentLength: -1,
+                  pathInfo: '' };
+        var ex = execution('doGet', identity || '', OWNER, 'doGet', [e]);
+        if (ex.error) {
+          return { ok: false, error: { name: ex.error.name || 'Error', message: String(ex.error.message || ex.error) },
+                   exec: ex.rec };
+        }
+        var out = ex.result && ex.result.__out;
+        if (!out) {
+          return { ok: false, error: { name: 'Error', message: 'The script completed but did not return anything.' },
+                   exec: ex.rec };
+        }
+        return { ok: true, html: out.content, title: out.title, meta: out.meta, xfo: out.xfo,
+                 sandbox: out.sandbox, funcs: publicNames.slice(), exec: ex.rec };
+      },
+
+      /** One google.script.run call, as the given signed-in identity. */
+      rpc: function (identity, fnName, args) {
+        var name = String(fnName || '');
+        if (!/^[A-Za-z_$][\w$]*$/.test(name) || /_$/.test(name) || publicNames.indexOf(name) < 0) {
+          return { ok: false, error: { name: 'TypeError', message: 'Script function not found: ' + name } };
+        }
+        var bad = GE.checkArgs(args);
+        if (bad) return { ok: false, error: { name: 'Error', message: 'Failed due to illegal value in property: ' + bad } };
+        var argv = JSON.parse(JSON.stringify(args || []));
+        if (failNext > 0) {
+          failNext--;
+          return { ok: false, error: { name: 'Exception',
+            message: 'STAGING fault injection: the server call failed before it ran (nothing was written).' } };
+        }
+        var ex = execution('rpc', identity || '', OWNER, name, argv);
+        if (ex.error) {
+          return { ok: false, error: { name: ex.error.name || 'Error', message: String(ex.error.message || ex.error) },
+                   exec: ex.rec };
+        }
+        var m = GE.marshalReturn(ex.result);
+        if (m.problems.length) {
+          state.notes.push({ at: new GE.RealDate().toISOString(), kind: 'MARSHAL', exec: 'rpc ' + name,
+            msg: (m.nulled ? 'Browser receives NULL: ' : 'Dropped from return value: ') +
+                 m.problems.map(function (p) { return p.kind + ' at ' + p.path; }).slice(0, 8).join('; ') });
+          if (opts.onCommit) opts.onCommit(state, ex.rec);
+        }
+        return { ok: true, value: m.value, nulled: m.nulled, problems: m.problems, exec: ex.rec };
+      },
+
+      /** Run a function the way the Apps Script editor's Run button does:
+       *  the person running it is both the active and the effective user. */
+      editorRun: function (identity, fnName, args) {
+        var ex = execution('editor', identity || '', identity || OWNER, String(fnName), args || []);
+        return { result: ex.result, error: ex.error, exec: ex.rec };
+      },
+
+      failNextCall: function (n) { failNext = Math.max(0, Number(n) || 0); return failNext; },
+      setClock: function (iso) {
+        if (!iso) { delete state.harness.clock; }
+        else {
+          var t = new GE.RealDate(iso);
+          if (isNaN(t.getTime())) throw new Error('Not a date: ' + iso);
+          state.harness.clock = { anchor: t.toISOString(), setAtRealMs: GE.RealDate.now() };
+        }
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setClock' });
+        return state.harness.clock || null;
+      },
+      now: function () { var f = clockFn(); return new GE.RealDate(f ? f() : GE.RealDate.now()); },
+
+      /** Harness-level script property (mode switch etc.). Synthetic book only. */
+      setScriptProperty: function (k, v) {
+        if (v === null || v === undefined) delete state.scriptProperties[k];
+        else state.scriptProperties[k] = String(v);
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setScriptProperty ' + k });
+      },
+
+      summary: function () {
+        var target = state.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID || '';
+        var book = state.books[target];
+        return {
+          mode: state.scriptProperties.PORTAL_MODE || '(unset)',
+          target: target, targetName: book ? book.name : '',
+          tabs: book ? book.sheets.map(function (s) {
+            var last = 0;
+            for (var r = s.grid.length - 1; r >= 0; r--) {
+              if ((s.grid[r] || []).some(function (v) { return v !== '' && v !== null && v !== undefined; })) { last = r + 1; break; }
+            }
+            return { name: s.name, lastRow: last };
+          }) : [],
+          clock: state.harness.clock || null,
+          now: rt.now().toISOString(),
+          outbox: state.outbox.length,
+          tripwires: state.tripwires.slice(-50),
+          notes: state.notes.slice(-50),
+          executions: state.executions.slice(-40),
+          leadership: {
+            division: state.scriptProperties.PORTAL_DIVISION_EMAILS || '',
+            medical: state.scriptProperties.PORTAL_MEDICAL_EMAILS || '',
+            supervisors: state.scriptProperties.PORTAL_SUPERVISORS || ''
+          }
+        };
+      }
+    };
+    return rt;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   *  Seeding: the portal's OWN setUpStaging(), run inside the emulator
+   * ---------------------------------------------------------------------- */
+  /**
+   * 1. setUpStaging() runs as if from the script editor by the Training
+   *    Division test identity. It creates the sandbox book with the portal's
+   *    own invented people and points the portal at it (STAGING mode).
+   * 2. Harness post-processing, on the synthetic book only:
+   *      every "@example.org" address the portal's seed writes becomes
+   *      "@staging.invalid" (the harness rule: invented people, test domain);
+   * 3. Harness configuration (script properties, as an operator would set
+   *    them): who is Medical Director and who supervises which shift.
+   * Nothing here reads or references production.
+   */
+  function seedStaging(rt, options) {
+    var o = options || {};
+    var division = identityByKey('division').email;
+    rt.replaceState(GE.emptyState());
+    if (o.clock) rt.setClock(o.clock);
+    var r = rt.editorRun(division, 'setUpStaging', []);
+    if (r.error) throw new Error('setUpStaging() failed inside the emulator: ' + (r.error.message || r.error));
+
+    var state = rt.state();
+    var target = state.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID;
+    var book = state.books[target];
+    if (!book) throw new Error('setUpStaging() did not leave PORTAL_TARGET_SPREADSHEET_ID pointing at a book.');
+    var rewrites = 0;
+    book.sheets.forEach(function (sd) {
+      sd.grid.forEach(function (row) {
+        if (!row) return;
+        for (var c = 0; c < row.length; c++) {
+          if (typeof row[c] === 'string' && /@example\.org\b/i.test(row[c])) {
+            row[c] = row[c].replace(/@example\.org\b/gi, '@' + DOMAIN);
+            rewrites++;
+          }
+        }
+      });
+    });
+    state.scriptProperties.PORTAL_DIVISION_EMAILS = division;
+    state.scriptProperties.PORTAL_MEDICAL_EMAILS = identityByKey('medical').email;
+    var sup = {};
+    sup[identityByKey('supervisor').email] = 'A';
+    sup[identityByKey('supervisorb').email] = 'B';
+    state.scriptProperties.PORTAL_SUPERVISORS = JSON.stringify(sup);
+    var applied = [];
+    (o.fixtures || []).forEach(function (f) {
+      if (!FIXTURES[f]) throw new Error('Unknown fixture: ' + f);
+      FIXTURES[f](book);
+      applied.push(f);
+    });
+    state.harness.seed = {
+      how: 'setUpStaging() run in the emulator as ' + division + ', then example.org -> ' + DOMAIN +
+           ' (' + rewrites + ' cells), then leadership script properties' +
+           (applied.length ? ', then fixture(s): ' + applied.join(', ') : ''),
+      fixtures: applied,
+      at: new GE.RealDate().toISOString(), setUpStagingSaid: String(r.result || '').split('\n')[0]
+    };
+    return state.harness.seed;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   *  Optional fixtures — synthetic rows in PRODUCTION-SHAPED tabs
+   * ---------------------------------------------------------------------- */
+  /* setUpStaging() builds 04 URGENT CONCERNS RAW with a six-column invented
+     header. The live tab's header row (verified from the 2026-12-02 snapshot
+     by header name only) has fourteen, including CATEGORY, DATE CLOSED and
+     STATUS, which is what decides what the Medical Director sees. This
+     fixture replaces that one tab with the production header row and
+     invented rows that exercise each branch: open, closed by date, closed by
+     status, and a row with no trainee named. */
+  var PROD_URGENT_HEADERS = ['Timestamp', 'TRAINING OFFICER CONTACTED', 'Reporter', 'Role', 'Trainee', 'Date',
+    'Shift', 'Category', 'What Happened', 'Action Taken', 'RESOLUTION (TCO)', 'DATE CLOSED', 'STATUS', 'OWNER'];
+  function nyDate(y, m, d, H, M) { return new GE.RealDate(GE.zonedToUtc(y, m, d, H || 0, M || 0, 0, GE.DEFAULT_TZ)); }
+  var FIXTURES = {
+    'prod-urgent': function (book) {
+      var sd = book.sheets.filter(function (s) { return s.name === '04 URGENT CONCERNS RAW'; })[0];
+      if (!sd) throw new Error('fixture prod-urgent: no 04 URGENT CONCERNS RAW tab');
+      var rows = [
+        [nyDate(2026, 8, 17, 14, 10), 'Yes', 'Dana Whitlock', 'FTO', 'Alex Bramble', nyDate(2026, 8, 17), 'A', 'Medication',
+         'STAGING (invented): correct medication drawn at the wrong concentration; caught on the second check before administration.',
+         'Held from medication administration pending review.', '', '', '', ''],
+        [nyDate(2026, 8, 18, 9, 30), 'Yes', 'Marcus Vane', 'FTO', 'Priya Okafor', nyDate(2026, 8, 18), 'B', 'Airway',
+         'STAGING (invented): second intubation attempt made without calling for help.',
+         'Debriefed on scene.', '', '', 'Open', 'Training Division'],
+        [nyDate(2026, 8, 10, 22, 0), 'Yes', 'Dana Whitlock', 'FTO', 'Jamie Rivers', nyDate(2026, 8, 10), 'A', 'Scene safety',
+         'STAGING (invented): stepped into the traffic lane before the scene was blocked.',
+         'Coached on shift.', 'Resolved on shift.', nyDate(2026, 8, 11), 'Closed', 'Training Division'],
+        [nyDate(2026, 8, 12, 7, 15), 'No', 'Supervisor A', 'Supervisor', 'Sam Ledger', nyDate(2026, 8, 12), 'A', 'Conduct',
+         'STAGING (invented): late to shift briefing twice in one week.',
+         'Spoke with the trainee.', '', '', 'Resolved', ''],
+        [nyDate(2026, 8, 19, 6, 40), 'Yes', 'Dana Whitlock', 'FTO', '', nyDate(2026, 8, 19), 'A', 'Medication',
+         'STAGING (invented): concern filed with the trainee field left blank.',
+         '', '', '', '', '']
+      ];
+      var banner = (sd.grid[0] || []).slice();
+      sd.grid = [banner, [], [], PROD_URGENT_HEADERS.slice()].concat(rows);
+      sd.maxCols = Math.max(sd.maxCols, PROD_URGENT_HEADERS.length);
+    }
+  };
+
+  return {
+    PORTAL_FILE_ORDER: PORTAL_FILE_ORDER,
+    IDENTITIES: IDENTITIES,
+    OWNER: OWNER,
+    DOMAIN: DOMAIN,
+    identityByKey: identityByKey,
+    createRuntime: createRuntime,
+    seedStaging: seedStaging,
+    topLevelFunctionNames: topLevelFunctionNames
+  };
+}));
