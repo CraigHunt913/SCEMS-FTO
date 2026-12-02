@@ -324,7 +324,28 @@ shortPhase.phase = '4';
 shortPhase.filings = [shortPhase.filings[0]];
 vectorWorld(shortPhase);
 ok(clearanceAssessmentV1_(traineeOf(shortPhase)).phase4 === true && dualReleaseRequiredV1_(traineeOf(shortPhase)) === true,
-   'a CURRENT PHASE the release screen reads as Phase 4 ("4") is Phase 4 for the two keys too');
+   'CURRENT PHASE "4" reads as Phase 4 under R1 (V21), for the release screen and the two keys alike');
+
+/* ================================================================== */
+section('R1 phase reading: the rule\'s /^(phase\\s*)?4\\b/ on the normalised CURRENT PHASE (review3 1)');
+/* ================================================================== */
+// The two-key requirement reads the phase exactly as the rule (and the
+// tracker) does, not as phaseIndexV1_ does (any first number 4). The release
+// screen's own Phase 4 gate keeps phaseIndexV1_.
+[['Phase 4', true], ['phase4', true], ['  PHASE   4 ', true], ['4', true], ['Phase 4 (extended)', true], ['Phase 4.', true],
+ ['Phase 14', false], ['14', false], ['Phase 40', false], ['Phase 3', false], ['', false],
+ ['Phase-4', false], ['Step 4', false], ['Phase 4b', false], ['Phase: 4', false]].forEach(([ph, want]) => {
+  ok(dualReleasePhaseV1_(ph) === want, 'CURRENT PHASE ' + JSON.stringify(ph) + (want ? ' reads' : ' does not read') + ' as Phase 4 for the two keys');
+});
+const offRule = JSON.parse(JSON.stringify(V01));
+offRule.phase = 'Phase-4';
+offRule.filings = [offRule.filings[0]];
+vectorWorld(offRule);
+const offClear = clearanceAssessmentV1_(traineeOf(offRule));
+ok(dualReleaseRequiredV1_(traineeOf(offRule)) === false && offClear.dualAuth.required === false,
+   'a Paramedic whose CURRENT PHASE reads "Phase-4" needs one key under R1 as written');
+ok(offClear.phase4 === true,
+   'while the release screen\'s own Phase 4 gate still reads "Phase-4" as Phase 4 (unchanged; listed as a policy question)');
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;

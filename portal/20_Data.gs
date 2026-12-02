@@ -278,9 +278,13 @@ function dayInPhaseV1_(t) {
    Rule B' is shared with the tracker, and test/fixtures/release-key-vectors.json
    pins it (test/portal-release-keys.test.js). Normalised means whitespace
    collapsed, trimmed and lower-cased (normNameV1_).
-   R1 Two keys are required when CURRENT PHASE is Phase 4 and LEVEL is
-      Paramedic. A blank LEVEL, or one that is not EMT, Advanced EMT or
-      Paramedic, is unreadable and needs two keys too (fail closed).
+   R1 Two keys are required when CURRENT PHASE reads as Phase 4 and LEVEL is
+      Paramedic. CURRENT PHASE reads as Phase 4 when, normalised, it matches
+      /^(phase\s*)?4\b/ ('Phase 4', '4', 'phase4', 'Phase 4 (extended)'; not
+      'Phase 14'), exactly as the rule says; the release screen's own Phase 4
+      gate (phaseIndexV1_) is a separate check and is unchanged. A blank LEVEL,
+      or one that is not EMT, Advanced EMT or Paramedic, is unreadable and
+      needs two keys too (fail closed).
    R2 The window opens at the Raised time of the FIRST open 12 DECISION QUEUE
       row for the trainee whose item contains 'Advancement', scanning from the
       top, as the tracker's openQueueRowV19_ does. Open is the tracker's one
@@ -293,18 +297,18 @@ function dayInPhaseV1_(t) {
       dualAuth.why says that it is the wider one.
    R3 For each role, only the NEWEST 'Advancement review' filing for the
       trainee in the window counts: it is that role's key only if its DECISION
-      is 'Approved' or 'Released' AND its PHASE AT DECISION is 'Phase 4'.
-      Anything else ('Reviewed : No Action', a Phase 3 stamp, a blank stamp)
-      means that role has no key.
+      is 'Approved' or 'Released' AND its PHASE AT DECISION is 'Phase 4' AND
+      its FILED BY is not blank. Anything else ('Reviewed : No Action', a
+      Phase 3 stamp, a blank stamp, a blank FILED BY) means that role has no
+      key. On equal timestamps the row lower on the sheet is the newer.
    R4 One person cannot turn both keys: when the two FILED BY values are the
       same, the Medical Director key does not count.
-   Where the vectors are silent the portal fails closed and says why: an open
-   review whose Raised time cannot be read counts nothing, and a newest filing
-   with no FILED BY is not a key, because nobody can show it was a second
-   person. */
+   An open review whose Raised time cannot be read counts nothing (R2). Every
+   refusal says why. */
 var DUAL_RELEASE_LEVELS_V1        = ['Paramedic'];            // owner decision D-2
 var DUAL_RELEASE_ONE_KEY_LEVELS_V1 = ['EMT', 'Advanced EMT'];  // released on the Division key alone
 var DUAL_RELEASE_PHASE_V1         = 'Phase 4';
+var DUAL_RELEASE_PHASE_READING_V1 = /^(phase\s*)?4\b/;        // rule B' R1, on the normalised CURRENT PHASE
 var DUAL_RELEASE_QUEUE_KEY_V1     = 'Advancement';            // the tracker's queue key (openQueueRowV19_)
 var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
 var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
@@ -331,12 +335,13 @@ function dualReleaseLevelV1_(level) {
   return !inNormListV1_(level, DUAL_RELEASE_ONE_KEY_LEVELS_V1);
 }
 
-/** Is this CURRENT PHASE Phase 4? 'Phase 4', normalised, or anything the
- *  release screen itself reads as Phase 4 (phaseIndexV1_), so that the two can
- *  never disagree in the one-key direction. */
+/** Does this CURRENT PHASE read as Phase 4 for the two keys? Rule B' R1,
+ *  word for word and as the tracker reads it: the normalised value matches
+ *  /^(phase\s*)?4\b/. Not phaseIndexV1_, which takes the first number it
+ *  finds ('Phase-4', 'Step 4'), so the portal and the tracker cannot disagree
+ *  about whether the Medical Director is needed. */
 function dualReleasePhaseV1_(phase) {
-  return normNameV1_(phase) === normNameV1_(DUAL_RELEASE_PHASE_V1) ||
-    phaseIndexV1_(phase) === PORTAL_PHASES_V1.indexOf(DUAL_RELEASE_PHASE_V1);
+  return DUAL_RELEASE_PHASE_READING_V1.test(normNameV1_(phase));
 }
 
 /** R1: does releasing this trainee need both keys? */
