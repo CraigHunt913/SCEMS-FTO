@@ -817,7 +817,7 @@ function personAt(i) {
 }
 const divPeople = [];
 for (let i = 1; i <= 9; i++) divPeople.push(personAt(i));
-divPeople.push({ name: 'Latavia Cole', level: 'EMT', levelKey: 'emt', phase: 'Phase 1',
+divPeople.push({ name: 'Linnea Fakeham', level: 'EMT', levelKey: 'emt', phase: 'Phase 1',
   fto: '', shift: 'C', days: -1, status: '', needs: 'no training officer is named',
   forms: [], freshness: [] });
 
@@ -832,7 +832,7 @@ const divBoot = { version: PORTAL.VERSION, mode: 'LIVE',
           inboxLoaded: true,
           formWaiting: { waiting: 0, skillsWaiting: 0, total: 0, list: [] },
           duplicateSubs: [
-            { trainee: 'Elizabeth McInville', source: 'Skill logged',
+            { trainee: 'Elspeth Sampleton', source: 'Skill logged',
               group: 'ePCR documentation', when: 'Mon Aug 17 2026', count: 9,
               tab: '19 SKILL EVIDENCE LOG', dupKey: 'ID:RESP-ePCR-17',
               rows: [264, 263, 262, 260, 261] }
@@ -866,7 +866,7 @@ if (api3) {
   api3.S.divTab = 'moves'; api3.render();
   html = nodes['view'].innerHTML;
   rows = cards(html);
-  ok(/Latavia Cole/.test(rows), 'the one trainee who needs something gets a row');
+  ok(/Linnea Fakeham/.test(rows), 'the one trainee who needs something gets a row');
   ok(/no training officer is named/i.test(rows), 'with the reason on it');
   ok(!/Quiet Person 1/.test(rows),
      'and the nine with nothing outstanding get no rows at all');
@@ -882,8 +882,8 @@ if (api3) {
   const personBox = (html.match(/<select class="pick" id="pick-person"[\s\S]*?<\/select>/) || [''])[0];
   ok((personBox.match(/<option value="\d+"/g) || []).length === 10,
      'which carries every active trainee, the flagged one included');
-  ok(/<option value="9">Latavia Cole \u2014 Phase 1 \u00b7 needs a look<\/option>/.test(html) ||
-     /<option value="9">Latavia Cole — Phase 1 · needs a look<\/option>/.test(html),
+  ok(/<option value="9">Linnea Fakeham \u2014 Phase 1 \u00b7 needs a look<\/option>/.test(html) ||
+     /<option value="9">Linnea Fakeham — Phase 1 · needs a look<\/option>/.test(html),
      'each option says who, where they are, and whether they need a look');
   ok(/onchange="pickPerson\(this.value\);this.selectedIndex=0"/.test(html),
      'picking one is a destination, so the box snaps back to its placeholder');
@@ -894,10 +894,10 @@ if (api3) {
   rows = cards(html);
   ok(!/\b2[0-9][0-9]\b/.test(html), 'no spreadsheet row number appears anywhere on the screen');
   ok(!/19 SKILL EVIDENCE LOG/.test(html), 'nor the name of a raw tab');
-  ok(!/Elizabeth McInville/.test(rows), 'the same-day submissions are not a stack of cards');
+  ok(!/Elspeth Sampleton/.test(rows), 'the same-day submissions are not a stack of cards');
   ok(/<select class="pick" id="pick-sameday"/.test(html), 'they are a dropdown');
-  ok(/Elizabeth McInville \u2014 Skill logged/.test(html) ||
-     /Elizabeth McInville — Skill logged/.test(html),
+  ok(/Elspeth Sampleton \u2014 Skill logged/.test(html) ||
+     /Elspeth Sampleton — Skill logged/.test(html),
      'whose options name the person and the kind');
   ok(/\(9\)<\/option>/.test(html), 'and how many landed that day');
   ok(/onchange="pickSettle\(this.value\)/.test(html),
@@ -912,7 +912,7 @@ divBoot2.data.queue = [{ trainee: "Sam O'Neill", skill: 'IV access',
   evidence: '4 successful, 3 independent', since: '2 days ago', row: 12,
   from: '', requestId: 'QR-77' }];
 divBoot2.data.queueCount = 1;
-divBoot2.data.staged = [{ trainee: 'Kaylie Vaughn', skill: 'CPR / AED operation',
+divBoot2.data.staged = [{ trainee: 'Sorrel Fixtureby', skill: 'CPR / AED operation',
   decision: 'Approve sign-off', by: 'chief@example.org', since: '1 day ago' }];
 divBoot2.data.retiredForms = [{ title: 'Skills quick log', why: 'No submit trigger is bound to it.' }];
 
@@ -937,7 +937,7 @@ if (api4) {
      'and does not shout "waiting on the tracker" on the main desk');
   ok(!/Retired form still open/i.test(html),
      'retired-form machinery is not a red banner above the decision');
-  ok(!/Kaylie Vaughn/.test(cards(html)),
+  ok(!/Sorrel Fixtureby/.test(cards(html)),
      'without putting the staged person back on the page as a row');
   ok(/O&#39;Neill/.test(html) || /O\\u0027Neill/.test(html) || /O\\'Neill/.test(html),
      "and an apostrophe in a name survives instead of being stripped out");

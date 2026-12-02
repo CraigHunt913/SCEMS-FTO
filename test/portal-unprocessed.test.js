@@ -350,14 +350,14 @@ ok(rep.indexOf('two@example.org') < rep.indexOf('one@example.org'),
 
 // somebody who already has one is left alone
 world({ roster: [
-  ['Stephen Porth','A','Advanced EMT','Y','','sporter@example.org','EMS 10'],
+  ['Stephen Porth','A','Advanced EMT','Y','','porth.fto@example.org','EMS 10'],
   ['Ada Robins','B','EMT','Y','','','EMS 18']
 ] });
 rep = suggestFtoEmails();
 ok(/2 on the roster, 1 with an address, 1 without/.test(rep), 'the counts are right');
-ok(rep.indexOf('sporter@example.org') < 0, 'and an address already on the roster is not touched');
+ok(rep.indexOf('porth.fto@example.org') < 0, 'and an address already on the roster is not touched');
 
-world({ roster: [['Stephen Porth','A','Advanced EMT','Y','','sporter@example.org','EMS 10']] });
+world({ roster: [['Stephen Porth','A','Advanced EMT','Y','','porth.fto@example.org','EMS 10']] });
 ok(/Every one of them can sign in. Nothing to do./.test(suggestFtoEmails()),
    'a complete roster says there is nothing to do');
 
@@ -371,7 +371,7 @@ section('Matching a name to an address is a guess, and says so');
  ['Glenda Vane', 'vaneglenda9@example.org', 92],
  ['Rosa Quill', 'quillrosa4@example.org', 92],
  ['Marcus Bramble', 'marcusbramblej@example.org', 92],
- ['Justin Hale', 'jhale@example.org', 86],
+ ['Juniper Hale', 'jhale@example.org', 86],
  ['Kent Harlow', 'khharlow@example.org', 84],
  ['Brandon Lisk', 'bglisk.contact@example.org', 84],
  ['Mallori Hobbs', 'malhobbs02@example.org', 76]
@@ -382,7 +382,7 @@ section('Matching a name to an address is a guess, and says so');
 
 [['Kinley Ashby', 'kinleymarsh@example.org'],
  ['Hanna Byrne', 'hannawilde0129@example.org'],
- ['Courtney Deane', 'courtneygumbel1@example.org'],
+ ['Odessa Doeville', 'odessagumbel1@example.org'],
  ['Julieann Ward', 'julieannmoreau@example.org']
 ].forEach(function (t) {
   const got = nameShapeScoreV1_(t[0], t[1]);
@@ -392,16 +392,16 @@ section('Matching a name to an address is a guess, and says so');
 
 ok(nameShapeScoreV1_('Stephen Porth', 'oddhandle00064@example.org').score === 0,
    'an address with nothing of the name in it scores nothing at all');
-ok(nameShapeScoreV1_('Alex Wray', 'awise@example.org').score === 0,
+ok(nameShapeScoreV1_('Alex Wray', 'awrey@example.org').score === 0,
    'and a near miss on the surname is not a match');
 ok(nameShapeScoreV1_('Hanna', 'hanna@example.org').score === 0,
    'one name is not enough to match on');
 
 // the same address must not look equally like two people, silently
-const a = nameShapeScoreV1_('Justin Hale', 'jhale@example.org');
+const a = nameShapeScoreV1_('Juniper Hale', 'jhale@example.org');
 const b = nameShapeScoreV1_('Jane Hale', 'jhale@example.org');
 ok(a.score === b.score,
-   'jhead scores the same for Justin Hale and Jane Hale, which is exactly why '
+   'jhale scores the same for Juniper Hale and Jane Hale, which is exactly why '
    + 'the report calls it probable rather than certain');
 
 // ---------------------------------------------------------------- //
@@ -409,7 +409,7 @@ section('The directory is offered, never applied');
 // ---------------------------------------------------------------- //
 world({ roster: [
   ['Dale Whitlock','A','Paramedic','Y','','','EMS 1'],
-  ['Justin Hale','A','Paramedic','Y','','','EMS 9'],
+  ['Juniper Hale','A','Paramedic','Y','','','EMS 9'],
   ['Kinley Ashby','A','Advanced EMT','Y','','','EMS 8']
 ], responses: [] });
 as('chief@example.org');
@@ -419,7 +419,7 @@ before = snap();
 rep = suggestFtoEmails();
 ok(/FROM THE DIRECTORY  \(4 addresses\)/.test(rep), 'the directory is read');
 ok(/MATCHED WITH CONFIDENCE[\s\S]*Dale Whitlock/.test(rep), 'a whole name is confident');
-ok(/PROBABLE, check each one[\s\S]*Justin Hale/.test(rep), 'an initial and surname is probable');
+ok(/PROBABLE, check each one[\s\S]*Juniper Hale/.test(rep), 'an initial and surname is probable');
 ok(/GUESSWORK, ask the person[\s\S]*Kinley Ashby/.test(rep), 'a given name alone is guesswork');
 ok(/a good-looking guess is still a guess/.test(rep), 'and it says so before the list');
 ok(snap() === before, 'nothing was written to the roster or anywhere else');
@@ -437,14 +437,14 @@ section('A directory line with a name on it settles what a shape cannot');
 // different person entirely. A name on the line settles all three.
 world({ roster: [
   ['Rosa Quill','B','EMT','Y','','','EMS 11'],
-  ['Courtney Deane','A','EMT','Y','','','EMS 24'],
+  ['Odessa Doeville','A','EMT','Y','','','EMS 24'],
   ['Stephen Porth','B','Advanced EMT','Y','','','EMS 10']
 ], responses: [] });
 as('chief@example.org');
 PROPS[PORTAL_DIRECTORY_PROPERTY] = [
   'Ledger, Rosa, B, quillrosa4@example.org',
-  'Deane, Courtney, A, crd91011@example.org',
-  'Gumbel, Courtney, A, courtneygumbel1@example.org',
+  'Doeville, Odessa, A, xrd70707@example.org',
+  'Gumbel, Odessa, A, odessagumbel1@example.org',
   'Porth, Stephen, B, oddhandle00064@example.org'
 ].join('\n');
 
@@ -455,18 +455,18 @@ ok(entries[0].email === 'quillrosa4@example.org', 'and so does the address');
 ok(entries[1].name.split(' ').every(function (w) { return w.length > 1; }),
    'a single-letter shift column is not taken for part of a name');
 
-ok(directoryNameMatchV1_('Courtney Deane', 'Deane Courtney'),
+ok(directoryNameMatchV1_('Odessa Doeville', 'Doeville Odessa'),
    'a surname-first list still matches the roster');
-ok(!directoryNameMatchV1_('Courtney Deane', 'Gumbel Courtney'),
-   'and a different Courtney does not');
+ok(!directoryNameMatchV1_('Odessa Doeville', 'Gumbel Odessa'),
+   'and a different Odessa does not');
 
 before = snap();
 rep = suggestFtoEmails();
 ok(/NAMED IN THE DIRECTORY, not guessed at/.test(rep), 'named matches get their own section');
-ok(/Courtney Deane\n         crd91011@example\.org/.test(rep),
-   'Courtney Deane gets her own address, not the other Courtney\'s');
-ok(rep.indexOf('courtneygumbel1') < 0,
-   'and the other Courtney is not offered at all - a shape match would have offered her');
+ok(/Odessa Doeville\n         xrd70707@example\.org/.test(rep),
+   'Odessa Doeville gets her own address, not the other Odessa\'s');
+ok(rep.indexOf('odessagumbel1') < 0,
+   'and the other Odessa is not offered at all - a shape match would have offered her');
 ok(/Stephen Porth\n         oddhandle00064@example\.org/.test(rep),
    'an address with nothing of the name in it is still matched, because the line names them');
 // The staff list calls Rosa Quill "Ledger, Rosa", so no line NAMES her and the

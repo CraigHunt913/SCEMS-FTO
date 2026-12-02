@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b3d8c184
+ * Build 79ea1126
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1252,7 +1252,7 @@ function rosterRetiredPeopleV1_(includeOtherBooks) {
 /** Does this look like a person's name, or like something that fell into the
  *  cell by accident?
  *
- *  Latavia Cole's ASSIGNED FTO ended up holding the sentence "Now on the tab
+ *  Linnea Fakeham's ASSIGNED FTO ended up holding the sentence "Now on the tab
  *  called 22 FTO ROSTER. Add or retire an FTO there, then run Refresh form
  *  dropdowns." - the dropdown's own help text, pasted in. Nothing noticed,
  *  because to every name-matching lookup in this system that is simply an
@@ -8471,8 +8471,8 @@ function ackHistoryForV1_(norm) {
  *
  *   "The data you entered in cell E10 violates the data validation rules"
  *
- * That single stale list is what stopped Harley Simms being written, and what
- * would have stopped Chyna Gray. It is also, indirectly, how a whole sentence
+ * That single stale list is what stopped Hollis Laterby being written, and what
+ * would have stopped Quinn Mockridge. It is also, indirectly, how a whole sentence
  * of the dropdown's own help text ended up in a trainee's cell.
  *
  * So this rebuilds the list from the roster before writing anything into it.
@@ -8578,7 +8578,7 @@ function fixFtoDropdown() {
   }
   L.push('');
   L.push('This list was a fixed one, typed in at some point, that did not follow');
-  L.push('the roster. That is what refused Harley Simms. Every roster change in');
+  L.push('the roster. That is what refused a renamed officer. Every roster change in');
   L.push('this portal rebuilds it now, so it cannot go stale again.');
   return noteV1_(L.join('\n'));
 }
@@ -8587,7 +8587,7 @@ function fixFtoDropdown() {
  *  Assigning a trainee to an officer
  * ---------------------------------------------------------------- */
 
-/** "Latavia Cole -> Chyna Gray", semicolons between several. */
+/** "Linnea Fakeham -> Quinn Mockridge", semicolons between several. */
 function assignRequestsV1_() {
   var raw = String(PropertiesService.getScriptProperties()
     .getProperty(PORTAL_ASSIGN_PROPERTY) || '');
@@ -8610,7 +8610,7 @@ function assignPlanV1_() {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_ASSIGN_PROPERTY + '.\n\n' +
       'The trainee, an arrow, and their training officer:\n' +
-      '  Latavia Cole -> Chyna Gray\n\n' +
+      '  Linnea Fakeham -> Quinn Mockridge\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -9285,7 +9285,7 @@ var PORTAL_DIRECTORY_PROPERTY = 'PORTAL_DIRECTORY_EMAILS';
  *  report. Anything on the line that is not the address is taken as the name.
  *
  *  A name is worth far more than an address on its own: matching Ada Robins
- *  to her row is a fact, and matching ali.robinson248@ to her by its shape is
+ *  to her row is a fact, and matching ada.robins248@ to her by its shape is
  *  a guess that happens to be right. */
 function directoryEntriesV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -9325,7 +9325,7 @@ function directoryNameMatchV1_(name, entryName) {
   if (a === b) return true;
   var bp = b.split(' ');
   if (bp.length >= 2) {
-    if (bp.slice(1).join(' ') + ' ' + bp[0] === a) return true;   // "Robinson Ali"
+    if (bp.slice(1).join(' ') + ' ' + bp[0] === a) return true;   // "Robins Ada"
     if (bp[bp.length - 1] + ' ' + bp.slice(0, -1).join(' ') === a) return true;
   }
   return false;
@@ -9333,7 +9333,7 @@ function directoryNameMatchV1_(name, entryName) {
 
 /** How much an address LOOKS like it belongs to a name, and why.
  *
- *  This is shape, not evidence. jhead@ looks like Justin Hale and probably is,
+ *  This is shape, not evidence. jhale@ looks like Juniper Hale and probably is,
  *  but it looks exactly as much like Jane Hale. The score exists so the report
  *  can separate what it is confident about from what it is guessing at, and
  *  the "why" exists so a person can judge it rather than trust it. */
@@ -9997,7 +9997,7 @@ function undoRosterEmails() {
 var PORTAL_RENAME_PROPERTY = 'PORTAL_RENAME';
 var PORTAL_RENAME_LOG = 'PORTAL RENAME LOG';
 
-/** The renames asked for. "Harley Pack -> Harley Simms", and if there is more
+/** The renames asked for. "Hollis Formerby -> Hollis Laterby", and if there is more
  *  than one, a semicolon between them. The arrow may be -> or to. */
 function renamePairsV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -10035,7 +10035,7 @@ function renamePlanV1_() {
   if (!plan.pairs.length) {
     plan.problem = 'Nothing is in ' + PORTAL_RENAME_PROPERTY + '.\n\n' +
       'Put the old name, an arrow, and the new one:\n' +
-      '  Harley Pack -> Harley Simms\n\n' +
+      '  Hollis Formerby -> Hollis Laterby\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -10371,7 +10371,7 @@ var PORTAL_RETIRE_LOG = 'PORTAL RETIRE LOG';
 
 /** Who to retire. One name per entry; a semicolon between them.
  *
- *  A reason can follow a colon - "Alex White : resigned 2026-08-16" - and it
+ *  A reason can follow a colon - "Remy Testwell : resigned 2026-08-16" - and it
  *  is recorded, never guessed at. The property editor is a single-line field
  *  that eats pasted line breaks, so semicolons are the reliable separator and
  *  line breaks are accepted as well. */
@@ -10429,9 +10429,9 @@ function retirePlanV1_() {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_RETIRE_PROPERTY + '.\n\n' +
       'Put the name exactly as it stands on the roster:\n' +
-      '  Alex White\n\n' +
+      '  Remy Testwell\n\n' +
       'A reason after a colon is recorded:\n' +
-      '  Alex White : resigned 2026-08-16\n\n' +
+      '  Remy Testwell : resigned 2026-08-16\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -10457,8 +10457,8 @@ function retirePlanV1_() {
   plan.requests.forEach(function (req) {
     var k = normNameV1_(req.name);
 
-    // Whole name, never a fragment. This roster has an Alex White and a
-    // Julieann White on it, and "White" matching both is exactly the kind of
+    // Whole name, never a fragment. This roster has a Remy Testwell and a
+    // Marigold Testwell on it, and "Testwell" matching both is exactly the kind of
     // convenience that ends a career by accident.
     var matches = [];
     t.rows.forEach(function (r, i) {
@@ -10762,8 +10762,8 @@ function UNDO_SOMEBODY_LEFT() { requireOwnerRunV1_('UNDO_SOMEBODY_LEFT'); return
  * Somebody joined.
  *
  * This is the half that was missing. retireFto takes a training officer off
- * the roster and nothing ever put one on, which made "assign Chyna Gray to
- * Latavia" look like a one-cell edit when it is not one:
+ * the roster and nothing ever put one on, which made "assign Quinn Mockridge to
+ * Linnea" look like a one-cell edit when it is not one:
  *
  *   the ASSIGNED FTO column is a dropdown fed by the roster, so a name the
  *   roster has never heard of is rejected by the sheet outright
@@ -10861,7 +10861,7 @@ function addFtoPlanV1_(requests) {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_ADD_FTO_PROPERTY + '.\n\n' +
       'The name, then whatever else you have, in any order:\n' +
-      '  Chyna Gray, cgray@example.org, C, Advanced EMT\n\n' +
+      '  Quinn Mockridge, qmockridge@example.org, C, Advanced EMT\n\n' +
       'The name on its own is enough to put them on the roster. Without an\n' +
       'address they cannot sign in, and it can be added later.\n\n' +
       'More than one? Put a semicolon between them.';
@@ -15062,7 +15062,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b3d8c184';
+var PORTAL_BUILD = '79ea1126';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

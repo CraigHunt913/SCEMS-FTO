@@ -31,7 +31,7 @@ var PORTAL_RETIRE_LOG = 'PORTAL RETIRE LOG';
 
 /** Who to retire. One name per entry; a semicolon between them.
  *
- *  A reason can follow a colon - "Alex White : resigned 2026-08-16" - and it
+ *  A reason can follow a colon - "Remy Testwell : resigned 2026-08-16" - and it
  *  is recorded, never guessed at. The property editor is a single-line field
  *  that eats pasted line breaks, so semicolons are the reliable separator and
  *  line breaks are accepted as well. */
@@ -89,9 +89,9 @@ function retirePlanV1_() {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_RETIRE_PROPERTY + '.\n\n' +
       'Put the name exactly as it stands on the roster:\n' +
-      '  Alex White\n\n' +
+      '  Remy Testwell\n\n' +
       'A reason after a colon is recorded:\n' +
-      '  Alex White : resigned 2026-08-16\n\n' +
+      '  Remy Testwell : resigned 2026-08-16\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -117,8 +117,8 @@ function retirePlanV1_() {
   plan.requests.forEach(function (req) {
     var k = normNameV1_(req.name);
 
-    // Whole name, never a fragment. This roster has an Alex White and a
-    // Julieann White on it, and "White" matching both is exactly the kind of
+    // Whole name, never a fragment. This roster has a Remy Testwell and a
+    // Marigold Testwell on it, and "Testwell" matching both is exactly the kind of
     // convenience that ends a career by accident.
     var matches = [];
     t.rows.forEach(function (r, i) {

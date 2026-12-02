@@ -9,8 +9,8 @@
  *
  *   "The data you entered in cell E10 violates the data validation rules"
  *
- * That single stale list is what stopped Harley Simms being written, and what
- * would have stopped Chyna Gray. It is also, indirectly, how a whole sentence
+ * That single stale list is what stopped Hollis Laterby being written, and what
+ * would have stopped Quinn Mockridge. It is also, indirectly, how a whole sentence
  * of the dropdown's own help text ended up in a trainee's cell.
  *
  * So this rebuilds the list from the roster before writing anything into it.
@@ -116,7 +116,7 @@ function fixFtoDropdown() {
   }
   L.push('');
   L.push('This list was a fixed one, typed in at some point, that did not follow');
-  L.push('the roster. That is what refused Harley Simms. Every roster change in');
+  L.push('the roster. That is what refused a renamed officer. Every roster change in');
   L.push('this portal rebuilds it now, so it cannot go stale again.');
   return noteV1_(L.join('\n'));
 }
@@ -125,7 +125,7 @@ function fixFtoDropdown() {
  *  Assigning a trainee to an officer
  * ---------------------------------------------------------------- */
 
-/** "Latavia Cole -> Chyna Gray", semicolons between several. */
+/** "Linnea Fakeham -> Quinn Mockridge", semicolons between several. */
 function assignRequestsV1_() {
   var raw = String(PropertiesService.getScriptProperties()
     .getProperty(PORTAL_ASSIGN_PROPERTY) || '');
@@ -148,7 +148,7 @@ function assignPlanV1_() {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_ASSIGN_PROPERTY + '.\n\n' +
       'The trainee, an arrow, and their training officer:\n' +
-      '  Latavia Cole -> Chyna Gray\n\n' +
+      '  Linnea Fakeham -> Quinn Mockridge\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }

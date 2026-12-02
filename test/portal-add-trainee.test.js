@@ -420,14 +420,14 @@ section('Division can add an FTO from Field Training');
   EFFECTIVE = 'chief@example.org';
   PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;
   const r = addFtoV1({
-    name: 'Chyna Gray',
-    email: 'chyna.gray@example.org',
+    name: 'Quinn Mockridge',
+    email: 'quinn.mockridge@example.org',
     shift: 'C',
     level: 'Advanced EMT'
   });
-  ok(r && r.ok && r.name === 'Chyna Gray', 'Division in LIVE can add an FTO');
-  ok(rosterPeopleV1_().some(p => p.name === 'Chyna Gray' && p.active),
-     'Chyna is on the active roster after web add');
+  ok(r && r.ok && r.name === 'Quinn Mockridge', 'Division in LIVE can add an FTO');
+  ok(rosterPeopleV1_().some(p => p.name === 'Quinn Mockridge' && p.active),
+     'Quinn is on the active roster after web add');
   ACTIVE = 'dana.whitlock@example.org';
   EFFECTIVE = 'dana.whitlock@example.org';
   ok(/Only the Training Division/.test(threw(() =>

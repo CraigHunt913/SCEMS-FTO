@@ -2,8 +2,8 @@
  * Somebody joined.
  *
  * This is the half that was missing. retireFto takes a training officer off
- * the roster and nothing ever put one on, which made "assign Chyna Gray to
- * Latavia" look like a one-cell edit when it is not one:
+ * the roster and nothing ever put one on, which made "assign Quinn Mockridge to
+ * Linnea" look like a one-cell edit when it is not one:
  *
  *   the ASSIGNED FTO column is a dropdown fed by the roster, so a name the
  *   roster has never heard of is rejected by the sheet outright
@@ -101,7 +101,7 @@ function addFtoPlanV1_(requests) {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_ADD_FTO_PROPERTY + '.\n\n' +
       'The name, then whatever else you have, in any order:\n' +
-      '  Chyna Gray, cgray@example.org, C, Advanced EMT\n\n' +
+      '  Quinn Mockridge, qmockridge@example.org, C, Advanced EMT\n\n' +
       'The name on its own is enough to put them on the roster. Without an\n' +
       'address they cannot sign in, and it can be added later.\n\n' +
       'More than one? Put a semicolon between them.';
