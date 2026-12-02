@@ -204,9 +204,185 @@ function dayInPhaseV1_(t) {
   return Math.max(0, Math.floor((new Date() - d) / 86400000));
 }
 
+/* ---------------- two-key release (B-02) ---------------- */
+/* The tracker's rule, mirrored, not invented: releasing an Advanced EMT or a
+   Paramedic in Phase 4 needs a Training Decision Record "Advancement review"
+   from BOTH the Division Chief of Training and the Medical Director, recorded
+   as separate rows on 16 DECISIONS RAW (tracker DUAL_SIGNOFF_LEVELS_V19,
+   DUAL_SIGNOFF_PHASE_V19, DUAL_ROLE_TRAINING_V19, DUAL_ROLE_MEDICAL_V19,
+   decisionAlerts / signaturesOnFileV19_). The portal used to clear such a
+   trainee on one Training Division account with no Medical Director
+   authorisation anywhere.
+
+   Here the two keys must be filed after the trainee's Phase 4 start, by two
+   different people, and anything the portal cannot read fails closed. */
+var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
+var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
+var DUAL_RELEASE_ITEM_V1          = 'Advancement review';
+var DECISIONS_WHEN_HEADERS_V1  = ['TIMESTAMP', 'DATE'];
+var DECISIONS_BY_HEADERS_V1    = ['FILED BY', 'YOUR NAME', 'NAME'];
+var DECISIONS_ROLE_HEADERS_V1  = ['ROLE', 'YOUR ROLE'];
+var DECISIONS_WHO_HEADERS_V1   = ['TRAINEE', 'TRAINEE NAME'];
+var DECISIONS_ITEM_HEADERS_V1  = ['ITEM TYPE', 'ITEM', 'DECISION TYPE'];
+var DECISIONS_WHAT_HEADERS_V1  = ['DECISION'];
+
+/** Does this level need both keys? Advanced EMT and Paramedic do; EMT does
+ *  not. A level the portal cannot read is treated as needing them. */
+function dualReleaseRequiredV1_(trainee) {
+  var l = normNameV1_(trainee && trainee.level);
+  if (/param|advanc|aemt/.test(l)) return true;
+  if (/^emt\b/.test(l)) return false;
+  return true;
+}
+
+/** { required, division, medical, complete, why } for one trainee. */
+function dualAuthForV1_(trainee) {
+  var out = { required: false, division: false, medical: false, complete: true, why: '' };
+  if (!trainee) return out;
+  out.required = dualReleaseRequiredV1_(trainee);
+  if (!out.required) return out;
+  out.complete = false;
+
+  var since = trainee.phaseStart instanceof Date && !isNaN(trainee.phaseStart.getTime())
+    ? new Date(trainee.phaseStart.getTime()) : null;
+  if (!since) {
+    out.why = 'the Phase 4 start date is blank on ' + PORTAL.TAB.MASTER + ', so the portal ' +
+      'cannot tell which authorisations were filed in Phase 4';
+    return out;
+  }
+  since.setHours(0, 0, 0, 0);
+
+  var t = readTabV1_(PORTAL.TAB.DECISIONS);
+  if (!t.ok) {
+    out.why = PORTAL.TAB.DECISIONS + ' is not in this spreadsheet, so neither authorisation ' +
+      'can be checked';
+    return out;
+  }
+  var iWhen = headerIndexV1_(t, DECISIONS_WHEN_HEADERS_V1);
+  var iBy   = headerIndexV1_(t, DECISIONS_BY_HEADERS_V1);
+  var iRole = headerIndexV1_(t, DECISIONS_ROLE_HEADERS_V1);
+  var iWho  = headerIndexV1_(t, DECISIONS_WHO_HEADERS_V1);
+  var iItem = headerIndexV1_(t, DECISIONS_ITEM_HEADERS_V1);
+  if (iWhen < 0 || iBy < 0 || iRole < 0 || iWho < 0 || iItem < 0) {
+    out.why = PORTAL.TAB.DECISIONS + ' is missing a TIMESTAMP, FILED BY, ROLE, TRAINEE or ' +
+      'ITEM TYPE column, so the authorisations cannot be read';
+    return out;
+  }
+
+  var div = [], md = [];
+  var want = trainee.norm || normNameV1_(trainee.name);
+  var roleDiv = normNameV1_(DUAL_RELEASE_ROLE_DIVISION_V1);
+  var roleMd = normNameV1_(DUAL_RELEASE_ROLE_MEDICAL_V1);
+  var item = normNameV1_(DUAL_RELEASE_ITEM_V1);
+  t.rows.forEach(function (r) {
+    if (normNameV1_(r[iWho]) !== want) return;
+    if (normNameV1_(r[iItem]) !== item) return;
+    var when = asDateV1_(r[iWhen]);
+    if (!when || when < since) return;
+    var by = normNameV1_(r[iBy]);
+    if (!by) return;
+    var role = normNameV1_(r[iRole]);
+    if (role === roleDiv) div.push(by);
+    else if (role === roleMd) md.push(by);
+  });
+
+  out.division = div.length > 0;
+  // The second key only counts when somebody else turned it. One person
+  // filing once as each role is one person, however the form was answered.
+  out.medical = md.some(function (m) {
+    return !div.length || div.some(function (d) { return d !== m; });
+  });
+  out.complete = out.division && out.medical;
+  if (!out.complete) {
+    var missing = [];
+    if (!out.division) missing.push('the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + '\'s');
+    if (!out.medical) {
+      missing.push(md.length ? 'a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s filed by a different ' +
+        'person from the ' + DUAL_RELEASE_ROLE_DIVISION_V1 : 'the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s');
+    }
+    out.why = missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision since Phase 4 ' +
+      'began is not on ' + PORTAL.TAB.DECISIONS;
+  }
+  return out;
+}
+
+/** Open urgent concerns on 04, newest first, by the same closure rules the
+ *  Medical Director's screen uses. `keepUnnamed` keeps rows whose trainee cell
+ *  is blank. Returns { ok, cases, warnings }. */
+function openUrgentConcernsV1_(keepUnnamed) {
+  var t = readTabAllV1_(PORTAL.TAB.URGENT);
+  if (!t.ok) {
+    return { ok: false, cases: [], warnings: [PORTAL.TAB.URGENT +
+      ' is not in this spreadsheet, so nothing can be shown here.'] };
+  }
+  var iWho  = headerIndexV1_(t, URGENT_TRAINEE_HEADERS_V1);
+  var iFrom = headerIndexV1_(t, URGENT_REPORTER_HEADERS_V1);
+  var iWhat = headerIndexV1_(t, URGENT_WHAT_HEADERS_V1);
+  var iWhen = headerIndexV1_(t, URGENT_WHEN_HEADERS_V1);
+  var iCat  = headerIndexV1_(t, URGENT_CATEGORY_HEADERS_V1);
+  var iStat = headerIndexV1_(t, URGENT_STATUS_HEADERS_V1);
+  var iShut = headerIndexV1_(t, URGENT_CLOSED_HEADERS_V1);
+
+  var warnings = [];
+  if (iWho < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
+    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
+  if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
+    'of what happened, so these cases are shown without one.');
+
+  var cases = [];
+  t.rows.forEach(function (r, i) {
+    if (!rowHasAnythingV1_(r)) return;
+    var who = atV1_(r, iWho);
+    if (iWho >= 0 && !who && !keepUnnamed) return;
+
+    // Already dealt with. A closed concern is history, not a question for you.
+    if (atV1_(r, iShut)) return;
+    if (/^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(atV1_(r, iStat).toUpperCase())) return;
+
+    var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
+    cases.push({
+      row: realRowV1_(t, i),
+      book: rowSourceV1_(t, i),
+      trainee: who || '(nobody is named on this row)',
+      named: !!who,
+      norm: normNameV1_(who),
+      from: atV1_(r, iFrom) || '(the reporter is not named)',
+      category: atV1_(r, iCat),
+      when: when ? when.toDateString() : 'no date on the row',
+      at: when ? when.getTime() : 0,
+      what: atV1_(r, iWhat)
+    });
+  });
+  cases.sort(function (a, b) { return b.at - a.at; });
+  return { ok: true, cases: cases, warnings: warnings };
+}
+
+/** Non-blocking cautions for the release card and screen (C's D9). They do
+ *  not change who can be cleared; they make sure nobody clears a trainee
+ *  without seeing them. */
+function clearanceWarningsV1_(trainee) {
+  var w = [];
+  var evalProblem = '';
+  try { evalProblem = evalHeaderProblemV1_(); } catch (e0) { evalProblem = ''; }
+  if (evalProblem) w.push('Evaluation dates cannot be read: ' + evalProblem);
+  else if (!lastEvalForV1_(trainee.norm)) w.push('Never evaluated');
+  var open = openUrgentConcernsV1_(false);
+  var mine = open.cases.filter(function (c) { return c.norm === trainee.norm; });
+  if (mine.length) {
+    w.push(mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns');
+  }
+  return w;
+}
+
 /**
  * Can they clear for the truck? Phase 4 + every matrix skill signed off +
  * no open skill-validation items. Gaps are human-readable for the desk.
+ *
+ * Also returned, and not part of canClear (the criteria are unchanged):
+ *   dualAuth  the two-key status for Advanced EMT / Paramedic. releaseTraineeV1
+ *             refuses until both keys are on file.
+ *   warnings  cautions to show beside the release ('Never evaluated', 'Open
+ *             urgent concern').
  */
 function clearanceAssessmentV1_(trainee) {
   var out = {
@@ -214,7 +390,9 @@ function clearanceAssessmentV1_(trainee) {
     canClear: false,
     signed: 0,
     total: 0,
-    gaps: []
+    gaps: [],
+    warnings: [],
+    dualAuth: { required: false, division: false, medical: false, complete: true, why: '' }
   };
   if (!trainee || trainee.closed) {
     out.gaps.push('Not an active trainee.');
@@ -226,6 +404,8 @@ function clearanceAssessmentV1_(trainee) {
       ' — Phase 4 comes first.');
     return out;
   }
+  out.dualAuth = dualAuthForV1_(trainee);
+  out.warnings = clearanceWarningsV1_(trainee);
 
   var skills = [];
   try { skills = skillsForV1_(trainee.norm); } catch (e) { skills = []; }
@@ -577,9 +757,12 @@ function divisionPayloadV1_() {
     var phase4 = phaseIndexV1_(t.phase) === 3;
     // Clearance only when Phase 4 — skips skills matrix for everyone earlier.
     var clear = phase4 ? clearanceAssessmentV1_(t)
-                       : { phase4: false, canClear: false, signed: 0, total: 0, gaps: [] };
+                       : { phase4: false, canClear: false, signed: 0, total: 0, gaps: [],
+                           warnings: [], dualAuth: { required: false, division: false,
+                           medical: false, complete: true, why: '' } };
     if (clear.canClear) {
-      releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total });
+      releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total,
+                          warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
     return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
              fto: t.fto || '', shift: t.shift || '',
@@ -808,53 +991,14 @@ var URGENT_STATUS_HEADERS_V1   = ['STATUS', 'RECORD STATUS'];
 var URGENT_CLOSED_HEADERS_V1   = ['DATE CLOSED', 'CLOSED'];
 
 function medicalPayloadV1_() {
-  var t = readTabAllV1_(PORTAL.TAB.URGENT);
-  if (!t.ok) {
-    return { cases: [], total: 0, warnings: [PORTAL.TAB.URGENT +
-      ' is not in this spreadsheet, so nothing can be shown here.'] };
-  }
-
-  var iWho  = headerIndexV1_(t, URGENT_TRAINEE_HEADERS_V1);
-  var iFrom = headerIndexV1_(t, URGENT_REPORTER_HEADERS_V1);
-  var iWhat = headerIndexV1_(t, URGENT_WHAT_HEADERS_V1);
-  var iWhen = headerIndexV1_(t, URGENT_WHEN_HEADERS_V1);
-  var iCat  = headerIndexV1_(t, URGENT_CATEGORY_HEADERS_V1);
-  var iStat = headerIndexV1_(t, URGENT_STATUS_HEADERS_V1);
-  var iShut = headerIndexV1_(t, URGENT_CLOSED_HEADERS_V1);
-
-  var warnings = [];
-  if (iWho < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
-    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
-  if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
-    'of what happened, so these cases are shown without one.');
-
-  var cases = [];
-  t.rows.forEach(function (r, i) {
-    if (!rowHasAnythingV1_(r)) return;
-    var who = atV1_(r, iWho);
-    if (iWho >= 0 && !who) return;
-
-    // Already dealt with. A closed concern is history, not a question for you.
-    if (atV1_(r, iShut)) return;
-    if (/^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(atV1_(r, iStat).toUpperCase())) return;
-
-    var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
-    cases.push({
-      row: realRowV1_(t, i),
-      book: rowSourceV1_(t, i),
-      trainee: who || '(nobody is named on this row)',
-      from: atV1_(r, iFrom) || '(the reporter is not named)',
-      category: atV1_(r, iCat),
-      when: when ? when.toDateString() : 'no date on the row',
-      at: when ? when.getTime() : 0,
-      what: atV1_(r, iWhat)
-    });
+  var open = openUrgentConcernsV1_(false);
+  var cases = open.cases.map(function (c) {
+    return { row: c.row, book: c.book, trainee: c.trainee, from: c.from,
+             category: c.category, when: c.when, at: c.at, what: c.what };
   });
-
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
-  cases.sort(function (a, b) { return b.at - a.at; });
-  return { cases: cases.slice(0, 20), total: cases.length, warnings: warnings };
+  return { cases: cases.slice(0, 20), total: cases.length, warnings: open.warnings };
 }
 
 /* ---------------- forms, defensively ---------------- */

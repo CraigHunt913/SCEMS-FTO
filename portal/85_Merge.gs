@@ -262,6 +262,7 @@ function mergePlanAllV1_() {
     Object.keys(PORTAL.TAB).forEach(function (k) {
       var name = PORTAL.TAB[k];
       if (name === PORTAL.TAB.AUDIT) return;
+      if (portalTabIsTolerantV1_(name)) return;   // read only to this portal
       var plan = mergePlanV1_(id, name);
       if (plan.total || plan.missing.length || plan.blocked.length) out.push(plan);
     });

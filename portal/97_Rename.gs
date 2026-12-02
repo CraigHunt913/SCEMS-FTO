@@ -48,7 +48,9 @@ function renamePairsV1_() {
 
 /** Tabs a rename may change. Not the logs, and not a form-response tab. */
 function renameableTabsV1_() {
-  var skip = [PORTAL.TAB.AUDIT, PORTAL_BACKFILL_LOG, PORTAL_ROSTER_LOG, PORTAL_RENAME_LOG];
+  // The tracker's decision tabs are read-only to this portal (tolerant tabs).
+  var skip = [PORTAL.TAB.AUDIT, PORTAL_BACKFILL_LOG, PORTAL_ROSTER_LOG, PORTAL_RENAME_LOG]
+    .concat(PORTAL_TOLERANT_TABS_V1);
   var tabs = Object.keys(PORTAL.TAB).map(function (k) { return PORTAL.TAB[k]; })
     .filter(function (n) { return skip.indexOf(n) < 0; });
   // Settlements are judgments keyed by trainee name — they must follow a rename

@@ -303,5 +303,96 @@ const mm = load('md@example.invalid');
 ok(mm.error === '' && (mm.data.warnings || []).some(w => /04 URGENT CONCERNS RAW is not in this spreadsheet/.test(w)),
    'the Medical Director keeps the existing wording for a genuinely missing tab');
 
+/* ================================================================== */
+section('B-02  Advanced EMT / Paramedic release needs both keys on 16 DECISIONS RAW');
+/* ================================================================== */
+function dec(bookId, rows) {
+  const sh = BOOKS[bookId].sheets['16 DECISIONS RAW'];
+  rows.forEach(r => sh.g.push(r));
+  reset();
+}
+function patClear() { return clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Pat Medic')[0]); }
+const REASON = 'synthetic: program complete';
+
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+let c = patClear();
+ok(c.canClear === true, 'clearance criteria are unchanged: Pat (Paramedic, Phase 4, all signed) still canClear');
+ok(c.dualAuth.required === true && c.dualAuth.division === false && c.dualAuth.medical === false,
+   'clearance.dualAuth says two keys are required and neither is on file');
+let msg = threw(() => releaseTraineeV1('Pat Medic', REASON));
+ok(/two authorisations/.test(msg) && /Nothing was written/.test(msg), 'release is refused with no keys');
+ok(/Active/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[0][7]), 'and the master still says Active');
+
+dec('PROD-BOOK', [[daysAgo(5), 'Chief One', 'Division Chief of Training', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.division === true && c.dualAuth.medical === false, 'with the Division key alone: division true, medical false');
+ok(/two authorisations/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))), 'and release is still refused');
+
+dec('PROD-BOOK', [[daysAgo(4), 'Chief One', 'Medical Director', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.medical === false, 'the same filer answering as Medical Director does not turn the second key');
+ok(/two authorisations/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))), 'release refused for one person filing twice');
+
+dec('PROD-BOOK', [[daysAgo(45), 'Doctor Two', 'Medical Director', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 3']]);
+as('chief@example.invalid');
+ok(patClear().dualAuth.medical === false, 'a Medical Director row from before the Phase 4 start does not count');
+dec('PROD-BOOK', [[daysAgo(3), 'Doctor Two', 'Medical Director', 'Pat Medic', 'Clinical disagreement', 'Upheld', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+ok(patClear().dualAuth.medical === false, 'nor does a Medical Director row about a different item');
+
+dec('PROD-BOOK', [[daysAgo(2), ' doctor   two ', 'medical director', '  pat   MEDIC ', 'advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.division && c.dualAuth.medical, 'two different filers after the Phase 4 start: both keys (names matched case/space-insensitively)');
+const okRel = releaseTraineeV1('Pat Medic', REASON);
+ok(okRel && okRel.ok, 'and the release goes through');
+ok(/Cleared/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[0][7]), 'master now says Cleared');
+
+world(PORTAL.MODE_LIVE);
+delete BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'];
+as('chief@example.invalid');
+msg = threw(() => releaseTraineeV1('Pat Medic', REASON));
+ok(/16 DECISIONS RAW is not in this spreadsheet/.test(msg), 'without 16 DECISIONS RAW the release fails closed, and says why');
+
+world(PORTAL.MODE_LIVE);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR][9] = '';
+dec('PROD-BOOK', [[daysAgo(5), 'Chief One', 'Division Chief of Training', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4'],
+                  [daysAgo(4), 'Doctor Two', 'Medical Director', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+ok(/Phase 4 start date is blank/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))),
+   'with no Phase 4 start date the keys cannot be placed in Phase 4, so it fails closed');
+
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+ok(/two authorisations/.test(threw(() => releaseTraineeV1('Ann Aemt', REASON))), 'an Advanced EMT needs both keys too');
+const ada = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Ada Emt')[0]);
+ok(ada.dualAuth.required === false, 'an EMT does not');
+ok(releaseTraineeV1('Ada Emt', REASON).ok, 'and an EMT release is unaffected');
+
+/* ================================================================== */
+section('D9  Release cautions are shown, not hidden (clearance.warnings)');
+/* ================================================================== */
+world(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT].g.push(
+  [daysAgo(1), 'Yes', 'Dana Fto', 'FTO', 'Pat Medic', daysAgo(1), 'A', 'Airway', 'synthetic', 'synthetic', '', '', '', 'Division Chief of Training'],
+  [daysAgo(9), 'Yes', 'Dana Fto', 'FTO', 'Ada Emt', daysAgo(9), 'A', 'Airway', 'synthetic', 'synthetic', 'done', daysAgo(2), 'CLOSED', '']);
+as('chief@example.invalid');
+const div = refreshV1().data;
+const pp = n => div.people.filter(p => p.name === n)[0];
+ok(pp('Ann Aemt').clearance.warnings.indexOf('Never evaluated') >= 0, 'a trainee never evaluated carries "Never evaluated"');
+ok(pp('Pat Medic').clearance.warnings.indexOf('Open urgent concern') >= 0, 'an open urgent concern is a caution');
+ok(pp('Ada Emt').clearance.warnings.length === 0, 'a closed concern and a recent evaluation raise nothing');
+ok(pp('Pat Medic').releaseReady === true, 'cautions do not change who is release-ready (criteria unchanged)');
+const rr = div.releaseReady.filter(r => r.name === 'Pat Medic')[0];
+ok(rr && rr.dualAuth && rr.dualAuth.required === true && Array.isArray(rr.warnings), 'the Ready-for-the-truck list carries dualAuth and warnings');
+ok(pp('Ben Early').clearance.dualAuth && Array.isArray(pp('Ben Early').clearance.warnings),
+   'every person has the same clearance shape, Phase 4 or not');
+const det = personDetailV1('Pat Medic');
+ok(det.clearance && det.clearance.dualAuth.required === true && det.clearance.warnings.length > 0,
+   'personDetailV1 returns the same clearance object for the release screen');
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;

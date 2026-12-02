@@ -150,6 +150,17 @@ function releaseTraineeV1(traineeName, reason) {
     throw new Error(rec.name + ' is not ready for the truck yet.\n\n' +
       (assess.gaps.length ? assess.gaps.join('\n') : 'Finish Phase 4 and every skill sign-off first.'));
   }
+  // Two keys for Advanced EMT and Paramedic (the tracker's rule). Fails closed:
+  // anything unreadable leaves the keys "not on file".
+  var dual = assess.dualAuth || dualAuthForV1_(rec);
+  if (dual.required && !(dual.division && dual.medical)) {
+    throw new Error(rec.name + ' (' + (rec.level || 'level not recorded') + ') cannot be cleared ' +
+      'yet. Releasing an Advanced EMT or a Paramedic needs two authorisations on file: the ' +
+      DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ', each filing ' +
+      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ') after Phase 4 began, ' +
+      'as two different people.\n\nNot satisfied: ' + (dual.why || 'an authorisation is missing') +
+      '.\n\nNothing was written.');
+  }
 
   var t = readTabV1_(PORTAL.TAB.MASTER);
   if (!t.ok) throw new Error(PORTAL.TAB.MASTER + ' is missing.');

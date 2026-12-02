@@ -244,6 +244,23 @@ section('Release captures who when why');
   ok(clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Priya Okafor')[0]).canClear,
      'clearable once skills and queue are done');
 
+  // portal-2.12.0 (B-02): an Advanced EMT in Phase 4 also needs the tracker's two
+  // keys on 16 DECISIONS RAW before the release goes through. Before this
+  // release ran on Division alone; that was the defect.
+  ok(/two authorisations/.test(threw(() => releaseTraineeV1('Priya Okafor',
+    'Program complete. Cleared for independent Advanced EMT duty.'))),
+    'without both authorisations on file the release is refused');
+  const p4 = new Date(); p4.setDate(p4.getDate() - 20); p4.setHours(0, 0, 0, 0);
+  const m = SHEETS['01 TRAINEE MASTER'].g.find(r => r[0] === 'Priya Okafor');
+  m[9] = p4;
+  const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+  const decG = pad();
+  decG.push(['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION']);
+  decG.push([day(3),'Chief Example','Division Chief of Training','Priya Okafor','Advancement review','Released','synthetic','','Phase 4']);
+  decG.push([day(2),'Doctor Example','Medical Director','Priya Okafor','Advancement review','Released','synthetic','','Phase 4']);
+  SHEETS['16 DECISIONS RAW'] = new FakeSheet('16 DECISIONS RAW', decG);
+  forgetTabsV1_();
+
   const before = traineesV1_().filter(t => !t.closed).length;
   const r = releaseTraineeV1('Priya Okafor',
     'Program complete. Cleared for independent Advanced EMT duty.');

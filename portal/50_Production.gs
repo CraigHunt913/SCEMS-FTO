@@ -131,6 +131,8 @@ function goLive() {
     // reason to refuse the mode, it is a thing to do on the way in.
     if (tn === PORTAL.TAB.COACHING || tn === PORTAL.TAB.AUDIT ||
         tn === PORTAL.TAB.ACKS) return;
+    // Read tolerantly where used; never a reason to refuse the mode.
+    if (portalTabIsTolerantV1_(tn)) return;
     if (!readTabV1_(tn).ok) missing.push(tn);
   });
   if (missing.length) {
@@ -311,7 +313,7 @@ function productionReadinessCheck() {
   // COACHING and AUDIT are the portal's own, not part of the tracker. Against
   // a live book it cannot create them and does not try. Reporting them as
   // "missing" alongside a real source tab reads as breakage when it is not.
-  var optional = [PORTAL.TAB.COACHING, PORTAL.TAB.AUDIT];
+  var optional = [PORTAL.TAB.COACHING, PORTAL.TAB.AUDIT].concat(PORTAL_TOLERANT_TABS_V1);
   var missing = [], absentOptional = [];
   Object.keys(PORTAL.TAB).forEach(function (k) {
     var name = PORTAL.TAB[k];

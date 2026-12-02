@@ -50,7 +50,14 @@ var PORTAL = Object.freeze({
     ROSTER:     '22 FTO ROSTER',
     COACHING:   'PORTAL COACHING',
     AUDIT:      'PORTAL AUDIT',
-    ACKS:       'PORTAL ACKNOWLEDGEMENTS'
+    ACKS:       'PORTAL ACKNOWLEDGEMENTS',
+    /** The tracker's 72-hour decision queue. Read only, tolerantly: the live
+     *  header row sits one column off from E onward (A-D04), so it is read by
+     *  the positions the tracker writes, with the header as a cross-check. */
+    DECISION_QUEUE: '12 DECISION QUEUE',
+    /** Every Training Decision Record filing, one row per filer. Read only:
+     *  the two-key release check (B-02) reads it. */
+    DECISIONS:  '16 DECISIONS RAW'
   }),
 
   HEADER_ROW: 4,
@@ -64,6 +71,14 @@ var PORTAL = Object.freeze({
     NONE:       'NONE'
   })
 });
+
+/** Tracker tabs the portal reads but never requires, writes, renames or
+ *  merges. Their absence is said where they are used (the release check, the
+ *  Medical Director's screen); it is never a reason to refuse a mode. */
+var PORTAL_TOLERANT_TABS_V1 = ['12 DECISION QUEUE', '16 DECISIONS RAW'];
+function portalTabIsTolerantV1_(name) {
+  return PORTAL_TOLERANT_TABS_V1.indexOf(String(name || '')) >= 0;
+}
 
 /** A spreadsheet id out of whatever got pasted.
  *

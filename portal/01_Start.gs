@@ -85,6 +85,7 @@ function START() {
   Object.keys(PORTAL.TAB).forEach(function (k) {
     var tn = PORTAL.TAB[k];
     if (tn === PORTAL.TAB.COACHING || tn === PORTAL.TAB.AUDIT) return;
+    if (portalTabIsTolerantV1_(tn)) return;
     if (!readTabV1_(tn).ok) missingTabs.push(tn);
   });
   if (missingTabs.length) {
