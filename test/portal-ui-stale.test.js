@@ -785,6 +785,159 @@ function divAt(phase, next) { const b = divBoot(); b.data.people[0].phase = phas
 }
 
 // ---------------------------------------------------------------- //
+section('review4 UI 3  A person who moved on while a write was in flight keeps what they are doing');
+// ---------------------------------------------------------------- //
+/* The reviewer's p5: the refresh after a write was asked from whatever
+   screen the person was on when the write answered, and most writers set
+   S.screen = 'main' first, so a form opened and typed into while the write
+   was in flight was repainted (success) or taken over (failure). The write
+   now records where it was sent from (beginWrite_), and its refresh compares
+   that with where the person is when it answers. */
+{
+  // p5a: a menu tool is running; the chief opens Advance and types. The tool returns; the refresh succeeds.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  const form = p.html();
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  p.last('refreshV1').ok(refreshed(divAt('Phase 1', 'Phase 2')));
+  ok(p.api.S.screen === 'advance' && p.html() === form && p.nodes['adv-why'].value === 'All Phase 1 evaluations at standard.',
+     'p5a: the Advance form and its reason stay when the tool\'s refresh succeeds');
+  ok(/Desk updated/.test(p.notice()), 'and the note says the desk was read again');
+  p.api.run('submitAdvance()');
+  ok(p.count('advanceTraineePhaseV1') === 1, 'and the advance can be sent from it');
+}
+{
+  // p5a, the refresh fails: only said; the page is out of date; the form stays.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  const form = p.html();
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'advance' && p.html() === form && p.api.S.stale === true &&
+     p.alerts.some(a => /could not be refreshed/i.test(a)),
+     'p5a: when it fails, the form stays, the failure is said, and the page is out of date');
+}
+{
+  // p5b: Got it is in flight; the trainee opens File it and types; the ack then succeeds.
+  ['ok', 'fail'].forEach(function (how) {
+    const p = boot(traineeBoot());
+    p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+    p.api.run(onclickFor(p.html(), /^File it$/));
+    p.node('q1').value = 'Calm on the radio tonight.';
+    const form = p.html();
+    p.last('ackCoachingV1').ok({ ok: true });
+    if (how === 'ok') {
+      const b = traineeBoot(); b.data.nextMoves = b.data.nextMoves.slice(1);
+      p.last('refreshV1').ok({ viewer: b.viewer, data: b.data, mode: 'STAGING', mayWrite: true, error: '', errorCode: '' });
+      ok(p.api.S.screen === 'reflect' && p.html() === form && p.api.BOOT.data.nextMoves.length === 1,
+         'p5b: the reflection stays when the refresh after Got it succeeds; the desk underneath is updated');
+    } else {
+      p.last('refreshV1').fail({ message: 'Service unavailable' });
+      ok(p.api.S.screen === 'reflect' && p.html() === form && p.api.S.stale === true &&
+         p.alerts.some(a => /earlier change was saved/i.test(a)),
+         'p5b: and when it fails, the reflection stays and the Got it is said as saved');
+    }
+  });
+}
+{
+  // An FTO files coaching for one trainee, then opens another and starts a note before it answers.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.api.run('S.screen=\'main\';render()');
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note, typed while the first was sent.';
+  p.api.run('syncCoachBtn()');
+  const sheet = p.html();
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.api.S.screen === 'trainee' && p.api.S.ctx.name === 'Alex Bramble' &&
+     p.api.S.ctx.coachDraft === 'Second note, typed while the first was sent.',
+     'filing the first does not take the second sheet, or empty its draft');
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  ok(p.api.S.screen === 'trainee' && p.html() === sheet, 'nor does its refresh, succeeding');
+  p.api.run('render()');
+  ok(/Second note, typed while the first was sent\./.test(p.html()), 'the draft survives a repaint of the sheet');
+}
+{
+  // Division decides a sign-off, then opens a trainee's Advance and types before the decision answers.
+  ['approve()', 'returnSkill()'].forEach(function (call) {
+    const p = boot(divBoot());
+    p.api.run(onclickFor(p.html(), /^Decide$/));
+    p.nodes.why.value = 'Evidence meets the bar on separate days.';
+    p.api.run(call);
+    p.api.run('S.screen=\'main\';render()');
+    p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+    p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+    const form = p.html();
+    const fn = call === 'approve()' ? 'approveSignoffV1' : 'returnSignoffV1';
+    p.last(fn).ok('');
+    p.last('refreshV1').fail({ message: 'Service unavailable' });
+    ok(p.api.S.screen === 'advance' && p.html() === form && p.api.S.stale === true,
+       call + ': the decision answering does not take the Advance form typed since, even when its refresh fails');
+  });
+}
+{
+  // A stale refusal answering after the person moved on: said, and the desk is read underneath.
+  const p = boot(divBoot());
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run('approve()');
+  p.api.run('S.screen=\'main\';render()');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  const form = p.html();
+  p.last('approveSignoffV1').fail({ message: 'That row is SIGNED OFF, not OPEN. Nothing was written.' });
+  ok(p.alerts.some(a => /not OPEN/.test(a)) && p.api.S.screen === 'advance' && p.html() === form && p.count('refreshV1') === 1,
+     'a stale refusal is said; the Advance form stays, and the desk is read underneath');
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'advance' && p.html() === form && /Desk updated/.test(p.notice()), 'and stays when the read answers');
+}
+{
+  // A reflection answering after the trainee went on to their record: said, and the record stays.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.node('q2').value = 'Radio report timing.';
+  p.api.run('sendReflection()');
+  p.api.run("S.screen='main';render()");
+  p.api.run(onclickFor(p.html(), /whole record/i));
+  const rec = p.html();
+  p.last('submitReflectionV1').ok({ ref: 'RF-7' });
+  ok(p.api.S.screen === 'record' && p.html() === rec && p.alerts.some(a => /filed as RF-7/.test(a)) &&
+     p.count('refreshV1') === 1, 'a reflection filed after the trainee moved on is said, and their screen stays');
+  // Back on the desk, the receipt is shown as before.
+  const q = boot(traineeBoot());
+  q.api.run(onclickFor(q.html(), /^File it$/));
+  q.node('q2').value = 'Radio report timing.';
+  q.api.run('sendReflection()');
+  q.api.run("S.screen='main';render()");
+  q.last('submitReflectionV1').ok({ ref: 'RF-8' });
+  ok(q.api.S.screen === 'receipt' && /RF-8/.test(q.html()), 'on the desk, the receipt is shown');
+}
+{
+  // Someone who stayed on the write's screen still gets the desk, as before.
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  p.last('refreshV1').ok(refreshed(divAt('Phase 2', 'Phase 3')));
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && !/Desk updated/.test(p.notice()),
+     'a person still on the write\'s screen is shown the desk when its refresh succeeds');
+  const q = boot(divBoot());
+  q.api.run('openAddFto()');
+  q.node('af-name').value = 'Pat Example'; q.node('af-email').value = 'pat.example@example.org';
+  q.api.run('submitAddFto()');
+  q.last('addFtoV1').ok({ message: 'Pat Example is on the roster.' });
+  q.last('refreshV1').ok(refreshed(divBoot()));
+  ok(q.api.S.screen === 'main' && q.api.S.divTab === 'menu', 'and Add an FTO still lands on the Menu tab');
+}
+
+// ---------------------------------------------------------------- //
 section('Interface addition C  Advance, release and close send what the screen showed');
 // ---------------------------------------------------------------- //
 /* CONTRACT Phase 2d, interface addition C: advanceTraineePhaseV1,

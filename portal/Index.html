@@ -379,8 +379,18 @@ var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0, sta
 
 /* A write is starting. The page is busy until the server answers, and the
    count (S.act) tells a refresh asked for before now that something newer
-   has started, so its failure leaves the screen alone (see reload). */
-function beginWrite_(){ S.busy = true; S.act++; }
+   has started, so its failure leaves the screen alone (see reload).
+
+   Returned: the screen and context the write is sent from. The person may
+   go on to something else while it is in flight; its refresh is handed this
+   (reload({from: w})) and compares it with where they are when it answers,
+   and the write's own handlers use it (movedOn_) instead of sending the
+   page to the desk, so a form opened and typed into meanwhile is never
+   repainted or taken over (review4 UI 3). */
+function beginWrite_(){ S.busy = true; S.act++; return { screen: S.screen, ctx: S.ctx }; }
+/* Whether the person has gone somewhere since write w was sent: another
+   screen, or the same kind of screen for something else. */
+function movedOn_(w){ return !!w && (S.screen !== w.screen || S.ctx !== w.ctx); }
 /* The server answered a write. Read the desk again is off while a write is
    in flight (its own refresh reads the desk when it answers, and a read
    asked for meanwhile could land after it - review4 UI 2); if the page went
@@ -865,10 +875,18 @@ function sendReflection(){
   if (writeBlocked_()) return;
   var words = reflectionText_();
   if (reflectionEmpty_(words)) { syncReflectBtn(); return; }
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('send'); b.disabled = true; b.textContent = 'Sending…';
   google.script.run
-    .withSuccessHandler(function(r){ endWrite_(); S.ctx=r; S.screen='receipt'; render(); })
+    .withSuccessHandler(function(r){
+      endWrite_();
+      // Gone on to a screen that may hold something typed: say it, and read the desk underneath.
+      if (movedOn_(w) && S.screen !== 'main'){
+        alert('Your reflection was filed'+(r && r.ref ? ' as '+r.ref : '')+'.');
+        return reload({ from: w });
+      }
+      S.ctx=r; S.screen='receipt'; render();
+    })
     .withFailureHandler(function(e){ endWrite_(); b.textContent='Submit reflection'; syncReflectBtn();
       alert((e && e.message) || e); })
     .submitReflectionV1(words);
@@ -888,7 +906,7 @@ function paintReceipt(){
    a failure puts it back so it can be tried again. */
 function ack(row, btn){
   if (writeBlocked_()) return;
-  beginWrite_();
+  var w = beginWrite_();
   var restore = function(){};
   if (btn){
     // A card carries markup, a plain button only text; put back whichever it had.
@@ -901,7 +919,7 @@ function ack(row, btn){
     btn.disabled = true; btn.textContent = 'Saving…';
   }
   google.script.run
-    .withSuccessHandler(function(){ endWrite_(); reload({saved:true}); })
+    .withSuccessHandler(function(){ endWrite_(); reload({ saved: true, from: w }); })
     .withFailureHandler(function(e){
       endWrite_();
       restore();
@@ -1088,7 +1106,7 @@ function submitCoaching(name){
   if (writeBlocked_()) return;
   var note = (el('coach-note') && el('coach-note').value || '').trim();
   if (note.length < 8) { alert('Type the coaching note.'); return; }
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   var sheet = S.ctx;
@@ -1099,8 +1117,7 @@ function submitCoaching(name){
       // pre-filled with File coaching on, if the refresh below failed.
       clearCoachDraft_(name, sheet);
       alert((r && r.message) || 'Coaching filed.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
@@ -1112,7 +1129,9 @@ function submitCoaching(name){
 }
 function clearCoachDraft_(name, sheet){
   if (sheet) sheet.coachDraft = '';
-  if (S.ctx) S.ctx.coachDraft = '';
+  // Only this trainee's: the sheet up now may be another's, with a note
+  // typed on it while this one was being filed (review4 UI 3).
+  if (S.ctx && normMatch(S.ctx.name, name)) S.ctx.coachDraft = '';
   [BOOT.data && BOOT.data.trainees, BOOT.data && BOOT.data.people].forEach(function(list){
     (list || []).forEach(function(p){ if (p && normMatch(p.name, name)) p.coachDraft = ''; });
   });
@@ -1122,15 +1141,14 @@ function submitAssign(traineeName){
   var sel = el('asg-fto');
   var fto = sel && sel.value ? String(sel.value).trim() : '';
   if (!fto) { alert('Pick a training officer.'); return; }
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('asg-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || 'Assigned.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
@@ -1782,20 +1800,19 @@ function submitAdvance(){
   if (!t.name) return;
   var why = (el('adv-why') && el('adv-why').value || '').trim();
   if (why.length < 8) { alert('Type why you are advancing them.'); return; }
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('adv-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || 'Advanced.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
       var msg = (e && e.message) || String(e);
-      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       if (b) { b.textContent = 'Advance to '+(t.nextPhase||''); }
       syncLifeBtns('adv');
       alert(msg);
@@ -1883,20 +1900,19 @@ function submitRelease(){
   var why = (el('rel-why') && el('rel-why').value || '').trim();
   if (why.length < 8) { alert('Type why they are cleared for independent partner duty.'); return; }
   if (!confirm('Clear '+(t.name||'this trainee')+' for independent partner duty? This cannot be undone from Field Training.')) return;
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('rel-go');
   if (b) { b.disabled = true; b.textContent = 'Clearing…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || 'Cleared for independent partner duty.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
       var msg = (e && e.message) || String(e);
-      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       if (b) { b.textContent = 'Clear for independent partner duty'; }
       syncLifeBtns('rel');
       alert(msg);
@@ -1929,20 +1945,19 @@ function submitCloseTrainee(){
   var why = (el('close-why') && el('close-why').value || '').trim();
   if (why.length < 8) { alert('Type why training is ending.'); return; }
   if (!confirm('Close '+(t.name||'this trainee')+' out of training? They will stop getting Monday updates.')) return;
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('close-go');
   if (b) { b.disabled = true; b.textContent = 'Closing…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || 'Closed out of training.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
       var msg = (e && e.message) || String(e);
-      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       if (b) { b.textContent = 'End training / close'; }
       syncLifeBtns('close');
       alert(msg);
@@ -1989,8 +2004,8 @@ function sendAck(){
   if (writeBlocked_()) return;
   var why = el('ackwhy').value.trim();
   if (why.length < 8) { alert('Say what you are doing about it.'); return; }
-  beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
-  google.script.run.withSuccessHandler(function(){ endWrite_(); S.screen='main'; reload({saved:true}); })
+  var w = beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
+  google.script.run.withSuccessHandler(function(){ endWrite_(); reload({ saved: true, from: w }); })
     .withFailureHandler(function(e){ endWrite_(); b.disabled=false; b.textContent='Record it';
       alert(e.message||e); })
     .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7);
@@ -2049,20 +2064,19 @@ function submitAcceptSkill(){
   var c = S.ctx || {};
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are accepting this.'); return; }
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('acceptGo');
   if (b){ b.disabled = true; b.textContent = 'Saving on tracker…'; }
   google.script.run
     .withSuccessHandler(function(msg){
       endWrite_();
       alert(msg || 'Accepted on the tracker.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
       var msg = (e && e.message) || String(e);
-      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       if (b){ b.textContent = 'Accept on tracker'; syncAcceptBtn(); }
       alert(msg);
     })
@@ -2134,15 +2148,14 @@ function submitAddTrainee(){
   if (!email || email.indexOf('@') < 1) { alert('Type a work email.'); return; }
   if (!level) { alert('Pick a level.'); return; }
 
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('at-go');
   if (b) { b.disabled = true; b.textContent = 'Adding…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || (name + ' is in training.'));
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
@@ -2197,16 +2210,15 @@ function submitAddFto(){
   if (!name) { alert('Type their full name.'); return; }
   if (!email || email.indexOf('@') < 1) { alert('Type a work email.'); return; }
 
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('af-go');
   if (b) { b.disabled = true; b.textContent = 'Adding…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || (name + ' is on the roster.'));
-      S.divTab = 'menu';
-      S.screen = 'main';
-      reload();
+      if (!movedOn_(w)) S.divTab = 'menu';
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
@@ -2272,7 +2284,13 @@ function staleRefusal_(msg){
   for (var i = 0; i < STALE_REFUSALS_.length; i++) if (STALE_REFUSALS_[i].test(m)) return true;
   return false;
 }
-function refreshAfterStale_(msg){
+function refreshAfterStale_(msg, w){
+  // Gone on to something else while the write was in flight: that screen,
+  // and anything typed on it, stays; the desk is read underneath (review4 UI 3).
+  if (movedOn_(w)){
+    alert(msg + '\n\nThe desk will be read again. What you are doing now is left as it is.');
+    return reload({ from: w });
+  }
   alert(msg + '\n\nThe desk will now reload to show it as it is now.');
   S.screen = 'main';
   paint(hero('Division desk', 'Refreshing…', 'Reading the desk as it is now.'));
@@ -2282,18 +2300,18 @@ function approve(){
   if (writeBlocked_()) return;
   var why = el('why').value.trim();
   if (why.length < 8) { alert('Type why you are approving this.'); return; }
-  beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
+  var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ret')) el('ret').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
       endWrite_();
       if (msg) alert(msg);
       // Saved without a word of its own only when the server sent none.
-      S.screen='main'; reload({saved: !msg});
+      reload({ saved: !msg, from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
       var msg = (e && e.message) || String(e);
-      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       b.textContent='Approve sign-off'; syncDecideBtns();
       alert(msg); })
     .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
@@ -2302,18 +2320,18 @@ function returnSkill(){
   if (writeBlocked_()) return;
   var why = el('why').value.trim();
   if (why.length < 8) { alert('Type why you are returning this.'); return; }
-  beginWrite_(); var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
+  var w = beginWrite_(); var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ap')) el('ap').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
       endWrite_();
       if (msg) alert(msg);
       // Saved without a word of its own only when the server sent none.
-      S.screen='main'; reload({saved: !msg});
+      reload({ saved: !msg, from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
       var msg = (e && e.message) || String(e);
-      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       b.textContent='Return for more evidence'; syncDecideBtns();
       alert(msg); })
     .returnSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
@@ -2533,7 +2551,7 @@ function menuBusy_(row){
 }
 function refreshQueue(row){
   if (writeBlocked_()) return;
-  beginWrite_();
+  var w = beginWrite_();
   var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
@@ -2542,7 +2560,7 @@ function refreshQueue(row){
       // stays up and the row must not sit on "Working…" (review3 UI 1).
       endWrite_(); done();
       alert((r && r.message) || 'Done.');
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){ endWrite_(); done(); alert((e && e.message) || e); })
     .refreshValidationQueueV1();
@@ -2551,7 +2569,7 @@ function refreshQueue(row){
 function syncMatrixEvidence(row){
   if (writeBlocked_()) return;
   if (!confirm('Recount the skills matrix from the evidence log, mark skills READY when the bars are met, then refresh the sign-off queue?')) return;
-  beginWrite_();
+  var w = beginWrite_();
   var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
@@ -2560,7 +2578,7 @@ function syncMatrixEvidence(row){
       // stays up and the row must not sit on "Working…" (review3 UI 1).
       endWrite_(); done();
       alert((r && r.message) || 'Done.');
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){ endWrite_(); done(); alert((e && e.message) || e); })
     .syncMatrixFromEvidenceV1();
@@ -2632,15 +2650,14 @@ function clearFormWait(){
   if (!p) return;
   var why = (el('formReviewWhy') && el('formReviewWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are clearing this from the desk.'); return; }
-  beginWrite_();
+  var w = beginWrite_();
   var b = el('fw-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || 'Cleared.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_();
@@ -2780,13 +2797,12 @@ function doSettle(decision){
   if (decision === 'KEEP_ROW' && !(Number(c.keepRow) > 0)) {
     alert('Pick which row stands first.'); return;
   }
-  beginWrite_(); syncSettleBtns();
+  var w = beginWrite_(); syncSettleBtns();
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
       alert((r && r.message) || 'Settled.');
-      S.screen = 'main';
-      reload();
+      reload({ from: w });
     })
     .withFailureHandler(function(e){
       endWrite_(); syncSettleBtns();
@@ -2881,8 +2897,9 @@ function recCard(s, isCurrent){
 }
 
 /* Re-read the desk. Each call is numbered (S.act, shared with beginWrite_),
-   and remembers the screen it was asked from, so its failure can tell
-   whether the person has started anything since.
+   and remembers the screen it was asked from - after a write, the screen
+   and context that write was sent from (reload({from: w})) - so its answer
+   can tell whether the person has moved on or started anything since.
 
    reload({saved:true}) is only for a save that showed no message of its own
    ("Got it", "Record it", approve/return when the server sent no text, Back
@@ -2914,7 +2931,11 @@ function reload(opt){
   var saved = !!(opt && opt.saved);
   var seq = ++S.act;
   S.reloadSeq = seq;
-  var screen0 = S.screen, ctx0 = S.ctx;
+  // Where the person was: where the write that asked for this was sent from
+  // (beginWrite_), or else here. A person still there is shown the desk;
+  // one who has moved on keeps their screen (review4 UI 3).
+  var from = (opt && opt.from) || { screen: S.screen, ctx: S.ctx };
+  var screen0 = from.screen, ctx0 = from.ctx;
   google.script.run.withSuccessHandler(function(r){
     // A newer refresh is on its way; its answer is the one to show.
     if (S.reloadSeq !== seq) return;
