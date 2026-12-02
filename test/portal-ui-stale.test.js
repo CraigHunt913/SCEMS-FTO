@@ -262,6 +262,18 @@ function twoNotesBoot() {
   ok(!SAVED.test(p.alerts.slice(n).join('\n')), 'nor after a newer write that was refused');
 }
 {
+  // A refresh asked for while a write is already in flight: that write is newer than any "saved".
+  const p = boot(divBoot());
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run('approve()');
+  p.api.run('reload({saved:true})');
+  const n = p.alerts.length;
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'signoff' && !SAVED.test(p.alerts.slice(n).join('\n')),
+     'nor while a write that started before the refresh is still in flight');
+}
+{
   // The reviewer's P7b: only navigation since the silent save. It is said, as the earlier change.
   const p = boot(traineeBoot());
   p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
@@ -341,6 +353,173 @@ function takeoverSays(p, label, savedExpected) {
   pending.fail({ message: 'Service unavailable' });
   ok(p.api.S.screen === 'person' && !SAVED.test(p.alerts.slice(n).join('\n')),
      'after a menu tool, the alert-only failure makes no "saved" claim either');
+}
+
+// ---------------------------------------------------------------- //
+section('review3 UI 4  A refresh that succeeds does not take the screen from a person who moved on');
+// ---------------------------------------------------------------- //
+/* reload() used to set S.screen = 'main' and repaint whatever the person was
+   doing: a trainee half way through a reflection, or a typed Advance reason,
+   was lost when the refresh came back. */
+{
+  // The reviewer's P7: Got it, then File it and typing, then the refresh answers.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q2.value = 'Radio report timing.';
+  const before = p.html();
+  const b = traineeBoot(); b.data.nextMoves = b.data.nextMoves.slice(1);   // the note is acknowledged
+  pending.ok({ viewer: b.viewer, data: b.data, mode: 'STAGING', mayWrite: true, error: '', errorCode: '' });
+  ok(p.api.S.screen === 'reflect' && p.html() === before && p.nodes.q2.value === 'Radio report timing.',
+     'the reflection form stays, with what was typed');
+  ok(p.api.BOOT.data.nextMoves.length === 1, 'the desk underneath is updated');
+  ok(/Desk updated/i.test(p.notice()), 'and a small notice says so');
+  p.api.run('sendReflection()');
+  ok(p.count('submitReflectionV1') === 1, 'the reflection can still be filed (the page is not stale)');
+}
+{
+  // The reviewer's P5: a typed Advance reason on Division.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  pending.ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'advance' && p.nodes['adv-why'].value === 'All Phase 1 evaluations at standard.',
+     'a typed Advance reason stays');
+  ok(/Desk updated/i.test(p.notice()) && onclickFor(p.notice(), /Show the desk as it is now/) !== null,
+     'the notice offers the desk as it is now');
+  p.api.run(onclickFor(p.notice(), /Show the desk as it is now/));
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && !/Desk updated/i.test(p.notice()),
+     'which shows the desk and takes the notice away');
+}
+{
+  // A write in flight keeps its screen and busy state; its own refresh then shows the desk.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  const btn = p.nodes['adv-go'].textContent;
+  pending.ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'advance' && p.api.S.busy === true && p.nodes['adv-go'].textContent === btn,
+     'a refresh answering while a write is in flight leaves that write\'s screen alone');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()), 'and the write\'s own refresh shows the desk');
+}
+{
+  // The same, when the newer write started from the desk itself (a second menu tool still running).
+  const p = boot(divBoot());
+  p.api.run("setDivTab('menu')");
+  const r1 = menuRow('READY skills missing from OPEN'), r2 = menuRow('Logged skills stuck IN PROGRESS');
+  p.api.run('refreshQueue(this)', r1);
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('syncMatrixEvidence(this)', r2);
+  const before = p.html();
+  const b = divBoot(); b.data.queue = []; b.data.queueCount = 0;    // a repaint would say "Queue clear"
+  pending.ok(refreshed(b));
+  ok(p.html() === before && r2.disabled === true && /Working/.test(r2.m.textContent),
+     'a tool still running keeps its "Working…" row; the desk is not repainted under it');
+}
+{
+  // The same kind of screen for someone else counts as moving on.
+  const b = divBoot();
+  b.data.people.push(Object.assign({}, b.data.people[0], { name: 'Alex Bramble', phase: 'Phase 3', nextPhase: 'Phase 4' }));
+  const p = boot(b);
+  p.api.run('openPerson(0)');
+  p.api.run('reload()');
+  const pending = p.last('refreshV1');
+  p.api.run("S.screen='main';render()");
+  p.api.run('openPerson(1)');
+  const before = p.html();
+  pending.ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'person' && p.api.S.ctx.name === 'Alex Bramble' && p.html() === before,
+     'another person\'s sheet opened since is left as it is');
+}
+{
+  // Only a tab changed on the desk: nothing typed there, so the desk is shown as it is now.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run("setDivTab('people')");
+  const b = divBoot(); b.data.people[0].phase = 'Phase 2';
+  pending.ok(refreshed(b));
+  ok(p.api.S.screen === 'main' && p.api.S.divTab === 'people' && /Phase 2/.test(p.html()) && !/Desk updated/i.test(p.notice()),
+     'on the desk itself the refresh repaints it, on the same tab');
+}
+{
+  // Nothing newer: the desk is shown, as before.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const b = traineeBoot(); b.data.nextMoves = b.data.nextMoves.slice(1);
+  p.last('refreshV1').ok({ viewer: b.viewer, data: b.data, mode: 'STAGING', mayWrite: true, error: '', errorCode: '' });
+  ok(p.api.S.screen === 'main' && !/Got it/.test(p.html()) && !/Desk updated/i.test(p.notice()),
+     'with nothing started since, the desk is repainted with what the refresh read');
+}
+{
+  // An older refresh answering after a newer one was asked for is not shown.
+  const p = boot(divBoot());
+  p.api.run('reload()');
+  const older = p.last('refreshV1');
+  p.api.run('reload()');
+  const newer = p.last('refreshV1');
+  const b2 = divBoot(); b2.data.people[0].phase = 'Phase 3';
+  newer.ok(refreshed(b2));
+  const b1 = divBoot(); b1.data.people[0].phase = 'Phase 2';
+  older.ok(refreshed(b1));
+  ok(p.api.BOOT.data.people[0].phase === 'Phase 3', 'an older answer arriving last does not overwrite the newer one');
+}
+{
+  // An unreadable tracker is still said at once, whatever the person was doing.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  pending.ok({ viewer: { email: 'jamie@example.org', role: 'NONE', name: '', ok: false, why: 'x' }, data: {},
+               mode: 'STAGING', mayWrite: false, error: 'The tracker spreadsheet is in the Drive trash.',
+               errorCode: 'BOOK_TRASHED' });
+  ok(/Drive trash/i.test(p.html()) && !/In your own words/.test(p.html()),
+     'a refresh that says the tracker cannot be read shows that, not the old form');
+}
+{
+  // "Could not refresh" holds nothing typed: a refresh that succeeds while it is up shows the desk.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r0 = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  r0.fail({ message: 'Service unavailable' });                       // stale, the advance still in flight
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('refreshQueue(null)');                                     // blocked: goes to "Could not refresh"
+  ok(p.api.S.screen === 'refreshFailed', 'a write from the stale page goes to "Could not refresh"');
+  r1.ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && !p.api.S.stale,
+     'and the advance\'s own refresh, succeeding, shows the desk in its place');
+}
+{
+  // The notice belongs to the screen it was shown on.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  pending.ok(refreshed(divBoot()));
+  ok(/Desk updated/i.test(p.notice()), 'shown on the sheet the person was on');
+  p.api.run('openAdvance()');
+  ok(!/Desk updated/i.test(p.notice()), 'and gone once they move to another screen');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

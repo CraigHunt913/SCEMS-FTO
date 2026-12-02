@@ -487,17 +487,7 @@ function render(){
   }
 }
 function renderInner_(){
-  /* LIVE is the system doing its job and wants no badge at all. Emptying the
-     text was not enough: the chip keeps its border, background and padding, so
-     what shipped was a small amber lozenge with nothing written in it, sitting
-     where a warning goes. An empty warning is worse than no warning. */
-  var chip = el('mode');
-  var label = BOOT.mode === 'STAGING' ? (isPractice() ? 'Staging' : 'Staging · read only')
-            : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);
-  chip.textContent = label;
-  chip.style.display = label ? '' : 'none';
-  el('foot').innerHTML = footHtml_();
-  showNotice_(BOOT.error || S.screen === 'refreshFailed' ? '' : noticeHtml_());
+  paintChrome_();
 
   var v = BOOT.viewer || {}, d = BOOT.data || {};
   if (BOOT.error) return paintBookError();
@@ -534,11 +524,36 @@ function renderInner_(){
 }
 function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }
 
+/* Everything around the screen: the mode chip, the footer and the notice
+   strip. Painting it never touches the screen itself (see reload). */
+function paintChrome_(){
+  /* LIVE is the system doing its job and wants no badge at all. Emptying the
+     text was not enough: the chip keeps its border, background and padding, so
+     what shipped was a small amber lozenge with nothing written in it, sitting
+     where a warning goes. An empty warning is worse than no warning. */
+  var chip = el('mode');
+  var label = BOOT.mode === 'STAGING' ? (isPractice() ? 'Staging' : 'Staging · read only')
+            : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);
+  chip.textContent = label;
+  chip.style.display = label ? '' : 'none';
+  el('foot').innerHTML = footHtml_();
+  showNotice_(BOOT.error || S.screen === 'refreshFailed' ? '' : noticeHtml_());
+}
+
 /* The strip under the bar, outside the screen itself: filling it never
    repaints the screen, so nothing typed on it is lost. */
 function showNotice_(h){ var n = el('notice'); if (n) n.innerHTML = h || ''; }
 function noticeHtml_(){
-  if (!S.stale) return '';
+  if (!S.stale){
+    // "Desk updated" belongs to the screen it was said on (S.updatedOn).
+    if (S.updatedOn && S.updatedOn === S.screen)
+      return '<div class="note n-info"><b>Desk updated</b>The desk was read again while this screen was open, '+
+        'so what is on it may be from before.'+
+        '<button type="button" class="more" style="margin:10px 0 0" onclick="S.screen=\'main\';render()">'+
+        'Show the desk as it is now</button></div>';
+    S.updatedOn = '';
+    return '';
+  }
   return '<div class="note n-warn"><b>Out of date</b>The desk could not be read again'+
     (S.staleWhy ? ' ('+esc(S.staleWhy)+')' : '')+'. What is on screen may be out of date, so changes '+
     'are paused until it can be read.'+
@@ -2810,18 +2825,45 @@ function recCard(s, isCurrent){
    happened - and it may be "Nothing added" - so it calls a plain reload(),
    as does the stale-refusal path, where nothing was written: no claim
    either way (review3 UI 3). */
+/* Take one refreshV1 answer into BOOT. A read that succeeded means nothing
+   on the page is stale any more. */
+function takeRefresh_(r){
+  r = r || {};
+  BOOT.viewer = r.viewer || BOOT.viewer;
+  BOOT.data = r.data || {};
+  BOOT.mode = r.mode || BOOT.mode;
+  takeMayWrite_(r);
+  if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
+  BOOT.error = r.error || '';
+  BOOT.errorCode = r.errorCode || '';
+  BOOT.deferred = false;
+  S.stale = false;
+}
+
 function reload(opt){
   var saved = !!(opt && opt.saved);
   var seq = ++S.act;
   S.reloadSeq = seq;
   var screen0 = S.screen, ctx0 = S.ctx;
   google.script.run.withSuccessHandler(function(r){
-    r = r || {};
-    BOOT.viewer = r.viewer || BOOT.viewer; BOOT.data = r.data || {}; BOOT.mode = r.mode || BOOT.mode;
-    takeMayWrite_(r);
-    if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
-    BOOT.error = r.error || ''; BOOT.errorCode = r.errorCode || ''; BOOT.deferred = false;
-    S.stale = false;
+    // A newer refresh is on its way; its answer is the one to show.
+    if (S.reloadSeq !== seq) return;
+    takeRefresh_(r);
+    // The person has moved on since this was asked for: a write started (and
+    // may still be in flight), or they are on another screen, or the same
+    // kind of screen for something else. Repainting would throw away what
+    // they typed there (review3 UI 4), so the desk underneath is updated and
+    // the strip under the bar says so. The desk itself holds nothing typed,
+    // so it is repainted unless a write has started from it; so is "Could
+    // not refresh". A tracker that cannot be read is said at once, whatever
+    // the screen.
+    var newer = S.act !== seq || S.busy;
+    var away = S.screen !== 'main' && S.screen !== 'refreshFailed' && (S.screen !== screen0 || S.ctx !== ctx0);
+    if (!BOOT.error && (newer || away)){
+      S.updatedOn = S.screen;
+      paintChrome_();
+      return;
+    }
     S.screen = 'main'; render();
   }).withFailureHandler(function(e){
     var why = String((e && e.message) || e || 'unknown');
@@ -2875,19 +2917,12 @@ function paintRefreshFailed(){
 
 function startLine(){
   showNotice_('');
+  S.reloadSeq = ++S.act;   // any refresh still pending is older than this one
   paint(hero('Field Training', 'Opening…',
     'Loading your desk. If Google asks for permission, allow it — then this page continues.'));
   google.script.run
     .withSuccessHandler(function(r){
-      BOOT.viewer = r.viewer || BOOT.viewer;
-      BOOT.data = r.data || {};
-      BOOT.mode = r.mode || BOOT.mode;
-      takeMayWrite_(r);
-      if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
-      BOOT.error = r.error || '';
-      BOOT.errorCode = r.errorCode || '';
-      BOOT.deferred = false;
-      S.stale = false;
+      takeRefresh_(r);
       S.screen = 'main';
       render();
       // Inbox is heavy (FormApp / response tabs) — fill it in the background.
