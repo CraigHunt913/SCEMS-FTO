@@ -812,7 +812,57 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  trigger), so identity inside a job resolves exactly as it did before. */
 function clockTriggerOnlyV20_8_(handler, e) {
   if (triggerEventIsGenuineV20_8_(handler, e)) return '';
-  return editorOnlyV20_8_(handler);
+  var deny = editorOnlyV20_8_(handler);
+  // v20.8 (C3). A refused event that carried a triggerUid looks like a real
+  // time-driven trigger whose id this project does not recognise for this job
+  // (a stale or re-created trigger, or one bound to another handler). If that
+  // ever happens live, every scheduled run of the job is refused, the
+  // heartbeat included, so say so loudly: an ERROR row that the health check
+  // and the HOME status line report as a BLOCKER. The check above is NOT
+  // relaxed, and nothing is mailed from here.
+  if (deny && e && typeof e === 'object' && e.triggerUid !== undefined && e.triggerUid !== null &&
+      String(e.triggerUid) !== '') {
+    var mine = 0, total = 0;
+    try {
+      (ScriptApp.getProjectTriggers() || []).forEach(function (t) {
+        total++;
+        try { if (t.getHandlerFunction() === handler) mine++; } catch (e2) {}
+      });
+    } catch (e3) {}
+    systemLog_('ERROR', CLOCK_JOB_REFUSED_V20_8,
+      handler + ' | refused: its event carried a trigger id that is not one of this project\'s ' + handler +
+      ' triggers (' + mine + ' installed for it, ' + total + ' in all), so the job did not run. ' +
+      'Fix: run repairAllTriggersNow() from the script editor, then confirm the next run on ' + TAB.LOG + '.');
+  }
+  return deny;
+}
+
+/** The 18 SYSTEM LOG event a refused scheduled job writes (C3). */
+var CLOCK_JOB_REFUSED_V20_8 = 'CLOCK JOB REFUSED';
+
+/** v20.8 (C3). READ-ONLY. CLOCK JOB REFUSED rows on 18 SYSTEM LOG in the last
+ *  `hours` (default 48), one entry per job: [{ job, count, last }], newest
+ *  first. Reads the log from the bottom up and stops at the first older row. */
+function recentClockRefusalsV20_8_(hours) {
+  var out = [], seen = {};
+  var sh = getSheetOrNullV20_1_(TAB.LOG);
+  if (!sh) return out;
+  var cutoff = new Date().getTime() - (hours || 48) * 3600000;
+  var end = sh.getLastRow();
+  while (end >= 5) {
+    var start = Math.max(5, end - 499);
+    var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var when = parseDateSafeV20_1_(rows[i][0]);
+      if (when && when.getTime() < cutoff) return out;
+      if (!when || String(rows[i][2] || '').trim() !== CLOCK_JOB_REFUSED_V20_8) continue;
+      var job = String(rows[i][3] || '').split('|')[0].trim() || '(job not named)';
+      if (!seen[job]) { seen[job] = { job: job, count: 0, last: when }; out.push(seen[job]); }
+      seen[job].count++;
+    }
+    end = start - 1;
+  }
+  return out;
 }
 
 /** v20.8 (TRK-SEC). First statement of the form-submit and edit handlers
@@ -959,7 +1009,14 @@ function homeStatusLineV20_8_(lastForm) {
   var was = lastForm;
   if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
-  var line = (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
+  // v20.8 (C3): a scheduled job that refused its own trigger in the last 48
+  // hours leads the line, with the fix.
+  var refused = [];
+  try { refused = recentClockRefusalsV20_8_(48).map(function (r) { return r.job; }); } catch (e) {}
+  var line = (refused.length
+      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : run repairAllTriggersNow() from the editor   |   '
+      : '') +
+    (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
     '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
   cell.setValue(line);
   return line;
@@ -1163,15 +1220,39 @@ function flagReviewLogV20_2_(sh) {
   return null;
 }
 
+/** v20.8 (C5). How many rows, from row 5 down, hold the per-trainee block of
+ *  a view tab, for READERS. 09 TRAINEE VIEW: to its last row. 13 AUDIT: to its
+ *  last row, but never into the FLAG REVIEW LOG under the matrix, so a log
+ *  entry is never read as a trainee. Readers used to stop at a fixed 40 rows
+ *  (5..44). The formula block writers (redoAuditTabV20_1, ackFlagStyleV20_1_,
+ *  unwrapAuditFormulasV20_1) keep their own 40-row block. */
+function viewRowCountV20_8_(sh) {
+  if (!sh) return 0;
+  var last = sh.getLastRow();
+  if (sh.getName() === TAB.AUDIT) {
+    var log = flagReviewLogV20_2_(sh);
+    if (log) last = Math.min(last, log.headerRow - 2);     // the row above the FLAG REVIEW LOG title
+  }
+  return Math.max(last - 4, 0);
+}
+
+/** v20.8 (C5). Rows 5..n of a view tab, `width` columns wide ([] when empty). */
+function viewRowsV20_8_(sh, width) {
+  var n = viewRowCountV20_8_(sh);
+  return n ? sh.getRange(5, 1, n, width).getValues() : [];
+}
+
 /** Every currently burning flag on tab 13, read-only. */
 function burningFlagsV20_2_() {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   var out = [];
   if (!sh) return out;
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = sh.getRange(5, 1, 40, 1).getDisplayValues();
-  var vals = sh.getRange(5, 2, 40, 6).getDisplayValues();
-  for (var i = 0; i < 40; i++) {
+  var n = viewRowCountV20_8_(sh);                 // v20.8 (C5): every matrix row, not 40
+  if (!n) return out;
+  var names = sh.getRange(5, 1, n, 1).getDisplayValues();
+  var vals = sh.getRange(5, 2, n, 6).getDisplayValues();
+  for (var i = 0; i < n; i++) {
     var who = String(names[i][0] || '').trim();
     if (!who) continue;
     for (var c = 0; c < 6; c++) {
@@ -1435,9 +1516,24 @@ function healthCheckV20_2() {
   guard(function () {
     var n = masterTraineeRowsV20_1_().length;
     if (n > 40) {
-      add('BLOCKER', n + ' trainees on the master, but most readers only see the first 40. ' +
+      // v20.8 (C5): the readers now read every row; the limit that remains is
+      // the 40-row formula blocks of the engine and the view tabs.
+      add('BLOCKER', n + ' trainees on the master, but the status engine and the view tabs (06, 07, 08, 09, 13) ' +
+        'carry formulas for the first 40 rows only. ' +
         'Trainee 41 onward gets no reminder, no status card, no digest line and no skill matrix.', '');
     }
+  });
+
+  // v20.8 (C3): a scheduled job refused its own trigger. Nothing else reports
+  // it, and while it lasts the job never runs.
+  guard(function () {
+    recentClockRefusalsV20_8_(48).forEach(function (r) {
+      add('BLOCKER', 'Scheduled job ' + r.job + ' refused its own trigger ' + r.count + ' time(s) in the ' +
+        'last 48 hours (latest ' + dateKeyV20_1_(r.last) + '), so it did not run: the trigger id it was fired ' +
+        'with is not one this project recognises for ' + r.job + '. Run repairAllTriggersNow() from the ' +
+        'script editor, then confirm its next run on ' + TAB.LOG + ' (' + CLOCK_JOB_REFUSED_V20_8 + ' rows).',
+        'repairAllTriggersNow');
+    });
   });
 
   guard(function () {
@@ -2276,7 +2372,9 @@ function traineeRecordV19_(name) {
         fto: String(rows[i][4] || '').trim(),
         phase: String(rows[i][6] || '').trim(),
         status: String(rows[i][7] || '').trim(),
-        email: String(rows[i][8] || '').trim()
+        email: String(rows[i][8] || '').trim(),
+        // v20.8 (rule B' R2): column J, PHASE START DATE; null when blank or unreadable
+        phaseStart: parseDateSafeV20_1_(rows[i][9])
       };
     }
   }
@@ -3233,10 +3331,13 @@ function handoverPairsV20_8_(resps, times) {
  *       LOCK BUSY rows onHubFormSubmit writes). A ledger row that names a
  *       scanned response-tab row (by its LOCK BUSY detail, or by the sheet id
  *       and timestamp in its ledger key) is the SAME response as that row: it
- *       is listed but not counted again, and when the scan finds that response
- *       already on the RAW tab it is not lost at all (mark it RECONCILED).
- *       Only a ledger row the scan cannot place is counted on its own.
- *  Returns { total, lines }. */
+ *       is listed but not counted again, and when the scan finds a FAILED
+ *       row's response already on the RAW tab it is not lost at all (mark it
+ *       RECONCILED). A RECEIVED row whose response is on the RAW tab was
+ *       mirrored but never routed (v20.8 C4): it is counted, with the advice to
+ *       check the alert / queue item first. A ledger row the scan cannot
+ *       place is counted on its own.
+ *  Returns { total, lines, unrouted }. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
@@ -3287,6 +3388,7 @@ function hubFormGapsV20_8_(ledger) {
     tabLines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
   });
 
+  var unrouted = 0;
   if (ledger && ledger.ok) {
     var stuck = [], own = 0;
     ledger.rows.forEach(function (r, i) {
@@ -3297,11 +3399,22 @@ function hubFormGapsV20_8_(ledger) {
       var key = String(r[ledger.col['LEDGER KEY']] || '');
       var m = detail.match(/Response is on "([^"]+)" row (\d+)/);
       var at = (m && scanned[m[1] + '|' + m[2]]) || scanned[key.split('-').slice(0, 3).join('-')] || null;
+      // v20.8 (C4). A RECEIVED row whose response IS on the RAW tab is an
+      // execution that died between mirror_() and the VALIDATED mark: the
+      // routing step (urgentAlerts_, the queue item, decisionAlerts_) never
+      // ran. That is not "not lost", and a replay would skip it (it is on the
+      // RAW tab), so it stays counted and a person checks the routing. A
+      // FAILED row (LOCK BUSY) never reached mirror_(); its response can only
+      // be on the RAW tab through a backfill, which routes it.
+      var mirroredUnrouted = !!(at && !at.missing && st === 'RECEIVED');
       var note = !at ? ''
         : at.missing ? '  [same response as "' + at.tab + '" row ' + at.row + ' below; counted once]'
+        : mirroredUnrouted ? '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
+          '): mirrored but routing not confirmed: check the alert / 12 DECISION QUEUE item before marking RECONCILED]'
         : '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
           '): not lost; mark this ledger row RECONCILED]';
-      if (!at) own++;
+      if (!at || mirroredUnrouted) own++;
+      if (mirroredUnrouted) unrouted++;
       stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
         detail.slice(0, 140) + note);
     });
@@ -3309,11 +3422,15 @@ function hubFormGapsV20_8_(ledger) {
       lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished' +
         (own < stuck.length ? ' (' + (stuck.length - own) + ' of them matched to a response-tab row; each response counted once)' : ''));
       stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
+      if (unrouted) {
+        lines.push('      ' + unrouted + ' of these are already on the RAW tab but their routing was not confirmed: ' +
+          'do NOT replay them; check the alert / 12 DECISION QUEUE item by hand, then mark the ledger row RECONCILED.');
+      }
       total += own;
     }
   }
   tabLines.forEach(function (x) { lines.push(x); });
-  return { total: total, lines: lines };
+  return { total: total, lines: lines, unrouted: unrouted };
 }
 
 /** Replays one form response through its owning handler. Idempotent:
@@ -3441,9 +3558,10 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 
 
 /* ---- ported from zz (effective winner) ---- */
-/** Override. Same behaviour as before for EMT and AEMT. Paramedic release
- *  now requires both the Division Chief of Training and the Medical
- *  Director before the queue item can close. */
+/** Override. Same behaviour as before for EMT and Advanced EMT. A Paramedic
+ *  Phase-4 release requires both the Division Chief of Training and the
+ *  Medical Director (rule B', owner decision D-2) before the queue item can
+ *  close. */
 function decisionAlerts_(v) {
   var filedBy = String(v[1] || '').trim();
   var role    = String(v[2] || '').trim();
@@ -3486,51 +3604,66 @@ function decisionAlerts_(v) {
   var dual = needsDualSignoffV19_(trainee, itemType);
 
   // ---------- paramedic release : two keys required ----------
+  // v20.8 (rule B', owner decision D-2): Paramedic only. releaseKeysV20_8_
+  // reads the keys exactly as the portal does: the window opens at the first
+  // open Advancement row (the row closed here), each role's newest filing in
+  // it decides, and only Approved / Released made in Phase 4, by two
+  // different people, counts.
   if (dual) {
-    var openedMs = 0;
-    if (qRow > 0) {
-      var filed = S.getSheetByName(TAB.QUEUE).getRange(qRow, 1).getValue();
-      if (filed instanceof Date) openedMs = filed.getTime();
+    var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
+    var rk = releaseKeysV20_8_(trainee);
+    qRow = rk.queueRow;
+    var levelText = (rec && normalizeNameV20_1_(rec.level) === normalizeNameV20_1_(DUAL_SIGNOFF_LEVEL_V19))
+      ? rec.level
+      : (!rec ? 'not found on ' + TAB.MASTER
+              : (rec.level ? 'LEVEL "' + rec.level + '" not recognised' : 'LEVEL blank on ' + TAB.MASTER)) +
+        ', treated as ' + DUAL_SIGNOFF_LEVEL_V19;
+    var roleN = normalizeNameV20_1_(role);
+    var roleOf = roleN === normalizeNameV20_1_(TR) ? TR : (roleN === normalizeNameV20_1_(MDR) ? MDR : '');
+    var notKeyWhy = '';
+    if (!roleOf) {
+      notKeyWhy = 'the role "' + role + '" is not one of the two release roles (' + TR + ', ' + MDR + ')';
+    } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
+      notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
+    } else if (normalizeNameV20_1_(phaseNow) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+      notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
     }
-    var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
-    var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
-    var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
-    // v20.8 (CONTRACT rule B): this filing counts as a key only if it approves
-    // or releases. Anything else is kept on 16 DECISIONS RAW and logged; the
-    // release stays refused until a qualifying filing arrives.
-    var thisIsKey = releaseKeyDecisionV20_8_(itemType, decision);
-    var notKeyWhy = thisIsKey ? '' :
-      'The filing by ' + filedBy + ' (' + role + ') with decision "' + decision + '" is NOT A RELEASE KEY: ' +
-      'only Approved or Released on an Advancement review counts. It is kept on 16 DECISIONS RAW.';
+    var thisIsKey = !notKeyWhy;
     if (!thisIsKey) {
       systemLog_('WARN', 'PARAMEDIC RELEASE : FILING NOT A RELEASE KEY',
-        trainee + ' | ' + filedBy + ' (' + role + ') | decision "' + decision + '" | release stays refused');
+        trainee + ' | ' + filedBy + ' (' + role + ') | decision "' + decision + '" | ' + notKeyWhy + ' | release stays refused');
     }
-    if (sigs.sameFiler) {
-      // v20.8: one person filed under both roles. That is one key, not two.
+    if (rk.sameFiler) {
+      // one person filed under both roles. That is one key, not two.
       systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
-        trainee + ' | ' + filedBy + ' filed as both ' + DUAL_ROLE_TRAINING_V19 + ' and ' +
-        DUAL_ROLE_MEDICAL_V19 + '; counted once');
+        trainee + ' | ' + rk.keys[TR].by + ' filed as both ' + TR + ' and ' + MDR + '; counted once');
+    }
+    if (rk.blankFiler) {
+      systemLog_('WARN', 'PARAMEDIC RELEASE : FILED BY BLANK ON A KEY',
+        trainee + ' | two different people cannot be confirmed; the ' + MDR + ' key is not counted');
     }
 
-    if (haveTraining && haveMedical) {
+    if (rk.complete) {
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
         // the closing decision is a key's own decision, never a non-qualifying one
-        q.getRange(qRow, 6).setValue(thisIsKey ? decision : sigs[DUAL_ROLE_MEDICAL_V19].decision);
+        q.getRange(qRow, 6).setValue(thisIsKey ? decision : rk.keys[MDR].decision);
         q.getRange(qRow, 7).setValue('Training + Medical Director');
         q.getRange(qRow, 8).setValue(new Date());
       }
-      var t = sigs[DUAL_ROLE_TRAINING_V19], m = sigs[DUAL_ROLE_MEDICAL_V19];
+      var t = rk.keys[TR], m = rk.keys[MDR];
       var body =
         'PARAMEDIC RELEASE : BOTH AUTHORISATIONS ON FILE\n\n' +
-        'Trainee: ' + trainee + '  (' + DUAL_SIGNOFF_LEVEL_V19 + ', ' + phaseNow + ')\n\n' +
-        DUAL_ROLE_TRAINING_V19 + '\n' +
+        'Trainee: ' + trainee + '  (' + levelText + ', ' + phaseNow + ')\n\n' +
+        TR + '\n' +
         '   filed by: ' + t.by + '\n   decision: ' + t.decision + '\n   rationale: ' + t.rationale + '\n\n' +
-        DUAL_ROLE_MEDICAL_V19 + '\n' +
+        MDR + '\n' +
         '   filed by: ' + m.by + '\n   decision: ' + m.decision + '\n   rationale: ' + m.rationale + '\n\n' +
-        'The Decision Queue item is closed. Both authorisations are permanently\n' +
-        'recorded as separate rows on 16 DECISIONS RAW.\n\n' +
+        (qRow > 0
+          ? 'The Decision Queue item is closed. Both authorisations are permanently\n' +
+            'recorded as separate rows on 16 DECISIONS RAW.\n\n'
+          : 'NOTE: no open Advancement review item was found on ' + TAB.QUEUE + ' for this trainee; check tab 12 by hand.\n' +
+            'Both authorisations are permanently recorded as separate rows on 16 DECISIONS RAW.\n\n') +
         'DO THIS NOW: set Program Status on 01 TRAINEE MASTER to Cleared to\n' +
         'Independent Practice, then archive the trainee from the SCEMS menu.';
       sendMail_(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
@@ -3539,10 +3672,11 @@ function decisionAlerts_(v) {
       return;
     }
 
-    var missingRole = haveTraining ? DUAL_ROLE_MEDICAL_V19 : DUAL_ROLE_TRAINING_V19;
+    var haveTraining = rk.division, haveMedical = rk.medical;
+    var missingRole = haveTraining ? MDR : TR;
     var stillNeeded = [];
-    if (!haveTraining) stillNeeded.push(DUAL_ROLE_TRAINING_V19);
-    if (!haveMedical) stillNeeded.push(DUAL_ROLE_MEDICAL_V19);
+    if (!haveTraining) stillNeeded.push(TR);
+    if (!haveMedical) stillNeeded.push(MDR);
     var missingMail = haveTraining ? CONFIG.MD_EMAIL : CONFIG.TCO_EMAIL;
     if (qRow > 0) {
       S.getSheetByName(TAB.QUEUE).getRange(qRow, 7).setValue('AWAITING ' + missingRole.toUpperCase());
@@ -3556,21 +3690,26 @@ function decisionAlerts_(v) {
 
     sendMail_(missingMail + ',' + CONFIG.TCO_EMAIL,
       'ACTION REQUIRED : Paramedic Release Needs Your Authorisation : ' + trainee,
-      'A paramedic release decision has been filed and is waiting on you.\n\n' +
-      'Trainee: ' + trainee + '  (' + DUAL_SIGNOFF_LEVEL_V19 + ', ' + phaseNow + ')\n' +
-      'Already filed by: ' + filedBy + ' (' + role + ')\n' +
+      'A Paramedic release decision has been filed and the release is not yet complete.\n\n' +
+      'Trainee: ' + trainee + '  (' + levelText + ', ' + phaseNow + ')\n' +
+      'Just filed by: ' + filedBy + ' (' + role + ')\n' +
       'Their decision: ' + decision + '\n' +
-      'Their rationale: ' + String(v[6] || '') + '\n\n' +
-      (notKeyWhy ? notKeyWhy + '\nStill needed: ' + stillNeeded.join(' and ') + '.\n\n' : '') +
-      'Releasing a paramedic to independent practice requires both the ' +
-      DUAL_ROLE_TRAINING_V19 + ' and the ' + DUAL_ROLE_MEDICAL_V19 + '.\n' +
-      'The 72-hour queue item stays open until you file.\n\n' +
+      'Their rationale: ' + String(v[6] || '') + '\n' +
+      (thisIsKey ? '' : 'This filing is NOT A RELEASE KEY: ' + notKeyWhy + '. It is kept on 16 DECISIONS RAW.\n') +
+      '\nStill needed: ' + stillNeeded.join(' and ') + '.\n' +
+      'Why: ' + rk.why + '\n\n' +
+      'Releasing a Paramedic to independent practice requires both the ' + TR + ' and the ' + MDR + ':\n' +
+      'two different people, each filing an Advancement review that reads Approved or Released, made in ' +
+      DUAL_SIGNOFF_PHASE_V19 + '.\nOnly each role\'s newest filing counts' +
+      (rk.windowFrom ? ', from the time ' + rk.windowFrom : '') + '.\n' +
+      'The 72-hour queue item stays open until both are on file.\n\n' +
       'File your decision here:\n' + (link || 'Decision Record form, link on tab 00 QUICK LINKS') +
       '\n\nSelect Item type: Advancement review. Select your role. Your rationale\n' +
       'is recorded permanently and separately from theirs.');
 
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
-      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + '));
+      trainee + ' | filed ' + role + (thisIsKey ? '' : ' (not a key)') + ' | need ' + stillNeeded.join(' + ') +
+      ' | ' + rk.why);
     return;
   }
 
@@ -4911,7 +5050,7 @@ function sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRowCount, queue
       'Affected rows: ' + stale.slice(0, 20).map(function (x) { return x.row; }).join(', ') +
       (stale.length > 20 ? ' …' : '') + '\n\n' +
       'Check 01 TRAINEE MASTER, 15 SKILL CATALOG and 16 SKILLS, then re-run ' +
-      'rebuildSkillMatrixV19_(). The requests are still OPEN and safe.';
+      'rebuildSkillMatrix(). The requests are still OPEN and safe.';
     systemLog_('ERROR', 'QUEUE SWEEP REFUSED', why.slice(0, 400));
     try { sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : queue sweep refused, nothing cancelled', why); } catch (e) {}
     return 0;
@@ -5176,7 +5315,7 @@ function setupQueueReviewV20() {
   var msg = 'REVIEW column added to the validation queue.\n\n' +
     'It sits to the right of everything the existing code reads, so the\n' +
     'recording process is unaffected.\n\n' +
-    'Now run runSkillAuditV20_().';
+    'Now run runSkillAuditV20().';
   Logger.log(msg);
   systemLog_('INFO', 'QUEUE REVIEW COLUMN ADDED', 'column ' + QUEUE_REVIEW_COL_V20);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
@@ -5599,8 +5738,9 @@ function dailyChecks(e) {
 
   var au = S.getSheetByName('13 AUDIT - EXCEPTION LOG');
   var flagCount = 0;
-  au.getRange('B5:G44').getValues().forEach(function (r) {
-    r.forEach(function (c) { if (c === 'FLAG') flagCount++; });
+  // v20.8 (C5): every matrix row (it read B5:G44), never the FLAG REVIEW LOG
+  viewRowsV20_8_(au, 7).forEach(function (r) {
+    r.slice(1).forEach(function (c) { if (c === 'FLAG') flagCount++; });
   });
   if (flagCount > 0) {
     sendMail_(CONFIG.TCO_EMAIL,
@@ -6823,7 +6963,10 @@ function recordSkillDirectV20_1() {
 function openQueueRowV19_(trainee, key) {
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) return -1;
-  var rows = q.getRange(5, 1, 296, 9).getValues();
+  // v20.8 (rule B' R2): every row from 5 down. It used to stop at row 300.
+  var n = Math.max(q.getLastRow() - 4, 0);
+  if (!n) return -1;
+  var rows = q.getRange(5, 1, n, 9).getValues();
   for (var i = 0; i < rows.length; i++) {
     // v20.8 (D-11): open means not closed by the one closure rule.
     if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !decisionQueueRowClosedV20_8_(rows[i]) &&
@@ -6832,18 +6975,129 @@ function openQueueRowV19_(trainee, key) {
   return -1;
 }
 
+/** v20.8 (rule B' R1; owner decision D-2). Does a trainee at this LEVEL and
+ *  CURRENT PHASE need two release keys? Only a Paramedic in Phase 4. A blank
+ *  or unrecognised LEVEL in Phase 4 is treated as needing them (fail closed);
+ *  EMT and Advanced EMT do not. Every comparison is normalised. */
+function dualSignoffRequiredV20_8_(level, phase) {
+  if (normalizeNameV20_1_(phase) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) return false;
+  var lvl = normalizeNameV20_1_(level);
+  var same = function (l) { return normalizeNameV20_1_(l) === lvl; };
+  if (DUAL_SIGNOFF_LEVELS_V19.some(same)) return true;
+  return !SKILL_LEVELS_V20.some(same);
+}
+
 function needsDualSignoffV19_(trainee, itemType) {
-  if (String(itemType) !== 'Advancement review') return false;
+  if (normalizeNameV20_1_(itemType) !== 'advancement review') return false;
   var rec = traineeRecordV19_(trainee);
   // v20.8: fail CLOSED. If the trainee cannot be found, nobody can say the
   // release is not a two-key one, so it is treated as one. It used to return
   // false here, which let one signature close a Paramedic release whenever a
   // name differed by a space or sat below master row 44.
   if (!rec) return true;
-  var lvl = normalizeNameV20_1_(rec.level);
-  var dualLevel = DUAL_SIGNOFF_LEVELS_V19.some(function (l) { return normalizeNameV20_1_(l) === lvl; });
-  if (!dualLevel) return false;
-  return normalizeNameV20_1_(rec.phase) === normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19);
+  return dualSignoffRequiredV20_8_(rec.level, rec.phase);
+}
+
+/** Date and time for a release message, in the programme's time zone. */
+function releaseWhenV20_8_(d) {
+  try {
+    return Utilities.formatDate(d, Session.getScriptTimeZone() || 'America/New_York', 'yyyy-MM-dd HH:mm');
+  } catch (e) { return String(d); }
+}
+
+/** v20.8 (CONTRACT Phase 2c rule B'; owner decision D-2). The two-key release
+ *  status of one trainee, read from 01 TRAINEE MASTER, 12 DECISION QUEUE and
+ *  16 DECISIONS RAW. READ-ONLY. test/fixtures/release-key-vectors.json is the
+ *  normative statement of the rule; the portal implements the same rule.
+ *
+ *    R1 required: LEVEL Paramedic (or blank / unrecognised) and CURRENT PHASE
+ *       Phase 4. A trainee who cannot be found stays required (fail closed)
+ *       and never completes.
+ *    R2 window: Raised time of the FIRST open Advancement row on the queue
+ *       (the row decisionAlerts_ closes); else local midnight of PHASE START
+ *       DATE; else nothing counts.
+ *    R3 per role, the NEWEST Advancement review filing in the window decides:
+ *       a key only if DECISION is Approved / Released and PHASE AT DECISION
+ *       reads Phase 4.
+ *    R4 two different FILED BY values (a blank one cannot be shown to be a
+ *       second person).
+ *    R5 complete = required && division && medical.
+ *
+ *  Returns { required, division, medical, complete, why } plus, for the
+ *  release messages: found, level, phase, queueRow, windowStart, windowFrom,
+ *  filings (newest per role, each with key / whyNot), keys (role -> filing),
+ *  sameFiler, blankFiler. `why` names each missing key and the reason. */
+function releaseKeysV20_8_(trainee) {
+  var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
+  var out = { required: true, division: false, medical: false, complete: false, why: '',
+              found: false, level: '', phase: '', queueRow: -1, windowStart: null, windowFrom: '',
+              filings: {}, keys: {}, sameFiler: false, blankFiler: false };
+  out.filings[TR] = null; out.filings[MDR] = null;
+  var name = cleanNameV20_1_(trainee);
+  out.queueRow = name ? openQueueRowV19_(name, 'Advancement') : -1;
+  var rec = name ? traineeRecordV19_(name) : null;
+  if (!rec) {
+    out.why = (name ? name + ' is not on ' : 'The trainee name is blank, so it matches no row on ') + TAB.MASTER +
+      '. The release is treated as a two-key ' + DUAL_SIGNOFF_LEVEL_V19 + ' release and cannot complete until ' +
+      'the name on the filings matches the master (fail closed).';
+    return out;
+  }
+  out.found = true; out.level = rec.level; out.phase = rec.phase;
+  out.required = dualSignoffRequiredV20_8_(rec.level, rec.phase);
+  if (!out.required) return out;
+
+  // R2 : the window
+  var start = null, from = '';
+  if (out.queueRow > 0) {
+    var raised = parseDateSafeV20_1_(ss().getSheetByName(TAB.QUEUE).getRange(out.queueRow, 1).getValue());
+    if (raised) {
+      start = new Date(raised.getTime());
+      from = 'the open Advancement review on ' + TAB.QUEUE + ' row ' + out.queueRow + ' was raised (' + releaseWhenV20_8_(start) + ')';
+    }
+  }
+  if (!start && rec.phaseStart) {
+    start = new Date(rec.phaseStart.getTime());
+    start.setHours(0, 0, 0, 0);
+    from = 'the PHASE START DATE on ' + TAB.MASTER + ' (' + releaseWhenV20_8_(start) + ')';
+  }
+  if (!start) {
+    out.why = 'No filing can count: there is no open Advancement review on ' + TAB.QUEUE +
+      (out.queueRow > 0 ? ' with a readable Raised time' : '') + ' and the PHASE START DATE on ' + TAB.MASTER +
+      ' is blank for ' + rec.name + ', so the tracker cannot tell which filings belong to this ' +
+      DUAL_SIGNOFF_PHASE_V19 + ' (fail closed).';
+    return out;
+  }
+  out.windowStart = start; out.windowFrom = from;
+
+  // R3, R4
+  var sig = signaturesOnFileV19_(name, start.getTime());
+  if (!sig.ok) { out.why = sig.problem; return out; }
+  out.filings = sig.newest; out.keys = sig.keys;
+  out.sameFiler = sig.sameFiler; out.blankFiler = sig.blankFiler;
+  out.division = !!sig.keys[TR];
+  out.medical = !!sig.keys[MDR];
+  out.complete = out.required && out.division && out.medical;      // R5
+  if (out.complete) return out;
+
+  var why = [];
+  [TR, MDR].forEach(function (role) {
+    if (sig.keys[role]) return;
+    var f = sig.newest[role];
+    if (!f) {
+      why.push('no ' + role + ' key: there is no Advancement review filing in that role since ' + from);
+    } else if (!f.key) {
+      why.push('no ' + role + ' key: the newest Advancement review filing in that role since ' + from +
+        ' (filed by ' + (f.by || 'a blank FILED BY') + ', ' + releaseWhenV20_8_(f.when) + ') ' + f.whyNot);
+    } else if (role === MDR && sig.sameFiler) {
+      why.push('the ' + MDR + ' key does not count: it was filed by the same person as the ' + TR +
+        ' key, and one person cannot supply both keys');
+    } else if (role === MDR && sig.blankFiler) {
+      why.push('the ' + MDR + ' key does not count: FILED BY is blank on one of the two keys, so they cannot be ' +
+        'shown to come from two different people');
+    }
+  });
+  out.why = why.join('; ') + '.';
+  return out;
 }
 
 /* ---- ported round 4 : preflight + matrix metric helpers ---- */
@@ -8091,7 +8345,7 @@ function handoverCardBodyV19_(traineeName) {
   try {
     var v9 = S.getSheetByName('09 TRAINEE VIEW');
     if (v9) {
-      var vr = v9.getRange(5, 1, 40, 9).getValues();
+      var vr = viewRowsV20_8_(v9, 9);           // v20.8 (C5): every row, not 40
       for (var j = 0; j < vr.length; j++) {
         if (String(vr[j][0]).trim() === name) { focus = String(vr[j][8] || ''); break; }
       }
@@ -8169,7 +8423,7 @@ function traineeStatusCards(e) {
     if (r.email) emailByTrainee[r.name] = r.email;
     else skipped.push(r.name);
   });
-  var view = S.getSheetByName('09 TRAINEE VIEW').getRange(5, 1, 40, 12).getValues();
+  var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
   var sentN = 0, unsent = [];
   view.forEach(function (r) {
     if (!r[0] || !emailByTrainee[r[0]] || String(r[0]).indexOf('EXAMPLE') === 0) return;
@@ -8215,7 +8469,7 @@ function supervisorDigest(e) {
   var supByShift = {};
   sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
 
-  var view = S.getSheetByName('09 TRAINEE VIEW').getRange(5, 1, 40, 9).getValues();
+  var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
   var extras = {};
   view.forEach(function (r) { if (r[0]) extras[r[0]] = { strength: r[6], focus: r[8] }; });
 
@@ -8481,7 +8735,7 @@ function collectActionItemsV19_() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    au.getRange(5, 1, 40, 7).getValues().forEach(function (r) {
+    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
       var who = String(r[0] || '').trim();
       if (!who) return;
       var lit = [];
@@ -8917,66 +9171,115 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
     .setFontColor(TV.MUTE).setWrap(true);
 }
 
-/** v20.8 (CONTRACT Phase 2b rule B; the portal applies the same rule).
+/** v20.8 (CONTRACT rule B', R3; the portal applies the same rule).
  *  The DECISION values that make a 16 DECISIONS RAW filing a release key.
  *  Values seen in production: Approved, Released, Reviewed : No Action. Only
  *  the affirmative two count; adding to this list is a policy decision. */
 var RELEASE_KEY_DECISIONS_V20_8 = ['approved', 'released'];
 
-/** v20.8 (rule B). True only when a filing is a release key: ITEM TYPE is
- *  'Advancement review' and DECISION, normalised (trimmed, inner whitespace
- *  collapsed, case-folded), is exactly 'approved' or 'released'. Anything
- *  else (e.g. 'Reviewed : No Action', blank, unknown) is not a key. */
+/** v20.8 (rule B'). True only when a filing's DECISION can make it a release
+ *  key: ITEM TYPE is 'Advancement review' and DECISION, normalised (trimmed,
+ *  inner whitespace collapsed, case-folded), is exactly 'approved' or
+ *  'released'. Anything else (e.g. 'Reviewed : No Action', blank, unknown) is
+ *  not a key. Rule B' also requires PHASE AT DECISION Phase 4 and that the
+ *  filing be its role's newest in the window: see signaturesOnFileV19_. */
 function releaseKeyDecisionV20_8_(itemType, decision) {
   var norm = function (v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase(); };
   return norm(itemType) === 'advancement review' && RELEASE_KEY_DECISIONS_V20_8.indexOf(norm(decision)) >= 0;
 }
 
-function signaturesOnFileV19_(trainee, itemType, sinceMs) {
-  var out = {};
-  var dec = ss().getSheetByName(TAB.DECISIONS);
-  if (!dec || dec.getLastRow() < 5) return out;
-  var want = normalizeNameV20_1_(trainee);
-  var byRole = {};
-  byRole[DUAL_ROLE_TRAINING_V19] = []; byRole[DUAL_ROLE_MEDICAL_V19] = [];
-  out.nonQualifying = [];
-  dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues().forEach(function (r) {
-    if (!want || normalizeNameV20_1_(r[3]) !== want) return;
-    if (String(r[4]).trim() !== String(itemType).trim()) return;
-    var ts = r[0] instanceof Date ? r[0].getTime() : 0;
-    if (sinceMs && ts < sinceMs) return;
-    var role = String(r[2] || '').trim();
-    if (!byRole[role]) return;
-    // v20.8 (rule B): a filing that does not approve or release is kept on
-    // 16 DECISIONS RAW but is not a key. Fail closed; the caller logs it.
-    if (!releaseKeyDecisionV20_8_(r[4], r[5])) {
-      out.nonQualifying.push({ ts: ts, role: role, by: String(r[1] || '').trim(), decision: String(r[5] || '').trim() });
-      return;
-    }
-    byRole[role].push({ ts: ts, by: String(r[1] || '').trim(), byNorm: normalizeNameV20_1_(r[1]),
-      decision: String(r[5] || '').trim(), rationale: String(r[6] || '').trim(), effective: r[7] });
-  });
-  // v20.8: the two keys must come from two different filers. FILED BY is the
-  // only attribution 16 DECISIONS RAW carries (there is no email column), so
-  // it is compared normalised. The newest training key is kept; the medical
-  // key counts only when a different person filed it.
-  var newest = function (list) { return list.slice().sort(function (a, b) { return b.ts - a.ts; }); };
-  var tr = newest(byRole[DUAL_ROLE_TRAINING_V19]), md = newest(byRole[DUAL_ROLE_MEDICAL_V19]);
-  if (tr.length && md.length) {
-    for (var i = 0; i < tr.length; i++) {
-      for (var j = 0; j < md.length; j++) {
-        if (tr[i].byNorm && md[j].byNorm && tr[i].byNorm !== md[j].byNorm) {
-          out[DUAL_ROLE_TRAINING_V19] = tr[i]; out[DUAL_ROLE_MEDICAL_V19] = md[j];
-          return out;
-        }
-      }
-    }
-    out[DUAL_ROLE_TRAINING_V19] = tr[0];
-    out.sameFiler = true;      // both roles filed, by one person: one key, not two
+/** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
+ *  window). READ-ONLY. For each release role, the NEWEST Advancement review
+ *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
+ *  TIMESTAMP is at or after sinceMs. That filing alone is the role's word: it
+ *  is a key only if DECISION is Approved / Released (releaseKeyDecisionV20_8_)
+ *  AND PHASE AT DECISION reads Phase 4. An earlier affirmative filing does not
+ *  survive a later non-qualifying one from the same role. Then the two keys
+ *  must come from two different FILED BY values; when they do not, or either
+ *  is blank, the Medical Director key does not count.
+ *
+ *  It used to take every affirmative filing since the queue row (or every
+ *  filing ever, when there was no open row), skip the non-qualifying ones,
+ *  and never read PHASE AT DECISION, so a Division "Released" followed by the
+ *  same Division Chief's "Reviewed : No Action" still counted, and the Phase 3
+ *  -> 4 entry approval could stand in for the release key.
+ *
+ *  Columns are found by header (PHASE first, then PHASE AT DECISION, exactly
+ *  as stampDecisionPhaseV20_6_ writes it); a missing column fails closed.
+ *  Returns { ok, problem, newest: {role: filing|null}, keys: {role: filing},
+ *  sameFiler, blankFiler }. A filing is { row, ts, when, role, by, byNorm,
+ *  decision, rationale, effective, phaseAtDecision, key, whyNot }. */
+function signaturesOnFileV19_(trainee, sinceMs) {
+  var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
+  var out = { ok: false, problem: '', newest: {}, keys: {}, sameFiler: false, blankFiler: false };
+  out.newest[TR] = null; out.newest[MDR] = null;
+  if (typeof sinceMs !== 'number' || !isFinite(sinceMs)) {
+    out.problem = 'No window was given, so no filing on ' + TAB.DECISIONS + ' can count (fail closed).';
     return out;
   }
-  if (tr.length) out[DUAL_ROLE_TRAINING_V19] = tr[0];
-  if (md.length) out[DUAL_ROLE_MEDICAL_V19] = md[0];
+  var t = readTableV20_1_(TAB.DECISIONS, 4);
+  if (!t.ok) {
+    out.problem = TAB.DECISIONS + ' is not in this spreadsheet, so neither release key can be read (fail closed).';
+    return out;
+  }
+  var c = t.col;
+  var col = {
+    'TIMESTAMP': c['TIMESTAMP'], 'FILED BY': c['FILED BY'], 'ROLE': c['ROLE'], 'TRAINEE': c['TRAINEE'],
+    'ITEM TYPE': c['ITEM TYPE'], 'DECISION': c['DECISION'],
+    'PHASE AT DECISION': c['PHASE'] !== undefined ? c['PHASE'] : c['PHASE AT DECISION']
+  };
+  var missing = Object.keys(col).filter(function (k) { return col[k] === undefined; });
+  if (missing.length) {
+    out.problem = TAB.DECISIONS + ' has no ' + missing.join(', ') + ' column, so the release keys cannot be read (fail closed).';
+    return out;
+  }
+  out.ok = true;
+  var want = normalizeNameV20_1_(trainee);
+  if (!want) return out;
+  var roleByNorm = {};
+  roleByNorm[normalizeNameV20_1_(TR)] = TR; roleByNorm[normalizeNameV20_1_(MDR)] = MDR;
+  var text = function (r, i) { return i === undefined ? '' : String(r[i] == null ? '' : r[i]).trim(); };
+  t.rows.forEach(function (r, i) {
+    if (normalizeNameV20_1_(r[col['TRAINEE']]) !== want) return;
+    if (normalizeNameV20_1_(r[col['ITEM TYPE']]) !== 'advancement review') return;
+    var when = parseDateSafeV20_1_(r[col['TIMESTAMP']]);
+    if (!when || when.getTime() < sinceMs) return;
+    var role = roleByNorm[normalizeNameV20_1_(r[col['ROLE']])];
+    if (!role) return;
+    var f = { row: t.firstDataRow + i, ts: when.getTime(), when: when, role: role,
+              by: cleanNameV20_1_(r[col['FILED BY']]), byNorm: normalizeNameV20_1_(r[col['FILED BY']]),
+              decision: text(r, col['DECISION']), rationale: text(r, c['RATIONALE']),
+              effective: c['EFFECTIVE DATE'] === undefined ? '' : r[c['EFFECTIVE DATE']],
+              phaseAtDecision: text(r, col['PHASE AT DECISION']), key: false, whyNot: '' };
+    var prev = out.newest[role];
+    if (!prev || f.ts >= prev.ts) out.newest[role] = f;        // a tie goes to the later row
+  });
+  [TR, MDR].forEach(function (role) {
+    var f = out.newest[role];
+    if (!f) return;
+    var no = [];
+    if (!releaseKeyDecisionV20_8_('Advancement review', f.decision)) {
+      no.push('reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') +
+        ', which is not a release key: only Approved or Released counts');
+    }
+    if (normalizeNameV20_1_(f.phaseAtDecision) !== normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19)) {
+      no.push(f.phaseAtDecision
+        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
+        : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
+    }
+    f.key = !no.length;
+    f.whyNot = no.join(', and ');
+    if (f.key) out.keys[role] = f;
+  });
+  if (out.keys[TR] && out.keys[MDR]) {
+    if (!out.keys[TR].byNorm || !out.keys[MDR].byNorm) {
+      out.blankFiler = true;
+      delete out.keys[MDR];
+    } else if (out.keys[TR].byNorm === out.keys[MDR].byNorm) {
+      out.sameFiler = true;                // one person filed under both roles: one key, not two
+      delete out.keys[MDR];
+    }
+  }
   return out;
 }
 
@@ -8989,7 +9292,7 @@ function latestFocusV19_(traineeName) {
   try {
     var v9 = ss().getSheetByName('09 TRAINEE VIEW');
     if (!v9) return '';
-    var rows = v9.getRange(5, 1, 40, 9).getValues();
+    var rows = viewRowsV20_8_(v9, 9);             // v20.8 (C5): every row, not 40
     for (var i = 0; i < rows.length; i++) {
       if (String(rows[i][0]).trim() === String(traineeName).trim()) {
         return String(rows[i][8] || '').trim();
@@ -9350,7 +9653,7 @@ function verifyAnalyticsV20_1() {
   }
   L.push('');
   if (res.problems.length) L.push('DATA ERRORS: ' + res.problems.join('; '));
-  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1_() (and see homeCountersV20_1).'
+  L.push(mismatches ? mismatches + ' mismatch(es). Run refreshAnalyticsV20_1() (and see homeCountersV20_1).'
                     : 'Displayed analytics agree with canonical recomputation.');
   var msg = L.join('\n');
   Logger.log(msg);
@@ -9406,7 +9709,7 @@ function ftoScoreboardV20_1() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    au.getRange(5, 1, 40, 7).getValues().forEach(function (r) {
+    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
       var name = normalizeNameV20_1_(String(r[0] || ''));
       if (!name) return;
       var fl = [];
@@ -9891,8 +10194,8 @@ function fixAndFinishSkillsV19() {
 
 function purgeLegacySkillValidationsV19() {
   var deny8 = editorOnlyV20_8_('purgeLegacySkillValidationsV19'); if (deny8) return deny8;
-  var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively by ' +
-          'applySkillsLayoutV19_() and armQueueValidationV20_(); nothing needs purging.';
+  var m = 'RETIRED in v20.1. Dropdown rules are re-armed non-destructively every time ' +
+          'the skill matrix is rebuilt (rebuildSkillMatrix()); nothing needs purging.';
   systemLog_('WARN', 'RETIRED FUNCTION CALLED', 'purgeLegacySkillValidationsV19');
   Logger.log(m); return m;
 }
@@ -12414,9 +12717,10 @@ function explainFlagsV20_1() {
   var sh = getSheetOrNullV20_1_(TAB.AUDIT);
   if (!sh) return 'Tab 13 not found.';
   var heads = sh.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = sh.getRange(5, 1, 40, 1).getDisplayValues();
-  var vals = sh.getRange(5, 2, 40, 6).getDisplayValues();
-  var fmls = sh.getRange(5, 2, 40, 6).getFormulas();
+  var nRows = viewRowCountV20_8_(sh);             // v20.8 (C5): every matrix row, not 40
+  var names = nRows ? sh.getRange(5, 1, nRows, 1).getDisplayValues() : [];
+  var vals = nRows ? sh.getRange(5, 2, nRows, 6).getDisplayValues() : [];
+  var fmls = nRows ? sh.getRange(5, 2, nRows, 6).getFormulas() : [];
 
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
@@ -12431,7 +12735,7 @@ function explainFlagsV20_1() {
 
   var L = ['FLAG EXPLAINER — READ ONLY', ''];
   var lit = 0;
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < nRows; i++) {
     var name = String(names[i][0] || '').trim();
     if (!name) continue;
     for (var c = 0; c < 6; c++) {
@@ -12554,12 +12858,13 @@ function fixAllFlagsNowV20_1() {
   }
 
   var heads = au.getRange(4, 2, 1, 6).getDisplayValues()[0];
-  var names = au.getRange(5, 1, 40, 1).getDisplayValues();
-  var flags = au.getRange(5, 2, 40, 6).getDisplayValues();
+  var nRows = viewRowCountV20_8_(au);             // v20.8 (C5): every matrix row, not 40
+  var names = nRows ? au.getRange(5, 1, nRows, 1).getDisplayValues() : [];
+  var flags = nRows ? au.getRange(5, 2, nRows, 6).getDisplayValues() : [];
 
   // ---- 1. acknowledge phase mismatches (column G = index 5) ----
   var acked = 0;
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < nRows; i++) {
     if (String(flags[i][5]).trim() !== 'FLAG') continue;
     var nm = String(names[i][0] || '').trim();
     if (!nm) continue;
@@ -12636,7 +12941,7 @@ function fixAllFlagsNowV20_1() {
         'A ' + a.kind + ' by ' + a.fto + ' (02 row ' + a.row + ') was recorded without a ' +
         'written justification — requested from the FTO', 'Under review');
     });
-    for (var i2 = 0; i2 < 40; i2++) {
+    for (var i2 = 0; i2 < nRows; i2++) {
       if (String(flags[i2][3]).trim() !== 'FLAG') continue; // col E = SILENT RECORD (index 3)
       var nm2 = String(names[i2][0] || '').trim();
       if (nm2) logIt(nm2, 'SILENT RECORD', 'Self-reflection required (remediation) — requested from trainee', 'Action taken — awaiting data');
@@ -12649,9 +12954,9 @@ function fixAllFlagsNowV20_1() {
   try { R.push(String(ackFlagStyleV20_1_())); } catch (e4) {}
   try { refreshHomeNowV20_1_(); } catch (e5) {}
   SpreadsheetApp.flush();
-  var after = au.getRange(5, 2, 40, 6).getDisplayValues();
+  var after = nRows ? au.getRange(5, 2, nRows, 6).getDisplayValues() : [];
   var still = [];
-  for (var i4 = 0; i4 < 40; i4++) {
+  for (var i4 = 0; i4 < nRows; i4++) {
     for (var c4 = 0; c4 < 6; c4++) {
       if (String(after[i4][c4]).trim() === 'FLAG') {
         still.push(String(names[i4][0] || '').trim() + ' / ' + heads[c4]);
@@ -15219,7 +15524,7 @@ function deploymentStatusV20_2() {
     var m = getSheetOrNullV20_1_(TAB.SKILLS);
     var rows = m && m.getLastRow() >= 5 ? m.getLastRow() - 4 : 0;
     L.push('Matrix     : ' + rows + ' row(s)');
-    if (!rows) L.push('             → run rebuildSkillMatrixV19_()');
+    if (!rows) L.push('             → run rebuildSkillMatrix()');
   } catch (e) { L.push('Matrix     : unreadable — ' + e); }
 
   var unprot = [TAB.DECISIONS, TAB.SKILL_EVIDENCE, TAB.SKILL_SIGNOFF].filter(function (n) {
@@ -15427,7 +15732,7 @@ function deploymentPreflight() {
   } catch (e) { warnings.push('Backup age could not be verified: ' + e); }
 
   if (isTestMode_()) {
-    blockers.push('isTestMode_() is true; outbound messages are still rerouted. Clear only after every other blocker is resolved.');
+    blockers.push('Delivery mode is TEST; outbound messages are still rerouted to the test inbox. Switch with goLive() only after every other blocker is resolved.');
   }
 
   var result = blockers.length ? 'NOT READY' : 'READY FOR GO-LIVE';
@@ -15701,7 +16006,11 @@ var HUB_ASSETS_FOLDER_V19 = 'SCEMS Hub Assets';
 var PORTAL_FILE_V19 = 'portal';
 
 /* ---- ported constant ---- */
-var DUAL_SIGNOFF_LEVELS_V19 = ['Advanced EMT', 'Paramedic'];
+/** v20.8 (owner decision D-2, 2026-12-02, "Just paramedics"): the two-key
+ *  release (Division Chief of Training + Medical Director) applies to
+ *  Paramedic only. Advanced EMT is released on the Training Division key
+ *  alone. It read ['Advanced EMT', 'Paramedic'] before the decision. */
+var DUAL_SIGNOFF_LEVELS_V19 = ['Paramedic'];
 
 /* ---- ported constant ---- */
 var DUAL_SIGNOFF_LEVEL_V19 = 'Paramedic';

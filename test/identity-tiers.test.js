@@ -92,10 +92,17 @@ ok(IDENTITY_TIERS_V20_2.length === 3, 'there are exactly three tiers, all named'
 section('A typed name is still worth nothing');
 // ---------------------------------------------------------------- //
 reset('', '', {});
-['Medical Director', 'Division Chief of Training', 'C. Hunt', 'operator@example.org'].forEach(t => {
+['Medical Director', 'Division Chief of Training', 'Staging Division Chief', 'operator@example.org'].forEach(t => {
   ok(deciderAuthorityV20_1_(t).allowed === false,
      'typing "' + t + '" into DECIDED BY still grants nothing');
 });
+// Every display name in the production identity map (currentDeciderV19_), read
+// from the shipped code so that no staff member's name is written into this
+// test. None is printed.
+const MAP_NAMES = ((currentDeciderV19_.toString().match(/var map = \{([\s\S]*?)\};/) || ['', ''])[1]
+  .match(/:\s*'([^']+)'/g) || []).map(x => x.replace(/^:\s*'|'$/g, ''));
+ok(MAP_NAMES.length >= 1 && MAP_NAMES.every(n => deciderAuthorityV20_1_(n).allowed === false),
+   'typing any of the ' + MAP_NAMES.length + ' display names in the production identity map still grants nothing');
 ok(!/decidedByText/.test(deciderAuthorityV20_1_.toString().replace(/\/\/[^\n]*/g, '')
      .replace(/function deciderAuthorityV20_1_\(decidedByText\)/, '')),
    'the parameter is never read anywhere in the body');

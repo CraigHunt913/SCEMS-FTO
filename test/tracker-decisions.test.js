@@ -1,8 +1,10 @@
 // SCEMS v20.8 — two-key release and Medical Director items (B-08, B-10).
 //
 // The documented rules, as the code already states them:
-//   * A Phase-4 release at a DUAL_SIGNOFF_LEVELS_V19 level needs BOTH the
-//     Division Chief of Training and the Medical Director (two people).
+//   * A Phase-4 release at a DUAL_SIGNOFF_LEVELS_V19 level (Paramedic only,
+//     owner decision D-2) needs BOTH the Division Chief of Training and the
+//     Medical Director (two people). The full rule B' is held to the shared
+//     vectors in test/tracker-release-keys.test.js.
 //   * A clinical-readiness disagreement goes to the Medical Director: "Your
 //     decision governs per the FTO Guide" (evalAlerts).
 // Neither rule is new here; these tests hold the code to them. Synthetic people.
@@ -108,8 +110,13 @@ ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === true,
 world('Syn Paramedic', { level: 'EMT' });
 ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === false, 'an EMT release keeps its single signature');
 world('Syn Paramedic', { level: 'Advanced EMT' });
-ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === true,
-   'Advanced EMT stays in DUAL_SIGNOFF_LEVELS_V19 as configured (policy question for the Medical Director)');
+// Changed for owner decision D-2 (2026-12-02, "Just paramedics"): this asserted
+// that Advanced EMT needs two keys while that was an open policy question.
+ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === false,
+   'Advanced EMT is released on the Training Division key alone (owner decision D-2)');
+file('Chief Synthetic', 'Division Chief of Training', 'Released');
+ok(q()[5] === 'Released' && q()[6] === 'Division Chief of Training',
+   'so the Division Chief of Training\'s filing alone closes an Advanced EMT Phase-4 release');
 world('Syn Paramedic', { phase: 'Phase 2' });
 ok(needsDualSignoffV19_('Syn Paramedic', 'Advancement review') === false, 'a Phase-2 advancement keeps its single signature');
 

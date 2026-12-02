@@ -589,7 +589,9 @@ function traineeRecordV19_(name) {
         fto: String(rows[i][4] || '').trim(),
         phase: String(rows[i][6] || '').trim(),
         status: String(rows[i][7] || '').trim(),
-        email: String(rows[i][8] || '').trim()
+        email: String(rows[i][8] || '').trim(),
+        // v20.8 (rule B' R2): column J, PHASE START DATE; null when blank or unreadable
+        phaseStart: parseDateSafeV20_1_(rows[i][9])
       };
     }
   }
