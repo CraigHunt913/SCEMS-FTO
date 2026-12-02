@@ -258,7 +258,10 @@ function ensureAuditLogV1_() {
 function goReadOnly() {
   requireOwnerRunV1_('goReadOnly');
   var props = PropertiesService.getScriptProperties();
-  if (safeModeV1_() === PORTAL.MODE_STAGING) {
+  // The practice spreadsheet is STAGING on the remembered sandbox, not the
+  // mode name alone: STAGING pointed at any other book is set to PRODUCTION
+  // here like everything else, rather than told it is practice.
+  if (isPracticeV1_()) {
     return noteV1_('This portal is on the practice spreadsheet. Nothing here ' +
       'is anybody\'s record, so there is nothing to protect. Run ' +
       'pointAtProductionReadOnly() to look at the real one.');

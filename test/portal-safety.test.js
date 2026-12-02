@@ -214,6 +214,41 @@ ok(/practice spreadsheet/i.test(threw(() => { PROPS[PORTAL.PROPERTY_MODE] = PORT
    'goLive refuses to switch the sandbox to LIVE');
 
 /* ================================================================== */
+section('B-11 (2b)  refreshV1 and the BOOT object say whether a write would be accepted (mayWrite)');
+/* ================================================================== */
+function bootOf() { return JSON.parse(doGet({}).t.boot); }
+[[PORTAL.MODE_LIVE, 'PROD-BOOK', true], [PORTAL.MODE_PRODUCTION, 'PROD-BOOK', false], [null, 'PROD-BOOK', false],
+ [PORTAL.MODE_STAGING, 'STG-BOOK', true], [PORTAL.MODE_STAGING, 'PROD-BOOK', false]].forEach(([mode, target, want]) => {
+  world(mode, { target: target });
+  as('chief@example.invalid');
+  const r = refreshV1(), b = bootOf();
+  ok(r.mayWrite === want && b.mayWrite === want && typeof r.mayWrite === 'boolean',
+     (mode || 'unset') + ' -> ' + target + ': refreshV1.mayWrite and BOOT.mayWrite are ' + want +
+     ' (mode reads ' + r.mode + ')');
+  ok(r.mayWrite === mayWriteV1_(), '  and match mayWriteV1_(), which every write checks');
+});
+world(PORTAL.MODE_LIVE);
+TRASHED['PROD-BOOK'] = true;
+as('chief@example.invalid');
+let rTr = refreshV1();
+ok(rTr.errorCode === 'BOOK_TRASHED' && rTr.mayWrite === false, 'with the tracker in error, mayWrite is false');
+world(PORTAL.MODE_LIVE);
+delete PROPS[PORTAL.PROPERTY_TARGET];
+as('chief@example.invalid');
+ok(bootOf().errorCode === 'NOT_CONFIGURED' && bootOf().mayWrite === false && refreshV1().mayWrite === false,
+   'with no target configured, BOOT.mayWrite and refreshV1.mayWrite are false');
+
+world(PORTAL.MODE_STAGING, { target: 'PROD-BOOK' });
+asOwner();
+const roNote = String(goReadOnly());
+ok(!/practice spreadsheet/i.test(roNote) && PROPS[PORTAL.PROPERTY_MODE] === PORTAL.MODE_PRODUCTION,
+   'goReadOnly on STAGING pointed at a non-sandbox book does not claim "practice spreadsheet": it sets PRODUCTION');
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+asOwner();
+ok(/practice spreadsheet/i.test(String(goReadOnly())) && PROPS[PORTAL.PROPERTY_MODE] === PORTAL.MODE_STAGING,
+   'goReadOnly on the remembered sandbox still says it is the practice spreadsheet and changes nothing');
+
+/* ================================================================== */
 section('D1  STAGING never opens the production forms');
 /* ================================================================== */
 world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
@@ -277,6 +312,27 @@ ok(tr.errorCode === 'BOOK_TRASHED' && /trash/i.test(tr.error),
 ok(JSON.stringify(tr.data) === '{}', 'and its frozen contents are not shown as current');
 tr = load('md@example.invalid');
 ok(tr.errorCode === 'BOOK_TRASHED', 'the Medical Director gets the same answer');
+
+// B-03 (2b): when Drive cannot answer, the trash state is unknown. The book
+// still opens (as a trashed one does), so the screen is shown, but it says so.
+const TRASH_UNKNOWN = /could not confirm the tracker is not in the Drive trash/;
+const realDrive = global.DriveApp;
+world(PORTAL.MODE_PRODUCTION);
+TRASHED['PROD-BOOK'] = true;
+global.DriveApp = { getFileById: () => { throw new Error('Service error: Drive (synthetic)'); } };
+[['Division', 'chief@example.invalid'], ['Medical Director', 'md@example.invalid'],
+ ['FTO', 'dana@example.invalid'], ['Trainee', 'pat@example.invalid']].forEach(([who, email]) => {
+  const r = load(email);
+  ok(r.error === '' && r.errorCode === '' && (r.data.warnings || []).some(w => TRASH_UNKNOWN.test(w)),
+     who + ': Drive not answering adds the non-blocking warning "could not confirm the tracker is not in the Drive trash"');
+});
+global.DriveApp = realDrive;
+world(PORTAL.MODE_PRODUCTION);
+const drOk = load('chief@example.invalid');
+ok(drOk.error === '' && !(drOk.data.warnings || []).some(w => TRASH_UNKNOWN.test(w)),
+   'when Drive answers "not trashed", there is no such warning');
+TRASHED['PROD-BOOK'] = true;
+ok(load('chief@example.invalid').errorCode === 'BOOK_TRASHED', 'and a trashed answer is still BOOK_TRASHED');
 
 world(PORTAL.MODE_PRODUCTION);
 delete PROPS[PORTAL.PROPERTY_TARGET];
@@ -371,6 +427,127 @@ ok(/two authorisations/.test(threw(() => releaseTraineeV1('Ann Aemt', REASON))),
 const ada = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Ada Emt')[0]);
 ok(ada.dualAuth.required === false, 'an EMT does not');
 ok(releaseTraineeV1('Ada Emt', REASON).ok, 'and an EMT release is unaffected');
+
+/* ================================================================== */
+section('B-02 (2b)  Only an affirmative DECISION is a key (shared rule B)');
+/* ================================================================== */
+const DIV = 'Division Chief of Training', MDR = 'Medical Director', ADV = 'Advancement review';
+function keysWorld(rows) {
+  world(PORTAL.MODE_LIVE);
+  dec('PROD-BOOK', rows);
+  as('chief@example.invalid');
+}
+function refusedFor(why) {
+  const m = threw(() => releaseTraineeV1('Pat Medic', REASON));
+  return /two authorisations/.test(m) && /Nothing was written/.test(m) && why.test(m) &&
+    /Active/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[0][7]);
+}
+
+keysWorld([[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+           [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Reviewed : No Action', 'synthetic', '', 'Phase 4']]);
+c = patClear();
+ok(c.dualAuth.division === true && c.dualAuth.medical === false && c.dualAuth.complete === false,
+   'Division "Released" + Medical Director "Reviewed : No Action": the medical key is NOT on file');
+ok(/Reviewed : No Action/.test(c.dualAuth.why) && /Medical Director/.test(c.dualAuth.why),
+   'dualAuth.why names the non-qualifying filing (' + c.dualAuth.why.slice(0, 110) + ')');
+ok(refusedFor(/Reviewed : No Action/), 'and the release is refused, says why, and the master still says Active');
+
+keysWorld([[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+           [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, '', 'synthetic', '', 'Phase 4']]);
+c = patClear();
+ok(c.dualAuth.medical === false && /blank/.test(c.dualAuth.why), 'a Medical Director filing with a blank DECISION is not a key');
+ok(refusedFor(/blank/), 'and the release is refused');
+
+keysWorld([[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+           [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Not approved', 'synthetic', '', 'Phase 4']]);
+ok(patClear().dualAuth.medical === false && refusedFor(/Not approved/), 'an unknown value ("Not approved") is not a key either');
+
+keysWorld([[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, 'Approved with conditions', 'synthetic', '', 'Phase 4'],
+           [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved.', 'synthetic', '', 'Phase 4']]);
+c = patClear();
+ok(c.dualAuth.division === false && c.dualAuth.medical === false, 'only an exact match counts: "Approved with conditions" and "Approved." are not keys');
+
+keysWorld([[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, 'Reviewed : No Action', 'synthetic', '', 'Phase 4'],
+           [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Reviewed : No Action', 'synthetic', '', 'Phase 4']]);
+c = patClear();
+ok(c.dualAuth.division === false && c.dualAuth.medical === false, 'both filings "Reviewed : No Action": neither key is on file');
+ok(refusedFor(/Division Chief of Training/), 'and the release is refused');
+
+keysWorld([[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, '  approved ', 'synthetic', '', 'Phase 4'],
+           [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, 'RELEASED', 'synthetic', '', 'Phase 4']]);
+c = patClear();
+ok(c.dualAuth.division && c.dualAuth.medical && c.dualAuth.complete, '"Approved" and "Released" count whatever the case and spacing');
+ok(releaseTraineeV1('Pat Medic', REASON).ok && /Cleared/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[0][7]),
+   'and with two affirmative keys from two people the release goes through');
+
+keysWorld([[daysAgo(6), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+           [daysAgo(5), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4'],
+           [daysAgo(3), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Reviewed : No Action', 'synthetic', '', 'Phase 4']]);
+c = patClear();
+ok(c.dualAuth.medical === false && /Reviewed : No Action/.test(c.dualAuth.why),
+   'a later non-qualifying filing from the same role is that role\'s newest word: the earlier approval no longer counts');
+ok(refusedFor(/Reviewed : No Action/), 'and the release is refused');
+
+keysWorld([[daysAgo(6), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+           [daysAgo(5), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Reviewed : No Action', 'synthetic', '', 'Phase 4'],
+           [daysAgo(3), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
+ok(patClear().dualAuth.medical === true, 'an approval filed after a no-action filing is the newest word, and counts');
+
+world(PORTAL.MODE_LIVE);
+BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g[HR - 1] =
+  ['TIMESTAMP', 'FILED BY', 'ROLE', 'TRAINEE', 'ITEM TYPE', 'OUTCOME', 'RATIONALE', 'EFFECTIVE DATE', 'PHASE AT DECISION'];
+dec('PROD-BOOK', [[daysAgo(5), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+                  [daysAgo(4), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+ok(refusedFor(/DECISION/), 'with no DECISION column the keys cannot be read, so the release fails closed and says why');
+
+/* ================================================================== */
+section('B-02 (2b)  Keys count from the current Advancement review, else the Phase 4 start');
+/* ================================================================== */
+// 12 DECISION QUEUE as the tracker writes it; the live header is one column out from E (A-D04).
+const DQ_HEADER = ['Raised', 'TRAINEE', 'What it is', 'OWNER', '', 'Due', 'DECISION', 'DECIDED BY', 'Decided on', 'STATUS'];
+function queueWorld(queueRows, keyRows) {
+  world(PORTAL.MODE_LIVE);
+  tab(BOOKS['PROD-BOOK'], PORTAL.TAB.DECISION_QUEUE, DQ_HEADER, queueRows);
+  dec('PROD-BOOK', keyRows);
+  as('chief@example.invalid');
+}
+const EARLY_KEYS = [[daysAgo(20), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+                    [daysAgo(19), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']];
+
+// Pat's Phase 4 began 30 days ago. A new Advancement review was raised 10 days ago (closed or not).
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), 'Approved', DIV, daysAgo(9), 'CLOSED']], EARLY_KEYS);
+c = patClear();
+ok(c.dualAuth.division === false && c.dualAuth.medical === false,
+   'keys filed in Phase 4 but before the latest Advancement review was raised do not count for it');
+ok(/Advancement review was raised/.test(c.dualAuth.why), 'and dualAuth.why says which window it used (' + c.dualAuth.why.slice(0, 120) + ')');
+ok(refusedFor(/Advancement review was raised/), 'the release is refused');
+dec('PROD-BOOK', [[daysAgo(2), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+                  [daysAgo(1), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.division && c.dualAuth.medical, 'two affirmative keys filed after that review was raised: both on file');
+ok(releaseTraineeV1('Pat Medic', REASON).ok, 'and the release goes through');
+
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', '']],
+           [[daysAgo(10), 'Chief One', DIV, 'Pat Medic', ADV, 'Released', 'synthetic', '', 'Phase 4'],
+            [daysAgo(1), 'Doctor Two', MDR, 'Pat Medic', ADV, 'Approved', 'synthetic', '', 'Phase 4']]);
+// the Division key is stamped noon 10 days ago, the queue row too: on/after counts
+ok(patClear().dualAuth.division === true, 'a key filed at the very moment the review was raised counts (on/after)');
+
+queueWorld([[daysAgo(45), 'Pat Medic', ADV, DIV, daysAgo(42), 'Approved', DIV, daysAgo(44), 'CLOSED']], EARLY_KEYS);
+c = patClear();
+ok(c.dualAuth.division && c.dualAuth.medical, 'an Advancement review raised before the Phase 4 start is ignored: the window is the Phase 4 start');
+
+queueWorld([[daysAgo(10), 'Pat Medic', 'NRT outcome : extend / reassign / release', DIV, daysAgo(7), '', '', '', ''],
+            [daysAgo(9), 'Ann Aemt', ADV, DIV, daysAgo(6), '', '', '', '']], EARLY_KEYS);
+ok(patClear().dualAuth.complete === true, 'another item type, or another trainee\'s Advancement review, does not move Pat\'s window');
+
+queueWorld([[daysAgo(10), 'Pat Medic', ADV, DIV, daysAgo(7), '', '', '', '']], EARLY_KEYS);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR][9] = '';
+reset();
+ok(/Phase 4 start date is blank/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))),
+   'with no Phase 4 start the review cannot be placed in Phase 4 either: neither window is known, so it fails closed');
 
 /* ================================================================== */
 section('D9  Release cautions are shown, not hidden (clearance.warnings)');

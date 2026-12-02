@@ -239,11 +239,56 @@ ok(!formResponseTabsV1_().some(t => t.name === '20 SOMETHING ELSE'),
 // Its response tab is still a response tab (the combined skills log is one),
 // and requiring the column made its answers invisible to this scan. This
 // assertion's description above used to say the column was required.
+// (2b) The fixture is skills-shaped, as the live combined skills tabs are
+// (Skill / Stage / Outcome and the grid columns): the relaxation is for them.
 world();
-responseTab('Form Responses 30', ['Timestamp','FTO name','Trainee','Skill'],
-  [[D('2026-08-03'),'Stephen Porth','Annika Skye','Intubation']]);
+responseTab('Form Responses 30', ['Timestamp','FTO name','Trainee','Shift date','Skill','Stage','Outcome',
+  'Skill 2','Stage 2','Airway / Ventilation [BVM ventilation]'],
+  [[D('2026-08-03'),'Fto Synthetic','Trainee Synthetic',D('2026-08-03'),'Intubation','Independent','Successful','','','']]);
 ok(formResponseTabsV1_().some(t => t.name === 'Form Responses 30'),
    'a response tab without an Email Address column is found (A-R13)');
+
+// A-R13 (2b): the relaxation is for skills-shaped tabs only. The hub forms
+// (shift evaluation, self-reflection, urgent concern, decision record) do not
+// collect addresses either, but their answers are ingested into 02/03/04/16,
+// never into the skill evidence log, so the response-id scan can never mark
+// them processed. Read as response tabs, every hub answer became "waiting" on
+// the Division desk. Live row-1 headers, synthetic rows.
+const HUB_TABS = {
+  'Form Responses 26': [['Timestamp','FTO name','Trainee','Certification level','Entry profile','Current phase','Shift date',
+    'Shift','Unit / station','Assessment','Treatment','Communication','One clear strength','One thing to improve',
+    'Skill Quick Log reminder (legacy field)','Red flag this shift?'],
+    [D('2026-08-10'),'Fto Synthetic','Trainee Synthetic','Advanced EMT','A','Phase 3',D('2026-08-10'),'A','M1',3,3,3,'x','y','','No']],
+  'Form Responses 27': [['Timestamp','Trainee','Shift date','Current phase','What went well','What was hard',
+    'What I want to work on','Am I progressing?','Confidence this week'],
+    [D('2026-08-11'),'Trainee Synthetic',D('2026-08-11'),'Phase 3','x','y','z','Yes',4]],
+  'Form Responses 28': [['Timestamp','Have you called or texted the Division Chief?','Your name','Your role',
+    'Trainee involved','Date','Shift','Category','What happened','Immediate action taken'],
+    [D('2026-08-12'),'Yes','Fto Synthetic','FTO','Trainee Synthetic',D('2026-08-12'),'A','Other','synthetic','synthetic']],
+  'Form Responses 29': [['Timestamp','Filed by','Your role','Trainee','Item type','Decision','Rationale','Effective date'],
+    [D('2026-08-13'),'Chief Synthetic','Division Chief of Training','Trainee Synthetic','Advancement review','Approved','synthetic',D('2026-08-13')]]
+};
+world();
+as('chief@example.org');
+const waitBefore = waitingFormResponsesV1_();
+Object.keys(HUB_TABS).forEach(n => responseTab(n, HUB_TABS[n][0], [HUB_TABS[n][1], HUB_TABS[n][1]]));
+as('chief@example.org');
+ok(!formResponseTabsV1_().some(t => HUB_TABS[t.name]),
+   'hub-form response tabs without an Email Address are not read as waiting responses (A-R13 scope)');
+Object.keys(HUB_TABS).forEach(n => ok(!skillsResponseTabV1_({ name: n, headers: HUB_TABS[n][0] }),
+   n + ': its live header is not skills-shaped'));
+const waitAfter = waitingFormResponsesV1_();
+ok(waitAfter.waiting === waitBefore.waiting && waitAfter.total === waitBefore.total,
+   'the waiting count is unchanged by 8 hub responses (' + waitBefore.waiting + ' -> ' + waitAfter.waiting + ')');
+ok(divisionInboxV1().formWaiting.waiting === waitBefore.waiting,
+   'and the Division inbox "Skills log & forms waiting" count is unchanged');
+responseTab('Form Responses 30', ['Timestamp','FTO name','Trainee','Shift date','Skill','Stage','Outcome',
+  'Skill 2','Stage 2','Airway / Ventilation [BVM ventilation]'],
+  [[D('2026-08-03'),'Fto Synthetic','Trainee Synthetic',D('2026-08-03'),'Intubation','Independent','Successful','','','']]);
+as('chief@example.org');
+const waitSkills = waitingFormResponsesV1_();
+ok(waitSkills.waiting === waitBefore.waiting + 1 && waitSkills.skillsWaiting === waitBefore.skillsWaiting + 1,
+   'while a combined skills response without an Email Address still counts as waiting');
 
 world();
 responseTab('Sheet9', ['Email Address','Timestamp'], [['a@b.c', D('2026-08-01')]]);

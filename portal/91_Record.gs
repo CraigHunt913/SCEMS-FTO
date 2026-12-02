@@ -78,9 +78,14 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
       '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
   }
 
-  // One request, one permanent sign-off. The tracker's own writer refuses a
-  // REQUEST ID already on the log (byRequestId); so does this one now, so the
-  // two writers agree whichever gets there first.
+  // One request, one permanent sign-off from the portal. Any row already on
+  // the log for this REQUEST ID, whatever its decision, refuses the write.
+  // This is STRICTER than the tracker's own writer (recordDecisionForRow,
+  // byRequestId), which refuses only the SAME decision again and records a
+  // contradicting one (e.g. a Return after an Approve on a reopened row) with
+  // SUPERSEDES naming the earlier decision. A correction of that kind is
+  // therefore made in the tracker, not here. Whether the portal should also
+  // write superseding decisions is an open policy question.
   var rid = have || want || '';
   if (rid) {
     var already = signoffForRequestV1_(rid);
@@ -294,8 +299,11 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 
 /**
  * Approve without READY FOR VALIDATION needs an explicit override in the reason —
- * unless the matrix bars (or the evidence log) already meet the bar. Stale
- * readiness from a stuck tracker rebuild must not trap Division.
+ * unless the readiness is plain progress (NOT STARTED, IN PROGRESS or blank) and
+ * the matrix bars (or the evidence log) already meet the bar. Stale readiness
+ * from a stuck tracker rebuild must not trap Division; a tracker hold (NEEDS
+ * REVIEW, MORE EVIDENCE REQUIRED, REVALIDATION REQUIRED, anything else) is not
+ * stale and is never opened by counts.
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
@@ -322,14 +330,33 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
       ' and its catalog minimums cannot be read') + '. Rebuild the matrix in the tracker first, or type ' +
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
   }
+  // A tracker hold is not cleared by counts. NEEDS REVIEW (the latest
+  // accepted outcome was unsafe), MORE EVIDENCE REQUIRED, REVALIDATION
+  // REQUIRED and every other state the tracker writes that is not plain
+  // progress need the override marker, whatever the counts say. Only NOT
+  // STARTED, IN PROGRESS, READY FOR VALIDATION or a blank cell (a stale
+  // matrix) go on to the counts.
+  var readiness = String(hit.readiness || '').trim();
+  if (!portalReadinessOpenV1_(readiness)) {
+    return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
+      'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
+      ' in your reason if you are overruling it. Nothing was written.';
+  }
   if (hit.signed) return '';
-  if (/^READY FOR VALIDATION$/i.test(String(hit.readiness || '').trim())) return '';
+  if (/^READY FOR VALIDATION$/i.test(readiness)) return '';
   if (skillBarsMetV1_(hit)) return '';
   var fromLog = evidenceCountsForSkillV1_(trainee, skill, skillId);
   if (fromLog && skillCountsMeetBarsV1_(fromLog, hit.bars)) return '';
   return 'The matrix does not call this READY FOR VALIDATION (it reads "' +
     (hit.readiness || 'blank') + '"). Rebuild the matrix in the tracker first, or type ' +
     PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
+}
+
+/** Matrix READINESS values that are progress, not a tracker hold: the only
+ *  ones from which the evidence counts may open the approval gate. */
+var PORTAL_READINESS_OPEN_V1 = ['', 'NOT STARTED', 'IN PROGRESS', 'READY FOR VALIDATION'];
+function portalReadinessOpenV1_(readiness) {
+  return PORTAL_READINESS_OPEN_V1.indexOf(normNameV1_(readiness).toUpperCase()) >= 0;
 }
 
 /** Every bar met. A bar whose need is unknown (null) is not met: a gate that

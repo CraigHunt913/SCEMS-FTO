@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build d94e0794
+ * Build ca85f52e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -168,8 +168,9 @@ function targetBookV1_() {
     if (memo.error) throw memo.error;
     return memo.book;
   }
-  var out = { id: id, book: null, error: null };
+  var out = { id: id, book: null, error: null, trashUnconfirmed: '' };
   var trashed = bookTrashStateV1_(id);
+  if (trashed.unknown) out.trashUnconfirmed = trashed.why || 'no answer';
   if (trashed.trashed) {
     out.error = portalBookErrorV1_('BOOK_TRASHED',
       'The tracker spreadsheet' + (trashed.name ? ' "' + trashed.name + '"' : '') +
@@ -191,18 +192,35 @@ function targetBookV1_() {
   return out.book;
 }
 
-/** Is this file in the Drive trash? Only when Drive is there to say; a Drive
- *  failure here is not evidence either way, and openById decides the rest. */
+/** Is this file in the Drive trash? { trashed, name } when Drive says;
+ *  { trashed: false, unknown: true, why } when the Drive call fails (a scope
+ *  or service error). That is not evidence either way: openById decides
+ *  whether anything is shown, and the screen carries a warning that the
+ *  trash could not be checked (trashUnconfirmedWarningV1_). DriveApp is always
+ *  there in Apps Script; a harness without it is not asked. */
 function bookTrashStateV1_(id) {
+  if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
   try {
-    if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
     var f = DriveApp.getFileById(id);
     if (!f || typeof f.isTrashed !== 'function') return { trashed: false };
     if (!f.isTrashed()) return { trashed: false };
     var name = '';
     try { name = String(f.getName() || ''); } catch (eN) {}
     return { trashed: true, name: name };
-  } catch (e) { return { trashed: false }; }
+  } catch (e) {
+    return { trashed: false, unknown: true, why: String((e && e.message) || e || 'no answer') };
+  }
+}
+
+/** The non-blocking warning for a book that opened but whose trash state
+ *  Drive would not give, or '' when there is nothing to say. Reads the book
+ *  this execution already opened; opens nothing. */
+function trashUnconfirmedWarningV1_() {
+  var memo = (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  if (!memo || memo.error || !memo.book || !memo.trashUnconfirmed) return '';
+  return 'The portal could not confirm the tracker is not in the Drive trash (Drive did not answer: ' +
+    String(memo.trashUnconfirmed).slice(0, 160) + '). If it has been trashed, what is shown here is a ' +
+    'frozen copy and not current. The owner can check the spreadsheet in Google Drive.';
 }
 
 /** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
@@ -1751,11 +1769,27 @@ function dayInPhaseV1_(t) {
    trainee on one Training Division account with no Medical Director
    authorisation anywhere.
 
-   Here the two keys must be filed after the trainee's Phase 4 start, by two
-   different people, and anything the portal cannot read fails closed. */
+   Here the two keys must be filed by two different people, and anything the
+   portal cannot read fails closed.
+
+   Which filings are keys (shared rule B, the same in the tracker): ITEM TYPE
+   'Advancement review' and a DECISION that, trimmed, with its spaces collapsed
+   and ignoring case, is exactly 'approved' or 'released'. Anything else
+   ('Reviewed : No Action', blank, a value nobody listed) is a filing but not a
+   key, and dualAuth.why says so. A role's newest filing in the window is its
+   word: an approval followed by a no-action filing from the same role is not
+   a key.
+
+   Which filings are in the window: those filed on or after the Raised time of
+   the latest 'Advancement review' 12 DECISION QUEUE row for the trainee that
+   was raised on or after their Phase 4 start (the tracker counts from the
+   queue row's Raised time too). With no such row, or a queue the portal
+   cannot read, from the Phase 4 start. With no Phase 4 start, no queue row
+   can be placed in Phase 4 either, so nothing is known and it fails closed. */
 var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
 var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
 var DUAL_RELEASE_ITEM_V1          = 'Advancement review';
+var DUAL_RELEASE_DECISIONS_V1     = ['Approved', 'Released'];
 var DECISIONS_WHEN_HEADERS_V1  = ['TIMESTAMP', 'DATE'];
 var DECISIONS_BY_HEADERS_V1    = ['FILED BY', 'YOUR NAME', 'NAME'];
 var DECISIONS_ROLE_HEADERS_V1  = ['ROLE', 'YOUR ROLE'];
@@ -1770,6 +1804,32 @@ function dualReleaseRequiredV1_(trainee) {
   if (/param|advanc|aemt/.test(l)) return true;
   if (/^emt\b/.test(l)) return false;
   return true;
+}
+
+/** Is this DECISION value a release key? Exactly one of
+ *  DUAL_RELEASE_DECISIONS_V1, ignoring case and spacing; nothing else. */
+function releaseDecisionQualifiesV1_(v) {
+  var d = normNameV1_(v);
+  return !!d && DUAL_RELEASE_DECISIONS_V1.some(function (x) { return normNameV1_(x) === d; });
+}
+
+/** Raised time of the latest 'Advancement review' 12 DECISION QUEUE row for
+ *  this trainee raised on or after `since`, open or closed. null when there is
+ *  none, or the queue is missing or not in the tracker's layout. */
+function latestAdvancementRaisedV1_(traineeNorm, since) {
+  var t = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
+  if (!t.ok || !decisionQueueLayoutOkV1_(t)) return null;
+  var best = null;
+  t.rows.forEach(function (r) {
+    if (normNameV1_(r[DQ_POS_V1.trainee]) !== traineeNorm) return;
+    if (!/advancement/i.test(String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]))) return;
+    var cell = r[DQ_POS_V1.raised];
+    var raised = cell instanceof Date ? (isNaN(cell.getTime()) ? null : cell)
+               : (String(cell == null ? '' : cell).trim() ? asDateV1_(cell) : null);
+    if (!raised || raised < since) return;
+    if (!best || raised > best) best = raised;
+  });
+  return best ? new Date(best.getTime()) : null;
 }
 
 /** { required, division, medical, complete, why } for one trainee. */
@@ -1788,6 +1848,13 @@ function dualAuthForV1_(trainee) {
     return out;
   }
   since.setHours(0, 0, 0, 0);
+  var want = trainee.norm || normNameV1_(trainee.name);
+  var sinceText = 'since Phase 4 began';
+  var raised = latestAdvancementRaisedV1_(want, since);
+  if (raised) {
+    since = raised;
+    sinceText = 'since the current ' + DUAL_RELEASE_ITEM_V1 + ' was raised on ' + raised.toDateString();
+  }
 
   var t = readTabV1_(PORTAL.TAB.DECISIONS);
   if (!t.ok) {
@@ -1800,14 +1867,14 @@ function dualAuthForV1_(trainee) {
   var iRole = headerIndexV1_(t, DECISIONS_ROLE_HEADERS_V1);
   var iWho  = headerIndexV1_(t, DECISIONS_WHO_HEADERS_V1);
   var iItem = headerIndexV1_(t, DECISIONS_ITEM_HEADERS_V1);
-  if (iWhen < 0 || iBy < 0 || iRole < 0 || iWho < 0 || iItem < 0) {
-    out.why = PORTAL.TAB.DECISIONS + ' is missing a TIMESTAMP, FILED BY, ROLE, TRAINEE or ' +
-      'ITEM TYPE column, so the authorisations cannot be read';
+  var iWhat = headerIndexV1_(t, DECISIONS_WHAT_HEADERS_V1);
+  if (iWhen < 0 || iBy < 0 || iRole < 0 || iWho < 0 || iItem < 0 || iWhat < 0) {
+    out.why = PORTAL.TAB.DECISIONS + ' is missing a TIMESTAMP, FILED BY, ROLE, TRAINEE, ' +
+      'ITEM TYPE or DECISION column, so the authorisations cannot be read';
     return out;
   }
 
   var div = [], md = [];
-  var want = trainee.norm || normNameV1_(trainee.name);
   var roleDiv = normNameV1_(DUAL_RELEASE_ROLE_DIVISION_V1);
   var roleMd = normNameV1_(DUAL_RELEASE_ROLE_MEDICAL_V1);
   var item = normNameV1_(DUAL_RELEASE_ITEM_V1);
@@ -1818,28 +1885,59 @@ function dualAuthForV1_(trainee) {
     if (!when || when < since) return;
     var by = normNameV1_(r[iBy]);
     if (!by) return;
+    var f = { by: by, at: when.getTime(), when: when, decision: atV1_(r, iWhat),
+              key: releaseDecisionQualifiesV1_(r[iWhat]) };
     var role = normNameV1_(r[iRole]);
-    if (role === roleDiv) div.push(by);
-    else if (role === roleMd) md.push(by);
+    if (role === roleDiv) div.push(f);
+    else if (role === roleMd) md.push(f);
   });
 
-  out.division = div.length > 0;
+  // Newest first. A role's keys are its affirmative filings newer than its
+  // newest non-qualifying one; when its newest filing does not qualify, it
+  // has no key.
+  var keysOf = function (list) {
+    list.sort(function (a, b) { return b.at - a.at; });
+    var ks = [];
+    for (var i = 0; i < list.length && list[i].key; i++) ks.push(list[i].by);
+    return ks;
+  };
+  var divKeys = keysOf(div), mdKeys = keysOf(md);
+  out.division = divKeys.length > 0;
   // The second key only counts when somebody else turned it. One person
   // filing once as each role is one person, however the form was answered.
-  out.medical = md.some(function (m) {
-    return !div.length || div.some(function (d) { return d !== m; });
+  out.medical = mdKeys.some(function (m) {
+    return !divKeys.length || divKeys.some(function (d) { return d !== m; });
   });
   out.complete = out.division && out.medical;
   if (!out.complete) {
-    var missing = [];
-    if (!out.division) missing.push('the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + '\'s');
-    if (!out.medical) {
-      missing.push(md.length ? 'a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s filed by a different ' +
-        'person from the ' + DUAL_RELEASE_ROLE_DIVISION_V1 : 'the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s');
+    var missing = [], notes = [];
+    var notKey = function (role, f) {
+      return 'the ' + role + '\'s ' + DUAL_RELEASE_ITEM_V1 + ' filing of ' + f.when.toDateString() +
+        ' reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') + ', which is not a ' +
+        'release key: only "' + DUAL_RELEASE_DECISIONS_V1.join('" or "') + '" is';
+    };
+    if (!out.division) {
+      if (div.length) notes.push(notKey(DUAL_RELEASE_ROLE_DIVISION_V1, div[0]));
+      else missing.push('the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + '\'s');
     }
-    out.why = missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision' +
-      (missing.length > 1 ? 's' : '') + ' since Phase 4 began ' + (missing.length > 1 ? 'are' : 'is') +
-      ' not on ' + PORTAL.TAB.DECISIONS;
+    if (!out.medical) {
+      if (mdKeys.length) {
+        missing.push('a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s filed by a different person from the ' +
+          DUAL_RELEASE_ROLE_DIVISION_V1);
+      } else if (md.length) {
+        notes.push(notKey(DUAL_RELEASE_ROLE_MEDICAL_V1, md[0]));
+      } else {
+        missing.push('the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s');
+      }
+    }
+    var parts = [];
+    if (missing.length) {
+      parts.push(missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision' +
+        (missing.length > 1 ? 's' : '') + ' ' + sinceText + ' ' + (missing.length > 1 ? 'are' : 'is') +
+        ' not on ' + PORTAL.TAB.DECISIONS);
+    }
+    if (notes.length) parts.push(notes.join('; ') + ' (counting filings ' + sinceText + ')');
+    out.why = parts.join('; ');
   }
   return out;
 }
@@ -2572,6 +2670,14 @@ function medicalPayloadV1_() {
 var DQ_POS_V1 = { raised: 0, trainee: 1, item: 2, owner: 3, due: 4,
                   decision: 5, decidedBy: 6, decidedOn: 7, status: 8 };
 
+/** Is this 12 DECISION QUEUE read in the tracker's layout? Columns B and C
+ *  must be headed TRAINEE and What it is (or ITEM); nothing is guessed at. */
+function decisionQueueLayoutOkV1_(t) {
+  var h = t.headers.map(function (x) { return normNameV1_(x); });
+  return /^trainee/.test(h[DQ_POS_V1.trainee] || '') &&
+         /^(what it is|item)/.test(h[DQ_POS_V1.item] || '');
+}
+
 /** Open 12 DECISION QUEUE items: { ok, items, warnings }. Open is the
  *  tracker's own rule: a trainee, no DECISION, and STATUS not CLOSED. */
 function decisionQueueOpenV1_() {
@@ -2582,9 +2688,7 @@ function decisionQueueOpenV1_() {
       'routed to the Medical Director for review cannot be shown.');
     return out;
   }
-  var h = t.headers.map(function (x) { return normNameV1_(x); });
-  if (!/^trainee/.test(h[DQ_POS_V1.trainee] || '') ||
-      !/^(what it is|item)/.test(h[DQ_POS_V1.item] || '')) {
+  if (!decisionQueueLayoutOkV1_(t)) {
     out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' does not have the layout the tracker ' +
       'writes (Raised | TRAINEE | What it is | ...), so its items cannot be read safely. ' +
       'Nothing is being guessed at.');
@@ -2799,7 +2903,8 @@ function doGet(e) {
     viewer: { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false, why: '' },
     data: {},
     error: '',
-    errorCode: ''
+    errorCode: '',
+    mayWrite: false
   };
   // Whether a target is configured is a script property, not a spreadsheet
   // open, so it is safe here. Whether the book opens is refreshV1's to say.
@@ -2808,6 +2913,8 @@ function doGet(e) {
     boot.error = String((exT && exT.message) || exT);
     boot.errorCode = (exT && exT.portalCode) || '';
   }
+  // Script properties only, so also safe here. refreshV1 keeps it current.
+  boot.mayWrite = !boot.error && safeMayWriteV1_();
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -2825,6 +2932,12 @@ function doGet(e) {
 }
 
 function safeModeV1_() { try { return modeV1_(); } catch (e) { return 'UNSET'; } }
+
+/** For the page: would an everyday write be accepted? mayWriteV1_() is what
+ *  every write checks (LIVE, or STAGING on the remembered sandbox); the mode
+ *  name alone is not the answer, because STAGING pointed anywhere else is read
+ *  only. Reads script properties only. False when it cannot be worked out. */
+function safeMayWriteV1_() { try { return mayWriteV1_() === true; } catch (e) { return false; } }
 
 /** The page, from wherever it lives.
  *
@@ -3082,13 +3195,24 @@ function recordV1(traineeName) {
 }
 
 /** Refreshes the current role's payload without a page reload.
- *  Also the first real load after doGet's deferred shell. */
+ *  Also the first real load after doGet's deferred shell.
+ *
+ *  Returns { viewer, data, mode, mayWrite, portalUrl, error, errorCode }.
+ *  mayWrite is true only when an everyday write would be accepted (LIVE, or
+ *  STAGING on the remembered sandbox, and the tracker readable); the page
+ *  keeps BOOT.mayWrite current from it rather than guessing from the mode. */
 function refreshV1() {
   var viewer, payload = {}, err = '', code = '', email = '';
   try { email = whoIsVisitingV1_(); } catch (exE) { email = ''; }
   try {
     viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
+    // Drive would not say whether the tracker is in the trash. The book
+    // opened, so the screen is shown, with that said beside it.
+    var trashWarn = trashUnconfirmedWarningV1_();
+    if (trashWarn && payload && typeof payload === 'object') {
+      payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat([trashWarn]);
+    }
   } catch (ex) {
     // An unreachable, trashed or unconfigured tracker lands here with a code.
     // The page gets the reason and NO payload: an empty programme, zeros, or
@@ -3103,6 +3227,8 @@ function refreshV1() {
               ok: viewer.ok, why: viewer.why },
     data: payload,
     mode: safeModeV1_(),
+    // No write can be accepted while the tracker cannot be read.
+    mayWrite: !err && safeMayWriteV1_(),
     portalUrl: portalPublicUrlV1_(),
     error: err,
     errorCode: code
@@ -3995,7 +4121,10 @@ function ensureAuditLogV1_() {
 function goReadOnly() {
   requireOwnerRunV1_('goReadOnly');
   var props = PropertiesService.getScriptProperties();
-  if (safeModeV1_() === PORTAL.MODE_STAGING) {
+  // The practice spreadsheet is STAGING on the remembered sandbox, not the
+  // mode name alone: STAGING pointed at any other book is set to PRODUCTION
+  // here like everything else, rather than told it is practice.
+  if (isPracticeV1_()) {
     return noteV1_('This portal is on the practice spreadsheet. Nothing here ' +
       'is anybody\'s record, so there is nothing to protect. Run ' +
       'pointAtProductionReadOnly() to look at the real one.');
@@ -6696,9 +6825,14 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
       '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
   }
 
-  // One request, one permanent sign-off. The tracker's own writer refuses a
-  // REQUEST ID already on the log (byRequestId); so does this one now, so the
-  // two writers agree whichever gets there first.
+  // One request, one permanent sign-off from the portal. Any row already on
+  // the log for this REQUEST ID, whatever its decision, refuses the write.
+  // This is STRICTER than the tracker's own writer (recordDecisionForRow,
+  // byRequestId), which refuses only the SAME decision again and records a
+  // contradicting one (e.g. a Return after an Approve on a reopened row) with
+  // SUPERSEDES naming the earlier decision. A correction of that kind is
+  // therefore made in the tracker, not here. Whether the portal should also
+  // write superseding decisions is an open policy question.
   var rid = have || want || '';
   if (rid) {
     var already = signoffForRequestV1_(rid);
@@ -6912,8 +7046,11 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 
 /**
  * Approve without READY FOR VALIDATION needs an explicit override in the reason —
- * unless the matrix bars (or the evidence log) already meet the bar. Stale
- * readiness from a stuck tracker rebuild must not trap Division.
+ * unless the readiness is plain progress (NOT STARTED, IN PROGRESS or blank) and
+ * the matrix bars (or the evidence log) already meet the bar. Stale readiness
+ * from a stuck tracker rebuild must not trap Division; a tracker hold (NEEDS
+ * REVIEW, MORE EVIDENCE REQUIRED, REVALIDATION REQUIRED, anything else) is not
+ * stale and is never opened by counts.
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
@@ -6940,14 +7077,33 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
       ' and its catalog minimums cannot be read') + '. Rebuild the matrix in the tracker first, or type ' +
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
   }
+  // A tracker hold is not cleared by counts. NEEDS REVIEW (the latest
+  // accepted outcome was unsafe), MORE EVIDENCE REQUIRED, REVALIDATION
+  // REQUIRED and every other state the tracker writes that is not plain
+  // progress need the override marker, whatever the counts say. Only NOT
+  // STARTED, IN PROGRESS, READY FOR VALIDATION or a blank cell (a stale
+  // matrix) go on to the counts.
+  var readiness = String(hit.readiness || '').trim();
+  if (!portalReadinessOpenV1_(readiness)) {
+    return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
+      'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
+      ' in your reason if you are overruling it. Nothing was written.';
+  }
   if (hit.signed) return '';
-  if (/^READY FOR VALIDATION$/i.test(String(hit.readiness || '').trim())) return '';
+  if (/^READY FOR VALIDATION$/i.test(readiness)) return '';
   if (skillBarsMetV1_(hit)) return '';
   var fromLog = evidenceCountsForSkillV1_(trainee, skill, skillId);
   if (fromLog && skillCountsMeetBarsV1_(fromLog, hit.bars)) return '';
   return 'The matrix does not call this READY FOR VALIDATION (it reads "' +
     (hit.readiness || 'blank') + '"). Rebuild the matrix in the tracker first, or type ' +
     PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
+}
+
+/** Matrix READINESS values that are progress, not a tracker hold: the only
+ *  ones from which the evidence counts may open the approval gate. */
+var PORTAL_READINESS_OPEN_V1 = ['', 'NOT STARTED', 'IN PROGRESS', 'READY FOR VALIDATION'];
+function portalReadinessOpenV1_(readiness) {
+  return PORTAL_READINESS_OPEN_V1.indexOf(normNameV1_(readiness).toUpperCase()) >= 0;
 }
 
 /** Every bar met. A bar whose need is unknown (null) is not met: a gate that
@@ -7812,7 +7968,9 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
     throw new Error(rec.name + ' (' + (rec.level || 'level not recorded') + ') cannot be cleared ' +
       'yet. Releasing an Advanced EMT or a Paramedic needs two authorisations on file: the ' +
       DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ', each filing ' +
-      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ') after Phase 4 began, ' +
+      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ', Decision: ' +
+      DUAL_RELEASE_DECISIONS_V1.join(' or ') + ') after the current ' + DUAL_RELEASE_ITEM_V1 +
+      ' was raised on 12 DECISION QUEUE, or after Phase 4 began when none was, ' +
       'as two different people.\n\nNot satisfied: ' + (dual.why || 'an authorisation is missing') +
       '.\n\nNothing was written.');
   }
@@ -8590,12 +8748,19 @@ function FIX_THE_FTO_DROPDOWN() { requireOwnerRunV1_('FIX_THE_FTO_DROPDOWN'); re
 
 /** Every tab in the target that looks like a Google Forms response sheet.
  *
- *  The signature: the header sits on ROW 1 and its first column is
- *  Timestamp, as Google writes it. A tab this portal already knows by name is
- *  never one of these. An Email Address column is NOT required (A-R13): forms
- *  that do not collect addresses - the combined skills log among them - have
- *  none, and requiring it made their responses invisible to this scan. A book
- *  that cannot be opened is an error, never "nothing waiting". */
+ *  The signature: the header sits on ROW 1, its first column is Timestamp,
+ *  as Google writes it, and there is an Email Address column. A tab this
+ *  portal already knows by name is never one of these. A book that cannot be
+ *  opened is an error, never "nothing waiting".
+ *
+ *  A-R13: a skills-shaped tab (skillsResponseTabV1_) does not need the Email
+ *  Address column. The combined skills log does not collect addresses, and
+ *  requiring it made its responses invisible to this scan. The relaxation is
+ *  for skills tabs only: the hub forms (shift evaluation, self-reflection,
+ *  urgent concern, decision record) do not collect addresses either, but
+ *  their answers go to 02/03/04/16, never to the skill evidence log, so a
+ *  response-id match could never mark them processed and every one of them
+ *  would show as waiting on the Division desk. */
 function formResponseTabsV1_() {
   var out = [];
   var book = targetBookV1_();
@@ -8614,6 +8779,8 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
+    var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
+    if (!hasEmail && !skillsResponseTabV1_({ name: name, headers: headers })) return;
 
     var col = {};
     headers.forEach(function (h, i) { if (h) col[h.toUpperCase()] = i; });
@@ -14576,7 +14743,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'd94e0794';
+var PORTAL_BUILD = 'ca85f52e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

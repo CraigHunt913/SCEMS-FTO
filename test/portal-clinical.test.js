@@ -419,6 +419,42 @@ as('ben@example.invalid');
 sk = skillsForV1_(normNameV1_('Ben Early'))[0];
 ok(sk.bars[0].need === 4 && sk.bars[1].need === 1, 'a matrix NEED column, where present, wins over the catalog');
 
+/* ================================================================== */
+section('B-05/B-12 (2b)  A tracker hold is not cleared by counts that meet the catalog minimums');
+/* ================================================================== */
+// Ben Early / Skill B (SK-2): catalog 1/1/1/1, matrix counts 1/1/1/1, an OPEN queue row QR-1 at row 5.
+function holdWorld(readiness) {
+  world(PORTAL.MODE_LIVE);
+  const PB = BOOKS['PROD-BOOK'];
+  tab(PB, '15 SKILL CATALOG', CAT_HDR, [['SK-2', 'D', 'Skill B', 'Yes', 'Yes', 'Yes', 'Yes', 'Patient care', 1, 1, 1, 1]]);
+  const row = PB.sheets[PORTAL.TAB.SKILLS].g[HR + 3];
+  row[6] = readiness; row[10] = 1; row[11] = 1; row[12] = 1; row[13] = 1;
+  as('chief@example.invalid');
+}
+const signoffs = () => rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length;
+['NEEDS REVIEW', 'MORE EVIDENCE REQUIRED', 'REVALIDATION REQUIRED', 'SIGNED OFF - REVIEW REQUIRED',
+ 'CATALOG APPROVAL REQUIRED', 'LEGACY REVIEW REQUIRED', 'A STATE NOBODY LISTED'].forEach(state => {
+  holdWorld(state);
+  ok(skillBarsMetV1_(skillsForV1_(normNameV1_('Ben Early'))[0]), state + ': (the counts do meet the 1/1/1/1 catalog minimums)');
+  msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+  ok(new RegExp(state).test(msg) && /\[THRESHOLD OVERRIDE\]/.test(msg) && /Nothing was written/.test(msg) && signoffs() === 0,
+     state + ': approve without the override marker is refused and nothing is written');
+  as('chief@example.invalid');
+  msg = threw(() => acceptSkillV1('Ben Early', 'SK-2', 'Skill B', 'synthetic reason text'));
+  ok(new RegExp(state).test(msg) && signoffs() === 0, state + ': accept is refused the same way');
+  as('chief@example.invalid');
+  const done = approveSignoffV1(5, 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER, 'QR-1');
+  ok(/matrix SIGNED OFF/.test(done) && signoffs() === 1, state + ': with the override marker typed the approval is recorded');
+});
+['NOT STARTED', 'IN PROGRESS', ''].forEach(state => {
+  holdWorld(state);
+  const done = approveSignoffV1(5, 'synthetic reason text', 'QR-1');
+  ok(/matrix SIGNED OFF/.test(done) && signoffs() === 1,
+     (state || 'blank') + ': a stale matrix whose counts meet the minimums still approves without the marker');
+});
+holdWorld('READY FOR VALIDATION');
+ok(/matrix SIGNED OFF/.test(approveSignoffV1(5, 'synthetic reason text', 'QR-1')), 'READY FOR VALIDATION approves as before');
+
 section('10.b  A skill with no matrix row is not a free pass');
 world(PORTAL.MODE_LIVE);
 as('chief@example.invalid');
