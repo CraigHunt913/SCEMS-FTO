@@ -13,7 +13,7 @@
  */
 
 var PORTAL = Object.freeze({
-  VERSION: 'portal-2.11.0',
+  VERSION: 'portal-2.12.0',
   PROPERTY_TARGET: 'PORTAL_TARGET_SPREADSHEET_ID',
   PROPERTY_MODE: 'PORTAL_MODE',
   /** Short link people should open (Sites page or county vanity). */
