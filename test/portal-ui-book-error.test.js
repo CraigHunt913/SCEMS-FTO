@@ -110,7 +110,7 @@ section('It reaches the page however the error arrives');
 {
   // A Division desk was up; a refresh after a write finds the book gone.
   const p = boot({ version: 'portal-test', mode: 'LIVE',
-    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 3, closedCount: 0, queue: [], queueCount: 0, people: [],
             incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: false, inboxLoaded: true,
             formWaiting: { waiting: 0, list: [] }, duplicateSubs: [] },

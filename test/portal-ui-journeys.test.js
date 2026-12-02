@@ -132,7 +132,7 @@ section('D3  Their whole record -> Back returns to the sheet as it was');
               clearance: { phase4: true, canClear: false, gaps: ['Intubation — not signed off'], warnings: [] },
               needs: '', forms: [], freshness: [] };
   const p = boot({ version: 'portal-test', mode: 'LIVE',
-    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 1, closedCount: 0, queue: [], queueCount: 0, people: [P],
             incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: true, inboxLoaded: true,
             formWaiting: { waiting: 0, list: [] }, duplicateSubs: [], officers: [{ name: 'Marcus Vane' }] },
@@ -155,7 +155,7 @@ section('D3  Their whole record -> Back returns to the sheet as it was');
               dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false, phase4: false,
               clearance: {}, needs: 'no training officer is named', forms: [], freshness: [] };
   const p = boot({ version: 'portal-test', mode: 'LIVE',
-    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 1, closedCount: 0, queue: [], queueCount: 0, people: [P],
             incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: true, inboxLoaded: true,
             formWaiting: { waiting: 0, list: [] }, duplicateSubs: [], officers: [{ name: 'Dana Whitlock' }] },
@@ -278,7 +278,7 @@ section('D6  A refused stale decision returns to a refreshed desk');
 // ---------------------------------------------------------------- //
 function divDecideBoot() {
   return { version: 'portal-test', mode: 'LIVE',
-    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 2, closedCount: 0, queueCount: 1,
             queue: [{ row: 5, trainee: 'Jamie Rivers', skill: 'Intubation', evidence: '4 of 4 successful',
                       since: '2 days ago', requestId: 'QR-1', hoursLeft: 30, clockPct: 40 }],
@@ -353,7 +353,7 @@ section('Assignment says it is saving and keeps the pick on failure');
   const P = { name: 'Sam Ledger', level: 'EMT', levelKey: 'emt', phase: '', fto: '', shift: 'A', needs: 'no training officer is named',
               forms: [], freshness: [], detailLoaded: true, clearance: {} };
   const p = boot({ version: 'portal-test', mode: 'LIVE',
-    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'C. Hunt', ok: true, why: '' },
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 1, closedCount: 0, queue: [], queueCount: 0, people: [P],
             incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: false, inboxLoaded: true,
             formWaiting: { waiting: 0, list: [] }, duplicateSubs: [], officers: [{ name: 'Dana Whitlock' }] },
