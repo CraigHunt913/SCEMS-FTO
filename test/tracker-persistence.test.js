@@ -68,6 +68,28 @@ const other = prodTab(TAB.LEDGER, [{ 'LEDGER KEY': 'K-1', 'STATE': 'PROCESSED' }
 other.g.push(['', '', '', '', '', '', '', '', '', '', '=formula-only row']);
 const r2 = appendRowsHeaderMappedV20_1_(TAB.LEDGER, 4, [{ 'LEDGER KEY': 'K-2', 'STATE': 'RECEIVED' }], ['LEDGER KEY']);
 ok(r2.firstRow === 7, 'other tabs keep getLastRow(): a row holding only a formula is never written over');
+// The PRODUCTION shape (Phase-1, VERIFIED on the snapshot): 94 real rows at
+// 5-98, rows 99-2084 hold only an unticked RECORD box, and one real RECORDED
+// row sits at 2085 below the padding. v20.8 keeps appending directly under the
+// last real row, so here that is 2086; what must be true is that the preview
+// reports the interior padding and says so, instead of "no padding".
+F.reset();
+const qp = tab(QN, QH, []);
+const realRow = (i, st) => [daysAgo(30), 'Syn Trainee ' + i, 'SK-' + i, 'D', 'Skill', '1 / 1 / 1 / 1', 'Approve sign-off', 'x', daysAgo(29), '', 'r', st, daysAgo(30), '', 'QR-' + i, false];
+for (let r = 5; r <= 98; r++) qp.g[r - 1] = realRow(r, r % 4 ? 'RECORDED' : 'CANCELLED : CRITERIA CHANGED');
+for (let r = 99; r <= 2084; r++) { qp.g[r - 1] = []; qp.g[r - 1][15] = false; }
+qp.g[2084] = realRow(2085, 'RECORDED');
+const resP = appendRowsHeaderMappedV20_1_(QN, 4, [{ 'TRAINEE': 'Syn Trainee', 'SKILL ID': 'SK-NEW', 'SKILL': 'Skill new', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'QR-NEW' }],
+  ['TRAINEE', 'RECORD STATUS', 'REQUEST ID']);
+ok(resP.firstRow === 2086, 'production shape: the append behaviour is kept (directly under the last real row, 2086)');
+const pad = reconciliationPlanV20_8_().padding;
+ok(pad.interior.length === 1 && pad.interior[0].from === 99 && pad.interior[0].to === 2084 && pad.interior[0].rows === 1986,
+   'the reconciliation plan reports the interior padding run 99-2084 (1986 rows) between real rows');
+ok(pad.lastReal === 2086 && pad.tail === 0, 'and measures the tail below the last real row separately (none here)');
+const prevP = reconciliationPreviewV20_8();
+ok(/99-2084/.test(prevP) && /1986/.test(prevP), 'the preview names the interior run');
+ok(!/no longer appends below them/.test(prevP) && /land below/i.test(prevP),
+   'and no longer claims "v20.8 no longer appends below them": it says new requests still land below a run while a real row sits under it');
 ok(/lastRealRowV20_8_\(q\.sheet, 4, q\.rows\)/.test(applyMigrationV20_1.toString()) && !/getMaxRows\(\) - 4, 1\);\s*q\.sheet\.getRange\(5, q\.col\['RECORD'\]/.test(applyMigrationV20_1.toString()),
    'migration arms RECORD checkboxes on real rows only, not to the last physical row');
 ok(/lastRealRowV20_8_\(queue, 4\)/.test(refreshSkillValidationQueueV19_.toString()) &&

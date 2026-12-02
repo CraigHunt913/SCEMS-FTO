@@ -995,13 +995,15 @@ function reconciliationPlanV20_8_() {
     plan.unbackedClosures = out;
   })();
 
-  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE
+  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE: below the last real row
+  //    (tail) AND inside the data (interior runs with a real row under them).
   (function () {
     var q = getSheetOrNullV20_1_(TAB.SKILL_VALIDATION);
-    plan.padding = { lastReal: 0, lastRow: 0, rows: 0 };
+    plan.padding = { lastReal: 0, lastRow: 0, rows: 0, tail: 0, interior: [], interiorRows: 0 };
     if (!q) return;
-    var lastReal = lastRealRowV20_8_(q, 4), lastRow = q.getLastRow();
-    plan.padding = { lastReal: lastReal, lastRow: lastRow, rows: Math.max(lastRow - lastReal, 0) };
+    var runs = paddingRunsV20_8_(q, 4);
+    plan.padding = { lastReal: runs.lastReal, lastRow: runs.lastRow, rows: runs.tail, tail: runs.tail,
+                     interior: runs.interior, interiorRows: runs.interiorRows };
   })();
   return plan;
 }
@@ -1051,9 +1053,20 @@ function reconciliationPreviewV20_8() {
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
-  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + p.padding.rows + ' row(s) below the last real row (' +
-    p.padding.lastReal + ') hold only an unticked RECORD box (sheet reports last row ' + p.padding.lastRow + ').');
-  L.push('      Proposed: remove those checkboxes (no data) after approval. v20.8 no longer appends below them.');
+  var pd = p.padding;
+  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + (pd.interiorRows + pd.tail) +
+    ' row(s) hold only an unticked RECORD box or nothing (sheet reports last row ' + pd.lastRow + ').');
+  L.push('      Inside the data (a real row below them) : ' + pd.interiorRows + ' row(s)' +
+    (pd.interior.length ? ' in ' + pd.interior.length + ' run(s): rows ' + pd.interior.slice(0, 8).map(function (x) {
+      return x.from + '-' + x.to + ' (' + x.rows + ')'; }).join(', ') + (pd.interior.length > 8 ? ', ...' : '') : ''));
+  L.push('      Below the last real row (' + pd.lastReal + ') : ' + pd.tail + ' row(s)');
+  L.push('      v20.8 appends a new request directly under the last real row (row ' + pd.lastReal + '), so the');
+  L.push('      rows below it are skipped. Rows inside a run are NOT reused: while a real row sits under a run,');
+  L.push('      new requests still land below the padding.');
+  L.push('      Proposed (governed, after approval, on a backup first): delete the rows of each interior run');
+  L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
+  L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
+  L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');
