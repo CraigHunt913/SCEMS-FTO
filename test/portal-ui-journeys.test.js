@@ -666,6 +666,30 @@ function failSafely(call, err) {
   ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()), 'and the newer answer shows the desk');
 }
 {
+  // The same screen, but a different context: the person went somewhere and
+  // came back (review3 UI finding 5 - no check covered the S.ctx guard). An
+  // FTO files coaching, goes Back to Tonight, opens another trainee and goes
+  // back; then the refresh after the coaching fails.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.last('personDetailV1').ok(detailFor('Jamie Rivers'));
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(1)');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  ok(p.api.S.screen === 'main' && p.api.S.ctx && p.api.S.ctx.name === 'Alex Bramble',
+     'the person is back on Tonight, having opened another trainee since');
+  const alertsBefore = p.alerts.length;
+  failSafely(pending, { message: 'Service unavailable' });
+  ok(p.api.S.screen === 'main' && !/could not refresh/i.test(p.html()) &&
+     p.alerts.slice(alertsBefore).some(a => /could not (be )?refresh/i.test(a)),
+     'a changed context on the same screen counts as moving on: the failure is said, the screen is not taken');
+  ok(p.api.S.stale === true, 'and the page is marked stale');
+}
+{
   // A write started (and failed) on the same screen after the refresh was asked for.
   const p = boot(divPersonBoot());
   p.api.run('refreshQueue(null)');
