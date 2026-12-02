@@ -339,8 +339,9 @@ function syncRegisteredFormChoicesV1_() {
   // Trainee / FTO lists with the sandbox's invented names.
   if (!isLiveV1_() || targetIsStagingBookV1_()) {
     out.skipped = true;
-    out.why = 'the registered forms are the production forms, and only LIVE mode ' +
-      'refreshes them (this portal is in ' + modeV1_() + ' mode)';
+    out.why = 'the registered forms are the production forms, and only LIVE mode on the ' +
+      'real tracker refreshes them (this portal is ' + (targetIsStagingBookV1_()
+        ? 'pointed at the practice sandbox' : 'in ' + modeV1_() + ' mode') + ')';
     return out;
   }
   var active;
@@ -442,6 +443,9 @@ function formSyncSentenceV1_(sync, who) {
       ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
   }
   var why = sync && sync.why ? sync.why : 'the refresh did not run';
+  // Skipped on purpose (not LIVE): nothing to run - the tracker's own
+  // refreshDropdowns would only put the production roster back.
+  if (sync && sync.skipped) return 'Form dropdowns were not refreshed: ' + why + '.';
   return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
     'tracker\'s script so the forms offer the change.';
 }

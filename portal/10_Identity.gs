@@ -438,7 +438,12 @@ function portalPeopleV1_() {
  *  The cache is dropped after any write, so nothing reads a value it has just
  *  changed. */
 var TAB_CACHE_V1 = {};
-function forgetTabsV1_() { TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; }
+function forgetTabsV1_() {
+  // The opened book (and its trash check) outlives a write; the tab data does not.
+  var book = TAB_CACHE_V1 ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
+  if (book && !book.error) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = book;
+}
 
 function readTabV1_(tabName) {
   if (Object.prototype.hasOwnProperty.call(TAB_CACHE_V1, tabName)) return TAB_CACHE_V1[tabName];

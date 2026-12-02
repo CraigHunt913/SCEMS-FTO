@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build dd4fa394
+ * Build 986bcd39
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1344,7 +1344,12 @@ function portalPeopleV1_() {
  *  The cache is dropped after any write, so nothing reads a value it has just
  *  changed. */
 var TAB_CACHE_V1 = {};
-function forgetTabsV1_() { TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; }
+function forgetTabsV1_() {
+  // The opened book (and its trash check) outlives a write; the tab data does not.
+  var book = TAB_CACHE_V1 ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
+  if (book && !book.error) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = book;
+}
 
 function readTabV1_(tabName) {
   if (Object.prototype.hasOwnProperty.call(TAB_CACHE_V1, tabName)) return TAB_CACHE_V1[tabName];
@@ -3562,8 +3567,9 @@ function syncRegisteredFormChoicesV1_() {
   // Trainee / FTO lists with the sandbox's invented names.
   if (!isLiveV1_() || targetIsStagingBookV1_()) {
     out.skipped = true;
-    out.why = 'the registered forms are the production forms, and only LIVE mode ' +
-      'refreshes them (this portal is in ' + modeV1_() + ' mode)';
+    out.why = 'the registered forms are the production forms, and only LIVE mode on the ' +
+      'real tracker refreshes them (this portal is ' + (targetIsStagingBookV1_()
+        ? 'pointed at the practice sandbox' : 'in ' + modeV1_() + ' mode') + ')';
     return out;
   }
   var active;
@@ -3665,6 +3671,9 @@ function formSyncSentenceV1_(sync, who) {
       ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
   }
   var why = sync && sync.why ? sync.why : 'the refresh did not run';
+  // Skipped on purpose (not LIVE): nothing to run - the tracker's own
+  // refreshDropdowns would only put the production roster back.
+  if (sync && sync.skipped) return 'Form dropdowns were not refreshed: ' + why + '.';
   return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
     'tracker\'s script so the forms offer the change.';
 }
@@ -14118,7 +14127,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'dd4fa394';
+var PORTAL_BUILD = '986bcd39';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
