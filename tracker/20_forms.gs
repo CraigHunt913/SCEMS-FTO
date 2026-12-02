@@ -208,6 +208,25 @@ function verifyLevelFormsV20_1() {
  *   5. A denial NEVER discloses whether the named trainee exists.
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
+  // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
+  // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
+  // can see a delivered card and a replay of one is skipped, not re-sent.
+  var hoKey = '', hoRow = 0, hoMailed = false;
+  try {
+    var hoFormId = '', hoRespId = '';
+    try { hoFormId = String(e.source.getId() || ''); } catch (eS) {}
+    try { hoRespId = String(e.response.getId() || ''); } catch (eR) {}
+    if (hoRespId && getSheetOrNullV20_1_(TAB.LEDGER)) {
+      hoKey = 'FORM-' + hoFormId + '-' + hoRespId;
+      if (ledgerAlreadyDoneV20_1_(hoKey)) {
+        systemLog_('WARN', 'DUPLICATE HANDOVER SKIPPED', hoKey + ' | card not re-sent');
+        return;
+      }
+      hoRow = ledgerFindV20_1_(hoKey) ||
+        ledgerOpenV20_1_(hoKey, hoFormId, hoRespId, FORM_TITLES.HANDOVER, 'handover');
+    }
+  } catch (eL) { systemLog_('WARN', 'HANDOVER LEDGER UNAVAILABLE', String(eL)); }
+  function hoDone(detail) { try { if (hoRow) ledgerSetV20_1_(hoRow, 'PROCESSED', detail, ''); } catch (eD) {} }
   try {
     var vals = {};
     e.response.getItemResponses().forEach(function (r) {
@@ -246,6 +265,7 @@ function onHandoverSubmitV19(e) {
         '(The requested trainee name is withheld from this notice on purpose;\n' +
         'it is recorded in the access log under the review code.)');
       systemLog_('WARN', 'HANDOVER DENIED', accessId + ' | ' + why);
+      hoDone('not delivered; routed to the Training Division (' + accessId + ')');
     }
 
     if (!verifiedEmail || !isValidEmailV20_1_(verifiedEmail)) {
@@ -295,7 +315,9 @@ function onHandoverSubmitV19(e) {
       opts.to = deliverTo;
     }
     MailApp.sendEmail(opts);
+    hoMailed = true;
     logAccess(true, deliverTo, 'card delivered');
+    hoDone('card delivered (' + accessId + ')');
     sendMail(CONFIG.TCO_EMAIL,
       'Handover Card issued : ' + resolved.record.name + ' to ' + (actor.person ? actor.person.name : verifiedEmail),
       'Access record ' + accessId + '. Verified requester: ' + verifiedEmail + '\n' +
@@ -304,6 +326,10 @@ function onHandoverSubmitV19(e) {
     systemLog_('INFO', 'HANDOVER CARD ISSUED', accessId + ' | ' + resolved.record.name + ' → roster address');
   } catch (err) {
     systemLog_('ERROR', 'HANDOVER SUBMIT FAILED', String(err));
+    try {
+      if (hoRow) ledgerSetV20_1_(hoRow, hoMailed ? 'FAILED_AFTER_WRITE' : 'FAILED',
+        (hoMailed ? '[card WAS sent; do not replay] ' : '') + String(err));
+    } catch (eF) {}
   }
 }
 

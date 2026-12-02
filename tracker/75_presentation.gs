@@ -342,6 +342,23 @@ function repairDecisionQueueHeaderV20_4() {
   var t = readTableV20_1_(TAB.QUEUE, 4);
   if (!t.ok) return 'Tab "' + TAB.QUEUE + '" not found.';
 
+  // v20.8 (B-13 / A-D04): the shape this function itself produced on the live
+  // sheet - OWNER named, then a blank, then every later label one column to
+  // the right - is not "already repaired". It is not fixed here either: the
+  // correction is a governed header-only edit, previewed and token-gated.
+  var layout = decisionQueueLayoutV20_8_(t.headers);
+  if (layout.shape === 'shifted-after-owner') {
+    var m0 = 'DECISION QUEUE HEADER IS MISALIGNED — NOT CHANGED HERE\n\n' +
+      'Labels from column E onward sit one column to the right of their data\n' +
+      '(E is blank; the due date in E is labelled nothing, the decision in F is\n' +
+      'labelled "Due", and STATUS sits over an empty column).\n\n' +
+      'Review:  previewDecisionQueueHeaderV20_8()\n' +
+      'Then, with approval:  applyDecisionQueueHeaderRepairV20_8("' + DQ_HEADER_TOKEN_V20_8 + '")\n' +
+      'Only the header row changes. No data moves.';
+    Logger.log(m0);
+    return m0;
+  }
+
   var named = t.headers.filter(function (h) { return String(h || '').trim(); }).length;
   var widest = 0;
   t.rows.forEach(function (r) {
@@ -357,15 +374,24 @@ function repairDecisionQueueHeaderV20_4() {
     return 'Already repaired — an OWNER column is named.';
   }
 
-  // The unnamed column is the one after ITEM. Shift the labels right by one
-  // and give it its name.
+  // The unnamed column is the one after ITEM.
   var idxItem = t.col['ITEM'];
   if (idxItem === undefined) {
     return 'Refusing to repair: no ITEM column to anchor on. Header row needs a look by hand.';
   }
-  var fixed = t.headers.slice(0, idxItem + 1)
-    .concat(['OWNER'])
-    .concat(t.headers.slice(idxItem + 1));
+  var fixed;
+  if (!String(t.headers[idxItem + 1] || '').trim()) {
+    // v20.8 (B-13): the gap is an existing BLANK header cell. Name that cell.
+    // Inserting a label here pushed every later label one column too far,
+    // which is exactly what the live sheet shows.
+    fixed = t.headers.slice();
+    fixed[idxItem + 1] = 'OWNER';
+  } else {
+    // No cell for it at all (the 8-label header): shift right by one.
+    fixed = t.headers.slice(0, idxItem + 1)
+      .concat(['OWNER'])
+      .concat(t.headers.slice(idxItem + 1));
+  }
   fixed = fixed.slice(0, Math.max(widest, fixed.length));
   while (fixed.length < widest) fixed.push('');
 
@@ -380,6 +406,125 @@ function repairDecisionQueueHeaderV20_4() {
     named + ' header(s) -> ' + fixed.filter(String).length + ' for ' + widest + ' data column(s)');
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
+  return msg;
+}
+
+/* ---------------------------------------------------------------- *
+ *  1b. 12 DECISION QUEUE header layout  (v20.8, B-13 / A-D04)
+ *
+ *  Every writer and reader of this tab in the tracker works by POSITION:
+ *  A raised, B trainee, C item, D owner, E due (=A+3), F decision,
+ *  G decided by, H decided on, I status (formula). The header row is only
+ *  labels. These helpers say which of the known label shapes the header is
+ *  in, and what it should read, without touching it.
+ * ---------------------------------------------------------------- */
+
+var DQ_CANON_V20_8 = ['FILED', 'TRAINEE', 'ITEM', 'OWNER', 'DECISION DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS'];
+var DQ_HEADER_TOKEN_V20_8 = 'REPAIR 12 DECISION QUEUE HEADER ROW ONLY';
+
+/** Positional columns of 12 DECISION QUEUE (0-based), whatever the labels say. */
+var DQ_COL_V20_8 = Object.freeze({ FILED: 0, TRAINEE: 1, ITEM: 2, OWNER: 3, DUE: 4, DECISION: 5,
+                                    DECIDED_BY: 6, DATED: 7, STATUS: 8 });
+
+/** Classifies a 12 DECISION QUEUE header row. READ-ONLY.
+ *  shape: 'aligned' | 'shifted-after-owner' (the live sheet: OWNER, blank,
+ *  then labels one to the right) | 'blank-owner' (the cell after ITEM is
+ *  blank) | 'eight-labels' (no owner cell at all) | 'unknown'.
+ *  proposed: the header row it should hold, keeping the display labels in use. */
+function decisionQueueLayoutV20_8_(headers) {
+  var h = (headers || []).map(function (x) { return String(x == null ? '' : x).trim(); });
+  var canon = h.map(function (x) {
+    if (!x) return '';
+    return canonicalHeaderV20_4_(x, TAB.QUEUE) || x.toUpperCase().replace(/\s+/g, ' ');
+  });
+  var eq = function (from, to, n) {
+    for (var i = 0; i < n; i++) if (canon[from + i] !== DQ_CANON_V20_8[to + i]) return false;
+    return true;
+  };
+  var blankFrom = function (i) { for (var k = i; k < h.length; k++) if (h[k]) return false; return true; };
+  var shape = 'unknown';
+  if (eq(0, 0, 9) && blankFrom(9)) shape = 'aligned';
+  else if (eq(0, 0, 4) && !h[4] && eq(5, 4, 5) && blankFrom(10)) shape = 'shifted-after-owner';
+  else if (eq(0, 0, 3) && !h[3] && eq(4, 4, 5) && blankFrom(9)) shape = 'blank-owner';
+  else if (eq(0, 0, 3) && eq(3, 4, 5) && blankFrom(8)) shape = 'eight-labels';
+
+  var label = {};
+  canon.forEach(function (c, i) { if (c && label[c] === undefined) label[c] = h[i]; });
+  var proposed = DQ_CANON_V20_8.map(function (c) { return label[c] !== undefined ? label[c] : c; });
+  while (proposed.length < h.length) proposed.push('');
+  return { shape: shape, headers: h, proposed: proposed };
+}
+
+/** READ-ONLY. What the 12 DECISION QUEUE header says, what its data columns
+ *  hold, and the header-only change that would line them up. Writes nothing. */
+function previewDecisionQueueHeaderV20_8() {
+  var deny8 = editorOnlyV20_8_('previewDecisionQueueHeaderV20_8'); if (deny8) return deny8;
+  var sh = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!sh) return 'Tab "' + TAB.QUEUE + '" not found.';
+  var width = Math.max(sh.getLastColumn(), 10);
+  var lay = decisionQueueLayoutV20_8_(sh.getRange(4, 1, 1, width).getValues()[0]);
+  var chk = decisionQueueDataCheckV20_8_(sh);
+  var L = ['12 DECISION QUEUE HEADER — PREVIEW (read only)', ''];
+  L.push('Shape     : ' + lay.shape);
+  var col = function (i) { return String.fromCharCode(65 + i); };
+  L.push('Now       : ' + lay.headers.map(function (x, i) { return col(i) + ' ' + (x || '(blank)'); }).join(' | '));
+  L.push('Proposed  : ' + lay.proposed.map(function (x, i) { return col(i) + ' ' + (x || '(blank)'); }).join(' | '));
+  L.push('Data rows : ' + chk.rows + '  (E holds a date or is blank on ' + chk.dueOk + '; I holds a status on ' +
+    chk.statusOk + '; J is empty on ' + chk.jEmpty + ')');
+  L.push('');
+  if (lay.shape === 'aligned') L.push('Nothing to do: every label sits over its data.');
+  else if (lay.shape === 'unknown') L.push('Unrecognised header shape. Not repairable by the tool; needs a look by hand.');
+  else L.push('To apply (header row only, after approval):  applyDecisionQueueHeaderRepairV20_8("' + DQ_HEADER_TOKEN_V20_8 + '")');
+  L.push('Nothing was changed.');
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/** (internal) confirms the data really is in the positional layout before any
+ *  label is moved over it. READ-ONLY. */
+function decisionQueueDataCheckV20_8_(sh) {
+  var out = { rows: 0, dueOk: 0, statusOk: 0, jEmpty: 0, ok: true };
+  var last = sh.getLastRow();
+  if (last < 5) return out;
+  sh.getRange(5, 1, last - 4, 10).getValues().forEach(function (r) {
+    if (!String(r[1] || '').trim()) return;
+    out.rows++;
+    if (r[4] === '' || r[4] instanceof Date) out.dueOk++;
+    if (/^(|OPEN|CLOSED|BREACHED)$/.test(String(r[8] || '').trim())) out.statusOk++;
+    if (r[9] === '' || r[9] == null) out.jEmpty++;
+  });
+  out.ok = out.dueOk === out.rows && out.statusOk === out.rows && out.jEmpty === out.rows;
+  return out;
+}
+
+/** Governed, header-only repair of 12 DECISION QUEUE. Writes row 4 and nothing
+ *  else, only for a recognised misaligned shape, only when the data checks out,
+ *  and only with the token. Run previewDecisionQueueHeaderV20_8() first. */
+function applyDecisionQueueHeaderRepairV20_8(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyDecisionQueueHeaderRepairV20_8'); if (deny8) return deny8;
+  if (confirmToken !== DQ_HEADER_TOKEN_V20_8) {
+    return 'NOTHING WAS CHANGED. Review previewDecisionQueueHeaderV20_8(), then call ' +
+      'applyDecisionQueueHeaderRepairV20_8("' + DQ_HEADER_TOKEN_V20_8 + '").';
+  }
+  if (!gateV20_2_('WORK QUEUE')) return 'REFUSED: not authorised. Nothing was changed.';
+  var sh = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!sh) return 'Tab "' + TAB.QUEUE + '" not found. Nothing was changed.';
+  var width = Math.max(sh.getLastColumn(), 10);
+  var lay = decisionQueueLayoutV20_8_(sh.getRange(4, 1, 1, width).getValues()[0]);
+  if (lay.shape === 'aligned') return 'No repair needed: every label already sits over its data.';
+  if (lay.shape === 'unknown') return 'REFUSED: unrecognised header shape. Nothing was changed.';
+  var chk = decisionQueueDataCheckV20_8_(sh);
+  if (!chk.ok) {
+    return 'REFUSED: the data does not match the expected layout (' + chk.rows + ' rows; E date/blank ' +
+      chk.dueOk + ', I status ' + chk.statusOk + ', J empty ' + chk.jEmpty + '). Nothing was changed.';
+  }
+  sh.getRange(4, 1, 1, lay.proposed.length).setValues([lay.proposed]);
+  systemLog_('WARN', 'DECISION QUEUE HEADER REALIGNED (HEADER ONLY)',
+    lay.shape + ' | was: ' + lay.headers.join(' | ') + ' | now: ' + lay.proposed.join(' | '));
+  var msg = 'DECISION QUEUE HEADER REALIGNED\n\nWas : ' + lay.headers.join(' | ') +
+    '\nNow : ' + lay.proposed.join(' | ') + '\n\nOnly row 4 changed. No data cell moved.';
+  Logger.log(msg);
   return msg;
 }
 

@@ -163,9 +163,13 @@ function applyMigrationV20_1(confirmToken) {
     if (back) done.push('backfilled ' + back + ' queue REQUEST ID(s)');
     var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
     if (q.ok && q.col['RECORD'] !== undefined) {
-      var rows = Math.max(q.sheet.getMaxRows() - 4, 1);
-      q.sheet.getRange(5, q.col['RECORD'] + 1, rows, 1).insertCheckboxes();
-      done.push('armed RECORD checkboxes on the queue');
+      // v20.8 (B-15): real rows only. Arming every physical row made each
+      // unticked box count as data, and appends landed below ~2,000 of them.
+      var realRows = lastRealRowV20_8_(q.sheet, 4, q.rows) - 4;
+      if (realRows > 0) {
+        q.sheet.getRange(5, q.col['RECORD'] + 1, realRows, 1).insertCheckboxes();
+        done.push('armed RECORD checkboxes on ' + realRows + ' queue row(s)');
+      }
     }
 
     var an = getSheetOrNullV20_1_(TAB.ANALYTICS);

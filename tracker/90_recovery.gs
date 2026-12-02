@@ -745,3 +745,77 @@ function catchUpUnprocessedV20_2_(previewOnly) {
   Logger.log(msg);
   return msg;
 }
+
+/* ---------------------------------------------------------------- *
+ *  v20.8 : skill evidence SHIFT DATE one day early (A-D08 / A-R03)
+ *
+ *  Until v20.8, a date-only Shift date answer ('2026-08-06') was read as
+ *  midnight UTC, which in Eastern time is 8 PM (7 PM in winter) the evening
+ *  BEFORE. parseDateSafeV20_1_ now reads it as the local calendar day, so
+ *  new rows are right. Rows already written are evidence records: they are
+ *  only REPORTED here. Any correction is a human decision and must be
+ *  appended as superseding rows, never typed over the original.
+ * ---------------------------------------------------------------- */
+
+/** (internal, read-only) evidence rows whose SHIFT DATE is exactly midnight
+ *  UTC but not midnight where the script runs - the signature of the old
+ *  parse. Returns [{ row, eventId, skillId, stored, proposed, writer, result }]. */
+function shiftDateAffectedRowsV20_8_() {
+  var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  var out = [];
+  if (!t.ok || t.col['SHIFT DATE'] === undefined) return out;
+  var c = t.col;
+  t.rows.forEach(function (r, i) {
+    var d = r[c['SHIFT DATE']];
+    if (!(d instanceof Date) || isNaN(d.getTime())) return;
+    var utcMidnight = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+    var localMidnight = d.getHours() === 0 && d.getMinutes() === 0;
+    if (!utcMidnight || localMidnight) return;
+    out.push({
+      row: t.firstDataRow + i,
+      eventId: c['EVENT ID'] !== undefined ? String(r[c['EVENT ID']] || '') : '',
+      skillId: c['SKILL ID'] !== undefined ? String(r[c['SKILL ID']] || '') : '',
+      stored: d,
+      proposed: new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+      writer: c['WRITER VERSION'] !== undefined ? String(r[c['WRITER VERSION']] || '') : '',
+      result: c['VALIDATION RESULT'] !== undefined ? String(r[c['VALIDATION RESULT']] || '') : ''
+    });
+  });
+  return out;
+}
+
+/** READ-ONLY report: every 19 SKILL EVIDENCE LOG row whose SHIFT DATE was
+ *  stored a day early, with the date the form actually held. Writes nothing,
+ *  sends nothing. Names are left out on purpose; rows are identified by
+ *  sheet row and EVENT ID. */
+function skillShiftDateReportV20_8() {
+  var deny8 = editorOnlyV20_8_('skillShiftDateReportV20_8'); if (deny8) return deny8;
+  var rows = shiftDateAffectedRowsV20_8_();
+  var tz = Session.getScriptTimeZone() || 'America/New_York';
+  var fmt = function (d, f) { return Utilities.formatDate(d, tz, f); };
+  var L = ['SKILL EVIDENCE SHIFT DATES STORED ONE DAY EARLY — READ ONLY', ''];
+  if (!rows.length) {
+    L.push('None found on ' + TAB.SKILL_EVIDENCE + '. Nothing to review.');
+  } else {
+    var byWriter = {};
+    rows.forEach(function (x) { byWriter[x.writer || '(blank)'] = (byWriter[x.writer || '(blank)'] || 0) + 1; });
+    L.push(rows.length + ' row(s) on ' + TAB.SKILL_EVIDENCE + ' hold the evening before the shift.');
+    L.push('By writer version: ' + Object.keys(byWriter).map(function (k) { return k + ' ' + byWriter[k]; }).join(', '));
+    L.push('');
+    L.push('ROW | EVENT ID | SKILL ID | STORED | FORM SAID | ACCEPTED?');
+    rows.forEach(function (x) {
+      L.push(x.row + ' | ' + x.eventId + ' | ' + x.skillId + ' | ' + fmt(x.stored, 'yyyy-MM-dd HH:mm') +
+        ' | ' + fmt(x.proposed, 'yyyy-MM-dd') + ' | ' + (x.result || '(blank)'));
+    });
+    L.push('');
+    L.push('Downstream: 05 SKILLS PROGRESS LAST DATE / DISTINCT DATES and the queue\'s');
+    L.push('"Ready since" are computed from these rows, so they carry the same shift.');
+  }
+  L.push('');
+  L.push('NOTHING WAS CHANGED. New rows are parsed correctly from v20.8. Correcting');
+  L.push('these needs Training Division approval and is done by appending superseding');
+  L.push('rows, never by editing an evidence record.');
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}

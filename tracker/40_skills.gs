@@ -45,6 +45,19 @@ function compactEvidenceV19_(trainee, skillId) {
 }
 
 /* ---- ported from master (effective winner) ---- */
+/** (internal) PERSON ID per evidence data row, by header, or [] when the log
+ *  has no PERSON ID column. Index i is data row i (sheet row 5 + i). */
+function evidenceTraineePersonIdsV20_8_(evidence, count) {
+  if (!count) return [];
+  try {
+    var hdr = evidence.getRange(4, 1, 1, Math.max(evidence.getLastColumn(), 1)).getValues()[0];
+    var c = -1;
+    hdr.forEach(function (h, i) { if (String(h || '').trim().toUpperCase() === 'PERSON ID') c = i; });
+    if (c < 0) return [];
+    return evidence.getRange(5, c + 1, count, 1).getValues().map(function (r) { return String(r[0] || '').trim(); });
+  } catch (e) { return []; }
+}
+
 function rebuildSkillMatrixV19_() {
   var S = ss();
   var matrix = S.getSheetByName(TAB.SKILLS);
@@ -60,12 +73,26 @@ function rebuildSkillMatrixV19_() {
   var soRows = signoff.getLastRow() >= 5
     ? signoff.getRange(5, 1, signoff.getLastRow() - 4, 12).getValues() : [];
   var eventsByKey = {}, decisionsByKey = {};
-  evRows.forEach(function (r) {
-    var key = String(r[3]) + '||' + String(r[7]);
+  // v20.8 (A-R09): join on a key, not on the raw cell. An evidence row that
+  // carries a PERSON ID is attached to that registry person's current name;
+  // everything else joins on the name trimmed, inner spaces collapsed and
+  // case-folded, so "Syn  Trainee" and "syn trainee" are one person.
+  var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
+  var normByPid = {};
+  try {
+    var reg = loadRegistryV20_1_();
+    if (reg.ok) reg.rows.forEach(function (p) {
+      if (p.type === 'TRAINEE' && p.norm) normByPid[p.personId] = normalizeNameV20_1_(p.norm);
+    });
+  } catch (eReg) {}
+  evRows.forEach(function (r, i) {
+    var pid = evPersonIds[i] || '';
+    var who = (pid && normByPid[pid]) || normalizeNameV20_1_(r[3]);
+    var key = who + '||' + String(r[7]).trim();
     (eventsByKey[key] = eventsByKey[key] || []).push(r);
   });
   soRows.forEach(function (r) {
-    var key = String(r[2]) + '||' + String(r[3]);
+    var key = normalizeNameV20_1_(r[2]) + '||' + String(r[3]).trim();
     (decisionsByKey[key] = decisionsByKey[key] || []).push(r);
   });
   var output = [];
@@ -74,7 +101,7 @@ function rebuildSkillMatrixV19_() {
     catalog.filter(function (c) { return skillApplicableV19_(c, person.level); })
       .sort(function (a, b) { return (a.domain + '|' + a.skill).localeCompare(b.domain + '|' + b.skill); })
       .forEach(function (c) {
-        var key = name + '||' + c.id;
+        var key = normalizeNameV20_1_(name) + '||' + String(c.id).trim();
         var allEvents = eventsByKey[key] || [];
         var accepted = allEvents.filter(function (r) { return String(r[18]) === 'ACCEPTED'; });
         var legacy = allEvents.filter(function (r) { return String(r[18]).indexOf('LEGACY IMPORT') === 0; });

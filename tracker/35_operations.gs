@@ -1372,8 +1372,10 @@ function refreshSkillValidationQueueV19_() {
 
   var matrixRows = matrix.getLastRow() >= 5
     ? matrix.getRange(5, 1, matrix.getLastRow() - 4, 20).getValues() : [];
-  var queueRows = queue.getLastRow() >= 5
-    ? queue.getRange(5, 1, queue.getLastRow() - 4, 13).getValues() : [];
+  // v20.8 (B-15): read real rows only; checkbox padding below them is not data.
+  var queueLast = lastRealRowV20_8_(queue, 4);
+  var queueRows = queueLast >= 5
+    ? queue.getRange(5, 1, queueLast - 4, 13).getValues() : [];
   var catalogById = catalogMapsV19_(true).byId;
 
   var open = {}, readyKeys = {};
@@ -1403,7 +1405,7 @@ function refreshSkillValidationQueueV19_() {
   sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRows.length, queueRows);
 
   if (add.length) {
-    var start = Math.max(queue.getLastRow() + 1, 5);
+    var start = Math.max(lastRealRowV20_8_(queue, 4) + 1, 5);
     var needed = start + add.length - 1;
     if (queue.getMaxRows() < needed) {
       queue.insertRowsAfter(queue.getMaxRows(), needed - queue.getMaxRows() + 20);
@@ -1411,6 +1413,7 @@ function refreshSkillValidationQueueV19_() {
     var target = queue.getRange(start, 1, add.length, 13);
     target.clearDataValidations();
     target.setValues(add);
+    armQueueRecordBoxesV20_8_(queue, start, add.length);
     systemLog_('INFO', 'SKILL VALIDATION QUEUE APPEND',
       add.length + ' row(s) added starting at row ' + start + '.');
   }
@@ -1539,8 +1542,10 @@ function armQueueValidationV20_(sheet) {
 /** Sorts the queue body by trainee, then skill. */
 function sortQueueByTraineeV20_(sheet) {
   var q = sheet || ss().getSheetByName(TAB.SKILL_VALIDATION);
-  if (!q || q.getLastRow() < 6) return;
-  var n = q.getLastRow() - 4;
+  if (!q) return;
+  var lastReal = lastRealRowV20_8_(q, 4);   // v20.8: never sort the checkbox padding in
+  if (lastReal < 6) return;
+  var n = lastReal - 4;
   var width = Math.max(q.getLastColumn(), QUEUE_REVIEW_COL_V20);
   q.getRange(5, 1, n, width).sort([
     { column: 12, ascending: true },   // OPEN before RECORDED

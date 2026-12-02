@@ -34,6 +34,8 @@ FakeSheet.prototype.getLastColumn = function () { return this.g.reduce((w, r) =>
 FakeSheet.prototype.getMaxRows = function () { return Math.max(this.maxRows, this.g.length); };
 FakeSheet.prototype.getMaxColumns = function () { return Math.max(30, this.getLastColumn()); };
 FakeSheet.prototype.insertRowsAfter = function (a, n) { this.maxRows = this.getMaxRows() + n; return this; };
+FakeSheet.prototype.insertColumnsAfter = function () { return this; };
+FakeSheet.prototype.getConditionalFormatRules = function () { return []; };
 FakeSheet.prototype.appendRow = function (r) { this.g[this.getLastRow()] = r.slice(); return this; };
 FakeSheet.prototype.getDataRange = function () { return this.getRange(1, 1, Math.max(this.getLastRow(), 1), this.getLastColumn()); };
 FakeSheet.prototype.setFrozenRows = function () { return this; };
@@ -66,6 +68,7 @@ FakeSheet.prototype.getRange = function (r, c, nr, nc) {
   ['setDataValidation', 'setNumberFormat', 'clearDataValidations', 'setFontWeight', 'setBackground', 'setFontColor',
    'setWrap', 'setFontSize', 'setFontFamily', 'setVerticalAlignment', 'setHorizontalAlignment', 'merge', 'setNote',
    'setFontStyle', 'createFilter', 'setBorder', 'removeCheckboxes', 'clearFormat'].forEach(m => { if (!api[m]) api[m] = () => api; });
+  api.getMergedRanges = () => [];
   return api;
 };
 

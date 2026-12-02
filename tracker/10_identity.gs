@@ -171,7 +171,14 @@ function resolveTraineeV20_1_(name) {
     var hits = (reg.byNorm[norm] || []).filter(function (p) { return p.type === 'TRAINEE'; });
     if (hits.length === 1) {
       var masterHit = masterTraineeRowsV20_1_().filter(function (m) { return m.norm === norm; });
-      return { ok: true, record: masterHit[0] || null, personId: hits[0].personId, ambiguous: [], reason: '' };
+      // v20.8 (B-14): a registry person with no master row (closed and cleared,
+      // or archived) used to resolve as valid with no record, which skipped the
+      // closed, FTO-scope and level checks and let evidence be ACCEPTED.
+      if (!masterHit.length) {
+        return { ok: false, record: null, personId: hits[0].personId, ambiguous: [],
+                 reason: 'not on 01 TRAINEE MASTER (closed or archived?)' };
+      }
+      return { ok: true, record: masterHit[0], personId: hits[0].personId, ambiguous: [], reason: '' };
     }
     if (hits.length > 1) {
       return { ok: false, record: null, personId: '', ambiguous: hits.map(function (h) { return h.personId; }),
@@ -486,8 +493,11 @@ function masterTraineeMapV19_() {
   var map = {};
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return map;
-  sh.getRange(5, 1, 40, 10).getValues().forEach(function (r) {
-    var name = String(r[0] || '').trim();
+  // v20.8 (A-R09): every master row, names cleaned (inner spaces collapsed).
+  var n = Math.max(sh.getLastRow() - 4, 0);
+  if (!n) return map;
+  sh.getRange(5, 1, n, 10).getValues().forEach(function (r) {
+    var name = cleanNameV20_1_(r[0]);
     if (!name || name.indexOf('EXAMPLE') === 0) return;
     map[name] = {
       level: String(r[2] || '').trim(),

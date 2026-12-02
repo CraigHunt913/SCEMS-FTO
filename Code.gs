@@ -237,6 +237,15 @@ function newIdV20_1_(prefix) {
 function parseDateSafeV20_1_(v) {
   if (v instanceof Date && !isNaN(v.getTime())) return v;
   if (v == null || v === '') return null;
+  // v20.8 (A-D08): a date-only answer such as '2026-08-06' - what a Google
+  // Forms date question returns - is a calendar day where the program runs.
+  // new Date('2026-08-06') reads it as midnight UTC, which in Eastern time is
+  // 8 PM the evening BEFORE, so every v20.x SHIFT DATE landed a day early.
+  var ymd = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(String(v));
+  if (ymd) {
+    var dl = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return isNaN(dl.getTime()) ? null : dl;
+  }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -329,6 +338,44 @@ function verifyHeadersV20_1_(sheetName, headerRow, requiredHeaders) {
   return { ok: missing.length === 0, missing: missing, extra: [], problem: missing.length ? 'missing headers' : '' };
 }
 
+/** v20.8 (B-15 / A-R05). The last row below the header that holds real data.
+ *  An unticked checkbox holds FALSE, so Sheets' getLastRow() counts a column
+ *  of armed-but-empty checkboxes as data; 20 SKILL VALIDATION QUEUE was armed
+ *  to its last physical row and every append landed below ~2,000 blank rows.
+ *  A row counts as real when any cell holds something other than '' or FALSE.
+ *  Returns headerRow when there is no data. Pass `rows` (values from
+ *  headerRow+1 down) when the caller already read them. */
+function lastRealRowV20_8_(sheet, headerRow, rows) {
+  var hr = headerRow || 4;
+  var vals = rows;
+  if (!vals) {
+    var last = sheet.getLastRow();
+    if (last <= hr) return hr;
+    vals = sheet.getRange(hr + 1, 1, last - hr, Math.max(sheet.getLastColumn(), 1)).getValues();
+  }
+  for (var i = vals.length - 1; i >= 0; i--) {
+    var r = vals[i] || [];
+    for (var j = 0; j < r.length; j++) {
+      var v = r[j];
+      if (v !== '' && v !== null && v !== undefined && v !== false) return hr + 1 + i;
+    }
+  }
+  return hr;
+}
+
+/** v20.8 (B-15): RECORD checkboxes go on real queue rows only, as they are
+ *  written. Harmless when the queue has no RECORD column. */
+function armQueueRecordBoxesV20_8_(sheet, firstRow, count) {
+  if (!sheet || !count) return;
+  try {
+    var hdr = sheet.getRange(4, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
+    var c = -1;
+    hdr.forEach(function (h, i) { if (String(h || '').trim().toUpperCase() === 'RECORD') c = i; });
+    if (c < 0) return;
+    sheet.getRange(firstRow, c + 1, count, 1).insertCheckboxes();
+  } catch (e) { systemLog_('WARN', 'QUEUE CHECKBOXES NOT ARMED', String(e)); }
+}
+
 /** Appends objects as rows in ONE setValues call, mapping by header name.
  *  Refuses (throws) if any required header is absent — it never invents
  *  columns and never clears anything. Strings are sanitized. Returns the
@@ -351,12 +398,18 @@ function appendRowsHeaderMappedV20_1_(sheetName, headerRow, objects, requiredHea
     });
     return row;
   });
-  var start = Math.max(sh.getLastRow() + 1, (headerRow || 4) + 1);
+  // v20.8 (B-15): on the skill queue, directly under the last REAL row, not
+  // under its checkbox padding. Other tabs keep getLastRow(): a row of formulas
+  // that evaluate to '' reads as empty and must never be written over.
+  var lastUsed = sheetName === TAB.SKILL_VALIDATION
+    ? lastRealRowV20_8_(sh, headerRow || 4, t.rows) : sh.getLastRow();
+  var start = Math.max(lastUsed + 1, (headerRow || 4) + 1);
   var needed = start + out.length - 1;
   if (sh.getMaxRows() < needed) sh.insertRowsAfter(sh.getMaxRows(), needed - sh.getMaxRows() + 20);
   var range = sh.getRange(start, 1, out.length, width);
   range.clearDataValidations();
   range.setValues(out);
+  if (sheetName === TAB.SKILL_VALIDATION) armQueueRecordBoxesV20_8_(sh, start, out.length);
   return { firstRow: start, count: out.length };
 }
 
@@ -1678,7 +1731,14 @@ function resolveTraineeV20_1_(name) {
     var hits = (reg.byNorm[norm] || []).filter(function (p) { return p.type === 'TRAINEE'; });
     if (hits.length === 1) {
       var masterHit = masterTraineeRowsV20_1_().filter(function (m) { return m.norm === norm; });
-      return { ok: true, record: masterHit[0] || null, personId: hits[0].personId, ambiguous: [], reason: '' };
+      // v20.8 (B-14): a registry person with no master row (closed and cleared,
+      // or archived) used to resolve as valid with no record, which skipped the
+      // closed, FTO-scope and level checks and let evidence be ACCEPTED.
+      if (!masterHit.length) {
+        return { ok: false, record: null, personId: hits[0].personId, ambiguous: [],
+                 reason: 'not on 01 TRAINEE MASTER (closed or archived?)' };
+      }
+      return { ok: true, record: masterHit[0], personId: hits[0].personId, ambiguous: [], reason: '' };
     }
     if (hits.length > 1) {
       return { ok: false, record: null, personId: '', ambiguous: hits.map(function (h) { return h.personId; }),
@@ -1993,8 +2053,11 @@ function masterTraineeMapV19_() {
   var map = {};
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return map;
-  sh.getRange(5, 1, 40, 10).getValues().forEach(function (r) {
-    var name = String(r[0] || '').trim();
+  // v20.8 (A-R09): every master row, names cleaned (inner spaces collapsed).
+  var n = Math.max(sh.getLastRow() - 4, 0);
+  if (!n) return map;
+  sh.getRange(5, 1, n, 10).getValues().forEach(function (r) {
+    var name = cleanNameV20_1_(r[0]);
     if (!name || name.indexOf('EXAMPLE') === 0) return;
     map[name] = {
       level: String(r[2] || '').trim(),
@@ -2271,6 +2334,25 @@ function verifyLevelFormsV20_1() {
  *   5. A denial NEVER discloses whether the named trainee exists.
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
+  // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
+  // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
+  // can see a delivered card and a replay of one is skipped, not re-sent.
+  var hoKey = '', hoRow = 0, hoMailed = false;
+  try {
+    var hoFormId = '', hoRespId = '';
+    try { hoFormId = String(e.source.getId() || ''); } catch (eS) {}
+    try { hoRespId = String(e.response.getId() || ''); } catch (eR) {}
+    if (hoRespId && getSheetOrNullV20_1_(TAB.LEDGER)) {
+      hoKey = 'FORM-' + hoFormId + '-' + hoRespId;
+      if (ledgerAlreadyDoneV20_1_(hoKey)) {
+        systemLog_('WARN', 'DUPLICATE HANDOVER SKIPPED', hoKey + ' | card not re-sent');
+        return;
+      }
+      hoRow = ledgerFindV20_1_(hoKey) ||
+        ledgerOpenV20_1_(hoKey, hoFormId, hoRespId, FORM_TITLES.HANDOVER, 'handover');
+    }
+  } catch (eL) { systemLog_('WARN', 'HANDOVER LEDGER UNAVAILABLE', String(eL)); }
+  function hoDone(detail) { try { if (hoRow) ledgerSetV20_1_(hoRow, 'PROCESSED', detail, ''); } catch (eD) {} }
   try {
     var vals = {};
     e.response.getItemResponses().forEach(function (r) {
@@ -2309,6 +2391,7 @@ function onHandoverSubmitV19(e) {
         '(The requested trainee name is withheld from this notice on purpose;\n' +
         'it is recorded in the access log under the review code.)');
       systemLog_('WARN', 'HANDOVER DENIED', accessId + ' | ' + why);
+      hoDone('not delivered; routed to the Training Division (' + accessId + ')');
     }
 
     if (!verifiedEmail || !isValidEmailV20_1_(verifiedEmail)) {
@@ -2358,7 +2441,9 @@ function onHandoverSubmitV19(e) {
       opts.to = deliverTo;
     }
     MailApp.sendEmail(opts);
+    hoMailed = true;
     logAccess(true, deliverTo, 'card delivered');
+    hoDone('card delivered (' + accessId + ')');
     sendMail(CONFIG.TCO_EMAIL,
       'Handover Card issued : ' + resolved.record.name + ' to ' + (actor.person ? actor.person.name : verifiedEmail),
       'Access record ' + accessId + '. Verified requester: ' + verifiedEmail + '\n' +
@@ -2367,6 +2452,10 @@ function onHandoverSubmitV19(e) {
     systemLog_('INFO', 'HANDOVER CARD ISSUED', accessId + ' | ' + resolved.record.name + ' → roster address');
   } catch (err) {
     systemLog_('ERROR', 'HANDOVER SUBMIT FAILED', String(err));
+    try {
+      if (hoRow) ledgerSetV20_1_(hoRow, hoMailed ? 'FAILED_AFTER_WRITE' : 'FAILED',
+        (hoMailed ? '[card WAS sent; do not replay] ' : '') + String(err));
+    } catch (eF) {}
   }
 }
 
@@ -2829,17 +2918,24 @@ function reconcileIngestionV20_1() {
     try { f = FormApp.openById(id); title = String(f.getTitle() || ''); n = f.getResponses().length; }
     catch (e) { L.push('  UNREADABLE form ' + id + ' : ' + e); return; }
     var missing = [];
+    var isHandover = title === FORM_TITLES.HANDOVER;
+    var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
       f.getResponses().forEach(function (resp) {
         var rid = resp.getId();
-        if (!ledgerByResp[rid]) missing.push(rid);
+        if (ledgerByResp[rid]) return;
+        // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+        // only a 93 ACCESS LOG entry. That entry is the record it was handled.
+        if (isHandover && handoverWasLoggedV20_8_(resp, delivered)) return;
+        missing.push(rid);
       });
     }
     missingTotal += missing.length;
     L.push('  ' + title + ' : ' + n + ' source response(s)' +
       (missing.length ? ' | ' + missing.length + ' NOT IN LEDGER' : ''));
     missing.slice(0, 5).forEach(function (rid) {
-      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + id + '","' + rid + '")');
+      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + id + '","' + rid + '")' +
+        (isHandover ? '   (CAUTION: a replay e-mails the card; check 93 ACCESS LOG first)' : ''));
     });
   });
 
@@ -2874,6 +2970,29 @@ function reconcileIngestionV20_1() {
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
+}
+
+/** (internal, read-only) TIMESTAMPs (ms) of HANDOVER CARD rows on 93 ACCESS LOG. */
+function handoverAccessTimesV20_8_() {
+  var out = [];
+  var t = readTableV20_1_(TAB.ACCESS, 4);
+  if (!t.ok || t.col['TIMESTAMP'] === undefined || t.col['KIND'] === undefined) return out;
+  t.rows.forEach(function (r) {
+    if (String(r[t.col['KIND']] || '').trim() !== 'HANDOVER CARD') return;
+    var d = parseDateSafeV20_1_(r[t.col['TIMESTAMP']]);
+    if (d) out.push(d.getTime());
+  });
+  return out;
+}
+
+/** True when an access-log handover row was written within 15 minutes after
+ *  the response was submitted (the handler writes it in the same execution). */
+function handoverWasLoggedV20_8_(resp, times) {
+  var ts = null;
+  try { ts = resp.getTimestamp(); } catch (e) { return false; }
+  if (!(ts instanceof Date) || !times || !times.length) return false;
+  var a = ts.getTime();
+  return times.some(function (x) { return x >= a - 60000 && x <= a + 15 * 60000; });
 }
 
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.
@@ -4369,8 +4488,10 @@ function refreshSkillValidationQueueV19_() {
 
   var matrixRows = matrix.getLastRow() >= 5
     ? matrix.getRange(5, 1, matrix.getLastRow() - 4, 20).getValues() : [];
-  var queueRows = queue.getLastRow() >= 5
-    ? queue.getRange(5, 1, queue.getLastRow() - 4, 13).getValues() : [];
+  // v20.8 (B-15): read real rows only; checkbox padding below them is not data.
+  var queueLast = lastRealRowV20_8_(queue, 4);
+  var queueRows = queueLast >= 5
+    ? queue.getRange(5, 1, queueLast - 4, 13).getValues() : [];
   var catalogById = catalogMapsV19_(true).byId;
 
   var open = {}, readyKeys = {};
@@ -4400,7 +4521,7 @@ function refreshSkillValidationQueueV19_() {
   sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRows.length, queueRows);
 
   if (add.length) {
-    var start = Math.max(queue.getLastRow() + 1, 5);
+    var start = Math.max(lastRealRowV20_8_(queue, 4) + 1, 5);
     var needed = start + add.length - 1;
     if (queue.getMaxRows() < needed) {
       queue.insertRowsAfter(queue.getMaxRows(), needed - queue.getMaxRows() + 20);
@@ -4408,6 +4529,7 @@ function refreshSkillValidationQueueV19_() {
     var target = queue.getRange(start, 1, add.length, 13);
     target.clearDataValidations();
     target.setValues(add);
+    armQueueRecordBoxesV20_8_(queue, start, add.length);
     systemLog_('INFO', 'SKILL VALIDATION QUEUE APPEND',
       add.length + ' row(s) added starting at row ' + start + '.');
   }
@@ -4536,8 +4658,10 @@ function armQueueValidationV20_(sheet) {
 /** Sorts the queue body by trainee, then skill. */
 function sortQueueByTraineeV20_(sheet) {
   var q = sheet || ss().getSheetByName(TAB.SKILL_VALIDATION);
-  if (!q || q.getLastRow() < 6) return;
-  var n = q.getLastRow() - 4;
+  if (!q) return;
+  var lastReal = lastRealRowV20_8_(q, 4);   // v20.8: never sort the checkbox padding in
+  if (lastReal < 6) return;
+  var n = lastReal - 4;
   var width = Math.max(q.getLastColumn(), QUEUE_REVIEW_COL_V20);
   q.getRange(5, 1, n, width).sort([
     { column: 12, ascending: true },   // OPEN before RECORDED
@@ -5260,6 +5384,19 @@ function compactEvidenceV19_(trainee, skillId) {
 }
 
 /* ---- ported from master (effective winner) ---- */
+/** (internal) PERSON ID per evidence data row, by header, or [] when the log
+ *  has no PERSON ID column. Index i is data row i (sheet row 5 + i). */
+function evidenceTraineePersonIdsV20_8_(evidence, count) {
+  if (!count) return [];
+  try {
+    var hdr = evidence.getRange(4, 1, 1, Math.max(evidence.getLastColumn(), 1)).getValues()[0];
+    var c = -1;
+    hdr.forEach(function (h, i) { if (String(h || '').trim().toUpperCase() === 'PERSON ID') c = i; });
+    if (c < 0) return [];
+    return evidence.getRange(5, c + 1, count, 1).getValues().map(function (r) { return String(r[0] || '').trim(); });
+  } catch (e) { return []; }
+}
+
 function rebuildSkillMatrixV19_() {
   var S = ss();
   var matrix = S.getSheetByName(TAB.SKILLS);
@@ -5275,12 +5412,26 @@ function rebuildSkillMatrixV19_() {
   var soRows = signoff.getLastRow() >= 5
     ? signoff.getRange(5, 1, signoff.getLastRow() - 4, 12).getValues() : [];
   var eventsByKey = {}, decisionsByKey = {};
-  evRows.forEach(function (r) {
-    var key = String(r[3]) + '||' + String(r[7]);
+  // v20.8 (A-R09): join on a key, not on the raw cell. An evidence row that
+  // carries a PERSON ID is attached to that registry person's current name;
+  // everything else joins on the name trimmed, inner spaces collapsed and
+  // case-folded, so "Syn  Trainee" and "syn trainee" are one person.
+  var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
+  var normByPid = {};
+  try {
+    var reg = loadRegistryV20_1_();
+    if (reg.ok) reg.rows.forEach(function (p) {
+      if (p.type === 'TRAINEE' && p.norm) normByPid[p.personId] = normalizeNameV20_1_(p.norm);
+    });
+  } catch (eReg) {}
+  evRows.forEach(function (r, i) {
+    var pid = evPersonIds[i] || '';
+    var who = (pid && normByPid[pid]) || normalizeNameV20_1_(r[3]);
+    var key = who + '||' + String(r[7]).trim();
     (eventsByKey[key] = eventsByKey[key] || []).push(r);
   });
   soRows.forEach(function (r) {
-    var key = String(r[2]) + '||' + String(r[3]);
+    var key = normalizeNameV20_1_(r[2]) + '||' + String(r[3]).trim();
     (decisionsByKey[key] = decisionsByKey[key] || []).push(r);
   });
   var output = [];
@@ -5289,7 +5440,7 @@ function rebuildSkillMatrixV19_() {
     catalog.filter(function (c) { return skillApplicableV19_(c, person.level); })
       .sort(function (a, b) { return (a.domain + '|' + a.skill).localeCompare(b.domain + '|' + b.skill); })
       .forEach(function (c) {
-        var key = name + '||' + c.id;
+        var key = normalizeNameV20_1_(name) + '||' + String(c.id).trim();
         var allEvents = eventsByKey[key] || [];
         var accepted = allEvents.filter(function (r) { return String(r[18]) === 'ACCEPTED'; });
         var legacy = allEvents.filter(function (r) { return String(r[18]).indexOf('LEGACY IMPORT') === 0; });
@@ -9290,7 +9441,12 @@ function safeEnsureSystemSheetV20_1_(name, rows, cols, anchorHeader, headers) {
   if (!sh) { sh = S.insertSheet(name); created = true; }
   ensureSheetCapacityV19_(sh, rows, cols);
   var a4 = String(sh.getRange('A4').getValue() || '').trim();
-  if (!created && a4 && a4 !== anchorHeader) {
+  // v20.8 (A-R12): the display label renameHeadersV20_4 writes ("Ready since"
+  // for READY DATE) is the same column, not a mismatch.
+  var a4Canon = canonicalHeaderV20_4_(a4, name);
+  var anchorOk = a4 === anchorHeader || a4.toUpperCase() === String(anchorHeader).toUpperCase() ||
+    (a4Canon && a4Canon.toUpperCase() === String(anchorHeader).toUpperCase());
+  if (!created && a4 && !anchorOk) {
     systemLog_('BLOCKER', 'HEADER MISMATCH — SHEET NOT TOUCHED',
       name + ' A4 reads "' + a4 + '", expected "' + anchorHeader +
       '". v20.1 never clears on mismatch. Repair the header row or run previewMigrationV20_1().');
@@ -10533,6 +10689,23 @@ function repairDecisionQueueHeaderV20_4() {
   var t = readTableV20_1_(TAB.QUEUE, 4);
   if (!t.ok) return 'Tab "' + TAB.QUEUE + '" not found.';
 
+  // v20.8 (B-13 / A-D04): the shape this function itself produced on the live
+  // sheet - OWNER named, then a blank, then every later label one column to
+  // the right - is not "already repaired". It is not fixed here either: the
+  // correction is a governed header-only edit, previewed and token-gated.
+  var layout = decisionQueueLayoutV20_8_(t.headers);
+  if (layout.shape === 'shifted-after-owner') {
+    var m0 = 'DECISION QUEUE HEADER IS MISALIGNED — NOT CHANGED HERE\n\n' +
+      'Labels from column E onward sit one column to the right of their data\n' +
+      '(E is blank; the due date in E is labelled nothing, the decision in F is\n' +
+      'labelled "Due", and STATUS sits over an empty column).\n\n' +
+      'Review:  previewDecisionQueueHeaderV20_8()\n' +
+      'Then, with approval:  applyDecisionQueueHeaderRepairV20_8("' + DQ_HEADER_TOKEN_V20_8 + '")\n' +
+      'Only the header row changes. No data moves.';
+    Logger.log(m0);
+    return m0;
+  }
+
   var named = t.headers.filter(function (h) { return String(h || '').trim(); }).length;
   var widest = 0;
   t.rows.forEach(function (r) {
@@ -10548,15 +10721,24 @@ function repairDecisionQueueHeaderV20_4() {
     return 'Already repaired — an OWNER column is named.';
   }
 
-  // The unnamed column is the one after ITEM. Shift the labels right by one
-  // and give it its name.
+  // The unnamed column is the one after ITEM.
   var idxItem = t.col['ITEM'];
   if (idxItem === undefined) {
     return 'Refusing to repair: no ITEM column to anchor on. Header row needs a look by hand.';
   }
-  var fixed = t.headers.slice(0, idxItem + 1)
-    .concat(['OWNER'])
-    .concat(t.headers.slice(idxItem + 1));
+  var fixed;
+  if (!String(t.headers[idxItem + 1] || '').trim()) {
+    // v20.8 (B-13): the gap is an existing BLANK header cell. Name that cell.
+    // Inserting a label here pushed every later label one column too far,
+    // which is exactly what the live sheet shows.
+    fixed = t.headers.slice();
+    fixed[idxItem + 1] = 'OWNER';
+  } else {
+    // No cell for it at all (the 8-label header): shift right by one.
+    fixed = t.headers.slice(0, idxItem + 1)
+      .concat(['OWNER'])
+      .concat(t.headers.slice(idxItem + 1));
+  }
   fixed = fixed.slice(0, Math.max(widest, fixed.length));
   while (fixed.length < widest) fixed.push('');
 
@@ -10571,6 +10753,125 @@ function repairDecisionQueueHeaderV20_4() {
     named + ' header(s) -> ' + fixed.filter(String).length + ' for ' + widest + ' data column(s)');
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
+  return msg;
+}
+
+/* ---------------------------------------------------------------- *
+ *  1b. 12 DECISION QUEUE header layout  (v20.8, B-13 / A-D04)
+ *
+ *  Every writer and reader of this tab in the tracker works by POSITION:
+ *  A raised, B trainee, C item, D owner, E due (=A+3), F decision,
+ *  G decided by, H decided on, I status (formula). The header row is only
+ *  labels. These helpers say which of the known label shapes the header is
+ *  in, and what it should read, without touching it.
+ * ---------------------------------------------------------------- */
+
+var DQ_CANON_V20_8 = ['FILED', 'TRAINEE', 'ITEM', 'OWNER', 'DECISION DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS'];
+var DQ_HEADER_TOKEN_V20_8 = 'REPAIR 12 DECISION QUEUE HEADER ROW ONLY';
+
+/** Positional columns of 12 DECISION QUEUE (0-based), whatever the labels say. */
+var DQ_COL_V20_8 = Object.freeze({ FILED: 0, TRAINEE: 1, ITEM: 2, OWNER: 3, DUE: 4, DECISION: 5,
+                                    DECIDED_BY: 6, DATED: 7, STATUS: 8 });
+
+/** Classifies a 12 DECISION QUEUE header row. READ-ONLY.
+ *  shape: 'aligned' | 'shifted-after-owner' (the live sheet: OWNER, blank,
+ *  then labels one to the right) | 'blank-owner' (the cell after ITEM is
+ *  blank) | 'eight-labels' (no owner cell at all) | 'unknown'.
+ *  proposed: the header row it should hold, keeping the display labels in use. */
+function decisionQueueLayoutV20_8_(headers) {
+  var h = (headers || []).map(function (x) { return String(x == null ? '' : x).trim(); });
+  var canon = h.map(function (x) {
+    if (!x) return '';
+    return canonicalHeaderV20_4_(x, TAB.QUEUE) || x.toUpperCase().replace(/\s+/g, ' ');
+  });
+  var eq = function (from, to, n) {
+    for (var i = 0; i < n; i++) if (canon[from + i] !== DQ_CANON_V20_8[to + i]) return false;
+    return true;
+  };
+  var blankFrom = function (i) { for (var k = i; k < h.length; k++) if (h[k]) return false; return true; };
+  var shape = 'unknown';
+  if (eq(0, 0, 9) && blankFrom(9)) shape = 'aligned';
+  else if (eq(0, 0, 4) && !h[4] && eq(5, 4, 5) && blankFrom(10)) shape = 'shifted-after-owner';
+  else if (eq(0, 0, 3) && !h[3] && eq(4, 4, 5) && blankFrom(9)) shape = 'blank-owner';
+  else if (eq(0, 0, 3) && eq(3, 4, 5) && blankFrom(8)) shape = 'eight-labels';
+
+  var label = {};
+  canon.forEach(function (c, i) { if (c && label[c] === undefined) label[c] = h[i]; });
+  var proposed = DQ_CANON_V20_8.map(function (c) { return label[c] !== undefined ? label[c] : c; });
+  while (proposed.length < h.length) proposed.push('');
+  return { shape: shape, headers: h, proposed: proposed };
+}
+
+/** READ-ONLY. What the 12 DECISION QUEUE header says, what its data columns
+ *  hold, and the header-only change that would line them up. Writes nothing. */
+function previewDecisionQueueHeaderV20_8() {
+  var deny8 = editorOnlyV20_8_('previewDecisionQueueHeaderV20_8'); if (deny8) return deny8;
+  var sh = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!sh) return 'Tab "' + TAB.QUEUE + '" not found.';
+  var width = Math.max(sh.getLastColumn(), 10);
+  var lay = decisionQueueLayoutV20_8_(sh.getRange(4, 1, 1, width).getValues()[0]);
+  var chk = decisionQueueDataCheckV20_8_(sh);
+  var L = ['12 DECISION QUEUE HEADER — PREVIEW (read only)', ''];
+  L.push('Shape     : ' + lay.shape);
+  var col = function (i) { return String.fromCharCode(65 + i); };
+  L.push('Now       : ' + lay.headers.map(function (x, i) { return col(i) + ' ' + (x || '(blank)'); }).join(' | '));
+  L.push('Proposed  : ' + lay.proposed.map(function (x, i) { return col(i) + ' ' + (x || '(blank)'); }).join(' | '));
+  L.push('Data rows : ' + chk.rows + '  (E holds a date or is blank on ' + chk.dueOk + '; I holds a status on ' +
+    chk.statusOk + '; J is empty on ' + chk.jEmpty + ')');
+  L.push('');
+  if (lay.shape === 'aligned') L.push('Nothing to do: every label sits over its data.');
+  else if (lay.shape === 'unknown') L.push('Unrecognised header shape. Not repairable by the tool; needs a look by hand.');
+  else L.push('To apply (header row only, after approval):  applyDecisionQueueHeaderRepairV20_8("' + DQ_HEADER_TOKEN_V20_8 + '")');
+  L.push('Nothing was changed.');
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/** (internal) confirms the data really is in the positional layout before any
+ *  label is moved over it. READ-ONLY. */
+function decisionQueueDataCheckV20_8_(sh) {
+  var out = { rows: 0, dueOk: 0, statusOk: 0, jEmpty: 0, ok: true };
+  var last = sh.getLastRow();
+  if (last < 5) return out;
+  sh.getRange(5, 1, last - 4, 10).getValues().forEach(function (r) {
+    if (!String(r[1] || '').trim()) return;
+    out.rows++;
+    if (r[4] === '' || r[4] instanceof Date) out.dueOk++;
+    if (/^(|OPEN|CLOSED|BREACHED)$/.test(String(r[8] || '').trim())) out.statusOk++;
+    if (r[9] === '' || r[9] == null) out.jEmpty++;
+  });
+  out.ok = out.dueOk === out.rows && out.statusOk === out.rows && out.jEmpty === out.rows;
+  return out;
+}
+
+/** Governed, header-only repair of 12 DECISION QUEUE. Writes row 4 and nothing
+ *  else, only for a recognised misaligned shape, only when the data checks out,
+ *  and only with the token. Run previewDecisionQueueHeaderV20_8() first. */
+function applyDecisionQueueHeaderRepairV20_8(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyDecisionQueueHeaderRepairV20_8'); if (deny8) return deny8;
+  if (confirmToken !== DQ_HEADER_TOKEN_V20_8) {
+    return 'NOTHING WAS CHANGED. Review previewDecisionQueueHeaderV20_8(), then call ' +
+      'applyDecisionQueueHeaderRepairV20_8("' + DQ_HEADER_TOKEN_V20_8 + '").';
+  }
+  if (!gateV20_2_('WORK QUEUE')) return 'REFUSED: not authorised. Nothing was changed.';
+  var sh = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!sh) return 'Tab "' + TAB.QUEUE + '" not found. Nothing was changed.';
+  var width = Math.max(sh.getLastColumn(), 10);
+  var lay = decisionQueueLayoutV20_8_(sh.getRange(4, 1, 1, width).getValues()[0]);
+  if (lay.shape === 'aligned') return 'No repair needed: every label already sits over its data.';
+  if (lay.shape === 'unknown') return 'REFUSED: unrecognised header shape. Nothing was changed.';
+  var chk = decisionQueueDataCheckV20_8_(sh);
+  if (!chk.ok) {
+    return 'REFUSED: the data does not match the expected layout (' + chk.rows + ' rows; E date/blank ' +
+      chk.dueOk + ', I status ' + chk.statusOk + ', J empty ' + chk.jEmpty + '). Nothing was changed.';
+  }
+  sh.getRange(4, 1, 1, lay.proposed.length).setValues([lay.proposed]);
+  systemLog_('WARN', 'DECISION QUEUE HEADER REALIGNED (HEADER ONLY)',
+    lay.shape + ' | was: ' + lay.headers.join(' | ') + ' | now: ' + lay.proposed.join(' | '));
+  var msg = 'DECISION QUEUE HEADER REALIGNED\n\nWas : ' + lay.headers.join(' | ') +
+    '\nNow : ' + lay.proposed.join(' | ') + '\n\nOnly row 4 changed. No data cell moved.';
+  Logger.log(msg);
   return msg;
 }
 
@@ -12154,9 +12455,13 @@ function applyMigrationV20_1(confirmToken) {
     if (back) done.push('backfilled ' + back + ' queue REQUEST ID(s)');
     var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
     if (q.ok && q.col['RECORD'] !== undefined) {
-      var rows = Math.max(q.sheet.getMaxRows() - 4, 1);
-      q.sheet.getRange(5, q.col['RECORD'] + 1, rows, 1).insertCheckboxes();
-      done.push('armed RECORD checkboxes on the queue');
+      // v20.8 (B-15): real rows only. Arming every physical row made each
+      // unticked box count as data, and appends landed below ~2,000 of them.
+      var realRows = lastRealRowV20_8_(q.sheet, 4, q.rows) - 4;
+      if (realRows > 0) {
+        q.sheet.getRange(5, q.col['RECORD'] + 1, realRows, 1).insertCheckboxes();
+        done.push('armed RECORD checkboxes on ' + realRows + ' queue row(s)');
+      }
     }
 
     var an = getSheetOrNullV20_1_(TAB.ANALYTICS);
@@ -12851,11 +13156,10 @@ function decisionQueueHeaderGapV20_6_() {
   var sh = getSheetOrNullV20_1_(TAB.QUEUE);
   if (!sh) return { missing: true, gap: false };
   var headers = sh.getRange(4, 1, 1, Math.max(sh.getLastColumn(), 14)).getValues()[0];
-  var blankD = String(headers[3] || '').trim() === '';
-  var hasOwner = headers.some(function (h) {
-    return String(h || '').trim().toUpperCase() === 'OWNER';
-  });
-  return { missing: false, gap: blankD && !hasOwner };
+  // v20.8 (A-R04): also catches the live shape - OWNER named, E blank, every
+  // later label one column right - which the old blank-D test missed.
+  var lay = decisionQueueLayoutV20_8_(headers);
+  return { missing: false, gap: lay.shape !== 'aligned', shape: lay.shape };
 }
 
 /**
@@ -12917,9 +13221,9 @@ function estateHealthItemsV20_6_() {
     var gap = decisionQueueHeaderGapV20_6_();
     if (gap.gap) {
       add('WARN',
-        'Decision queue header row has a blank column that shifts every label to its left. ' +
-        'Anything reading by header name is reading a neighbour.',
-        'repairDecisionQueueHeaderV20_4');
+        'Decision queue header row is misaligned (' + gap.shape + '): labels do not sit over their data. ' +
+        'Anything reading by header name is reading a neighbour. Preview the header-only fix.',
+        gap.shape === 'shifted-after-owner' ? 'previewDecisionQueueHeaderV20_8' : 'repairDecisionQueueHeaderV20_4');
     }
   } catch (e5) {}
 
@@ -13671,6 +13975,80 @@ function catchUpUnprocessedV20_2_(previewOnly) {
   systemLog_('INFO', 'CATCH-UP REPLAY',
     done + ' replayed, ' + failed.length + ' failed, of ' + todo.length + ' waiting');
 
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8 : skill evidence SHIFT DATE one day early (A-D08 / A-R03)
+ *
+ *  Until v20.8, a date-only Shift date answer ('2026-08-06') was read as
+ *  midnight UTC, which in Eastern time is 8 PM (7 PM in winter) the evening
+ *  BEFORE. parseDateSafeV20_1_ now reads it as the local calendar day, so
+ *  new rows are right. Rows already written are evidence records: they are
+ *  only REPORTED here. Any correction is a human decision and must be
+ *  appended as superseding rows, never typed over the original.
+ * ---------------------------------------------------------------- */
+
+/** (internal, read-only) evidence rows whose SHIFT DATE is exactly midnight
+ *  UTC but not midnight where the script runs - the signature of the old
+ *  parse. Returns [{ row, eventId, skillId, stored, proposed, writer, result }]. */
+function shiftDateAffectedRowsV20_8_() {
+  var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  var out = [];
+  if (!t.ok || t.col['SHIFT DATE'] === undefined) return out;
+  var c = t.col;
+  t.rows.forEach(function (r, i) {
+    var d = r[c['SHIFT DATE']];
+    if (!(d instanceof Date) || isNaN(d.getTime())) return;
+    var utcMidnight = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+    var localMidnight = d.getHours() === 0 && d.getMinutes() === 0;
+    if (!utcMidnight || localMidnight) return;
+    out.push({
+      row: t.firstDataRow + i,
+      eventId: c['EVENT ID'] !== undefined ? String(r[c['EVENT ID']] || '') : '',
+      skillId: c['SKILL ID'] !== undefined ? String(r[c['SKILL ID']] || '') : '',
+      stored: d,
+      proposed: new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+      writer: c['WRITER VERSION'] !== undefined ? String(r[c['WRITER VERSION']] || '') : '',
+      result: c['VALIDATION RESULT'] !== undefined ? String(r[c['VALIDATION RESULT']] || '') : ''
+    });
+  });
+  return out;
+}
+
+/** READ-ONLY report: every 19 SKILL EVIDENCE LOG row whose SHIFT DATE was
+ *  stored a day early, with the date the form actually held. Writes nothing,
+ *  sends nothing. Names are left out on purpose; rows are identified by
+ *  sheet row and EVENT ID. */
+function skillShiftDateReportV20_8() {
+  var deny8 = editorOnlyV20_8_('skillShiftDateReportV20_8'); if (deny8) return deny8;
+  var rows = shiftDateAffectedRowsV20_8_();
+  var tz = Session.getScriptTimeZone() || 'America/New_York';
+  var fmt = function (d, f) { return Utilities.formatDate(d, tz, f); };
+  var L = ['SKILL EVIDENCE SHIFT DATES STORED ONE DAY EARLY — READ ONLY', ''];
+  if (!rows.length) {
+    L.push('None found on ' + TAB.SKILL_EVIDENCE + '. Nothing to review.');
+  } else {
+    var byWriter = {};
+    rows.forEach(function (x) { byWriter[x.writer || '(blank)'] = (byWriter[x.writer || '(blank)'] || 0) + 1; });
+    L.push(rows.length + ' row(s) on ' + TAB.SKILL_EVIDENCE + ' hold the evening before the shift.');
+    L.push('By writer version: ' + Object.keys(byWriter).map(function (k) { return k + ' ' + byWriter[k]; }).join(', '));
+    L.push('');
+    L.push('ROW | EVENT ID | SKILL ID | STORED | FORM SAID | ACCEPTED?');
+    rows.forEach(function (x) {
+      L.push(x.row + ' | ' + x.eventId + ' | ' + x.skillId + ' | ' + fmt(x.stored, 'yyyy-MM-dd HH:mm') +
+        ' | ' + fmt(x.proposed, 'yyyy-MM-dd') + ' | ' + (x.result || '(blank)'));
+    });
+    L.push('');
+    L.push('Downstream: 05 SKILLS PROGRESS LAST DATE / DISTINCT DATES and the queue\'s');
+    L.push('"Ready since" are computed from these rows, so they carry the same shift.');
+  }
+  L.push('');
+  L.push('NOTHING WAS CHANGED. New rows are parsed correctly from v20.8. Correcting');
+  L.push('these needs Training Division approval and is done by appending superseding');
+  L.push('rows, never by editing an evidence record.');
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;

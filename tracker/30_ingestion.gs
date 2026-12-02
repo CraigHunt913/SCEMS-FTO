@@ -407,17 +407,24 @@ function reconcileIngestionV20_1() {
     try { f = FormApp.openById(id); title = String(f.getTitle() || ''); n = f.getResponses().length; }
     catch (e) { L.push('  UNREADABLE form ' + id + ' : ' + e); return; }
     var missing = [];
+    var isHandover = title === FORM_TITLES.HANDOVER;
+    var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
       f.getResponses().forEach(function (resp) {
         var rid = resp.getId();
-        if (!ledgerByResp[rid]) missing.push(rid);
+        if (ledgerByResp[rid]) return;
+        // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+        // only a 93 ACCESS LOG entry. That entry is the record it was handled.
+        if (isHandover && handoverWasLoggedV20_8_(resp, delivered)) return;
+        missing.push(rid);
       });
     }
     missingTotal += missing.length;
     L.push('  ' + title + ' : ' + n + ' source response(s)' +
       (missing.length ? ' | ' + missing.length + ' NOT IN LEDGER' : ''));
     missing.slice(0, 5).forEach(function (rid) {
-      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + id + '","' + rid + '")');
+      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + id + '","' + rid + '")' +
+        (isHandover ? '   (CAUTION: a replay e-mails the card; check 93 ACCESS LOG first)' : ''));
     });
   });
 
@@ -452,6 +459,29 @@ function reconcileIngestionV20_1() {
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
+}
+
+/** (internal, read-only) TIMESTAMPs (ms) of HANDOVER CARD rows on 93 ACCESS LOG. */
+function handoverAccessTimesV20_8_() {
+  var out = [];
+  var t = readTableV20_1_(TAB.ACCESS, 4);
+  if (!t.ok || t.col['TIMESTAMP'] === undefined || t.col['KIND'] === undefined) return out;
+  t.rows.forEach(function (r) {
+    if (String(r[t.col['KIND']] || '').trim() !== 'HANDOVER CARD') return;
+    var d = parseDateSafeV20_1_(r[t.col['TIMESTAMP']]);
+    if (d) out.push(d.getTime());
+  });
+  return out;
+}
+
+/** True when an access-log handover row was written within 15 minutes after
+ *  the response was submitted (the handler writes it in the same execution). */
+function handoverWasLoggedV20_8_(resp, times) {
+  var ts = null;
+  try { ts = resp.getTimestamp(); } catch (e) { return false; }
+  if (!(ts instanceof Date) || !times || !times.length) return false;
+  var a = ts.getTime();
+  return times.some(function (x) { return x >= a - 60000 && x <= a + 15 * 60000; });
 }
 
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.

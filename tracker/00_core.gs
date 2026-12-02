@@ -224,6 +224,15 @@ function newIdV20_1_(prefix) {
 function parseDateSafeV20_1_(v) {
   if (v instanceof Date && !isNaN(v.getTime())) return v;
   if (v == null || v === '') return null;
+  // v20.8 (A-D08): a date-only answer such as '2026-08-06' - what a Google
+  // Forms date question returns - is a calendar day where the program runs.
+  // new Date('2026-08-06') reads it as midnight UTC, which in Eastern time is
+  // 8 PM the evening BEFORE, so every v20.x SHIFT DATE landed a day early.
+  var ymd = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(String(v));
+  if (ymd) {
+    var dl = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return isNaN(dl.getTime()) ? null : dl;
+  }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -316,6 +325,44 @@ function verifyHeadersV20_1_(sheetName, headerRow, requiredHeaders) {
   return { ok: missing.length === 0, missing: missing, extra: [], problem: missing.length ? 'missing headers' : '' };
 }
 
+/** v20.8 (B-15 / A-R05). The last row below the header that holds real data.
+ *  An unticked checkbox holds FALSE, so Sheets' getLastRow() counts a column
+ *  of armed-but-empty checkboxes as data; 20 SKILL VALIDATION QUEUE was armed
+ *  to its last physical row and every append landed below ~2,000 blank rows.
+ *  A row counts as real when any cell holds something other than '' or FALSE.
+ *  Returns headerRow when there is no data. Pass `rows` (values from
+ *  headerRow+1 down) when the caller already read them. */
+function lastRealRowV20_8_(sheet, headerRow, rows) {
+  var hr = headerRow || 4;
+  var vals = rows;
+  if (!vals) {
+    var last = sheet.getLastRow();
+    if (last <= hr) return hr;
+    vals = sheet.getRange(hr + 1, 1, last - hr, Math.max(sheet.getLastColumn(), 1)).getValues();
+  }
+  for (var i = vals.length - 1; i >= 0; i--) {
+    var r = vals[i] || [];
+    for (var j = 0; j < r.length; j++) {
+      var v = r[j];
+      if (v !== '' && v !== null && v !== undefined && v !== false) return hr + 1 + i;
+    }
+  }
+  return hr;
+}
+
+/** v20.8 (B-15): RECORD checkboxes go on real queue rows only, as they are
+ *  written. Harmless when the queue has no RECORD column. */
+function armQueueRecordBoxesV20_8_(sheet, firstRow, count) {
+  if (!sheet || !count) return;
+  try {
+    var hdr = sheet.getRange(4, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
+    var c = -1;
+    hdr.forEach(function (h, i) { if (String(h || '').trim().toUpperCase() === 'RECORD') c = i; });
+    if (c < 0) return;
+    sheet.getRange(firstRow, c + 1, count, 1).insertCheckboxes();
+  } catch (e) { systemLog_('WARN', 'QUEUE CHECKBOXES NOT ARMED', String(e)); }
+}
+
 /** Appends objects as rows in ONE setValues call, mapping by header name.
  *  Refuses (throws) if any required header is absent — it never invents
  *  columns and never clears anything. Strings are sanitized. Returns the
@@ -338,12 +385,18 @@ function appendRowsHeaderMappedV20_1_(sheetName, headerRow, objects, requiredHea
     });
     return row;
   });
-  var start = Math.max(sh.getLastRow() + 1, (headerRow || 4) + 1);
+  // v20.8 (B-15): on the skill queue, directly under the last REAL row, not
+  // under its checkbox padding. Other tabs keep getLastRow(): a row of formulas
+  // that evaluate to '' reads as empty and must never be written over.
+  var lastUsed = sheetName === TAB.SKILL_VALIDATION
+    ? lastRealRowV20_8_(sh, headerRow || 4, t.rows) : sh.getLastRow();
+  var start = Math.max(lastUsed + 1, (headerRow || 4) + 1);
   var needed = start + out.length - 1;
   if (sh.getMaxRows() < needed) sh.insertRowsAfter(sh.getMaxRows(), needed - sh.getMaxRows() + 20);
   var range = sh.getRange(start, 1, out.length, width);
   range.clearDataValidations();
   range.setValues(out);
+  if (sheetName === TAB.SKILL_VALIDATION) armQueueRecordBoxesV20_8_(sh, start, out.length);
   return { firstRow: start, count: out.length };
 }
 

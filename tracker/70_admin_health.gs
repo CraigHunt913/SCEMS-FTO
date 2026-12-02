@@ -115,7 +115,12 @@ function safeEnsureSystemSheetV20_1_(name, rows, cols, anchorHeader, headers) {
   if (!sh) { sh = S.insertSheet(name); created = true; }
   ensureSheetCapacityV19_(sh, rows, cols);
   var a4 = String(sh.getRange('A4').getValue() || '').trim();
-  if (!created && a4 && a4 !== anchorHeader) {
+  // v20.8 (A-R12): the display label renameHeadersV20_4 writes ("Ready since"
+  // for READY DATE) is the same column, not a mismatch.
+  var a4Canon = canonicalHeaderV20_4_(a4, name);
+  var anchorOk = a4 === anchorHeader || a4.toUpperCase() === String(anchorHeader).toUpperCase() ||
+    (a4Canon && a4Canon.toUpperCase() === String(anchorHeader).toUpperCase());
+  if (!created && a4 && !anchorOk) {
     systemLog_('BLOCKER', 'HEADER MISMATCH — SHEET NOT TOUCHED',
       name + ' A4 reads "' + a4 + '", expected "' + anchorHeader +
       '". v20.1 never clears on mismatch. Repair the header row or run previewMigrationV20_1().');
