@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build 1579fa32
+ * Build bb1ac0bd
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -2610,7 +2610,8 @@ function ackCoachingV1(row) {
   }
   t.sheet.getRange(r, t.col['ACKNOWLEDGED'] + 1).setValue('YES');
   forgetTabsV1_();
-  auditV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r);
+  auditRequiredV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r,
+    'Your acknowledgement was recorded.');
   return 'Acknowledged.';
 }
 
@@ -2658,7 +2659,7 @@ function submitReflectionV1(answers) {
 
   var ref = 'RF-' + String(t.sheet.getLastRow());
   forgetTabsV1_();
-  auditV1_('REFLECTION FILED', viewer.email, ref);
+  auditRequiredV1_('REFLECTION FILED', viewer.email, ref, 'Your reflection was filed (' + ref + ').');
   return { ref: ref, at: new Date().toString() };
 }
 
@@ -2722,8 +2723,9 @@ function acknowledgeFindingV1(trainee, finding, note, days) {
   }));
 
   forgetTabsV1_();
-  auditV1_('FINDING ACKNOWLEDGED', viewer.email,
-    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120));
+  auditRequiredV1_('FINDING ACKNOWLEDGED', viewer.email,
+    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120),
+    'Your acknowledgement of "' + what + '" for ' + who + ' was recorded.');
   return { until: until.toDateString(), days: n };
 }
 
@@ -2830,7 +2832,8 @@ function addTraineeV1(payload) {
   LAST_FORM_SYNC_V1 = null;
   applyAddTraineePlanV1_(plan);
   var sync = LAST_FORM_SYNC_V1;
-  auditV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email);
+  auditRequiredV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.MASTER + '.');
   // Short message for the phone; full note is in Executions / Logger. It says
   // what happened to the forms, because "on the existing forms" after a refresh
   // that was skipped or failed sends people to a dropdown without the name.
@@ -2846,15 +2849,46 @@ function addTraineeV1(payload) {
 /** The portal's own log. It is a WRITE, so it obeys the same rule everything
  *  else does: in PRODUCTION this portal puts nothing in the live book, not
  *  even a note about itself. Read paths call this too, which is exactly why
- *  the check has to be here and not only on the actions. */
+ *  the check has to be here and not only on the actions.
+ *
+ *  Returns '' when the entry was written (or the mode writes nothing), and
+ *  otherwise the reason it was not. It used to swallow every failure, so a
+ *  decision whose audit entry never landed was reported as a plain success.
+ *  An action that changes a record goes through auditRequiredV1_, which tells
+ *  the person; a read (opening a record, pulling a report) logs and goes on. */
 function auditV1_(what, who, detail) {
-  if (!mayWriteV1_()) return;
+  if (!mayWriteV1_()) return '';
   try {
     var sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
-    if (!sh) return;
+    if (!sh) {
+      // Additive and nothing else: the same portal-owned tab goLive creates.
+      if (ensureAuditLogV1_() === 'failed') {
+        return PORTAL.TAB.AUDIT + ' is not in this spreadsheet and could not be created';
+      }
+      sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
+      if (!sh) return PORTAL.TAB.AUDIT + ' is not in this spreadsheet';
+    }
     sh.appendRow([new Date(), what, who || '(unidentified)',
                   String(detail || '').slice(0, 400), PORTAL.VERSION]);
-  } catch (e) {}
+    return '';
+  } catch (e) {
+    var why = String((e && e.message) || e);
+    try { Logger.log('PORTAL AUDIT NOT WRITTEN: ' + what + ' | ' + why); } catch (eL) {}
+    return why;
+  }
+}
+
+/** The audit entry for an action that changed a record. If it cannot be
+ *  written the person is told - after the change, which DID happen, so the
+ *  message says so and says not to repeat it. Success is only reported when
+ *  the change and its audit entry are both on file. */
+function auditRequiredV1_(what, who, detail, done) {
+  var fail = auditV1_(what, who, detail);
+  if (!fail) return;
+  throw new Error(String(done || 'The change was made.') + '\n\nBUT the portal could not ' +
+    'write its audit entry for it (' + fail + '), so ' + PORTAL.TAB.AUDIT + ' does not record ' +
+    'who did this. The change itself WAS made: do not repeat it. Tell the owner of this ' +
+    'portal so the audit log can be put right.');
 }
 
 
@@ -5605,8 +5639,9 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('DUPLICATE SETTLED', viewer.email,
-    dec + ' | ' + trainee + ' | ' + tab + ' | ' + why.slice(0, 100));
+  auditRequiredV1_('DUPLICATE SETTLED', viewer.email,
+    dec + ' | ' + trainee + ' | ' + tab + ' | ' + why.slice(0, 100),
+    'The settlement for ' + trainee + ' was recorded.');
 
   var msg = 'Settled. Both submissions stay on file.';
   if (dec === 'BOTH_STAND') msg = 'Both stand. Recorded — Settle will stop raising this pair.';
@@ -6301,38 +6336,67 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
   var decisionId = 'SD-P-' + String(new Date().getTime());
   var recordStatus = decision === 'Return for more evidence' ? 'RETURNED' : 'RECORDED';
 
-  appendSignoffLogV1_({
-    decisionId: decisionId,
-    when: new Date(),
-    trainee: trainee,
-    skill: skill,
-    skillId: skillId,
-    decision: decision,
-    decidedBy: viewer.email,
-    decisionDate: today,
-    rationale: why,
-    sourceRow: r,
-    requestId: have || want || ''
-  });
-
-  t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
-  t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
-  t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
-  t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
-  t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
-
+  // 1. The permanent record. If this fails nothing else has been written.
   try {
-    touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why);
-  } catch (eM) {}
+    appendSignoffLogV1_({
+      decisionId: decisionId,
+      when: new Date(),
+      trainee: trainee,
+      skill: skill,
+      skillId: skillId,
+      decision: decision,
+      decidedBy: viewer.email,
+      decisionDate: today,
+      rationale: why,
+      sourceRow: r,
+      requestId: have || want || ''
+    });
+  } catch (eLog) {
+    throw new Error('The permanent sign-off could not be written to ' + PORTAL.TAB.SIGNOFF +
+      ' (' + String((eLog && eLog.message) || eLog) + '). Nothing was written.');
+  }
+
+  // 2. The queue row. The permanent row exists now, so a failure here must say so.
+  try {
+    t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
+    t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
+    t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
+    t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
+    t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
+  } catch (eQ) {
+    forgetTabsV1_();
+    throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
+      ', but queue row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' could not be closed (' +
+      String((eQ && eQ.message) || eQ) + '). Do not decide it again: close that row by hand in ' +
+      'the tracker, marked ' + recordStatus + '.');
+  }
+
+  // 3. The matrix: a convenience so clearance sees the decision before the
+  //    tracker's next rebuild. Its outcome is reported, never assumed.
+  var matrixRows = 0, matrixError = '';
+  try {
+    matrixRows = touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why) || 0;
+  } catch (eM) { matrixError = String((eM && eM.message) || eM); }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120));
 
-  return decision === 'Return for more evidence'
-    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log, matrix updated.'
-    : 'Accepted on the tracker: queue closed, permanent sign-off log, matrix SIGNED OFF.';
+  var msg = decision === 'Return for more evidence'
+    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log written'
+    : 'Accepted on the tracker: queue closed, permanent sign-off log written';
+  if (matrixError) {
+    msg += '. The skills matrix was NOT updated (' + matrixError + '); it will show the ' +
+      'decision after the tracker\'s next matrix rebuild.';
+  } else if (!matrixRows) {
+    msg += '. No matching row on ' + PORTAL.TAB.SKILLS + ' was found to update; the tracker\'s ' +
+      'next matrix rebuild will show it.';
+  } else {
+    msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
+  }
+
+  auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
+    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120), msg);
+  return msg;
 }
 
 /**
@@ -6626,13 +6690,14 @@ function appendSignoffLogV1_(f) {
  */
 function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy, decisionDate, rationale) {
   var t = readTabV1_(PORTAL.TAB.SKILLS);
-  if (!t.ok) return;
-  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return;
+  if (!t.ok) return 0;
+  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return 0;
   var norm = normNameV1_(trainee);
   var skillNorm = normNameV1_(skill);
   var by = String(decidedBy || '').trim();
   var when = decisionDate instanceof Date ? decisionDate : new Date();
   var note = String(rationale || '').trim().slice(0, 240);
+  var touched = 0;
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
     var idHit = skillId && t.col['SKILL ID'] !== undefined &&
@@ -6657,7 +6722,9 @@ function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy
       setCol('SIGNED DATE', '');
       if (note) setCol('DECISION / EVIDENCE NOTE', note);
     }
+    touched++;
   });
+  return touched;
 }
 
 /* ---------------- coaching create ---------------- */
@@ -6730,7 +6797,8 @@ function createCoachingV1(traineeName, note) {
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120));
+  auditRequiredV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120),
+    'The coaching note for ' + rec.name + ' was filed.');
   return { ok: true, message: 'Coaching filed for ' + rec.name + '.' };
 }
 
@@ -6781,7 +6849,8 @@ function assignFtoV1(traineeName, ftoName) {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto);
+  auditRequiredV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto,
+    s.trainee + ' is now assigned to ' + s.fto + '.');
   return { ok: true, message: s.trainee + ' is now assigned to ' + s.fto + '.' };
 }
 
@@ -6998,7 +7067,8 @@ function refreshValidationQueueV1() {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added');
+  auditRequiredV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added',
+    added + ' OPEN row(s) were added to ' + PORTAL.TAB.QUEUE + '.');
   return {
     ok: true,
     added: added,
@@ -7102,8 +7172,9 @@ function syncMatrixFromEvidenceV1() {
     queueMsg = 'Queue refresh skipped: ' + String(eQ.message || eQ);
   }
 
-  auditV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
-    updated + ' row(s) updated, ' + markedReady + ' marked READY, queue +' + added);
+  auditRequiredV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
+    updated + ' row(s) updated, ' + markedReady + ' marked READY, queue +' + added,
+    updated + ' matrix row(s) were updated from the evidence log.');
 
   return {
     ok: true,
@@ -7229,25 +7300,45 @@ function advanceTraineePhaseV1(traineeName, reason) {
 
   var today = new Date();
   today.setHours(0, 0, 0, 0);
-  t.sheet.getRange(rec.row, t.col['CURRENT PHASE'] + 1).setValue(next);
-  if (t.col['PHASE START DATE'] !== undefined) {
-    t.sheet.getRange(rec.row, t.col['PHASE START DATE'] + 1).setValue(today);
+
+  // The history row goes first. When 92 ASSIGNMENT HISTORY is there it is a
+  // required record of the move, and it used to fail silently after the phase
+  // had already changed - reported as success. Now a failure stops the advance
+  // before anything moves, so trying again is safe.
+  var history = '';
+  try { history = appendAssignmentHistoryV1_(rec, next, today, viewer.email, why); }
+  catch (eHist) {
+    forgetTabsV1_();
+    throw new Error('Could not write the ' + PORTAL_ASSIGNMENTS_TAB + ' row for ' + rec.name +
+      ' (' + String((eHist && eHist.message) || eHist) + '). Nothing was changed: ' +
+      rec.name + ' is still in ' + rec.phase + '.');
   }
 
-  try { appendAssignmentHistoryV1_(rec, next, today, viewer.email, why); }
-  catch (eHist) {}
+  try {
+    t.sheet.getRange(rec.row, t.col['CURRENT PHASE'] + 1).setValue(next);
+    if (t.col['PHASE START DATE'] !== undefined) {
+      t.sheet.getRange(rec.row, t.col['PHASE START DATE'] + 1).setValue(today);
+    }
+  } catch (ePhase) {
+    forgetTabsV1_();
+    throw new Error('The phase on ' + PORTAL.TAB.MASTER + ' could not be changed (' +
+      String((ePhase && ePhase.message) || ePhase) + '). ' + rec.name + ' is still in ' + rec.phase +
+      '.' + (history === 'written' ? ' A ' + PORTAL_ASSIGNMENTS_TAB + ' row for ' + next +
+      ' WAS written; remove it by hand or the history will show a move that did not happen.' : ''));
+  }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('PHASE ADVANCED', viewer.email,
-    rec.name + ' | ' + rec.phase + ' → ' + next + ' | ' + why.slice(0, 200));
+  var msg = rec.name + ' is now in ' + next + '.';
+  auditRequiredV1_('PHASE ADVANCED', viewer.email,
+    rec.name + ' | ' + rec.phase + ' → ' + next + ' | ' + why.slice(0, 200), msg);
 
   return {
     ok: true,
     name: rec.name,
     from: rec.phase,
     to: next,
-    message: rec.name + ' is now in ' + next + '.'
+    message: msg
   };
 }
 
@@ -7309,9 +7400,10 @@ function releaseTraineeV1(traineeName, reason) {
   var sync = null;
   try { sync = syncRegisteredFormChoicesV1_(); } catch (eSync) {}
 
-  auditV1_('TRAINEE CLEARED', viewer.email,
+  auditRequiredV1_('TRAINEE CLEARED', viewer.email,
     rec.name + ' | phase ' + (rec.phase || '?') + ' | independent partner | cancelled ' +
-    cancelled + ' | ' + why.slice(0, 160));
+    cancelled + ' | ' + why.slice(0, 160),
+    rec.name + ' was cleared for independent partner duty on ' + PORTAL.TAB.MASTER + '.');
 
   var msg = rec.name + ' is cleared for independent partner duty. Captured with your reason.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
@@ -7366,9 +7458,10 @@ function closeTraineeV1(traineeName, reason) {
   var sync = null;
   try { sync = syncRegisteredFormChoicesV1_(); } catch (eSync) {}
 
-  auditV1_('TRAINEE CLOSED', viewer.email,
+  auditRequiredV1_('TRAINEE CLOSED', viewer.email,
     rec.name + ' | phase ' + (rec.phase || '?') + ' | closed / released | cancelled ' +
-    cancelled + ' | ' + why.slice(0, 160));
+    cancelled + ' | ' + why.slice(0, 160),
+    rec.name + ' was closed out of training on ' + PORTAL.TAB.MASTER + '.');
 
   var msg = rec.name + ' is closed out of training (Closed / Released). ' +
     'They will not get Monday status cards. Your reason is on the record.';
@@ -7385,12 +7478,14 @@ function closeTraineeV1(traineeName, reason) {
   };
 }
 
+/** 'written', or 'absent' when this tracker keeps no assignment history.
+ *  Throws when the tab is there and the row cannot be written. */
 function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   var book = targetBookV1_();
   var sh = book.getSheetByName(PORTAL_ASSIGNMENTS_TAB);
-  if (!sh) return;
+  if (!sh) return 'absent';
   var t = readTabUncachedV1_(PORTAL_ASSIGNMENTS_TAB);
-  if (!t.ok) return;
+  if (!t.ok) return 'absent';
   var row = new Array(t.headers.length);
   for (var i = 0; i < row.length; i++) row[i] = '';
   function put(h, v) {
@@ -7406,6 +7501,7 @@ function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   put('SOURCE', 'advancement by ' + by + ' (Field Training)');
   put('NOTES', why);
   sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  return 'written';
 }
 
 function writeReleaseArchiveV1_(rec, by, why, finalStatus, notes) {
@@ -8318,7 +8414,8 @@ function reviewFormResponseV1(tabName, sheetRow, reason) {
   });
   t.sheet.appendRow(line);
   forgetTabsV1_();
-  auditV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100));
+  auditRequiredV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100),
+    'The review of ' + tab + ' row ' + row + ' was recorded.');
   return { ok: true, message: 'Cleared from Waiting on you. The form-response tab is unchanged.' };
 }
 
@@ -10280,7 +10377,8 @@ function addFtoV1(payload) {
   LAST_FORM_SYNC_V1 = null;
   applyAddFtoPlanV1_(plan);
   var sync = LAST_FORM_SYNC_V1;
-  auditV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email);
+  auditRequiredV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.ROSTER + '.');
   return {
     ok: true,
     name: req.name,
@@ -13582,7 +13680,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '1579fa32';
+var PORTAL_BUILD = 'bb1ac0bd';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

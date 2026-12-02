@@ -372,7 +372,8 @@ function addFtoV1(payload) {
   LAST_FORM_SYNC_V1 = null;
   applyAddFtoPlanV1_(plan);
   var sync = LAST_FORM_SYNC_V1;
-  auditV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email);
+  auditRequiredV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.ROSTER + '.');
   return {
     ok: true,
     name: req.name,

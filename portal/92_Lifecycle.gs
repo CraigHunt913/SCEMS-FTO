@@ -103,25 +103,45 @@ function advanceTraineePhaseV1(traineeName, reason) {
 
   var today = new Date();
   today.setHours(0, 0, 0, 0);
-  t.sheet.getRange(rec.row, t.col['CURRENT PHASE'] + 1).setValue(next);
-  if (t.col['PHASE START DATE'] !== undefined) {
-    t.sheet.getRange(rec.row, t.col['PHASE START DATE'] + 1).setValue(today);
+
+  // The history row goes first. When 92 ASSIGNMENT HISTORY is there it is a
+  // required record of the move, and it used to fail silently after the phase
+  // had already changed - reported as success. Now a failure stops the advance
+  // before anything moves, so trying again is safe.
+  var history = '';
+  try { history = appendAssignmentHistoryV1_(rec, next, today, viewer.email, why); }
+  catch (eHist) {
+    forgetTabsV1_();
+    throw new Error('Could not write the ' + PORTAL_ASSIGNMENTS_TAB + ' row for ' + rec.name +
+      ' (' + String((eHist && eHist.message) || eHist) + '). Nothing was changed: ' +
+      rec.name + ' is still in ' + rec.phase + '.');
   }
 
-  try { appendAssignmentHistoryV1_(rec, next, today, viewer.email, why); }
-  catch (eHist) {}
+  try {
+    t.sheet.getRange(rec.row, t.col['CURRENT PHASE'] + 1).setValue(next);
+    if (t.col['PHASE START DATE'] !== undefined) {
+      t.sheet.getRange(rec.row, t.col['PHASE START DATE'] + 1).setValue(today);
+    }
+  } catch (ePhase) {
+    forgetTabsV1_();
+    throw new Error('The phase on ' + PORTAL.TAB.MASTER + ' could not be changed (' +
+      String((ePhase && ePhase.message) || ePhase) + '). ' + rec.name + ' is still in ' + rec.phase +
+      '.' + (history === 'written' ? ' A ' + PORTAL_ASSIGNMENTS_TAB + ' row for ' + next +
+      ' WAS written; remove it by hand or the history will show a move that did not happen.' : ''));
+  }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('PHASE ADVANCED', viewer.email,
-    rec.name + ' | ' + rec.phase + ' → ' + next + ' | ' + why.slice(0, 200));
+  var msg = rec.name + ' is now in ' + next + '.';
+  auditRequiredV1_('PHASE ADVANCED', viewer.email,
+    rec.name + ' | ' + rec.phase + ' → ' + next + ' | ' + why.slice(0, 200), msg);
 
   return {
     ok: true,
     name: rec.name,
     from: rec.phase,
     to: next,
-    message: rec.name + ' is now in ' + next + '.'
+    message: msg
   };
 }
 
@@ -183,9 +203,10 @@ function releaseTraineeV1(traineeName, reason) {
   var sync = null;
   try { sync = syncRegisteredFormChoicesV1_(); } catch (eSync) {}
 
-  auditV1_('TRAINEE CLEARED', viewer.email,
+  auditRequiredV1_('TRAINEE CLEARED', viewer.email,
     rec.name + ' | phase ' + (rec.phase || '?') + ' | independent partner | cancelled ' +
-    cancelled + ' | ' + why.slice(0, 160));
+    cancelled + ' | ' + why.slice(0, 160),
+    rec.name + ' was cleared for independent partner duty on ' + PORTAL.TAB.MASTER + '.');
 
   var msg = rec.name + ' is cleared for independent partner duty. Captured with your reason.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
@@ -240,9 +261,10 @@ function closeTraineeV1(traineeName, reason) {
   var sync = null;
   try { sync = syncRegisteredFormChoicesV1_(); } catch (eSync) {}
 
-  auditV1_('TRAINEE CLOSED', viewer.email,
+  auditRequiredV1_('TRAINEE CLOSED', viewer.email,
     rec.name + ' | phase ' + (rec.phase || '?') + ' | closed / released | cancelled ' +
-    cancelled + ' | ' + why.slice(0, 160));
+    cancelled + ' | ' + why.slice(0, 160),
+    rec.name + ' was closed out of training on ' + PORTAL.TAB.MASTER + '.');
 
   var msg = rec.name + ' is closed out of training (Closed / Released). ' +
     'They will not get Monday status cards. Your reason is on the record.';
@@ -259,12 +281,14 @@ function closeTraineeV1(traineeName, reason) {
   };
 }
 
+/** 'written', or 'absent' when this tracker keeps no assignment history.
+ *  Throws when the tab is there and the row cannot be written. */
 function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   var book = targetBookV1_();
   var sh = book.getSheetByName(PORTAL_ASSIGNMENTS_TAB);
-  if (!sh) return;
+  if (!sh) return 'absent';
   var t = readTabUncachedV1_(PORTAL_ASSIGNMENTS_TAB);
-  if (!t.ok) return;
+  if (!t.ok) return 'absent';
   var row = new Array(t.headers.length);
   for (var i = 0; i < row.length; i++) row[i] = '';
   function put(h, v) {
@@ -280,6 +304,7 @@ function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   put('SOURCE', 'advancement by ' + by + ' (Field Training)');
   put('NOTES', why);
   sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  return 'written';
 }
 
 function writeReleaseArchiveV1_(rec, by, why, finalStatus, notes) {

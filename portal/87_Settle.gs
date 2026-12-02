@@ -136,8 +136,9 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('DUPLICATE SETTLED', viewer.email,
-    dec + ' | ' + trainee + ' | ' + tab + ' | ' + why.slice(0, 100));
+  auditRequiredV1_('DUPLICATE SETTLED', viewer.email,
+    dec + ' | ' + trainee + ' | ' + tab + ' | ' + why.slice(0, 100),
+    'The settlement for ' + trainee + ' was recorded.');
 
   var msg = 'Settled. Both submissions stay on file.';
   if (dec === 'BOTH_STAND') msg = 'Both stand. Recorded — Settle will stop raising this pair.';

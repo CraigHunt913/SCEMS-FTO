@@ -87,38 +87,67 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
   var decisionId = 'SD-P-' + String(new Date().getTime());
   var recordStatus = decision === 'Return for more evidence' ? 'RETURNED' : 'RECORDED';
 
-  appendSignoffLogV1_({
-    decisionId: decisionId,
-    when: new Date(),
-    trainee: trainee,
-    skill: skill,
-    skillId: skillId,
-    decision: decision,
-    decidedBy: viewer.email,
-    decisionDate: today,
-    rationale: why,
-    sourceRow: r,
-    requestId: have || want || ''
-  });
-
-  t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
-  t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
-  t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
-  t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
-  t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
-
+  // 1. The permanent record. If this fails nothing else has been written.
   try {
-    touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why);
-  } catch (eM) {}
+    appendSignoffLogV1_({
+      decisionId: decisionId,
+      when: new Date(),
+      trainee: trainee,
+      skill: skill,
+      skillId: skillId,
+      decision: decision,
+      decidedBy: viewer.email,
+      decisionDate: today,
+      rationale: why,
+      sourceRow: r,
+      requestId: have || want || ''
+    });
+  } catch (eLog) {
+    throw new Error('The permanent sign-off could not be written to ' + PORTAL.TAB.SIGNOFF +
+      ' (' + String((eLog && eLog.message) || eLog) + '). Nothing was written.');
+  }
+
+  // 2. The queue row. The permanent row exists now, so a failure here must say so.
+  try {
+    t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
+    t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
+    t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
+    t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
+    t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
+  } catch (eQ) {
+    forgetTabsV1_();
+    throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
+      ', but queue row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' could not be closed (' +
+      String((eQ && eQ.message) || eQ) + '). Do not decide it again: close that row by hand in ' +
+      'the tracker, marked ' + recordStatus + '.');
+  }
+
+  // 3. The matrix: a convenience so clearance sees the decision before the
+  //    tracker's next rebuild. Its outcome is reported, never assumed.
+  var matrixRows = 0, matrixError = '';
+  try {
+    matrixRows = touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why) || 0;
+  } catch (eM) { matrixError = String((eM && eM.message) || eM); }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120));
 
-  return decision === 'Return for more evidence'
-    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log, matrix updated.'
-    : 'Accepted on the tracker: queue closed, permanent sign-off log, matrix SIGNED OFF.';
+  var msg = decision === 'Return for more evidence'
+    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log written'
+    : 'Accepted on the tracker: queue closed, permanent sign-off log written';
+  if (matrixError) {
+    msg += '. The skills matrix was NOT updated (' + matrixError + '); it will show the ' +
+      'decision after the tracker\'s next matrix rebuild.';
+  } else if (!matrixRows) {
+    msg += '. No matching row on ' + PORTAL.TAB.SKILLS + ' was found to update; the tracker\'s ' +
+      'next matrix rebuild will show it.';
+  } else {
+    msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
+  }
+
+  auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
+    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120), msg);
+  return msg;
 }
 
 /**
@@ -412,13 +441,14 @@ function appendSignoffLogV1_(f) {
  */
 function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy, decisionDate, rationale) {
   var t = readTabV1_(PORTAL.TAB.SKILLS);
-  if (!t.ok) return;
-  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return;
+  if (!t.ok) return 0;
+  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return 0;
   var norm = normNameV1_(trainee);
   var skillNorm = normNameV1_(skill);
   var by = String(decidedBy || '').trim();
   var when = decisionDate instanceof Date ? decisionDate : new Date();
   var note = String(rationale || '').trim().slice(0, 240);
+  var touched = 0;
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
     var idHit = skillId && t.col['SKILL ID'] !== undefined &&
@@ -443,7 +473,9 @@ function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy
       setCol('SIGNED DATE', '');
       if (note) setCol('DECISION / EVIDENCE NOTE', note);
     }
+    touched++;
   });
+  return touched;
 }
 
 /* ---------------- coaching create ---------------- */
@@ -516,7 +548,8 @@ function createCoachingV1(traineeName, note) {
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120));
+  auditRequiredV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120),
+    'The coaching note for ' + rec.name + ' was filed.');
   return { ok: true, message: 'Coaching filed for ' + rec.name + '.' };
 }
 
@@ -567,7 +600,8 @@ function assignFtoV1(traineeName, ftoName) {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto);
+  auditRequiredV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto,
+    s.trainee + ' is now assigned to ' + s.fto + '.');
   return { ok: true, message: s.trainee + ' is now assigned to ' + s.fto + '.' };
 }
 
@@ -784,7 +818,8 @@ function refreshValidationQueueV1() {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added');
+  auditRequiredV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added',
+    added + ' OPEN row(s) were added to ' + PORTAL.TAB.QUEUE + '.');
   return {
     ok: true,
     added: added,
@@ -888,8 +923,9 @@ function syncMatrixFromEvidenceV1() {
     queueMsg = 'Queue refresh skipped: ' + String(eQ.message || eQ);
   }
 
-  auditV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
-    updated + ' row(s) updated, ' + markedReady + ' marked READY, queue +' + added);
+  auditRequiredV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
+    updated + ' row(s) updated, ' + markedReady + ' marked READY, queue +' + added,
+    updated + ' matrix row(s) were updated from the evidence log.');
 
   return {
     ok: true,

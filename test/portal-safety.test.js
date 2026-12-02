@@ -394,5 +394,75 @@ const det = personDetailV1('Pat Medic');
 ok(det.clearance && det.clearance.dualAuth.required === true && det.clearance.warnings.length > 0,
    'personDetailV1 returns the same clearance object for the release screen');
 
+/* ================================================================== */
+section('6.a-6.c  A failed required write is never reported as success');
+/* ================================================================== */
+const WHY = 'synthetic reason text for the record';
+function q1(bookId) { return rowsOf(bookId, PORTAL.TAB.QUEUE)[0]; }
+
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+const good = approveSignoffV1(5, WHY, 'QR-1');
+ok(/matrix SIGNED OFF/.test(good), 'baseline: a clean approval says matrix SIGNED OFF (' + good + ')');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'), 'and the audit row is there');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON['05 SKILLS PROGRESS'] = true;
+as('chief@example.invalid');
+let res = '';
+msg = threw(() => { res = approveSignoffV1(5, WHY, 'QR-1'); });
+ok(!msg && !/matrix SIGNED OFF/.test(res) && /NOT updated/.test(res),
+   '6.a: a failed matrix write is reported as not updated, never "matrix SIGNED OFF" (' + (res || msg).slice(0, 90) + ')');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] === 'RECORDED',
+   '6.a: the required writes (sign-off log, queue) did land');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON[PORTAL.TAB.AUDIT] = true;
+as('chief@example.invalid');
+msg = threw(() => approveSignoffV1(5, WHY, 'QR-1'));
+ok(/audit entry/.test(msg) && /WAS made/.test(msg) && /do not repeat/.test(msg),
+   '6.b: a failed audit write is surfaced, saying the decision was made and not to repeat it');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1, '6.b: exactly one sign-off row exists');
+FAIL_WRITES_ON = {};
+as('chief@example.invalid');
+ok(/not OPEN/.test(threw(() => approveSignoffV1(5, WHY, 'QR-1'))), '6.b: and repeating it is refused');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON[PORTAL.TAB.SIGNOFF] = true;
+as('chief@example.invalid');
+msg = threw(() => approveSignoffV1(5, WHY, 'QR-1'));
+ok(/Nothing was written/.test(msg) && q1('PROD-BOOK')[11] === 'OPEN' && q1('PROD-BOOK')[6] === '',
+   'when the permanent log cannot be written, the queue row is left OPEN and the user is told');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON['92 ASSIGNMENT HISTORY'] = true;
+as('chief@example.invalid');
+msg = threw(() => advanceTraineePhaseV1('Ben Early', WHY));
+ok(/Nothing was changed/.test(msg), '6.c: a failed assignment-history write stops the advance and says so');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[3][6] === 'Phase 2', '6.c: and the phase did not move, so trying again is safe');
+FAIL_WRITES_ON = {};
+as('chief@example.invalid');
+const adv = advanceTraineePhaseV1('Ben Early', WHY);
+ok(adv.ok && rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[3][6] === 'Phase 3' &&
+   rowsOf('PROD-BOOK', '92 ASSIGNMENT HISTORY').length === 1, 'with the history tab writable, the advance writes both');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON[PORTAL.TAB.AUDIT] = true;
+as('chief@example.invalid');
+msg = threw(() => advanceTraineePhaseV1('Ben Early', WHY));
+ok(/is now in Phase 3/.test(msg) && /audit entry/.test(msg), 'an advance whose audit failed says it happened and that the audit did not');
+
+world(PORTAL.MODE_LIVE);
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.AUDIT];
+as('chief@example.invalid');
+approveSignoffV1(5, WHY, 'QR-1');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
+   'a missing audit tab is recreated (as goLive does) rather than the entry silently dropped');
+
+world(PORTAL.MODE_PRODUCTION);
+as('chief@example.invalid');
+ok(auditV1_('X', 'chief@example.invalid', 'd') === '' && rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).length === 0,
+   'in PRODUCTION nothing is written and nothing is reported as failed');
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;

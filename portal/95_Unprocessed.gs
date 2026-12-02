@@ -285,7 +285,8 @@ function reviewFormResponseV1(tabName, sheetRow, reason) {
   });
   t.sheet.appendRow(line);
   forgetTabsV1_();
-  auditV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100));
+  auditRequiredV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100),
+    'The review of ' + tab + ' row ' + row + ' was recorded.');
   return { ok: true, message: 'Cleared from Waiting on you. The form-response tab is unchanged.' };
 }
 

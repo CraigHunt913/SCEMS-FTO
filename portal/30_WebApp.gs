@@ -146,7 +146,8 @@ function ackCoachingV1(row) {
   }
   t.sheet.getRange(r, t.col['ACKNOWLEDGED'] + 1).setValue('YES');
   forgetTabsV1_();
-  auditV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r);
+  auditRequiredV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r,
+    'Your acknowledgement was recorded.');
   return 'Acknowledged.';
 }
 
@@ -194,7 +195,7 @@ function submitReflectionV1(answers) {
 
   var ref = 'RF-' + String(t.sheet.getLastRow());
   forgetTabsV1_();
-  auditV1_('REFLECTION FILED', viewer.email, ref);
+  auditRequiredV1_('REFLECTION FILED', viewer.email, ref, 'Your reflection was filed (' + ref + ').');
   return { ref: ref, at: new Date().toString() };
 }
 
@@ -258,8 +259,9 @@ function acknowledgeFindingV1(trainee, finding, note, days) {
   }));
 
   forgetTabsV1_();
-  auditV1_('FINDING ACKNOWLEDGED', viewer.email,
-    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120));
+  auditRequiredV1_('FINDING ACKNOWLEDGED', viewer.email,
+    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120),
+    'Your acknowledgement of "' + what + '" for ' + who + ' was recorded.');
   return { until: until.toDateString(), days: n };
 }
 
@@ -366,7 +368,8 @@ function addTraineeV1(payload) {
   LAST_FORM_SYNC_V1 = null;
   applyAddTraineePlanV1_(plan);
   var sync = LAST_FORM_SYNC_V1;
-  auditV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email);
+  auditRequiredV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.MASTER + '.');
   // Short message for the phone; full note is in Executions / Logger. It says
   // what happened to the forms, because "on the existing forms" after a refresh
   // that was skipped or failed sends people to a dropdown without the name.
@@ -382,13 +385,44 @@ function addTraineeV1(payload) {
 /** The portal's own log. It is a WRITE, so it obeys the same rule everything
  *  else does: in PRODUCTION this portal puts nothing in the live book, not
  *  even a note about itself. Read paths call this too, which is exactly why
- *  the check has to be here and not only on the actions. */
+ *  the check has to be here and not only on the actions.
+ *
+ *  Returns '' when the entry was written (or the mode writes nothing), and
+ *  otherwise the reason it was not. It used to swallow every failure, so a
+ *  decision whose audit entry never landed was reported as a plain success.
+ *  An action that changes a record goes through auditRequiredV1_, which tells
+ *  the person; a read (opening a record, pulling a report) logs and goes on. */
 function auditV1_(what, who, detail) {
-  if (!mayWriteV1_()) return;
+  if (!mayWriteV1_()) return '';
   try {
     var sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
-    if (!sh) return;
+    if (!sh) {
+      // Additive and nothing else: the same portal-owned tab goLive creates.
+      if (ensureAuditLogV1_() === 'failed') {
+        return PORTAL.TAB.AUDIT + ' is not in this spreadsheet and could not be created';
+      }
+      sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
+      if (!sh) return PORTAL.TAB.AUDIT + ' is not in this spreadsheet';
+    }
     sh.appendRow([new Date(), what, who || '(unidentified)',
                   String(detail || '').slice(0, 400), PORTAL.VERSION]);
-  } catch (e) {}
+    return '';
+  } catch (e) {
+    var why = String((e && e.message) || e);
+    try { Logger.log('PORTAL AUDIT NOT WRITTEN: ' + what + ' | ' + why); } catch (eL) {}
+    return why;
+  }
+}
+
+/** The audit entry for an action that changed a record. If it cannot be
+ *  written the person is told - after the change, which DID happen, so the
+ *  message says so and says not to repeat it. Success is only reported when
+ *  the change and its audit entry are both on file. */
+function auditRequiredV1_(what, who, detail, done) {
+  var fail = auditV1_(what, who, detail);
+  if (!fail) return;
+  throw new Error(String(done || 'The change was made.') + '\n\nBUT the portal could not ' +
+    'write its audit entry for it (' + fail + '), so ' + PORTAL.TAB.AUDIT + ' does not record ' +
+    'who did this. The change itself WAS made: do not repeat it. Tell the owner of this ' +
+    'portal so the audit log can be put right.');
 }
