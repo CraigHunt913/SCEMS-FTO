@@ -1,0 +1,309 @@
+// Field Training page - what happens when a write answers.
+//
+// review5 UI findings, against the real portal/Index.html with a fake DOM
+// that paints as a browser does (every field in new markup is a new element
+// holding only what the markup says) and a recording google.script.run whose
+// calls the test answers:
+//
+//   1  Read the desk again came back on as soon as a write answered on an out
+//      of date page, while that write's own refresh was still out. Pressed
+//      then, it made the write's refresh be ignored and kept the write's own
+//      screen up: a filed coaching note stayed in its box, one keystroke from
+//      being filed twice, and an Advance form sat on "Saving...". It now
+//      stays off until a read of the desk that is on its way has answered.
+//   2  A coaching draft typed after a read of the desk lived only on the old
+//      sheet object, so leaving and reopening the sheet cut it back.
+//   3  Whether the person had moved on was decided by S.ctx identity, so
+//      leaving a form and opening it again for the same thing counted as
+//      never having moved. Screens are now numbered as they are opened.
+//   4  The "not sent / what you typed is still here" wording stayed after the
+//      person left the screen the write was held on.
+//
+//   node test/portal-ui-write-answers.test.js
+
+const fs = require('fs');
+const path = require('path');
+const ROOT = path.resolve(__dirname, '..');
+let PASS = 0, FAIL = 0;
+function ok(c, w) { if (c) { PASS++; console.log('  PASS  ' + w); } else { FAIL++; console.log('  FAIL  ' + w); } }
+function section(t) { console.log('\n' + t); }
+
+const page = fs.readFileSync(path.join(ROOT, 'portal', 'Index.html'), 'utf8');
+const body = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'));
+
+function unescapeHtml(s) {
+  return String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+function mk(id) { return { id: id, textContent: '', innerHTML: '', value: '', disabled: false, style: {} }; }
+
+function boot(bootObj) {
+  const nodes = {}, alerts = [], calls = [];
+  /* Painting #view makes its fields anew, as a browser does. */
+  const view = mk('view');
+  let viewHtml = '';
+  Object.defineProperty(view, 'innerHTML', {
+    get() { return viewHtml; },
+    set(h) {
+      viewHtml = String(h);
+      const re = /<(textarea|input|select)\b([^>]*)>/g;
+      let m;
+      while ((m = re.exec(viewHtml))) {
+        const idm = m[2].match(/\bid="([^"]*)"/);
+        if (!idm) continue;
+        const n = mk(idm[1]);
+        if (m[1] === 'textarea') {
+          n.value = unescapeHtml(viewHtml.slice(re.lastIndex, viewHtml.indexOf('</textarea>', re.lastIndex)));
+        } else if (m[1] === 'input') {
+          const v = m[2].match(/\bvalue="([^"]*)"/);
+          n.value = v ? unescapeHtml(v[1]) : '';
+        } else {
+          const opts = viewHtml.slice(re.lastIndex, viewHtml.indexOf('</select>', re.lastIndex));
+          const sel = opts.match(/<option value="([^"]*)"[^>]*\bselected/) || opts.match(/<option value="([^"]*)"/);
+          n.value = sel ? unescapeHtml(sel[1]) : '';
+        }
+        nodes[idm[1]] = n;
+      }
+      const bre = /<button\b([^>]*)>([\s\S]*?)<\/button>/g;
+      while ((m = bre.exec(viewHtml))) {
+        const idm = m[1].match(/\bid="([^"]*)"/);
+        if (!idm) continue;
+        const n = mk(idm[1]);
+        n.disabled = /\sdisabled\b/.test(m[1]);
+        n.textContent = unescapeHtml(m[2].replace(/<[^>]+>/g, ''));
+        nodes[idm[1]] = n;
+      }
+    }
+  });
+  nodes.view = view;
+  const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)) };
+  const win = { scrollTo() {}, open() { return null; } };
+  function chain(st) {
+    return new Proxy({}, { get(_, prop) {
+      if (prop === 'withSuccessHandler') return f => chain(Object.assign({}, st, { ok: f }));
+      if (prop === 'withFailureHandler') return f => chain(Object.assign({}, st, { fail: f }));
+      if (prop === 'withUserObject') return o => chain(Object.assign({}, st, { user: o }));
+      return function () { calls.push({ fn: String(prop), args: [].slice.call(arguments), ok: st.ok, fail: st.fail }); };
+    } });
+  }
+  const google = { script: { get run() { return chain({}); } } };
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    body.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) +
+    '\nreturn { S: S, BOOT: BOOT, render: render,' +
+    ' run: function (c, self) { return (function () { return eval(c); }).call(self); } };');
+  const api = fn(doc, win, m => alerts.push(String(m)), () => true, google);
+  return { api, nodes, alerts, calls, html: () => view.innerHTML,
+           notice: () => (nodes.notice ? nodes.notice.innerHTML : ''),
+           last: name => calls.filter(c => c.fn === name).pop(),
+           count: name => calls.filter(c => c.fn === name).length };
+}
+/* The onclick of the first <button> whose visible text matches. */
+function onclickFor(html, textRe) {
+  const tags = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) || [];
+  for (const t of tags) {
+    const text = t.replace(/<[^>]+>/g, '');
+    if (textRe.test(text)) { const m = t.match(/onclick="([^"]*)"/); return m ? unescapeHtml(m[1]) : ''; }
+  }
+  return null;
+}
+function fakeButton(text) { return { textContent: text, disabled: false, style: {} }; }
+function menuRow(text) {
+  const m = { textContent: text };
+  return { m: m, disabled: false, querySelector: sel => (sel === '.m' ? m : null) };
+}
+function refreshed(b) {
+  return { viewer: b.viewer, data: b.data, mode: b.mode, mayWrite: true, error: '', errorCode: '' };
+}
+
+/* ---------------- invented people only ---------------- */
+function divBoot() {
+  const P = { name: 'Sam Ledger', level: 'EMT', levelKey: 'emt', phase: 'Phase 1', fto: 'Dana Whitlock', shift: 'A',
+              status: 'Active', dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false,
+              phase4: false, clearance: {}, needs: 'no evaluation in 9 days', forms: [], freshness: [],
+              detailLoaded: true,
+              skills: [{ skill: 'Intubation', skillId: 'SK-INT', readiness: 'READY FOR VALIDATION', signed: false, bars: [] }] };
+  return { version: 'portal-test', mode: 'LIVE', mayWrite: true,
+    viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
+    data: { mode: 'LIVE', activeCount: 1, closedCount: 0, queueCount: 1,
+            queue: [{ row: 5, trainee: 'Jamie Rivers', skill: 'Intubation', evidence: '4 of 4 successful',
+                      since: '2 days ago', requestId: 'QR-1', hoursLeft: 30, clockPct: 40 }],
+            people: [P], incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: false,
+            inboxLoaded: true,
+            formWaiting: { waiting: 1, skillsWaiting: 1,
+              list: [{ kind: 'skills', trainee: 'Jamie Rivers', when: 'Tue Aug 18 2026', tab: 'Form Responses 21', row: 9 }] },
+            duplicateSubs: [{ trainee: 'Jamie Rivers', tab: '02 FTO SHIFT EVAL RAW', dupKey: 'k1', when: 'Aug 18', count: 2 }],
+            officers: [{ name: 'Dana Whitlock' }, { name: 'Robin Example' }] },
+    error: '', errorCode: '' };
+}
+function phase4Boot() {
+  const b = divBoot();
+  Object.assign(b.data.people[0], { name: 'Rosa Quill', level: 'Paramedic', levelKey: 'pmd', phase: 'Phase 4',
+    nextPhase: '', canAdvance: false, releaseReady: true, phase4: true, needs: '',
+    clearance: { phase4: true, canClear: true, signed: 4, total: 4, gaps: [], warnings: [],
+                 dualAuth: { required: true, division: true, medical: true } } });
+  b.data.releaseReady = [{ name: 'Rosa Quill' }];
+  return b;
+}
+function traineeBoot() {
+  return { version: 'portal-test', mode: 'STAGING', mayWrite: true,
+    viewer: { email: 'jamie@example.org', role: 'TRAINEE', name: 'Jamie Rivers', ok: true, why: '' },
+    data: { name: 'Jamie Rivers', level: 'Paramedic', levelKey: 'pmd', phase: 'Phase 2', dayInPhase: 12,
+            evalCount: 3, evalAvg: 3.8, signed: 1, forms: [], skills: [], freshness: [],
+            nextMoves: [{ title: 'Coaching from Dana Whitlock', blurb: 'Lead the radio report with the vitals.',
+                          urgency: 'soon', action: 'ack', row: 7 },
+                        { title: 'Your reflection is due', blurb: 'Last one was 8 days ago.', urgency: 'due',
+                          action: 'reflect' }],
+            coaching: [] },
+    error: '', errorCode: '' };
+}
+function ftoBoot() {
+  function t(name, phase) {
+    return { name: name, level: 'Paramedic', levelKey: 'pmd', phase: phase, dayInPhase: 5, daysSinceEval: 1,
+             evalCount: 3, evalAvg: 3.8, urgency: '', setupComplete: true, lastEval: 'yesterday', waitingCount: 0,
+             detailLoaded: true, forms: [], skills: [], freshness: [] };
+  }
+  return { version: 'portal-test', mode: 'LIVE', mayWrite: true,
+    viewer: { email: 'dana@example.org', role: 'FTO', name: 'Dana Whitlock', ok: true, why: '' },
+    data: { trainees: [t('Jamie Rivers', 'Phase 2'), t('Alex Bramble', 'Phase 3')], forms: [] },
+    error: '', errorCode: '' };
+}
+function div2Boot() {
+  const b = divBoot();
+  b.data.people.push(Object.assign({}, b.data.people[0], { name: 'Casey Example', phase: 'Phase 2', nextPhase: 'Phase 3',
+    skills: [], needs: '' }));
+  b.data.activeCount = 2;
+  return b;
+}
+function divAt(phase, next) { const b = divBoot(); b.data.people[0].phase = phase; b.data.people[0].nextPhase = next; return b; }
+/* The button in the note at the top, as painted. */
+function noteButton(p) {
+  const m = p.notice().match(/<button\b([^>]*)>([\s\S]*?)<\/button>/);
+  return m ? { disabled: /\sdisabled\b/.test(m[1]), text: m[2].replace(/<[^>]+>/g, '') } : null;
+}
+function noteText(p) { return p.notice().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); }
+function textareaIn(html, id) {
+  const m = html.match(new RegExp('<textarea id="' + id + '"[^>]*>([\\s\\S]*?)</textarea>'));
+  return m ? unescapeHtml(m[1]) : null;
+}
+
+// ---------------------------------------------------------------- //
+section('review5 UI 1  Read the desk again stays off until the write\'s own refresh has answered');
+// ---------------------------------------------------------------- //
+/* The reviewer's b1 / q1: the FTO files a note for one trainee; the refresh
+   after it fails while a note for a second trainee is in flight (alert only,
+   out of date). The second note is filed, and Read the desk again - which the
+   note at the top asks for - is pressed before that note's own refresh has
+   answered. */
+function coachingFiledWhileStale() {
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note for Alex, about scene size-up.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Alex Bramble')");
+  r1.fail({ message: 'Service unavailable' });
+  ok(p.api.S.stale === true && p.api.S.busy === true, 'b1: out of date while the second note is in flight');
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Alex Bramble.' });
+  return p;
+}
+/* Answers every read of the desk still out, newest first (a read pressed for
+   lands before the older one it overtook, as in the reviewer's run). */
+function answerReads(p, how, b) {
+  p.calls.filter(c => c.fn === 'refreshV1' && !c.answered).reverse().forEach(function (c) {
+    c.answered = true;
+    if (how === 'ok') c.ok(refreshed(b)); else c.fail({ message: 'Service unavailable' });
+  });
+}
+['ok', 'fail'].forEach(function (how) {
+  const p = coachingFiledWhileStale();
+  p.calls.filter(c => c.fn === 'refreshV1')[0].answered = true;
+  ok(p.count('refreshV1') === 2, 'b1: the second note\'s own refresh is asked for');
+  const b = noteButton(p);
+  ok(b && b.disabled === true && /Reading the desk/.test(b.text) && /Reading the desk again now/.test(noteText(p)),
+     'b1: while it is out, Read the desk again is off and the note says the desk is being read');
+  p.api.run(onclickFor(p.notice(), /Read the desk/) || 'readDeskAgain()');
+  ok(p.count('refreshV1') === 2, 'b1: pressing it anyway reads nothing, so that refresh is not overtaken');
+  answerReads(p, how, ftoBoot());
+  if (how === 'ok') {
+    ok(p.api.S.screen === 'main' && p.api.S.stale === false && !/Saving/.test(p.html()) && !/coach-note/.test(p.html()),
+       'b1: when it answers, the FTO still on that sheet is shown the desk - nothing is left on "Saving…"');
+  } else {
+    ok(p.api.S.screen === 'refreshFailed' && !/Saving/.test(p.html()) && !/coach-note/.test(p.html()),
+       'b1: when it fails, "Could not refresh" replaces the sheet - nothing is left on "Saving…"');
+  }
+  // The FTO taps in whatever box is up (oninput), then presses File coaching.
+  if (/coach-note/.test(p.html())) { p.api.run('syncCoachBtn()'); p.api.run("submitCoaching('Alex Bramble')"); }
+  ok(p.count('createCoachingV1') === 2, 'b1 (' + how + '): the filed note is not filed a second time');
+  if (how === 'fail') {
+    p.api.run(onclickFor(p.html(), /^Try again$/));
+    answerReads(p, 'ok', ftoBoot());
+  }
+  p.api.run('openTrainee(1)');
+  ok(textareaIn(p.html(), 'coach-note') === '' && p.nodes['coach-go'].disabled === true,
+     'b1 (' + how + '): the sheet reopened has an empty box, with File coaching off');
+  p.api.run("submitCoaching('Alex Bramble')");
+  ok(p.count('createCoachingV1') === 2, 'b1 (' + how + '): nor from the sheet opened again');
+});
+{
+  // The same write's refresh failing after the FTO went back to Tonight: only said; the button is back on.
+  const p = coachingFiledWhileStale();
+  const r2 = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  r2.fail({ message: 'Service unavailable' });
+  const b = noteButton(p);
+  ok(p.api.S.screen === 'main' && p.api.S.stale === true && b && b.disabled === false && b.text === 'Read the desk again',
+     'once that refresh has answered (here, failed after the FTO moved on), Read the desk again is back on');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  ok(p.count('refreshV1') === 3, 'and reads the desk');
+}
+{
+  // q1, Division: a menu tool, then an advance in flight; the tool's refresh fails; the advance succeeds.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.nodes['adv-why'].value = 'All Phase 1 evaluations at standard.';
+  p.api.run('syncLifeBtns("adv")');
+  p.api.run('submitAdvance()');
+  r1.fail({ message: 'Service unavailable' });
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  const r2 = p.last('refreshV1');
+  const again = onclickFor(p.notice(), /Read the desk/);
+  p.api.run(again || 'readDeskAgain()');
+  ok(p.count('refreshV1') === 2 && noteButton(p).disabled === true,
+     'q1: Read the desk again sends nothing while the advance\'s own refresh is out');
+  r2.ok(refreshed(divAt('Phase 2', 'Phase 3')));
+  ok(p.api.S.screen === 'main' && !/Saving/.test(p.html()) && !/adv-why/.test(p.html()),
+     'q1: the advance\'s refresh shows the desk; the Advance form is not left on "Saving…"');
+  p.api.run('openPerson(0)');
+  ok(/Advance to Phase 3/.test(p.html()) && !/Advance to Phase 2/.test(p.html()),
+     'q1: and the sheet offers the next step, not the one just taken');
+}
+{
+  // Any read of the desk on its way counts: a plain refresh too (a stale refusal's, Back to my record).
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^Decide$/));
+  p.nodes.why.value = 'Evidence meets the bar on separate days.';
+  p.api.run('syncDecideBtns()');
+  p.api.run('approve()');
+  r1.fail({ message: 'Service unavailable' });
+  p.last('approveSignoffV1').fail({ message: 'That row is SIGNED OFF, not OPEN. Nothing was written.' });
+  ok(p.count('refreshV1') === 2 && noteButton(p).disabled === true,
+     'a stale refusal\'s own refresh is out: Read the desk again is off');
+  p.api.run('readDeskAgain()');
+  ok(p.count('refreshV1') === 2, 'and sends nothing');
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(p.api.S.screen === 'main' && p.api.S.stale === false && p.notice() === '', 'its answer shows the desk');
+}
+
+console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
+process.exit(FAIL ? 1 : 0);

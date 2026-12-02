@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 6c8a7b0f
+ * Build 93580f87
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12374,7 +12374,9 @@ var PORTAL_PAGE_HTML = [
   "/* The server answered a write. Read the desk again is off while a write is\n",
   "   in flight (its own refresh reads the desk when it answers, and a read\n",
   "   asked for meanwhile could land after it - review4 UI 2); if the page went\n",
-  "   out of date in the meantime, the note is shown again with it on. */\n",
+  "   out of date in the meantime, the note is shown again with it on, unless\n",
+  "   the write's own refresh follows, which keeps it off until it has\n",
+  "   answered (reload, review5 UI 1). */\n",
   "function endWrite_(){\n",
   "  var w = S.write;\n",
   "  S.write = null;\n",
@@ -15256,6 +15258,13 @@ var PORTAL_PAGE_HTML = [
   "  var saved = !!(opt && opt.saved);\n",
   "  var seq = ++S.act;\n",
   "  S.reloadSeq = seq;\n",
+  "  // A read of the desk is on its way: Read the desk again stays off until it\n",
+  "  // has answered (readingDesk_). Pressed meanwhile it would overtake this\n",
+  "  // read, and after a write this read is the one that takes the write's own\n",
+  "  // screen down; left up, a filed note sat in its box one keystroke from\n",
+  "  // being filed again (review5 UI 1).\n",
+  "  S.readingSeq = seq;\n",
+  "  if (S.stale) showNotice_(stripHtml_());\n",
   "  // Where the person was: where the write that asked for this was sent from\n",
   "  // (beginWrite_), or else here. A person still there is shown the desk;\n",
   "  // one who has moved on keeps their screen (review4 UI 3).\n",
@@ -15264,6 +15273,7 @@ var PORTAL_PAGE_HTML = [
   "  google.script.run.withSuccessHandler(function(r){\n",
   "    // A newer refresh is on its way; its answer is the one to show.\n",
   "    if (S.reloadSeq !== seq) return;\n",
+  "    S.readingSeq = 0;\n",
   "    takeRefresh_(r);\n",
   "    // The person has moved on since this was asked for: a write started (and\n",
   "    // may still be in flight), or they are on another screen, or the same\n",
@@ -15286,6 +15296,7 @@ var PORTAL_PAGE_HTML = [
   "    var why = String((e && e.message) || e || 'unknown');\n",
   "    // A newer refresh is on its way and will say how it went.\n",
   "    if (S.reloadSeq !== seq) return;\n",
+  "    S.readingSeq = 0;\n",
   "    // Either way, what is on screen may now be out of date, so no write\n",
   "    // starts from it until the desk has been read again (writeBlocked_).\n",
   "    S.stale = true;\n",
@@ -15347,10 +15358,15 @@ var PORTAL_PAGE_HTML = [
   "   advance, release and close still carry what the screen showed\n",
   "   (interface C), so a sheet read before a change is refused by the server\n",
   "   rather than acted on twice. */\n",
+  "/* A read of the desk is on its way - this one, or a refresh (reload), such\n",
+  "   as the one after a write - and is the newest: its answer clears the note\n",
+  "   or says the read failed, so Read the desk again is off until then. */\n",
   "function readingDesk_(){ return !!S.readingSeq && S.readingSeq === S.reloadSeq; }\n",
   "function readDeskAgain(){\n",
   "  // Not while a write is in flight: its own refresh reads the desk when it\n",
-  "  // answers, and this older read must not land after it (review4 UI 2).\n",
+  "  // answers, and this older read must not land after it (review4 UI 2). Nor\n",
+  "  // while that refresh, or any read, is still out: this one would overtake\n",
+  "  // it and leave the write's own screen up (review5 UI 1).\n",
   "  if (S.busy || readingDesk_()) return;\n",
   "  var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one\n",
   "  S.readingSeq = seq;\n",
@@ -15450,7 +15466,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '6c8a7b0f';
+var PORTAL_BUILD = '93580f87';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

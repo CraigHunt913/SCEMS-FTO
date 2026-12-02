@@ -394,7 +394,9 @@ function movedOn_(w){ return !!w && (S.screen !== w.screen || S.ctx !== w.ctx); 
 /* The server answered a write. Read the desk again is off while a write is
    in flight (its own refresh reads the desk when it answers, and a read
    asked for meanwhile could land after it - review4 UI 2); if the page went
-   out of date in the meantime, the note is shown again with it on. */
+   out of date in the meantime, the note is shown again with it on, unless
+   the write's own refresh follows, which keeps it off until it has
+   answered (reload, review5 UI 1). */
 function endWrite_(){
   var w = S.write;
   S.write = null;
@@ -2969,6 +2971,13 @@ function reload(opt){
   var saved = !!(opt && opt.saved);
   var seq = ++S.act;
   S.reloadSeq = seq;
+  // A read of the desk is on its way: Read the desk again stays off until it
+  // has answered (readingDesk_). Pressed meanwhile it would overtake this
+  // read, and after a write this read is the one that takes the write's own
+  // screen down; left up, a filed note sat in its box one keystroke from
+  // being filed again (review5 UI 1).
+  S.readingSeq = seq;
+  if (S.stale) showNotice_(stripHtml_());
   // Where the person was: where the write that asked for this was sent from
   // (beginWrite_), or else here. A person still there is shown the desk;
   // one who has moved on keeps their screen (review4 UI 3).
@@ -2977,6 +2986,7 @@ function reload(opt){
   google.script.run.withSuccessHandler(function(r){
     // A newer refresh is on its way; its answer is the one to show.
     if (S.reloadSeq !== seq) return;
+    S.readingSeq = 0;
     takeRefresh_(r);
     // The person has moved on since this was asked for: a write started (and
     // may still be in flight), or they are on another screen, or the same
@@ -2998,6 +3008,7 @@ function reload(opt){
     var why = String((e && e.message) || e || 'unknown');
     // A newer refresh is on its way and will say how it went.
     if (S.reloadSeq !== seq) return;
+    S.readingSeq = 0;
     // Either way, what is on screen may now be out of date, so no write
     // starts from it until the desk has been read again (writeBlocked_).
     S.stale = true;
@@ -3053,10 +3064,15 @@ function paintRefreshFailed(){
    advance, release and close still carry what the screen showed
    (interface C), so a sheet read before a change is refused by the server
    rather than acted on twice. */
+/* A read of the desk is on its way - this one, or a refresh (reload), such
+   as the one after a write - and is the newest: its answer clears the note
+   or says the read failed, so Read the desk again is off until then. */
 function readingDesk_(){ return !!S.readingSeq && S.readingSeq === S.reloadSeq; }
 function readDeskAgain(){
   // Not while a write is in flight: its own refresh reads the desk when it
-  // answers, and this older read must not land after it (review4 UI 2).
+  // answers, and this older read must not land after it (review4 UI 2). Nor
+  // while that refresh, or any read, is still out: this one would overtake
+  // it and leave the write's own screen up (review5 UI 1).
   if (S.busy || readingDesk_()) return;
   var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one
   S.readingSeq = seq;
