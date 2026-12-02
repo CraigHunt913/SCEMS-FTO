@@ -707,6 +707,84 @@ function buttonText(h) { const m = h.match(/<button\b[^>]*>([\s\S]*?)<\/button>/
 }
 
 // ---------------------------------------------------------------- //
+section('review4 UI 2  An older read never lands over a newer one; no read while a write is in flight');
+// ---------------------------------------------------------------- //
+function divAt(phase, next) { const b = divBoot(); b.data.people[0].phase = phase; b.data.people[0].nextPhase = next; return b; }
+{
+  // The reviewer's p3: a menu tool, then an advance in flight; the tool's refresh fails (stale, busy).
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  r1.fail({ message: 'Service unavailable' });
+  ok(p.api.S.stale === true && p.api.S.busy === true, 'p3: stale while the advance is still in flight');
+  const n = p.notice();
+  ok(/<button\b[^>]*\sdisabled[^>]*>Read the desk again<\/button>/.test(n) && /still being sent/i.test(n),
+     'Read the desk again is off while a write is in flight, and the note says why');
+  p.api.run('readDeskAgain()');
+  ok(p.count('refreshV1') === 1, 'pressing it anyway reads nothing');
+  p.last('advanceTraineePhaseV1').fail({ message: 'Could not open 01 TRAINEE MASTER. Nothing was written.' });
+  ok(!/\sdisabled/.test(p.notice().match(/<button\b[^>]*>/)[0]) && !/still being sent/i.test(p.notice()),
+     'when the write is answered, the button comes back on');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  ok(p.count('refreshV1') === 2, 'and reads the desk');
+}
+{
+  // The same, when the advance succeeds: its own refresh is the only read.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  r1.fail({ message: 'Service unavailable' });
+  p.api.run(onclickFor(p.notice(), /Read the desk again/) || 'readDeskAgain()');
+  p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
+  ok(p.count('refreshV1') === 2, 'only the advance\'s own refresh is asked for');
+  p.last('refreshV1').ok(refreshed(divAt('Phase 2', 'Phase 3')));
+  ok(p.api.BOOT.data.people[0].phase === 'Phase 2' && p.api.S.stale === false && p.api.S.screen === 'main',
+     'and the desk shows the record after the advance');
+}
+{
+  // startLine numbers its read: an older answer arriving after a newer one is ignored.
+  const p = boot(divBoot());
+  p.api.run('startLine()');
+  const sl = p.last('refreshV1');
+  p.api.run('reload()');
+  const r2 = p.last('refreshV1');
+  r2.ok(refreshed(divAt('Phase 2', 'Phase 3')));
+  sl.ok(refreshed(divAt('Phase 1', 'Phase 2')));
+  ok(p.api.BOOT.data.people[0].phase === 'Phase 2', 'startLine: an older answer does not overwrite a newer read');
+  p.api.run('openPerson(0)');
+  ok(/Advance to Phase 3/.test(p.html()) && !/Advance to Phase 2/.test(p.html()), 'so the sheet offers the next step, not the last one');
+}
+{
+  const p = boot(divBoot());
+  p.api.run('startLine()');
+  const sl = p.last('refreshV1');
+  p.api.run('reload()');
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  sl.fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && !/Could not open/.test(p.html()),
+     'startLine: nor does an older failure replace the desk a newer read showed');
+}
+{
+  // readDeskAgain numbers its read too.
+  const p = boot(divBoot());
+  advancedThenBackThenRefreshFails(p);
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  const again = p.last('refreshV1');
+  p.api.run('reload()');
+  p.last('refreshV1').ok(refreshed(divAt('Phase 3', 'Phase 4')));
+  again.ok(refreshed(divAt('Phase 2', 'Phase 3')));
+  ok(p.api.BOOT.data.people[0].phase === 'Phase 3', 'Read the desk again: an older answer does not overwrite a newer read');
+}
+
+// ---------------------------------------------------------------- //
 section('Interface addition C  Advance, release and close send what the screen showed');
 // ---------------------------------------------------------------- //
 /* CONTRACT Phase 2d, interface addition C: advanceTraineePhaseV1,
