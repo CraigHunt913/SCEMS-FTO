@@ -239,6 +239,11 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, clock: c });
       }
       if (p === '/__staging/failnext') return send(res, 200, { ok: true, failNext: rt.failNextCall(body.n || 1) });
+      if (p === '/__staging/sandbox') {
+        const r = rt.setSandboxRemembered(body.remembered !== false);
+        saveState(rt.state());
+        return send(res, 200, Object.assign({ ok: true }, r));
+      }
       if (p === '/__staging/book') {
         const want = String(body.state || '');
         if (PR.BOOK_STATES.indexOf(want) < 0) return send(res, 400, { error: 'state must be one of ' + PR.BOOK_STATES.join(', ') });

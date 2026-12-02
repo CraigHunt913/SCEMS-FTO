@@ -108,9 +108,13 @@ async function main() {
     const rows = sd.grid.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
     return { headers, rows, col: h => headers.indexOf(h) };
   }
+  /* A step may act while a dialog is still open - the page's script is
+     paused on it - e.g. to make the call that follows it fail. */
+  let dialogHook = null;
   function wire(page) {
     page.on('dialog', async d => {
       report.dialogs.push({ device: CUR.device, role: CUR.role, step: CUR.step, type: d.type(), message: d.message() });
+      if (dialogHook) { try { await dialogHook(d); } catch (e) { note('dialog hook: ' + e.message); } }
       try { await d.accept(); } catch (e) {}
     });
     page.on('console', m => {
@@ -715,6 +719,37 @@ async function main() {
       const tw = (await serverState(ctx)).tripwires.slice(tw0);
       check('add-fto-does-not-reach-production-forms', !tw.some(x => x.kind === 'FormApp.openById'), tw.length + ' tripwire(s)');
     });
+    if (dev === 'desktop') {
+      await step('menu-tool-refresh-fails', async () => {
+        // The tool works; the refresh after it does not. Review U3: the page
+        // used to keep the tool on "Working…" behind an alert.
+        await F(page).getByRole('tab', { name: /Menu/ }).click();
+        const tool = F(page).getByRole('button', { name: /Refresh sign-off queue/ });
+        if (!(await tool.count())) { check('menu-tool-offered', false, ''); return; }
+        dialogHook = async d => {
+          if (d.type() !== 'alert') return;
+          dialogHook = null;
+          await api(ctx, '/__staging/failnext', { n: 1 });      // the refreshV1 the page calls next
+        };
+        const nd = report.dialogs.length;
+        await tool.click();
+        await idle(page); await idle(page);
+        dialogHook = null;
+        const t = await viewText(page);
+        check('refresh-failure-after-tool-says-so', /could not refresh/i.test(t) && /Try again/.test(t),
+              t.slice(0, 160).replace(/\n/g, ' '));
+        check('refresh-failure-not-stuck-on-working', !/Working…/.test(t), '');
+        check('refresh-failure-claims-no-save', !/saved/i.test(t) &&
+              !report.dialogs.slice(nd).some(x => /could not refresh|saved is saved/i.test(x.message)),
+              JSON.stringify(report.dialogs.slice(nd).map(x => x.message)).slice(0, 200));
+        await shot(page, 'refresh-failed');
+        await F(page).getByRole('button', { name: /Try again/ }).click();
+        await settle(page);
+        const back = await viewText(page);
+        check('refresh-failure-try-again-brings-desk-back', /Division desk/i.test(back) && !/could not refresh/i.test(back),
+              back.slice(0, 80).replace(/\n/g, ' '));
+      });
+    }
     await step('report-and-release', async () => {
       await F(page).getByRole('tab', { name: /People/ }).click();
       const opts = await F(page).locator('#pick-person option').allTextContents();
@@ -913,6 +948,12 @@ async function main() {
       CUR.role = 'division';
       await as(ctx, page, 'division');
       const desk = await viewText(page);
+      const heroText = await F(page).locator('#view .hero').first().innerText().catch(() => '');
+      check('desk-hero-does-not-count-held-release-as-ready',
+            !/ready for the truck|Ready to clear/i.test(heroText) && /1 waiting on an authorisation/.test(heroText),
+            heroText.replace(/\n/g, ' ').slice(0, 160));
+      check('desk-does-not-say-clear-them-for-held-release', !/Clear them as an independent partner/.test(desk) &&
+            (await F(page).locator('#view h2', { hasText: /Waiting on an authorisation/i }).count()) === 1, '');
       const readyCard = await F(page).locator('button.card.act', { hasText: 'Priya Okafor' }).first().innerText().catch(() => '');
       check('ready-card-shows-caution', /Open urgent concern/.test(readyCard), readyCard.replace(/\n/g, ' ').slice(0, 160));
       check('ready-card-shows-missing-key', /Medical Director authorisation not on file/.test(readyCard), '');
@@ -932,6 +973,10 @@ async function main() {
     await step('dual-keys-release', async () => {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['dual-keys'] });
       await as(ctx, page, 'division');
+      const heroText = await F(page).locator('#view .hero').first().innerText().catch(() => '');
+      check('desk-hero-counts-release-with-both-keys-as-ready',
+            /1 ready for the truck/.test(heroText) && !/waiting on an authorisation/.test(heroText),
+            heroText.replace(/\n/g, ' ').slice(0, 160));
       if (!(await openPersonByName(page, 'Priya Okafor'))) { check('people-picker-has-priya', false, ''); return; }
       const rel = F(page).getByRole('button', { name: /Clear Priya for the truck/ });
       check('release-offered-with-both-keys', (await rel.count()) === 1, '');
@@ -953,6 +998,35 @@ async function main() {
       check('release-succeeds-with-both-keys', d.some(m => /cleared for independent partner duty/i.test(m)), JSON.stringify(d).slice(0, 240));
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
+
+    /* ---- Interface addition A: the server says whether a write would be accepted ---- */
+    if (dev === 'desktop') {
+      CUR.role = 'division';
+      await step('staging-not-on-sandbox', async () => {
+        const pageWrite = () => appFrame(page).evaluate(() => ({
+          mayWrite: typeof BOOT.mayWrite === 'boolean' ? BOOT.mayWrite : null, canWrite: canWrite() }));
+        await as(ctx, page, 'division');
+        const on = await pageWrite();
+        if (on.mayWrite === null) note('SERVER: refreshV1 sends no mayWrite (older server); the page used the mode test');
+        check('page-can-write-on-the-sandbox', on.canWrite === true, JSON.stringify(on));
+        await api(ctx, '/__staging/sandbox', { remembered: false });
+        await as(ctx, page, 'division');
+        const off = await pageWrite();
+        const r = await rpcIn(page, 'refreshValidationQueueV1', []);
+        check('server-refuses-writes-off-the-sandbox', !r.ok && /not pointed at the remembered staging sandbox/.test(r.m),
+              JSON.stringify(r).slice(0, 160));
+        check('server-sends-maywrite-false-off-the-sandbox', off.mayWrite === false, JSON.stringify(off));
+        const t = await viewText(page);
+        check('page-read-only-off-the-sandbox', off.canWrite === false && /Read only/.test(t) &&
+              (await F(page).getByRole('button', { name: /^Decide$/ }).count()) === 0, JSON.stringify(off));
+        await shot(page, 'staging-not-on-sandbox', true);
+        await api(ctx, '/__staging/sandbox', { remembered: true });
+        await as(ctx, page, 'division');
+        const back = await pageWrite();
+        check('page-can-write-again-on-the-sandbox', back.canWrite === true &&
+              (await F(page).getByRole('button', { name: /^Decide$/ }).count()) > 0, JSON.stringify(back));
+      });
+    }
 
     /* ---- the tracker book cannot be read (CONTRACT item 1) ---- */
     const BOOK = {

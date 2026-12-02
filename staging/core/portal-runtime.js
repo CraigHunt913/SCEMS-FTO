@@ -244,6 +244,25 @@
       },
       bookState: function () { return (state.harness.book && state.harness.book.state) || 'available'; },
 
+      /** STAGING pointed at a book that is not the remembered sandbox - the
+       *  case the server treats as read only (mayWriteV1_() false). The target
+       *  stays the synthetic sandbox; only the portal's memory of which book
+       *  is the sandbox (PORTAL_STAGING_SPREADSHEET_ID) is taken away, and
+       *  put back with remembered = true. */
+      setSandboxRemembered: function (remembered) {
+        var props = state.scriptProperties;
+        var held = state.harness.sandboxForgotten || null;
+        if (remembered) {
+          if (held && held.id) props.PORTAL_STAGING_SPREADSHEET_ID = held.id;
+          delete state.harness.sandboxForgotten;
+        } else if (!held) {
+          state.harness.sandboxForgotten = { id: props.PORTAL_STAGING_SPREADSHEET_ID || '' };
+          delete props.PORTAL_STAGING_SPREADSHEET_ID;
+        }
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setSandboxRemembered ' + !!remembered });
+        return { remembered: !state.harness.sandboxForgotten };
+      },
+
       /** Harness-level script property (mode switch etc.). Synthetic book only. */
       setScriptProperty: function (k, v) {
         if (v === null || v === undefined) delete state.scriptProperties[k];

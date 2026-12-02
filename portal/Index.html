@@ -492,6 +492,7 @@ function renderInner_(){
   if (S.screen === 'formWait') return paintFormWait();
   if (S.screen === 'addTrainee') return paintAddTrainee();
   if (S.screen === 'addFto') return paintAddFto();
+  if (S.screen === 'refreshFailed') return paintRefreshFailed();
 
   switch (v.role) {
     case 'TRAINEE':            return paintTrainee(d);
@@ -688,13 +689,37 @@ function kv(k,v){ return '<div class="kv"><span class="k">'+esc(k)+'</span><span
 
    Anything that would put a value in a cell the portal cannot write is not
    offered at all rather than offered and then refused, because a button that
-   throws when you press it is worse than no button. */
-function canWrite(){ return BOOT.mode === 'STAGING' || BOOT.mode === 'LIVE'; }
+   throws when you press it is worse than no button.
+
+   The mode name alone is not the answer: STAGING pointed at any book other
+   than the remembered sandbox is read only on the server. So the server says
+   (BOOT.mayWrite, kept current by every refreshV1), and the mode is only the
+   fallback for a server too old to say. */
+function canWrite(){
+  if (typeof BOOT.mayWrite === 'boolean') return BOOT.mayWrite;
+  return BOOT.mode === 'STAGING' || BOOT.mode === 'LIVE';
+}
 
 /* Made-up people, in a spreadsheet nobody's career depends on. Anything that
    would put a second writer into a tab the forms own is offered here and
-   nowhere else. */
-function isPractice(){ return BOOT.mode === 'STAGING'; }
+   nowhere else - and only while the server would accept the write. */
+function isPractice(){ return BOOT.mode === 'STAGING' && canWrite(); }
+
+/* Why a write is not offered, in one line. "Switch to LIVE" is the advice
+   only when the mode is why; when the server says no in STAGING (pointed at
+   a book that is not the sandbox) or LIVE, that advice would be wrong. */
+function readOnlyWhy_(what){
+  if (BOOT.mode === 'STAGING' || BOOT.mode === 'LIVE')
+    return 'Read only — the server is not accepting writes from this portal, so you cannot '+what+'.';
+  return 'Read only — switch to LIVE to '+what+'.';
+}
+
+/* What one refreshV1 answer says about writes: its mayWrite when it gives a
+   boolean, otherwise nothing, so canWrite() falls back to the mode it gave. */
+function takeMayWrite_(r){
+  if (r && typeof r.mayWrite === 'boolean') BOOT.mayWrite = r.mayWrite;
+  else delete BOOT.mayWrite;
+}
 
 /* A form card. The person sees a task, not a form: the registry has already
    picked which of the nine it is and filled in the names it knows. */
@@ -964,9 +989,13 @@ function submitCoaching(name){
   S.busy = true;
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
+  var sheet = S.ctx;
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
+      // Filed: the draft is spent. Left on the sheet it would come back,
+      // pre-filled with File coaching on, if the refresh below failed.
+      clearCoachDraft_(name, sheet);
       alert((r && r.message) || 'Coaching filed.');
       S.screen = 'main';
       reload();
@@ -978,6 +1007,13 @@ function submitCoaching(name){
       alert(e.message||e);
     })
     .createCoachingV1(name, note);
+}
+function clearCoachDraft_(name, sheet){
+  if (sheet) sheet.coachDraft = '';
+  if (S.ctx) S.ctx.coachDraft = '';
+  [BOOT.data && BOOT.data.trainees, BOOT.data && BOOT.data.people].forEach(function(list){
+    (list || []).forEach(function(p){ if (p && normMatch(p.name, name)) p.coachDraft = ''; });
+  });
 }
 function submitAssign(traineeName){
   if (S.busy) return;
@@ -1020,6 +1056,10 @@ function paintDivision(d){
     return (d.people||[]).some(function(p){ return p.name === r.name && p.releaseReady; });
   });
   var showReady = !!(ready.length && canWrite());
+  // Ready means clearable now. Someone whose two-key release is missing an
+  // authorisation is counted, and listed, as waiting on it instead.
+  var readyNow = ready.filter(function(r){ return !keysMissing(releaseDual_(d, r)).length; });
+  var heldN = ready.length - readyNow.length;
   var fw = d.formWaiting || {};
   var closed = d.closedPeople || [];
   var house = housekeeping(d);
@@ -1031,17 +1071,20 @@ function paintDivision(d){
   var sub = 'Queue clear';
   if (q.length === 1) sub = '1 sign-off waiting';
   else if (q.length > 1) sub = q.length + ' sign-offs waiting';
-  else if (showReady) sub = 'Ready to clear for the truck';
+  else if (showReady) sub = readyNow.length ? 'Ready to clear for the truck' : 'Waiting on an authorisation';
 
   var h = hero('Division desk',
     sub,
     d.activeCount+' in training'+
     (flagged.length ? ' &middot; '+flagged.length+' need a look' : '')+
-    (showReady ? ' &middot; '+ready.length+' ready for the truck' : ''));
+    (showReady && readyNow.length ? ' &middot; '+readyNow.length+' ready for the truck' : '')+
+    (showReady && heldN ? ' &middot; '+heldN+' waiting on an authorisation' : ''));
 
-  if (d.mode !== 'STAGING' && d.mode !== 'LIVE')
-    h += '<div class="note n-warn"><b>Read only</b>This portal is in '+esc(d.mode)+
-         ' mode, so sign-offs cannot be decided from here yet.</div>';
+  if (!canWrite())
+    h += '<div class="note n-warn"><b>Read only</b>'+
+         ((d.mode === 'STAGING' || d.mode === 'LIVE')
+           ? 'The server is not accepting writes from this portal right now, so sign-offs cannot be decided from here.'
+           : 'This portal is in '+esc(d.mode)+' mode, so sign-offs cannot be decided from here yet.')+'</div>';
 
   h += warnRow(d.warnings);
 
@@ -1125,26 +1168,46 @@ function paintDivWaiting_(d, q, ready, showReady){
       h += '<p class="sub">Showing the oldest '+q.length+' of '+d.queueCount+'.</p>';
   }
   if (showReady){
-    h += sec('Ready for the truck', ready.length);
-    h += '<p class="sub" style="margin-bottom:9px">Phase 4 and every skill signed off. Clear them as an independent partner.</p>';
-    ready.forEach(function(r){
-      var idx = -1, person = null;
-      (d.people||[]).forEach(function(p,i){ if (p.name === r.name) { idx = i; person = p; } });
-      if (idx < 0) return;
-      var cl = (person && person.clearance) || {};
-      var warns = r.warnings || cl.warnings || [];
-      var dual = r.dualAuth || cl.dualAuth || null;
-      var missing = keysMissing(dual);
-      h += '<button class="card act"'+spine(missing.length ? 'soon' : 'gold')+' onclick="openPerson('+idx+')">'+
-           '<span class="bd"><span class="hd"><span class="h">'+esc(r.name)+'</span>'+
-           lvlChip((person&&person.levelKey), r.level)+'</span>'+
-           '<span class="m">'+esc(String(r.signed||0))+' / '+esc(String(r.total||0))+
-           ' skills signed · '+(missing.length ? 'waiting on an authorisation' : 'clear for the truck')+'</span>'+
-           cautionLines(warns)+keysLine(dual)+'</span>'+
-           '<span class="go">&rsaquo;</span></button>';
-    });
+    var now = [], held = [];
+    ready.forEach(function(r){ (keysMissing(releaseDual_(d, r)).length ? held : now).push(r); });
+    if (now.length){
+      h += sec('Ready for the truck', now.length);
+      h += '<p class="sub" style="margin-bottom:9px">Phase 4 and every skill signed off. Clear them as an independent partner.</p>';
+      now.forEach(function(r){ h += readyCardHtml_(d, r); });
+    }
+    if (held.length){
+      h += sec('Waiting on an authorisation', held.length);
+      h += '<p class="sub" style="margin-bottom:9px">Phase 4 and every skill signed off, but the two-key release is not '+
+           'complete. Each authorisation is filed on the Training Decision Record form (Item type: Advancement review); '+
+           'they can be cleared once both are on file.</p>';
+      held.forEach(function(r){ h += readyCardHtml_(d, r); });
+    }
   }
   return h;
+}
+/* The two-key status for one releaseReady entry: the entry's own, else the
+   person's clearance. */
+function releaseDual_(d, r){
+  if (r && r.dualAuth) return r.dualAuth;
+  var person = null;
+  (d.people||[]).forEach(function(p){ if (p.name === r.name) person = p; });
+  return (person && person.clearance && person.clearance.dualAuth) || null;
+}
+function readyCardHtml_(d, r){
+  var idx = -1, person = null;
+  (d.people||[]).forEach(function(p,i){ if (p.name === r.name) { idx = i; person = p; } });
+  if (idx < 0) return '';
+  var cl = (person && person.clearance) || {};
+  var warns = r.warnings || cl.warnings || [];
+  var dual = r.dualAuth || cl.dualAuth || null;
+  var missing = keysMissing(dual);
+  return '<button class="card act"'+spine(missing.length ? 'soon' : 'gold')+' onclick="openPerson('+idx+')">'+
+         '<span class="bd"><span class="hd"><span class="h">'+esc(r.name)+'</span>'+
+         lvlChip((person&&person.levelKey), r.level)+'</span>'+
+         '<span class="m">'+esc(String(r.signed||0))+' / '+esc(String(r.total||0))+
+         ' skills signed · '+(missing.length ? 'waiting on an authorisation' : 'clear for the truck')+'</span>'+
+         cautionLines(warns)+keysLine(dual)+'</span>'+
+         '<span class="go">&rsaquo;</span></button>';
 }
 
 function paintDivMoves_(flagged, seen, missingBy){
@@ -1293,7 +1356,7 @@ function decisionLeadHtml(q){
   } else {
     h += '<div style="padding:0 16px 16px"><div class="flag" style="--accent:var(--warn)">'+
          (q.from ? 'This row lives in '+esc(q.from)+'. Decide there.'
-                 : 'Read only — switch to LIVE to decide here.')+'</div></div>';
+                 : readOnlyWhy_('decide here'))+'</div></div>';
   }
   return h + '</div>';
 }
@@ -1315,7 +1378,7 @@ function signoffCard(q){
     '<div class="m" style="margin-top:7px">'+esc(q.evidence)+'</div>'+
     '<div class="flag" style="--accent:var(--warn)">'+
     (q.from ? 'This row is in '+esc(q.from)+', not this book. Record the decision there.'
-            : 'Read only — switch to LIVE to decide from Field Training.')+'</div></div>';
+            : readOnlyWhy_('decide from Field Training'))+'</div></div>';
 }
 
 /* One row per person, and the row says what it wants. The index is the one
@@ -2065,10 +2128,22 @@ function syncDecideBtns(){
 }
 /* The server refused because the row is no longer what this screen shows:
    someone else decided it, or the queue moved. Nothing was written, and this
-   screen is out of date, so the desk is re-read rather than left up. */
+   screen is out of date, so the desk is re-read rather than left up.
+   Matched as portal/91_Record.gs words them: from the start of the message,
+   case and all. Other refusals ("Could not open or create 21 SKILL SIGN-OFF
+   LOG, so nothing was written") change nothing about the row, so they keep
+   the screen and the typed reason. */
+var STALE_REFUSALS_ = [
+  /^That row is .+, not OPEN\. Nothing was written\./,
+  /^A decision is already on that row \(/,
+  /^Request .+ already has a permanent sign-off on /,
+  /^That is not the row you were looking at any more/,
+  /^That skill is already SIGNED OFF on the matrix\./
+];
 function staleRefusal_(msg){
-  return /not OPEN|already on that row|already has a permanent sign-off|moved underneath|not the row you were looking at|already SIGNED OFF/i
-    .test(String(msg || ''));
+  var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');
+  for (var i = 0; i < STALE_REFUSALS_.length; i++) if (STALE_REFUSALS_[i].test(m)) return true;
+  return false;
 }
 function refreshAfterStale_(msg){
   alert(msg + '\n\nThe desk will now reload to show the queue as it is.');
@@ -2496,7 +2571,7 @@ function paintSettle(){
   });
 
   if (!canWrite()){
-    h += '<div class="flag" style="--accent:var(--warn);margin-top:14px">Read only — switch to LIVE to settle from Field Training.</div>';
+    h += '<div class="flag" style="--accent:var(--warn);margin-top:14px">'+readOnlyWhy_('settle from Field Training')+'</div>';
     return paint(h);
   }
 
@@ -2643,15 +2718,28 @@ function reload(){
   google.script.run.withSuccessHandler(function(r){
     r = r || {};
     BOOT.viewer = r.viewer || BOOT.viewer; BOOT.data = r.data || {}; BOOT.mode = r.mode || BOOT.mode;
+    takeMayWrite_(r);
     if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
     BOOT.error = r.error || ''; BOOT.errorCode = r.errorCode || ''; BOOT.deferred = false;
     S.screen = 'main'; render();
   }).withFailureHandler(function(e){
-    // Called after a write that already succeeded: this is the refresh
-    // failing, not the write. Say which.
-    alert('This screen could not refresh: '+((e && e.message) || e)+
-      '\n\nAnything you just saved is saved. Reload the page to see it.');
+    // The refresh failed, not whatever came before it - and what came before
+    // may have been a refusal (nothing written) as easily as a save. The
+    // screen still up is out of date (a stale decision, "Refreshing…", a menu
+    // tool on "Working…"), so it is replaced, with a way to read the desk again.
+    S.busy = false;
+    S.ctx = null;
+    S.refreshErr = String((e && e.message) || e || 'unknown');
+    S.screen = 'refreshFailed';
+    render();
   }).refreshV1();
+}
+function paintRefreshFailed(){
+  paint(hero('Field Training', 'Could not refresh', '')+
+    '<div class="note n-stop"><b>This screen could not be read again</b>'+esc(S.refreshErr || '')+'</div>'+
+    '<div class="note n-info"><b>What this means</b>Only the re-read failed. The message you saw just before '+
+    'this still says what happened. The desk is not shown until it can be read as it is now.</div>'+
+    '<button class="btn" onclick="startLine()">Try again</button>');
 }
 
 function startLine(){
@@ -2662,6 +2750,7 @@ function startLine(){
       BOOT.viewer = r.viewer || BOOT.viewer;
       BOOT.data = r.data || {};
       BOOT.mode = r.mode || BOOT.mode;
+      takeMayWrite_(r);
       if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
       BOOT.error = r.error || '';
       BOOT.errorCode = r.errorCode || '';

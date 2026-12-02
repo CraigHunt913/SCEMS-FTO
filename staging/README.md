@@ -133,7 +133,9 @@ refresh, a new browser, or a server restart sees what was written.
 Server endpoints (all under `/__staging/`, localhost only, POSTs need
 `x-staging: 1` and a JSON body): `doget`, `rpc`, `identity`, `reset`, `mode`,
 `clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured"}`),
-`summary`, `outbox`, `state`.
+`sandbox` (`{"remembered": false}` makes the portal forget which book is the sandbox, so STAGING is
+pointed at a book that is not the remembered sandbox and the server treats it as read only;
+`{"remembered": true}` puts it back), `summary`, `outbox`, `state`.
 
 ## Layout
 
