@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build 0fa62056
+ * Build ffbcb10d
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -11151,10 +11151,10 @@ var PORTAL_PAGE_HTML = [
   "    what = 'The tracker spreadsheet this portal reads has been moved to the Google Drive t",
   "rash. '+\n",
   "      'Nothing in it can be treated as current, so nothing is shown.';\n",
-  "    fix = 'The owner of the tracker restores it: open Google Drive, go to <b>Trash</b>, '+",
-  "\n",
-  "      'find the tracker spreadsheet and choose <b>Restore</b>. Drive deletes trashed files",
-  " for good '+\n",
+  "    fix = 'The owner of the tracker restores it: open Google Drive, go to <strong>Trash</s",
+  "trong>, '+\n",
+  "      'find the tracker spreadsheet and choose <strong>Restore</strong>. Drive deletes tra",
+  "shed files for good '+\n",
   "      'after about 30 days. Then press Try again.';\n",
   "  } else if (kind === 'BOOK_UNAVAILABLE'){\n",
   "    title = 'The tracker cannot be opened';\n",
@@ -13068,7 +13068,8 @@ var PORTAL_PAGE_HTML = [
   "    : (hrs !== null ? '<span class=\"chip '+(soon ? 'c-warn' : 'c-mute')+'\">'+hrs+' h left<",
   "/span>'\n",
   "                    : '<span class=\"chip c-mute\">No due date</span>');\n",
-  "  var h = '<div class=\"card\"'+spine(over ? 'due' : (soon ? 'soon' : 'pmd'))+'>'+\n",
+  "  // Red only when the window has passed, amber inside its last day.\n",
+  "  var h = '<div class=\"card\"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+\n",
   "    '<div class=\"hd\"><span class=\"h\">'+esc(x.trainee)+'</span>'+clock+'</div>'+\n",
   "    '<div class=\"m\" style=\"color:var(--ink);font-weight:600;margin-top:5px\">'+esc(x.item)+",
   "'</div>'+\n",
@@ -13097,11 +13098,11 @@ var PORTAL_PAGE_HTML = [
   "         '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form in",
   " a new tab.</div>';\n",
   "  } else {\n",
-  "    h += '<div class=\"note n-info\" style=\"margin:12px 0 0\"><b>No form link here</b>Form li",
-  "nks are switched off in '+\n",
-  "         'this mode, so this page cannot open the Training Decision Record for you. Use th",
-  "e form link you already '+\n",
-  "         'have, or ask the Training Division for it.</div>';\n",
+  "    h += '<div class=\"m\" style=\"margin-top:12px\">No button here: form links are switched o",
+  "ff in this mode, so this '+\n",
+  "         'page cannot open the Training Decision Record for you. Use the form link you alr",
+  "eady have, or ask the '+\n",
+  "         'Training Division for it.</div>';\n",
   "  }\n",
   "  return h + '</div>';\n",
   "}\n",
@@ -13609,7 +13610,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '0fa62056';
+var PORTAL_BUILD = 'ffbcb10d';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

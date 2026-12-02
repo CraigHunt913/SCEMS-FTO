@@ -525,8 +525,8 @@ function paintBookError(){
     title = 'The tracker is in the Drive trash';
     what = 'The tracker spreadsheet this portal reads has been moved to the Google Drive trash. '+
       'Nothing in it can be treated as current, so nothing is shown.';
-    fix = 'The owner of the tracker restores it: open Google Drive, go to <b>Trash</b>, '+
-      'find the tracker spreadsheet and choose <b>Restore</b>. Drive deletes trashed files for good '+
+    fix = 'The owner of the tracker restores it: open Google Drive, go to <strong>Trash</strong>, '+
+      'find the tracker spreadsheet and choose <strong>Restore</strong>. Drive deletes trashed files for good '+
       'after about 30 days. Then press Try again.';
   } else if (kind === 'BOOK_UNAVAILABLE'){
     title = 'The tracker cannot be opened';
@@ -2224,7 +2224,8 @@ function mdDecisionCard(x){
     ? '<span class="chip c-stop">Overdue'+(hrs !== null ? ' &middot; '+Math.abs(hrs)+' h past due' : '')+'</span>'
     : (hrs !== null ? '<span class="chip '+(soon ? 'c-warn' : 'c-mute')+'">'+hrs+' h left</span>'
                     : '<span class="chip c-mute">No due date</span>');
-  var h = '<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : 'pmd'))+'>'+
+  // Red only when the window has passed, amber inside its last day.
+  var h = '<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
     '<div class="hd"><span class="h">'+esc(x.trainee)+'</span>'+clock+'</div>'+
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
     '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>';
@@ -2247,9 +2248,9 @@ function mdDecisionCard(x){
     h += '<a class="btn" href="'+esc(x.decisionFormUrl)+'" target="_blank" rel="noopener">Record your decision</a>'+
          '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
   } else {
-    h += '<div class="note n-info" style="margin:12px 0 0"><b>No form link here</b>Form links are switched off in '+
-         'this mode, so this page cannot open the Training Decision Record for you. Use the form link you already '+
-         'have, or ask the Training Division for it.</div>';
+    h += '<div class="m" style="margin-top:12px">No button here: form links are switched off in this mode, so this '+
+         'page cannot open the Training Decision Record for you. Use the form link you already have, or ask the '+
+         'Training Division for it.</div>';
   }
   return h + '</div>';
 }
