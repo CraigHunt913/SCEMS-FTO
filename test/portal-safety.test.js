@@ -390,6 +390,15 @@ const rr = div.releaseReady.filter(r => r.name === 'Pat Medic')[0];
 ok(rr && rr.dualAuth && rr.dualAuth.required === true && Array.isArray(rr.warnings), 'the Ready-for-the-truck list carries dualAuth and warnings');
 ok(pp('Ben Early').clearance.dualAuth && Array.isArray(pp('Ben Early').clearance.warnings),
    'every person has the same clearance shape, Phase 4 or not');
+world(PORTAL.MODE_PRODUCTION);
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT];
+as('chief@example.invalid');
+ok(refreshV1().data.people.filter(p => p.name === 'Pat Medic')[0].clearance.warnings.some(w => /Urgent concerns cannot be read/.test(w)),
+   'an unreadable urgent-concern tab is itself a caution, not silence');
+world(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT].g.push(
+  [daysAgo(1), 'Yes', 'Dana Fto', 'FTO', 'Pat Medic', daysAgo(1), 'A', 'Airway', 'synthetic', 'synthetic', '', '', '', '']);
+as('chief@example.invalid');
 const det = personDetailV1('Pat Medic');
 ok(det.clearance && det.clearance.dualAuth.required === true && det.clearance.warnings.length > 0,
    'personDetailV1 returns the same clearance object for the release screen');

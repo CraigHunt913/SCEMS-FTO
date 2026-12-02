@@ -419,6 +419,7 @@ function clearanceWarningsV1_(trainee) {
   if (evalProblem) w.push('Evaluation dates cannot be read: ' + evalProblem);
   else if (!lastEvalForV1_(trainee.norm)) w.push('Never evaluated');
   var open = openUrgentConcernsV1_(false);
+  if (!open.ok) w.push('Urgent concerns cannot be read: ' + PORTAL.TAB.URGENT + ' is not in this spreadsheet');
   var mine = open.cases.filter(function (c) { return c.norm === trainee.norm; });
   if (mine.length) {
     w.push(mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns');

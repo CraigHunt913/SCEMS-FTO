@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 986bcd39
+ * Build f80c8b0e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1905,6 +1905,7 @@ function clearanceWarningsV1_(trainee) {
   if (evalProblem) w.push('Evaluation dates cannot be read: ' + evalProblem);
   else if (!lastEvalForV1_(trainee.norm)) w.push('Never evaluated');
   var open = openUrgentConcernsV1_(false);
+  if (!open.ok) w.push('Urgent concerns cannot be read: ' + PORTAL.TAB.URGENT + ' is not in this spreadsheet');
   var mine = open.cases.filter(function (c) { return c.norm === trainee.norm; });
   if (mine.length) {
     w.push(mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns');
@@ -14127,7 +14128,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '986bcd39';
+var PORTAL_BUILD = 'f80c8b0e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
