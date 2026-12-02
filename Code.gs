@@ -1801,13 +1801,26 @@ function engineRowIsActiveV20_8_(r, closedNorms) {
   return !(closedNorms || closedTraineeNormsV20_8_())[normalizeNameV20_1_(name)];
 }
 
-/** Engine rows (every row, not just the first 40) for active trainees only. */
-function activeEngineRowsV20_8_(width) {
+/** v20.8 (D-11). Every engine row from row 5 to the last row, `width`
+ *  columns wide. The engine holds one row per master row, so a reader that
+ *  stops at row 44 silently loses everyone below it. [] when there is none. */
+function engineValuesV20_8_(width) {
   var sh = getSheetOrNullV20_1_(TAB.ENGINE);
   if (!sh || sh.getLastRow() < 5) return [];
+  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues();
+}
+
+/** Engine rows (every row, not just the first 40) for active trainees only.
+ *  Pass an array as `sheetRows` to receive each kept row's sheet row number. */
+function activeEngineRowsV20_8_(width, sheetRows) {
   var closed = closedTraineeNormsV20_8_();
-  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues()
-    .filter(function (r) { return engineRowIsActiveV20_8_(r, closed); });
+  var out = [];
+  engineValuesV20_8_(width).forEach(function (r, i) {
+    if (!engineRowIsActiveV20_8_(r, closed)) return;
+    out.push(r);
+    if (sheetRows) sheetRows.push(5 + i);
+  });
+  return out;
 }
 
 /** Active (not closed/cleared/released) trainees. ZZ TEST rows appear only in
@@ -5385,7 +5398,10 @@ function remindOverdue_() {
   sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
 
   var eng = S.getSheetByName(TAB.ENGINE);
-  var rows = eng.getRange(5, 1, 40, 23).getValues();
+  // v20.8 (D-11): active trainees only, every engine row (it read 40 rows with
+  // no filter and mailed supervisors about people already cleared or closed).
+  var engRow = [];
+  var rows = activeEngineRowsV20_8_(23, engRow);
   var sent = 0;
   for (var i = 0; i < rows.length; i++) {
     var name = rows[i][0], fto = rows[i][3], days = rows[i][8], snooze = rows[i][21];
@@ -5402,7 +5418,7 @@ function remindOverdue_() {
       HUB_URL + '\n\n' +
       'This is an automated reminder from the Field Training tracking system. It will not repeat for ' +
       SNOOZE_DAYS + ' days.');
-    eng.getRange(5 + i, 23).setValue(new Date());
+    eng.getRange(engRow[i], 23).setValue(new Date());
     sent++;
   }
   try { S.toast(sent ? sent + ' reminder(s) sent and snoozed ' + SNOOZE_DAYS + ' days.' : 'Nothing overdue to remind.', 'SCEMS'); } catch (t) {}
@@ -5415,7 +5431,9 @@ function dailyChecks(e) {
   var deny8 = clockTriggerOnlyV20_8_('dailyChecks', e); if (deny8) return deny8;
   var S = ss();
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
-  var master = S.getSheetByName(TAB.MASTER).getRange(5, 1, 40, 9).getValues();
+  // v20.8 (D-11): every master row, not the first 40.
+  var masterSh = S.getSheetByName(TAB.MASTER);
+  var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
   var ftoByTrainee = {}, phaseByTrainee = {};
   master.forEach(function (r) {
     if (r[0]) { ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6]; }
@@ -5457,12 +5475,13 @@ function dailyChecks(e) {
   }
 
   var q = S.getSheetByName(TAB.QUEUE);
-  var qv = q.getRange(5, 1, 296, 6).getValues();
+  var qv = q.getRange(5, 1, 296, 9).getValues();
   var today = new Date(); today.setHours(0, 0, 0, 0);
   var breached = [], mdBreached = false;
   qv.forEach(function (r) {
-    var trainee = r[1], due = r[4], decision = r[5];
-    if (!trainee || decision) return;
+    var trainee = r[1], due = r[4];
+    // v20.8 (D-11): a row closed by STATUS is closed, DECISION blank or not.
+    if (!trainee || decisionQueueRowClosedV20_8_(r)) return;
     if (due instanceof Date && due < today) {
       breached.push(trainee + ' : ' + r[2] + ' : was due ' +
         Utilities.formatDate(due, 'America/New_York', 'MM/dd'));
@@ -6721,9 +6740,10 @@ function recordSkillDirectV20_1() {
 function openQueueRowV19_(trainee, key) {
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) return -1;
-  var rows = q.getRange(5, 1, 296, 6).getValues();
+  var rows = q.getRange(5, 1, 296, 9).getValues();
   for (var i = 0; i < rows.length; i++) {
-    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !rows[i][5] &&
+    // v20.8 (D-11): open means not closed by the one closure rule.
+    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !decisionQueueRowClosedV20_8_(rows[i]) &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
@@ -7963,13 +7983,10 @@ function handoverCardBodyV19_(traineeName) {
   L.push('');
 
   // ---- where they are ----
-  var eng = S.getSheetByName(TAB.ENGINE);
   var e = null;
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
-    }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
   }
   L.push('WHERE THEY ARE');
   L.push('  Phase        : ' + (rec.phase || 'not set') +
@@ -8356,7 +8373,7 @@ function collectActionItemsV19_() {
     q.getRange(5, 1, Math.min(q.getLastRow() - 4, 296), 9).getValues().forEach(function (r) {
       var who = String(r[1] || '').trim();
       // Positional (DQ_COL_V20_8): F decision, I status. Either one closes it.
-      if (!who || r[5] || /^CLOSED$/i.test(String(r[8] || '').trim())) return;
+      if (!who || decisionQueueRowClosedV20_8_(r)) return;
       var due = r[4] instanceof Date ? r[4] : null;
       var breached = due && due.getTime() < now.getTime();
       var hrs = due ? Math.round((due.getTime() - now.getTime()) / 3600000) : null;
@@ -8534,13 +8551,10 @@ function rollupCardV19_(f) {
 
 function snapshotFactsV19_(name) {
   var rec = traineeRecordV19_(name) || {};
-  var eng = ss().getSheetByName(TAB.ENGINE);
   var e = null;
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
-    }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
   }
   var days = e && e[8] !== '' && e[8] !== null ? Number(e[8]) : null;
   var dayInPhase = e ? Number(e[20]) || 0 : 0;
@@ -8921,16 +8935,13 @@ function shiftProgressV19_(name) {
     return { ok: false, why: 'no minimum set for ' + (rec.level || 'this level') };
   }
 
-  var eng = ss().getSheetByName(TAB.ENGINE);
   var evals = 0, phaseProgress = '';
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) {
-        evals = Number(rows[i][6]) || 0;
-        phaseProgress = String(rows[i][19] || '').trim();
-        break;
-      }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) {
+      evals = Number(rows[i][6]) || 0;
+      phaseProgress = String(rows[i][19] || '').trim();
+      break;
     }
   }
 
@@ -9123,8 +9134,7 @@ function openWorkTotalsV20_1_() {
     var rows = dq.getRange(5, 1, Math.max(dq.getLastRow() - 4, 1), 9).getValues();
     rows.forEach(function (r) {
       if (!r[1]) return;
-      var status = String(r[8] || '').trim();
-      if (status !== 'CLOSED' && !String(r[5] || '').trim()) out.generalDecisionsOpen++;
+      if (!decisionQueueRowClosedV20_8_(r)) out.generalDecisionsOpen++;   // v20.8: the one closure rule
     });
   }
   // v20.8: an urgent concern is open until it has a resolution, a close date
@@ -9291,19 +9301,16 @@ function ftoScoreboardV20_1() {
   } catch (e0) {}
 
   // --- engine facts per trainee ---
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var facts = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var name = String(r[0] || '').trim();
-      if (!name) return;
-      facts[normalizeNameV20_1_(name)] = {
-        evals: Number(r[6]) || 0,
-        daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
-        dayInPhase: Number(r[20]) || 0
-      };
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var name = String(r[0] || '').trim();
+    if (!name) return;
+    facts[normalizeNameV20_1_(name)] = {
+      evals: Number(r[6]) || 0,
+      daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
+      dayInPhase: Number(r[20]) || 0
+    };
+  });
 
   // --- audit flags per trainee ---
   var flags = {};
@@ -10271,7 +10278,7 @@ function reviewCoreV20_1() {
       });
     }
     var L = [];
-    eng.getRange(5, 1, 40, 9).getValues().forEach(function (r, i) {
+    engineValuesV20_8_(9).forEach(function (r, i) {     // v20.8 (D-11): every engine row
       var name = String(r[0] || '').trim();
       if (!name) return;
       var engineSays = Number(r[6]) || 0;
@@ -11080,6 +11087,19 @@ var DQ_HEADER_TOKEN_V20_8 = 'REPAIR 12 DECISION QUEUE HEADER ROW ONLY';
 /** Positional columns of 12 DECISION QUEUE (0-based), whatever the labels say. */
 var DQ_COL_V20_8 = Object.freeze({ FILED: 0, TRAINEE: 1, ITEM: 2, OWNER: 3, DUE: 4, DECISION: 5,
                                     DECIDED_BY: 6, DATED: 7, STATUS: 8 });
+
+/** v20.8 (D-11). THE closure rule for a 12 DECISION QUEUE row, read by
+ *  position (DQ_COL_V20_8; pass at least 9 columns): closed when DECISION
+ *  holds anything, or STATUS reads CLOSED (trimmed, any letter case). Every
+ *  reader asks this: the daily BREACH mail, openQueueRowV19_ (which
+ *  decisionAlerts_ writes through), the HOME action panel and the open-work
+ *  totals. They used to disagree, so a STATUS-closed item with no DECISION
+ *  kept drawing breach mail and could be written into. */
+function decisionQueueRowClosedV20_8_(r) {
+  if (!r) return false;
+  if (String(r[DQ_COL_V20_8.DECISION] == null ? '' : r[DQ_COL_V20_8.DECISION]).trim()) return true;
+  return /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]).trim());
+}
 
 /** Classifies a 12 DECISION QUEUE header row. READ-ONLY.
  *  shape: 'aligned' | 'shifted-after-owner' (the live sheet: OWNER, blank,
@@ -12314,14 +12334,11 @@ function explainFlagsV20_1() {
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
 
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var engRows = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var n = normalizeNameV20_1_(String(r[0] || ''));
-      if (n) engRows[n] = r;
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var n = normalizeNameV20_1_(String(r[0] || ''));
+    if (n) engRows[n] = r;
+  });
 
   var ev = readTableV20_1_(TAB.EVAL, 4);
 
@@ -14537,8 +14554,7 @@ function reconciliationPlanV20_8_() {
         var who = nm(r[DQ_COL_V20_8.TRAINEE]);
         if (!who) return;
         var decision = String(r[DQ_COL_V20_8.DECISION] || '').trim();
-        var closed = decision || /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] || '').trim());
-        if (!closed) return;
+        if (!decisionQueueRowClosedV20_8_(r)) return;
         var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;

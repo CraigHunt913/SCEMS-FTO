@@ -92,6 +92,45 @@ ok(/REGEXMATCH\(LOWER\(' \+ E \+ '!\$F\$' \+ er/.test(boardSrc) && /closed\|rele
    'the ORIENTATION BOARD formulas leave Cleared/Closed rows blank (takes effect when the HOME layout is next rebuilt)');
 
 // ---------------------------------------------------------------- //
+section('D-11 leftovers  the HOME reminder box, the queue closure rule, engine rows past 44');
+// ---------------------------------------------------------------- //
+book();
+remindOverdue_();
+const reminders = S.SENT.filter(m => /Evaluation Overdue/.test(m.subject));
+ok(reminders.length === 2 && reminders.every(m => /Syn Echo|Syn Kilo/.test(m.subject)),
+   'the HOME "remind overdue" box mails only about ACTIVE overdue trainees (it mailed about the cleared ones): ' +
+   reminders.map(m => m.subject.replace(/^.*Overdue : /, '')).join(' | '));
+const ENG = S.SHEETS[TAB.ENGINE].g;
+ok(ENG[8][22] instanceof Date && ENG[14][22] instanceof Date && !(ENG[6][22] instanceof Date),
+   'and the snooze stamp lands on each reminded trainee\'s own engine row, not a cleared one');
+
+const CLOSED_ROW = [daysAgo(6), 'Syn Echo', 'Advancement review', 'Division Chief of Training', daysAgo(3), '', '', '', 'CLOSED'];
+book();
+tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], [CLOSED_ROW, [daysAgo(6), 'Syn Kilo', 'Advancement review', 'Division Chief of Training', daysAgo(3), '', '', '', ' closed ']]).maxRows = 300;
+refreshActionPanelV19_ = () => 'ok'; refreshAnalyticsV20_1_ = () => {};
+dailyChecks();
+ok(!S.SENT.some(m => /72-Hour/.test(m.subject)), 'an item whose STATUS reads CLOSED (blank DECISION) gets no 72-hour BREACH mail');
+ok(openQueueRowV19_('Syn Echo', 'Advancement') === -1, 'decisionAlerts_ will not write into it (openQueueRowV19_ skips it)');
+ok(!collectActionItemsV19_().some(it => /Advancement review/.test(it.detail)), 'HOME lists no action for it');
+ok(openWorkTotalsV20_1_().generalDecisionsOpen === 0, 'and the open-work total does not count it (any letter case)');
+ok(decisionQueueRowClosedV20_8_(['', 'x', 'y', '', '', 'Approved', '', '', '']) && decisionQueueRowClosedV20_8_(CLOSED_ROW) &&
+   !decisionQueueRowClosedV20_8_(['', 'x', 'y', '', '', '', '', '', 'OPEN']), 'one closure rule: DECISION filled, or STATUS reads CLOSED');
+refreshActionPanelV19_ = realPanel;
+
+book();
+const far = [];
+for (let i = 0; i < 45; i++) far.push({ 'Trainee': 'Syn Filler ' + i, 'Level': 'EMT', 'Current Phase': 'Phase 1', 'Program status': 'Active' });
+far.push({ 'Trainee': 'Syn Zulu', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Fto' });
+prodTab(TAB.MASTER, far);
+prodTab(TAB.ENGINE, far.map((p, i) => ({ 'Trainee': p['Trainee'], 'Level': 'EMT', 'Phase': p['Current Phase'],
+  'Shifts Logged': i === 45 ? 7 : 1, 'Days Since Eval': i === 45 ? 3 : 1, 'DAYS IN PHASE': 10 })));
+ok(S.SHEETS[TAB.ENGINE].getLastRow() === 50, 'a trainee on engine row 50 (past the old 40-row window)');
+ok(snapshotFactsV19_('Syn Zulu').evals === 7, 'is read by the snapshot facts (status cards)');
+ok(/Evaluations  : 7/.test(handoverCardBodyV19_('Syn Zulu') || ''), 'by the handover card');
+ok(shiftProgressV19_('Syn Zulu').evals === 7, 'and by the shift-progress line');
+ok(engineValuesV20_8_(22).length === 46, 'every engine reader goes through one helper that reads to the last row');
+
+// ---------------------------------------------------------------- //
 section('A-R10  the health check puts the delivery mode first');
 // ---------------------------------------------------------------- //
 book();

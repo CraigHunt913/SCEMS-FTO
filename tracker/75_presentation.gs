@@ -426,6 +426,19 @@ var DQ_HEADER_TOKEN_V20_8 = 'REPAIR 12 DECISION QUEUE HEADER ROW ONLY';
 var DQ_COL_V20_8 = Object.freeze({ FILED: 0, TRAINEE: 1, ITEM: 2, OWNER: 3, DUE: 4, DECISION: 5,
                                     DECIDED_BY: 6, DATED: 7, STATUS: 8 });
 
+/** v20.8 (D-11). THE closure rule for a 12 DECISION QUEUE row, read by
+ *  position (DQ_COL_V20_8; pass at least 9 columns): closed when DECISION
+ *  holds anything, or STATUS reads CLOSED (trimmed, any letter case). Every
+ *  reader asks this: the daily BREACH mail, openQueueRowV19_ (which
+ *  decisionAlerts_ writes through), the HOME action panel and the open-work
+ *  totals. They used to disagree, so a STATUS-closed item with no DECISION
+ *  kept drawing breach mail and could be written into. */
+function decisionQueueRowClosedV20_8_(r) {
+  if (!r) return false;
+  if (String(r[DQ_COL_V20_8.DECISION] == null ? '' : r[DQ_COL_V20_8.DECISION]).trim()) return true;
+  return /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]).trim());
+}
+
 /** Classifies a 12 DECISION QUEUE header row. READ-ONLY.
  *  shape: 'aligned' | 'shifted-after-owner' (the live sheet: OWNER, blank,
  *  then labels one to the right) | 'blank-owner' (the cell after ITEM is
@@ -1659,14 +1672,11 @@ function explainFlagsV20_1() {
   var master = {};
   masterTraineeRowsV20_1_().forEach(function (t) { master[t.norm] = t; });
 
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var engRows = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var n = normalizeNameV20_1_(String(r[0] || ''));
-      if (n) engRows[n] = r;
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var n = normalizeNameV20_1_(String(r[0] || ''));
+    if (n) engRows[n] = r;
+  });
 
   var ev = readTableV20_1_(TAB.EVAL, 4);
 

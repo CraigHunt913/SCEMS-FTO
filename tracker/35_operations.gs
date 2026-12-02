@@ -2105,7 +2105,10 @@ function remindOverdue_() {
   sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
 
   var eng = S.getSheetByName(TAB.ENGINE);
-  var rows = eng.getRange(5, 1, 40, 23).getValues();
+  // v20.8 (D-11): active trainees only, every engine row (it read 40 rows with
+  // no filter and mailed supervisors about people already cleared or closed).
+  var engRow = [];
+  var rows = activeEngineRowsV20_8_(23, engRow);
   var sent = 0;
   for (var i = 0; i < rows.length; i++) {
     var name = rows[i][0], fto = rows[i][3], days = rows[i][8], snooze = rows[i][21];
@@ -2122,7 +2125,7 @@ function remindOverdue_() {
       HUB_URL + '\n\n' +
       'This is an automated reminder from the Field Training tracking system. It will not repeat for ' +
       SNOOZE_DAYS + ' days.');
-    eng.getRange(5 + i, 23).setValue(new Date());
+    eng.getRange(engRow[i], 23).setValue(new Date());
     sent++;
   }
   try { S.toast(sent ? sent + ' reminder(s) sent and snoozed ' + SNOOZE_DAYS + ' days.' : 'Nothing overdue to remind.', 'SCEMS'); } catch (t) {}
@@ -2135,7 +2138,9 @@ function dailyChecks(e) {
   var deny8 = clockTriggerOnlyV20_8_('dailyChecks', e); if (deny8) return deny8;
   var S = ss();
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
-  var master = S.getSheetByName(TAB.MASTER).getRange(5, 1, 40, 9).getValues();
+  // v20.8 (D-11): every master row, not the first 40.
+  var masterSh = S.getSheetByName(TAB.MASTER);
+  var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
   var ftoByTrainee = {}, phaseByTrainee = {};
   master.forEach(function (r) {
     if (r[0]) { ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6]; }
@@ -2177,12 +2182,13 @@ function dailyChecks(e) {
   }
 
   var q = S.getSheetByName(TAB.QUEUE);
-  var qv = q.getRange(5, 1, 296, 6).getValues();
+  var qv = q.getRange(5, 1, 296, 9).getValues();
   var today = new Date(); today.setHours(0, 0, 0, 0);
   var breached = [], mdBreached = false;
   qv.forEach(function (r) {
-    var trainee = r[1], due = r[4], decision = r[5];
-    if (!trainee || decision) return;
+    var trainee = r[1], due = r[4];
+    // v20.8 (D-11): a row closed by STATUS is closed, DECISION blank or not.
+    if (!trainee || decisionQueueRowClosedV20_8_(r)) return;
     if (due instanceof Date && due < today) {
       breached.push(trainee + ' : ' + r[2] + ' : was due ' +
         Utilities.formatDate(due, 'America/New_York', 'MM/dd'));

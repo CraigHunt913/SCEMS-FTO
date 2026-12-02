@@ -38,13 +38,10 @@ function handoverCardBodyV19_(traineeName) {
   L.push('');
 
   // ---- where they are ----
-  var eng = S.getSheetByName(TAB.ENGINE);
   var e = null;
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
-    }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
   }
   L.push('WHERE THEY ARE');
   L.push('  Phase        : ' + (rec.phase || 'not set') +
@@ -431,7 +428,7 @@ function collectActionItemsV19_() {
     q.getRange(5, 1, Math.min(q.getLastRow() - 4, 296), 9).getValues().forEach(function (r) {
       var who = String(r[1] || '').trim();
       // Positional (DQ_COL_V20_8): F decision, I status. Either one closes it.
-      if (!who || r[5] || /^CLOSED$/i.test(String(r[8] || '').trim())) return;
+      if (!who || decisionQueueRowClosedV20_8_(r)) return;
       var due = r[4] instanceof Date ? r[4] : null;
       var breached = due && due.getTime() < now.getTime();
       var hrs = due ? Math.round((due.getTime() - now.getTime()) / 3600000) : null;
@@ -609,13 +606,10 @@ function rollupCardV19_(f) {
 
 function snapshotFactsV19_(name) {
   var rec = traineeRecordV19_(name) || {};
-  var eng = ss().getSheetByName(TAB.ENGINE);
   var e = null;
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
-    }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
   }
   var days = e && e[8] !== '' && e[8] !== null ? Number(e[8]) : null;
   var dayInPhase = e ? Number(e[20]) || 0 : 0;
@@ -996,16 +990,13 @@ function shiftProgressV19_(name) {
     return { ok: false, why: 'no minimum set for ' + (rec.level || 'this level') };
   }
 
-  var eng = ss().getSheetByName(TAB.ENGINE);
   var evals = 0, phaseProgress = '';
-  if (eng) {
-    var rows = eng.getRange(5, 1, 40, 22).getValues();
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === name) {
-        evals = Number(rows[i][6]) || 0;
-        phaseProgress = String(rows[i][19] || '').trim();
-        break;
-      }
+  var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === name) {
+      evals = Number(rows[i][6]) || 0;
+      phaseProgress = String(rows[i][19] || '').trim();
+      break;
     }
   }
 
@@ -1198,8 +1189,7 @@ function openWorkTotalsV20_1_() {
     var rows = dq.getRange(5, 1, Math.max(dq.getLastRow() - 4, 1), 9).getValues();
     rows.forEach(function (r) {
       if (!r[1]) return;
-      var status = String(r[8] || '').trim();
-      if (status !== 'CLOSED' && !String(r[5] || '').trim()) out.generalDecisionsOpen++;
+      if (!decisionQueueRowClosedV20_8_(r)) out.generalDecisionsOpen++;   // v20.8: the one closure rule
     });
   }
   // v20.8: an urgent concern is open until it has a resolution, a close date
@@ -1366,19 +1356,16 @@ function ftoScoreboardV20_1() {
   } catch (e0) {}
 
   // --- engine facts per trainee ---
-  var eng = getSheetOrNullV20_1_(TAB.ENGINE);
   var facts = {};
-  if (eng) {
-    eng.getRange(5, 1, 40, 22).getValues().forEach(function (r) {
-      var name = String(r[0] || '').trim();
-      if (!name) return;
-      facts[normalizeNameV20_1_(name)] = {
-        evals: Number(r[6]) || 0,
-        daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
-        dayInPhase: Number(r[20]) || 0
-      };
-    });
-  }
+  engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
+    var name = String(r[0] || '').trim();
+    if (!name) return;
+    facts[normalizeNameV20_1_(name)] = {
+      evals: Number(r[6]) || 0,
+      daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
+      dayInPhase: Number(r[20]) || 0
+    };
+  });
 
   // --- audit flags per trainee ---
   var flags = {};

@@ -661,7 +661,7 @@ function reviewCoreV20_1() {
       });
     }
     var L = [];
-    eng.getRange(5, 1, 40, 9).getValues().forEach(function (r, i) {
+    engineValuesV20_8_(9).forEach(function (r, i) {     // v20.8 (D-11): every engine row
       var name = String(r[0] || '').trim();
       if (!name) return;
       var engineSays = Number(r[6]) || 0;

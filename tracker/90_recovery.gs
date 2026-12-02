@@ -979,8 +979,7 @@ function reconciliationPlanV20_8_() {
         var who = nm(r[DQ_COL_V20_8.TRAINEE]);
         if (!who) return;
         var decision = String(r[DQ_COL_V20_8.DECISION] || '').trim();
-        var closed = decision || /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] || '').trim());
-        if (!closed) return;
+        if (!decisionQueueRowClosedV20_8_(r)) return;
         var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;

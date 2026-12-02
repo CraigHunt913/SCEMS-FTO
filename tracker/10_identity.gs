@@ -131,13 +131,26 @@ function engineRowIsActiveV20_8_(r, closedNorms) {
   return !(closedNorms || closedTraineeNormsV20_8_())[normalizeNameV20_1_(name)];
 }
 
-/** Engine rows (every row, not just the first 40) for active trainees only. */
-function activeEngineRowsV20_8_(width) {
+/** v20.8 (D-11). Every engine row from row 5 to the last row, `width`
+ *  columns wide. The engine holds one row per master row, so a reader that
+ *  stops at row 44 silently loses everyone below it. [] when there is none. */
+function engineValuesV20_8_(width) {
   var sh = getSheetOrNullV20_1_(TAB.ENGINE);
   if (!sh || sh.getLastRow() < 5) return [];
+  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues();
+}
+
+/** Engine rows (every row, not just the first 40) for active trainees only.
+ *  Pass an array as `sheetRows` to receive each kept row's sheet row number. */
+function activeEngineRowsV20_8_(width, sheetRows) {
   var closed = closedTraineeNormsV20_8_();
-  return sh.getRange(5, 1, sh.getLastRow() - 4, width || 22).getValues()
-    .filter(function (r) { return engineRowIsActiveV20_8_(r, closed); });
+  var out = [];
+  engineValuesV20_8_(width).forEach(function (r, i) {
+    if (!engineRowIsActiveV20_8_(r, closed)) return;
+    out.push(r);
+    if (sheetRows) sheetRows.push(5 + i);
+  });
+  return out;
 }
 
 /** Active (not closed/cleared/released) trainees. ZZ TEST rows appear only in

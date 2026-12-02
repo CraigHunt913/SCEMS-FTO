@@ -41,9 +41,10 @@
 function openQueueRowV19_(trainee, key) {
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) return -1;
-  var rows = q.getRange(5, 1, 296, 6).getValues();
+  var rows = q.getRange(5, 1, 296, 9).getValues();
   for (var i = 0; i < rows.length; i++) {
-    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !rows[i][5] &&
+    // v20.8 (D-11): open means not closed by the one closure rule.
+    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !decisionQueueRowClosedV20_8_(rows[i]) &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
