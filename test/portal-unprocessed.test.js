@@ -244,7 +244,7 @@ ok(!formResponseTabsV1_().some(t => t.name === '20 SOMETHING ELSE'),
 world();
 responseTab('Form Responses 30', ['Timestamp','FTO name','Trainee','Shift date','Skill','Stage','Outcome',
   'Skill 2','Stage 2','Airway / Ventilation [BVM ventilation]'],
-  [[D('2026-08-03'),'Stephen Porth','Annika Skye',D('2026-08-03'),'Intubation','Independent','Successful','','','']]);
+  [[D('2026-08-03'),'Fto Synthetic','Trainee Synthetic',D('2026-08-03'),'Intubation','Independent','Successful','','','']]);
 ok(formResponseTabsV1_().some(t => t.name === 'Form Responses 30'),
    'a response tab without an Email Address column is found (A-R13)');
 
@@ -258,15 +258,15 @@ const HUB_TABS = {
   'Form Responses 26': [['Timestamp','FTO name','Trainee','Certification level','Entry profile','Current phase','Shift date',
     'Shift','Unit / station','Assessment','Treatment','Communication','One clear strength','One thing to improve',
     'Skill Quick Log reminder (legacy field)','Red flag this shift?'],
-    [D('2026-08-10'),'Stephen Porth','Annika Skye','Advanced EMT','A','Phase 3',D('2026-08-10'),'A','M1',3,3,3,'x','y','','No']],
+    [D('2026-08-10'),'Fto Synthetic','Trainee Synthetic','Advanced EMT','A','Phase 3',D('2026-08-10'),'A','M1',3,3,3,'x','y','','No']],
   'Form Responses 27': [['Timestamp','Trainee','Shift date','Current phase','What went well','What was hard',
     'What I want to work on','Am I progressing?','Confidence this week'],
-    [D('2026-08-11'),'Annika Skye',D('2026-08-11'),'Phase 3','x','y','z','Yes',4]],
+    [D('2026-08-11'),'Trainee Synthetic',D('2026-08-11'),'Phase 3','x','y','z','Yes',4]],
   'Form Responses 28': [['Timestamp','Have you called or texted the Division Chief?','Your name','Your role',
     'Trainee involved','Date','Shift','Category','What happened','Immediate action taken'],
-    [D('2026-08-12'),'Yes','Stephen Porth','FTO','Annika Skye',D('2026-08-12'),'A','Other','synthetic','synthetic']],
+    [D('2026-08-12'),'Yes','Fto Synthetic','FTO','Trainee Synthetic',D('2026-08-12'),'A','Other','synthetic','synthetic']],
   'Form Responses 29': [['Timestamp','Filed by','Your role','Trainee','Item type','Decision','Rationale','Effective date'],
-    [D('2026-08-13'),'Chief Synthetic','Division Chief of Training','Annika Skye','Advancement review','Approved','synthetic',D('2026-08-13')]]
+    [D('2026-08-13'),'Chief Synthetic','Division Chief of Training','Trainee Synthetic','Advancement review','Approved','synthetic',D('2026-08-13')]]
 };
 world();
 as('chief@example.org');
@@ -284,7 +284,7 @@ ok(divisionInboxV1().formWaiting.waiting === waitBefore.waiting,
    'and the Division inbox "Skills log & forms waiting" count is unchanged');
 responseTab('Form Responses 30', ['Timestamp','FTO name','Trainee','Shift date','Skill','Stage','Outcome',
   'Skill 2','Stage 2','Airway / Ventilation [BVM ventilation]'],
-  [[D('2026-08-03'),'Stephen Porth','Annika Skye',D('2026-08-03'),'Intubation','Independent','Successful','','','']]);
+  [[D('2026-08-03'),'Fto Synthetic','Trainee Synthetic',D('2026-08-03'),'Intubation','Independent','Successful','','','']]);
 as('chief@example.org');
 const waitSkills = waitingFormResponsesV1_();
 ok(waitSkills.waiting === waitBefore.waiting + 1 && waitSkills.skillsWaiting === waitBefore.skillsWaiting + 1,
