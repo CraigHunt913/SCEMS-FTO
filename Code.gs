@@ -3304,10 +3304,13 @@ function handoverPairsV20_8_(resps, times) {
  *       LOCK BUSY rows onHubFormSubmit writes). A ledger row that names a
  *       scanned response-tab row (by its LOCK BUSY detail, or by the sheet id
  *       and timestamp in its ledger key) is the SAME response as that row: it
- *       is listed but not counted again, and when the scan finds that response
- *       already on the RAW tab it is not lost at all (mark it RECONCILED).
- *       Only a ledger row the scan cannot place is counted on its own.
- *  Returns { total, lines }. */
+ *       is listed but not counted again, and when the scan finds a FAILED
+ *       row's response already on the RAW tab it is not lost at all (mark it
+ *       RECONCILED). A RECEIVED row whose response is on the RAW tab was
+ *       mirrored but never routed (v20.8 C4): it is counted, with the advice to
+ *       check the alert / queue item first. A ledger row the scan cannot
+ *       place is counted on its own.
+ *  Returns { total, lines, unrouted }. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
@@ -3358,6 +3361,7 @@ function hubFormGapsV20_8_(ledger) {
     tabLines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
   });
 
+  var unrouted = 0;
   if (ledger && ledger.ok) {
     var stuck = [], own = 0;
     ledger.rows.forEach(function (r, i) {
@@ -3368,11 +3372,22 @@ function hubFormGapsV20_8_(ledger) {
       var key = String(r[ledger.col['LEDGER KEY']] || '');
       var m = detail.match(/Response is on "([^"]+)" row (\d+)/);
       var at = (m && scanned[m[1] + '|' + m[2]]) || scanned[key.split('-').slice(0, 3).join('-')] || null;
+      // v20.8 (C4). A RECEIVED row whose response IS on the RAW tab is an
+      // execution that died between mirror_() and the VALIDATED mark: the
+      // routing step (urgentAlerts_, the queue item, decisionAlerts_) never
+      // ran. That is not "not lost", and a replay would skip it (it is on the
+      // RAW tab), so it stays counted and a person checks the routing. A
+      // FAILED row (LOCK BUSY) never reached mirror_(); its response can only
+      // be on the RAW tab through a backfill, which routes it.
+      var mirroredUnrouted = !!(at && !at.missing && st === 'RECEIVED');
       var note = !at ? ''
         : at.missing ? '  [same response as "' + at.tab + '" row ' + at.row + ' below; counted once]'
+        : mirroredUnrouted ? '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
+          '): mirrored but routing not confirmed: check the alert / 12 DECISION QUEUE item before marking RECONCILED]'
         : '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
           '): not lost; mark this ledger row RECONCILED]';
-      if (!at) own++;
+      if (!at || mirroredUnrouted) own++;
+      if (mirroredUnrouted) unrouted++;
       stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
         detail.slice(0, 140) + note);
     });
@@ -3380,11 +3395,15 @@ function hubFormGapsV20_8_(ledger) {
       lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished' +
         (own < stuck.length ? ' (' + (stuck.length - own) + ' of them matched to a response-tab row; each response counted once)' : ''));
       stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
+      if (unrouted) {
+        lines.push('      ' + unrouted + ' of these are already on the RAW tab but their routing was not confirmed: ' +
+          'do NOT replay them; check the alert / 12 DECISION QUEUE item by hand, then mark the ledger row RECONCILED.');
+      }
       total += own;
     }
   }
   tabLines.forEach(function (x) { lines.push(x); });
-  return { total: total, lines: lines };
+  return { total: total, lines: lines, unrouted: unrouted };
 }
 
 /** Replays one form response through its owning handler. Idempotent:

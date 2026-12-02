@@ -70,6 +70,25 @@ rec = reconcileIngestionV20_1();
 ok(/No missing downstream responses detected/.test(rec) && /ledger row 5 : urgent FAILED/.test(rec) && /RECONCILED/.test(rec),
    'a FAILED ledger row whose response IS on the RAW tab is shown (mark it RECONCILED) but not counted as lost');
 
+// C4 (review B-04): a RECEIVED ledger row whose response IS on the RAW tab is
+// an execution that died between mirror_() and the VALIDATED mark, so the
+// routing step (urgentAlerts_, the queue item, decisionAlerts_) never ran. It
+// is not "not lost": it stays counted and the operator is told to check the
+// routing before marking it RECONCILED.
+resp = urgentWorld();
+const evR = submitUrgent(resp, daysAgo(0));
+onHubFormSubmit(evR);
+ok(ledgerRows().length === 1 && ledgerRows()[0][ledgerCol('STATE')] === 'PROCESSED' && S.SHEETS[TAB.URGENT].getLastRow() === 5,
+   'a normal urgent submission is mirrored and PROCESSED');
+S.SHEETS[TAB.LEDGER].g[4][ledgerCol('STATE')] = 'RECEIVED';          // as if the run died right after mirror_()
+S.SHEETS[TAB.LEDGER].g[4][ledgerCol('DETAIL')] = '';
+rec = reconcileIngestionV20_1();
+ok(/ledger row 5 : urgent RECEIVED/.test(rec) &&
+   /mirrored but routing not confirmed: check the alert \/ 12 DECISION QUEUE item before marking RECONCILED/.test(rec),
+   'a RECEIVED ledger row whose response IS on the RAW tab says it is mirrored but its routing is not confirmed');
+ok(!/not lost/.test(rec) && /^1 response\(s\) need replay\./m.test(rec) && /do NOT replay/.test(rec),
+   'it is not called "not lost", it stays counted, and the operator is told not to replay it blind');
+
 // a loss from BEFORE this fix (no ledger row at all) is still found
 resp = urgentWorld();
 submitUrgent(resp, daysAgo(3));
