@@ -4557,7 +4557,8 @@ function refreshSkillValidationQueueV19_() {
 
   var open = {}, readyKeys = {};
   queueRows.forEach(function (r, i) {
-    var key = String(r[1]) + '||' + String(r[2]);
+    // v20.8 (A-R09): the same join key as the matrix rebuild (normalised name).
+    var key = normalizeNameV20_1_(r[1]) + '||' + String(r[2]).trim();
     if (String(r[11]) === 'OPEN') open[key] = i + 5;
   });
 
@@ -4567,7 +4568,7 @@ function refreshSkillValidationQueueV19_() {
     if (readiness !== 'READY FOR VALIDATION' &&
         readiness !== 'SIGNED OFF - REVIEW REQUIRED' &&
         readiness !== 'LEGACY SIGN-OFF REVIEW REQUIRED') return;
-    var key = String(r[0]) + '||' + String(r[9]);
+    var key = normalizeNameV20_1_(r[0]) + '||' + String(r[9]).trim();
     readyKeys[key] = true;
     if (open[key]) return;
     var catalog = catalogById[String(r[9])] || {};

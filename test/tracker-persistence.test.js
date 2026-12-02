@@ -166,6 +166,21 @@ ok(decisionQueueLayoutV20_8_(h).shape === 'aligned' && readTableV20_1_(DQ, 4).co
    readTableV20_1_(DQ, 4).col['DECISION'] === 5, 'header-mapped readers now land on the right columns');
 
 // ---------------------------------------------------------------- //
+section('A-R09  the skill queue refresh joins on the same key as the matrix');
+// ---------------------------------------------------------------- //
+F.reset();
+tab(TAB.CATALOG, F.PROD_HEADERS['15 SKILL CATALOG'], [['SK-1', 'Airway', 'Synthetic skill', 'Y', 'Y', 'Y', 'Y', '', 1, 0, 1, 1, '', '', '', '', 'APPROVED']]);
+const mx = SKILL_MATRIX_HEADERS_V19.map(() => '');
+mx[0] = 'Syn Trainee'; mx[1] = 'Synthetic skill'; mx[3] = daysAgo(2); mx[6] = 'READY FOR VALIDATION'; mx[8] = 'Airway'; mx[9] = 'SK-1';
+tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, [mx]);
+tab(TAB.SKILL_VALIDATION, F.PROD_HEADERS[TAB.SKILL_VALIDATION], [[daysAgo(2), 'Syn  Trainee', 'SK-1', 'Airway', 'Synthetic skill', '1 / 0 / 1 / 1',
+  '', '', '', '', '', 'OPEN', daysAgo(2), '', 'QR-1', false]]);
+refreshSkillValidationQueueV19_();
+const qrows = S.SHEETS[TAB.SKILL_VALIDATION].g.slice(4).filter(r => r && r[1]);
+ok(qrows.length === 1 && qrows[0][11] === 'OPEN',
+   'an OPEN request written under an irregularly spaced name is recognised: no duplicate request, nothing cancelled');
+
+// ---------------------------------------------------------------- //
 section('A-R09  the skill matrix joins people, not spellings');
 // ---------------------------------------------------------------- //
 F.reset();
