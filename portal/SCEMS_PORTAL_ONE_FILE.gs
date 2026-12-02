@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build f25af9bf
+ * Build ce4f8779
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1805,7 +1805,8 @@ function dayInPhaseV1_(t) {
       exactly as the rule says. One-key levels: 'EMT', 'Advanced EMT', 'AEMT'.
       A blank LEVEL, or any other ('Paramedic', 'EMT-P'), needs two keys (fail
       closed). The release screen's own Phase 4 gate (phaseIndexV1_) is a
-      separate, wider check.
+      separate, wider check; when it reads Phase 4 and R1 does not, R7
+      applies.
    R2 The window opens at the Raised time of the FIRST open 12 DECISION QUEUE
       row for the trainee whose item contains 'Advancement', scanning from the
       top, as the tracker's openQueueRowV19_ does. Open is the tracker's one
@@ -1829,6 +1830,11 @@ function dayInPhaseV1_(t) {
       number and an impossible date ('2026-13-01') are unreadable. That
       applies to the queue Raised time, PHASE START DATE and the 16 TIMESTAMP;
       a filing with an unreadable TIMESTAMP is ignored.
+   R7 (portal only) When the release screen's Phase 4 gate reads Phase 4 but
+      CURRENT PHASE does not read as Phase 4 under R1, the release is refused
+      and nothing is written, asking for CURRENT PHASE to be corrected on
+      01 TRAINEE MASTER; the release screen shows the same reason as a
+      caution (releasePhaseProblemV1_).
    An open review whose Raised time cannot be read counts nothing (R2). Every
    refusal says why. */
 var DUAL_RELEASE_LEVELS_V1        = ['Paramedic'];            // owner decision D-2
@@ -1891,6 +1897,26 @@ function dualReleasePhaseV1_(phase) {
 function dualReleaseRequiredV1_(trainee) {
   if (!trainee) return false;
   return dualReleasePhaseV1_(trainee.phase) && dualReleaseLevelV1_(trainee.level);
+}
+
+/** Rule B' R7 (portal only, conservative). The release screen's Phase 4 gate
+ *  (phaseIndexV1_, the first number in CURRENT PHASE) is wider than R1:
+ *  'Phase-4', 'Ph. 4', '4th' or a 'Phase 4' behind an invisible character
+ *  outside Normalise pass the gate, while R1 does not read them as Phase 4
+ *  and so would ask for no Medical Director key. Rather than guess which
+ *  reading is meant, the release waits until CURRENT PHASE is corrected.
+ *  Returns the reason, for the release screen and the refusal alike, or ''
+ *  when the two readings agree. Any level: the problem is the phase. */
+function releasePhaseProblemV1_(trainee) {
+  if (!trainee) return '';
+  if (phaseIndexV1_(trainee.phase) !== PORTAL_PHASES_V1.length - 1) return '';
+  if (dualReleasePhaseV1_(trainee.phase)) return '';
+  var shown = String(trainee.phase == null ? '' : trainee.phase).trim();
+  return 'CURRENT PHASE on ' + PORTAL.TAB.MASTER + ' reads "' + shown + '"' +
+    (/[^\x20-\x7E]/.test(shown) ? ', which holds a character that may not show on screen' : '') +
+    '. The release screen takes that as ' + DUAL_RELEASE_PHASE_V1 + ', but the two-key release rule does ' +
+    'not, so the portal cannot tell whether a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ' authorisation is needed. ' +
+    'Correct CURRENT PHASE on ' + PORTAL.TAB.MASTER + ' to "' + DUAL_RELEASE_PHASE_V1 + '" before clearing';
 }
 
 /** Is this DECISION value a release key? Exactly one of
@@ -2170,6 +2196,9 @@ function clearanceAssessmentV1_(trainee) {
   }
   out.dualAuth = dualAuthForV1_(trainee);
   out.warnings = clearanceWarningsV1_(trainee);
+  // R7: shown first, because releaseTraineeV1 refuses until it is fixed.
+  var phaseProblem = releasePhaseProblemV1_(trainee);
+  if (phaseProblem) out.warnings.unshift(phaseProblem);
   if (out.dualAuth.windowNote) out.warnings.push(out.dualAuth.windowNote);
 
   var skills = [];
@@ -8145,6 +8174,12 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   if (!assess.canClear) {
     throw new Error(rec.name + ' is not ready for the truck yet.\n\n' +
       (assess.gaps.length ? assess.gaps.join('\n') : 'Finish Phase 4 and every skill sign-off first.'));
+  }
+  // R7: the release screen read Phase 4, the two-key rule did not. Refused
+  // with the reason the screen shows, until CURRENT PHASE is corrected.
+  var phaseProblem = releasePhaseProblemV1_(rec);
+  if (phaseProblem) {
+    throw new Error(rec.name + ' cannot be cleared yet. ' + phaseProblem + '.\n\nNothing was written.');
   }
   // Two keys for a Paramedic in Phase 4 (rule B', owner decision D-2; the
   // tracker's rule). An Advanced EMT or an EMT is released on the Division
@@ -15265,7 +15300,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'f25af9bf';
+var PORTAL_BUILD = 'ce4f8779';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

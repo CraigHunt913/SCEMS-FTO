@@ -453,5 +453,83 @@ d = dualAuthForV1_(traineeOf(textTs));
 ok(d.medical === true && d.complete === true,
    'R6: a filing with an unreadable TIMESTAMP ("11/14/2026 10:00") is ignored, so the earlier Released stands');
 
+/* ================================================================== */
+section('R7: the release screen reads Phase 4 but R1 does not -> refused until CURRENT PHASE is corrected (review4 1)');
+/* ================================================================== */
+// One Division key on file, no Medical Director key. Before rule v3 and R7,
+// these Paramedics passed the release screen's Phase 4 gate (phaseIndexV1_)
+// while the two-key rule did not read Phase 4, and were released on the
+// Division key alone.
+function oneKeyParamedic(phase, level) {
+  const w = JSON.parse(JSON.stringify(byId('V01')));
+  w.phase = phase;
+  if (level !== undefined) w.level = level;
+  w.filings = [w.filings[0]];
+  vectorWorld(w);
+  return w;
+}
+function refusedUnchanged(w) {
+  const before = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g);
+  const m = threw(() => releaseTraineeV1(w.trainee, REASON));
+  return { msg: m, unchanged: JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g) === before &&
+    rowsOf(PORTAL.TAB.AUDIT).every(a => a[1] !== 'TRAINEE CLEARED') };
+}
+// A zero-width space looks exactly like 'Phase 4' on screen and in the sheet
+// (review4 Z01, Z08). Under Normalise it is 'Phase 4': two keys are needed.
+['\u200bPhase 4', 'Phase\u200b 4', '\ufeffPhase 4', 'Phase\u00a04', 'Phase 04', 'P4'].forEach(ph => {
+  const w = oneKeyParamedic(ph);
+  const c = clearanceAssessmentV1_(traineeOf(w));
+  ok(c.phase4 === true && c.dualAuth.required === true && c.dualAuth.medical === false,
+     'CURRENT PHASE ' + JSON.stringify(ph) + ': the release screen and the two-key rule both read Phase 4');
+  const r7 = refusedUnchanged(w);
+  ok(/two authorisations/.test(r7.msg) && /Medical Director key/.test(r7.msg) && /Nothing was written/.test(r7.msg) && r7.unchanged,
+     'CURRENT PHASE ' + JSON.stringify(ph) + ': a Paramedic with only the Division key is refused and nothing is written');
+});
+// Spellings the release screen takes as Phase 4 that R1 does not read
+// (review4 Z04, Z06, and the earlier policy-question list), and an invisible
+// character outside Normalise (U+2060 WORD JOINER).
+['Phase-4', 'Phase #4', 'Ph. 4', 'Phase: 4', 'Step 4', 'Phase 4b', '4th', '\u2060Phase 4'].forEach(ph => {
+  const w = oneKeyParamedic(ph);
+  const t = traineeOf(w);
+  const c = clearanceAssessmentV1_(t);
+  ok(c.phase4 === true && dualReleaseRequiredV1_(t) === false,
+     'CURRENT PHASE ' + JSON.stringify(ph) + ': the release screen reads Phase 4, R1 does not');
+  const why = c.warnings.filter(x => /CURRENT PHASE/.test(x))[0] || '';
+  ok(/01 TRAINEE MASTER/.test(why) && /correct/i.test(why) && /"Phase 4"/.test(why),
+     'CURRENT PHASE ' + JSON.stringify(ph) + ': the release screen shows the reason as a caution (' + why.slice(0, 120) + ')');
+  const r7 = refusedUnchanged(w);
+  ok(/CURRENT PHASE/.test(r7.msg) && /01 TRAINEE MASTER/.test(r7.msg) && /Nothing was written/.test(r7.msg) && r7.unchanged,
+     'CURRENT PHASE ' + JSON.stringify(ph) + ': releaseTraineeV1 refuses and writes nothing (' +
+     r7.msg.replace(/\n/g, ' ').slice(0, 110) + ')');
+  ok(!!why && r7.msg.indexOf(why) >= 0, 'CURRENT PHASE ' + JSON.stringify(ph) + ': the refusal gives the same reason the screen shows');
+});
+let w7 = oneKeyParamedic('\u2060Phase 4');
+ok(/may not show on screen/.test(clearanceAssessmentV1_(traineeOf(w7)).warnings.join(' ')),
+   'an invisible character in CURRENT PHASE is called out, since the cell looks like "Phase 4"');
+// R7 is about the phase, not the level: an Advanced EMT whose CURRENT PHASE
+// the rule cannot read is refused the same way (conservative, as R7 says).
+w7 = oneKeyParamedic('Phase-4', 'Advanced EMT');
+let r7a = refusedUnchanged(w7);
+ok(/CURRENT PHASE/.test(r7a.msg) && /Nothing was written/.test(r7a.msg) && r7a.unchanged,
+   'an Advanced EMT whose CURRENT PHASE reads "Phase-4" is refused too, and nothing is written');
+// Once CURRENT PHASE is corrected, the usual rules apply.
+w7 = oneKeyParamedic('Phase 4', 'Advanced EMT');
+r7a = null; msg = threw(() => { r7a = releaseTraineeV1(w7.trainee, REASON); });
+ok(!msg && r7a && r7a.ok, 'with CURRENT PHASE "Phase 4" the Advanced EMT is released on the Division key alone');
+vectorWorld(byId('V01'));
+let c7 = clearanceAssessmentV1_(traineeOf(byId('V01')));
+ok(!c7.warnings.some(x => /CURRENT PHASE/.test(x)), 'a standard "Phase 4" raises no CURRENT PHASE caution');
+// The Division home carries the caution on the release card.
+w7 = oneKeyParamedic('Phase-4');
+const home7 = divisionPayloadV1_();
+const card7 = (home7.releaseReady || []).filter(x => x.name === w7.trainee)[0];
+ok(card7 && card7.warnings.some(x => /CURRENT PHASE/.test(x) && /01 TRAINEE MASTER/.test(x)),
+   'the Division home\'s release card carries the same caution');
+// A phase that neither reads as Phase 4 is simply not ready (unchanged).
+w7 = oneKeyParamedic('Phase 14');
+c7 = clearanceAssessmentV1_(traineeOf(w7));
+ok(c7.phase4 === false && !c7.warnings.some(x => /CURRENT PHASE/.test(x)) && /Phase 4 comes first/.test(c7.gaps.join(' ')),
+   '"Phase 14" is not Phase 4 for either check; the release screen says Phase 4 comes first');
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;
