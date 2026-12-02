@@ -89,6 +89,7 @@ function rebuildFtoDropdownV1_() {
 
 /** Rebuilds it and says what happened, on its own. */
 function fixFtoDropdown() {
+  requireOwnerRunV1_('fixFtoDropdown');
   var r = rebuildFtoDropdownV1_();
   if (!r.ok) {
     return noteV1_('Could not rebuild the ASSIGNED FTO dropdown: ' + r.why +
@@ -209,6 +210,7 @@ function assignPlanV1_() {
 
 /** The before picture. Writes nothing. */
 function assignBeforeAndAfter() {
+  requireOwnerRunV1_('assignBeforeAndAfter');
   var p = assignPlanV1_();
   var L = ['ASSIGNING TRAINEES  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -261,6 +263,7 @@ function assignBodyV1_(p, L, done) {
 
 /** Rebuilds the dropdown from the roster, then writes the assignments. */
 function assignFto() {
+  requireOwnerRunV1_('assignFto');
   var p = assignPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -350,6 +353,7 @@ function writeAssignManifestV1_(rows) {
 
 /** Puts the last run's assignments back to what they were. */
 function undoAssign() {
+  requireOwnerRunV1_('undoAssign');
   var t = readTabV1_(PORTAL_ASSIGN_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('This portal has written no assignments.');
   var runs = t.rows.map(function (r) { return String(r[t.col['RUN']] || ''); })
@@ -399,5 +403,5 @@ function undoAssign() {
 }
 
 /** Named for the job. */
-function WHO_TRAINS_WHOM() { return assignFto(); }
-function FIX_THE_FTO_DROPDOWN() { return fixFtoDropdown(); }
+function WHO_TRAINS_WHOM() { requireOwnerRunV1_('WHO_TRAINS_WHOM'); return assignFto(); }
+function FIX_THE_FTO_DROPDOWN() { requireOwnerRunV1_('FIX_THE_FTO_DROPDOWN'); return fixFtoDropdown(); }

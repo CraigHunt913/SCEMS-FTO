@@ -12,12 +12,16 @@ var PORTAL_CATALOG_TAB = '15 SKILL CATALOG';
 
 /** Approve — permanent. */
 function approveSignoffV1(row, reason, requestId) {
-  return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off');
+  return withPortalLockV1_(function () {
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off');
+  });
 }
 
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId) {
-  return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence');
+  return withPortalLockV1_(function () {
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence');
+  });
 }
 
 /**
@@ -27,6 +31,12 @@ function returnSignoffV1(row, reason, requestId) {
  * on Approve, then append the permanent log and close the queue row.
  */
 function recordSignoffDecisionV1_(row, reason, requestId, decision) {
+  // Read-check-write: only ever under the portal lock (B-07).
+  if (PORTAL_LOCK_DEPTH_V1 < 1) {
+    return withPortalLockV1_(function () {
+      return recordSignoffDecisionV1_(row, reason, requestId, decision);
+    });
+  }
   requireWritableV1_('record a sign-off decision');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -68,6 +78,19 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
       '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
   }
 
+  // One request, one permanent sign-off. The tracker's own writer refuses a
+  // REQUEST ID already on the log (byRequestId); so does this one now, so the
+  // two writers agree whichever gets there first.
+  var rid = have || want || '';
+  if (rid) {
+    var already = signoffForRequestV1_(rid);
+    if (already) {
+      throw new Error('Request ' + rid + ' already has a permanent sign-off on ' + PORTAL.TAB.SIGNOFF +
+        (already.decisionId ? ' (' + already.decisionId + ')' : '') + (already.decision ? ': ' +
+        already.decision : '') + '. Nothing was written. Reload to see the queue as it is now.');
+    }
+  }
+
   var trainee = String(live[t.col['TRAINEE']] || '').trim();
   var skill = String(live[t.col['SKILL']] || '').trim();
   var skillId = t.col['SKILL ID'] !== undefined
@@ -87,38 +110,67 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
   var decisionId = 'SD-P-' + String(new Date().getTime());
   var recordStatus = decision === 'Return for more evidence' ? 'RETURNED' : 'RECORDED';
 
-  appendSignoffLogV1_({
-    decisionId: decisionId,
-    when: new Date(),
-    trainee: trainee,
-    skill: skill,
-    skillId: skillId,
-    decision: decision,
-    decidedBy: viewer.email,
-    decisionDate: today,
-    rationale: why,
-    sourceRow: r,
-    requestId: have || want || ''
-  });
-
-  t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
-  t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
-  t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
-  t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
-  t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
-
+  // 1. The permanent record. If this fails nothing else has been written.
   try {
-    touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why);
-  } catch (eM) {}
+    appendSignoffLogV1_({
+      decisionId: decisionId,
+      when: new Date(),
+      trainee: trainee,
+      skill: skill,
+      skillId: skillId,
+      decision: decision,
+      decidedBy: viewer.email,
+      decisionDate: today,
+      rationale: why,
+      sourceRow: r,
+      requestId: have || want || ''
+    });
+  } catch (eLog) {
+    throw new Error('The permanent sign-off could not be written to ' + PORTAL.TAB.SIGNOFF +
+      ' (' + String((eLog && eLog.message) || eLog) + '). Nothing was written.');
+  }
+
+  // 2. The queue row. The permanent row exists now, so a failure here must say so.
+  try {
+    t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
+    t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
+    t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
+    t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
+    t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
+  } catch (eQ) {
+    forgetTabsV1_();
+    throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
+      ', but queue row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' could not be closed (' +
+      String((eQ && eQ.message) || eQ) + '). Do not decide it again: close that row by hand in ' +
+      'the tracker, marked ' + recordStatus + '.');
+  }
+
+  // 3. The matrix: a convenience so clearance sees the decision before the
+  //    tracker's next rebuild. Its outcome is reported, never assumed.
+  var matrixRows = 0, matrixError = '';
+  try {
+    matrixRows = touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why) || 0;
+  } catch (eM) { matrixError = String((eM && eM.message) || eM); }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120));
 
-  return decision === 'Return for more evidence'
-    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log, matrix updated.'
-    : 'Accepted on the tracker: queue closed, permanent sign-off log, matrix SIGNED OFF.';
+  var msg = decision === 'Return for more evidence'
+    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log written'
+    : 'Accepted on the tracker: queue closed, permanent sign-off log written';
+  if (matrixError) {
+    msg += '. The skills matrix was NOT updated (' + matrixError + '); it will show the ' +
+      'decision after the tracker\'s next matrix rebuild.';
+  } else if (!matrixRows) {
+    msg += '. No matching row on ' + PORTAL.TAB.SKILLS + ' was found to update; the tracker\'s ' +
+      'next matrix rebuild will show it.';
+  } else {
+    msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
+  }
+
+  auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
+    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120), msg);
+  return msg;
 }
 
 /**
@@ -126,7 +178,12 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
  * Ensures an OPEN queue row on the live tracker, then records Approve sign-off
  * (sign-off log + queue RECORDED + matrix SIGNED OFF).
  */
+/** acceptSkillV1, under the portal lock (B-07). */
 function acceptSkillV1(traineeName, skillId, skillName, reason) {
+  return withPortalLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
+}
+
+function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   requireWritableV1_('accept a skill sign-off');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -216,7 +273,7 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
   } catch (eD) {}
 
   var line = queue.headers.map(function (h) {
-    var H = String(h || '').trim().toUpperCase();
+    var H = canonicalHeaderV1_(PORTAL.TAB.QUEUE, h);
     if (H === 'READY DATE' || H === 'LAST EVIDENCE DATE') return new Date();
     if (H === 'TRAINEE') return trainee;
     if (H === 'SKILL ID') return sid;
@@ -243,31 +300,46 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
   if (String(rationale).indexOf(PORTAL_OVERRIDE_MARKER) >= 0) return '';
-  var skills = [];
-  try { skills = skillsForV1_(normNameV1_(trainee)); } catch (e) { return ''; }
-  if (!skills.length) return '';
+  var skills = skillsForV1_(normNameV1_(trainee));
   var hit = null;
   skills.forEach(function (s) {
     if (hit) return;
     if (skillId && s.skillId && String(s.skillId) === String(skillId)) hit = s;
     else if (normNameV1_(s.skill) === normNameV1_(skill)) hit = s;
   });
-  if (!hit) return '';
+  if (!hit) {
+    // No matrix row is not a pass. It used to be: a permanent sign-off was
+    // written for a skill with no row and no evidence, and no override marker.
+    // The rule is unchanged - not READY needs the evidence or an override -
+    // and with no row the evidence is the log, against the catalog minimums.
+    var mins = catalogMinimumsV1_();
+    var m = skillId && mins.ok ? mins.byId[String(skillId)] : null;
+    var catBars = m ? BAR_LABELS_V1.map(function (k) { return { label: k, have: 0, need: m[k] }; }) : [];
+    var logCounts = evidenceCountsForSkillV1_(trainee, skill, skillId);
+    if (catBars.length && logCounts && skillCountsMeetBarsV1_(logCounts, catBars)) return '';
+    return 'There is no row for this skill on ' + PORTAL.TAB.SKILLS + ', so nothing calls it ' +
+      'READY FOR VALIDATION' + (catBars.length ? ' and the evidence log does not meet the catalog minimums' :
+      ' and its catalog minimums cannot be read') + '. Rebuild the matrix in the tracker first, or type ' +
+      PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
+  }
   if (hit.signed) return '';
-  if (/READY FOR VALIDATION/i.test(hit.readiness || '')) return '';
+  if (/^READY FOR VALIDATION$/i.test(String(hit.readiness || '').trim())) return '';
   if (skillBarsMetV1_(hit)) return '';
   var fromLog = evidenceCountsForSkillV1_(trainee, skill, skillId);
   if (fromLog && skillCountsMeetBarsV1_(fromLog, hit.bars)) return '';
   return 'The matrix does not call this READY FOR VALIDATION (it reads "' +
-    (hit.readiness || 'blank') + '"). Run Sync matrix from evidence first, or type ' +
+    (hit.readiness || 'blank') + '"). Rebuild the matrix in the tracker first, or type ' +
     PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
 }
 
+/** Every bar met. A bar whose need is unknown (null) is not met: a gate that
+ *  cannot say what the bar is does not open. */
 function skillBarsMetV1_(hit) {
   var bars = (hit && hit.bars) || [];
   if (!bars.length) return false;
   for (var i = 0; i < bars.length; i++) {
-    if (Number(bars[i].have || 0) < Number(bars[i].need || 0)) return false;
+    if (bars[i].need === null || bars[i].need === undefined) return false;
+    if (Number(bars[i].have || 0) < Number(bars[i].need)) return false;
   }
   return true;
 }
@@ -281,9 +353,10 @@ function skillCountsMeetBarsV1_(counts, bars) {
     FTOs: counts.distinctFtos
   };
   for (var i = 0; i < bars.length; i++) {
+    if (bars[i].need === null || bars[i].need === undefined) return false;
     var have = map[bars[i].label];
     if (have == null) have = 0;
-    if (Number(have) < Number(bars[i].need || 0)) return false;
+    if (Number(have) < Number(bars[i].need)) return false;
   }
   return true;
 }
@@ -360,6 +433,24 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   };
 }
 
+/** The sign-off log row already carrying this REQUEST ID, or null. */
+function signoffForRequestV1_(requestId) {
+  var want = String(requestId || '').trim();
+  if (!want) return null;
+  var t = readTabV1_(PORTAL.TAB.SIGNOFF);
+  if (!t.ok || t.col['REQUEST ID'] === undefined) return null;
+  var hit = null;
+  t.rows.forEach(function (r) {
+    if (hit) return;
+    if (String(r[t.col['REQUEST ID']] == null ? '' : r[t.col['REQUEST ID']]).trim() !== want) return;
+    hit = {
+      decisionId: t.col['DECISION ID'] !== undefined ? String(r[t.col['DECISION ID']] || '').trim() : '',
+      decision: t.col['DECISION'] !== undefined ? String(r[t.col['DECISION']] || '').trim() : ''
+    };
+  });
+  return hit;
+}
+
 function ensureSignoffLogV1_() {
   try {
     var book = targetBookV1_();
@@ -384,7 +475,7 @@ function appendSignoffLogV1_(f) {
   var t = readTabV1_(PORTAL.TAB.SIGNOFF);
   if (!t.ok) throw new Error('No sign-off log.');
   var row = t.headers.map(function (h) {
-    var H = String(h || '').trim().toUpperCase();
+    var H = canonicalHeaderV1_(PORTAL.TAB.SIGNOFF, h);
     if (H === 'DECISION ID') return f.decisionId || '';
     if (H === 'TIMESTAMP' || H === 'SIGN-OFF DATE') return f.when || new Date();
     if (H === 'TRAINEE') return f.trainee || '';
@@ -412,13 +503,14 @@ function appendSignoffLogV1_(f) {
  */
 function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy, decisionDate, rationale) {
   var t = readTabV1_(PORTAL.TAB.SKILLS);
-  if (!t.ok) return;
-  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return;
+  if (!t.ok) return 0;
+  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return 0;
   var norm = normNameV1_(trainee);
   var skillNorm = normNameV1_(skill);
   var by = String(decidedBy || '').trim();
   var when = decisionDate instanceof Date ? decisionDate : new Date();
   var note = String(rationale || '').trim().slice(0, 240);
+  var touched = 0;
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
     var idHit = skillId && t.col['SKILL ID'] !== undefined &&
@@ -443,7 +535,9 @@ function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy
       setCol('SIGNED DATE', '');
       if (note) setCol('DECISION / EVIDENCE NOTE', note);
     }
+    touched++;
   });
+  return touched;
 }
 
 /* ---------------- coaching create ---------------- */
@@ -516,7 +610,8 @@ function createCoachingV1(traineeName, note) {
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120));
+  auditRequiredV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120),
+    'The coaching note for ' + rec.name + ' was filed.');
   return { ok: true, message: 'Coaching filed for ' + rec.name + '.' };
 }
 
@@ -526,7 +621,12 @@ function createCoachingV1(traineeName, note) {
  * One assignment from Field Training. Reuses the same dropdown rebuild and
  * master write as the editor assignFto() path.
  */
+/** assignFtoV1, under the portal lock (B-07). */
 function assignFtoV1(traineeName, ftoName) {
+  return withPortalLockV1_(function () { return assignFtoUnlockedV1_(traineeName, ftoName); });
+}
+
+function assignFtoUnlockedV1_(traineeName, ftoName) {
   requireWritableV1_('assign a training officer');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -567,7 +667,8 @@ function assignFtoV1(traineeName, ftoName) {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto);
+  auditRequiredV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto,
+    s.trainee + ' is now assigned to ' + s.fto + '.');
   return { ok: true, message: s.trainee + ' is now assigned to ' + s.fto + '.' };
 }
 
@@ -610,7 +711,7 @@ function seedSkillMatrixForTraineeV1_(traineeName, level) {
     if (c.id && have['id:' + c.id]) return;
     if (have['sk:' + normNameV1_(c.skill)]) return;
     var row = matrix.headers.map(function (h) {
-      var H = String(h || '').trim().toUpperCase();
+      var H = canonicalHeaderV1_(PORTAL.TAB.SKILLS, h);
       if (H === 'TRAINEE') return name;
       if (H === 'SKILL') return c.skill;
       if (H === 'SKILL ID') return c.id || '';
@@ -694,7 +795,12 @@ function skillAppliesToLevelV1_(c, lvl) {
  * until Field Training owns the full rebuild. Division can run this from the desk
  * so READY skills show up without opening the tracker.
  */
+/** refreshValidationQueueV1, under the portal lock (B-07). */
 function refreshValidationQueueV1() {
+  return withPortalLockV1_(function () { return refreshValidationQueueUnlockedV1_(); });
+}
+
+function refreshValidationQueueUnlockedV1_() {
   requireWritableV1_('refresh the validation queue');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -765,7 +871,7 @@ function refreshValidationQueueV1() {
     var requestId = 'QR-P-' + String(new Date().getTime()) + '-' + added;
 
     var row = queue.headers.map(function (h) {
-      var H = String(h || '').trim().toUpperCase();
+      var H = canonicalHeaderV1_(PORTAL.TAB.QUEUE, h);
       if (H === 'READY DATE' || H === 'LAST EVIDENCE DATE') return lastDate || new Date();
       if (H === 'TRAINEE') return trainee;
       if (H === 'SKILL ID') return skillId;
@@ -784,7 +890,8 @@ function refreshValidationQueueV1() {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added');
+  auditRequiredV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added',
+    added + ' OPEN row(s) were added to ' + PORTAL.TAB.QUEUE + '.');
   return {
     ok: true,
     added: added,
@@ -800,7 +907,12 @@ function refreshValidationQueueV1() {
  * the bars are met. Does not wipe or rebuild the matrix. Optionally refreshes
  * the OPEN queue afterward.
  */
+/** syncMatrixFromEvidenceV1, under the portal lock (B-07). */
 function syncMatrixFromEvidenceV1() {
+  return withPortalLockV1_(function () { return syncMatrixFromEvidenceUnlockedV1_(); });
+}
+
+function syncMatrixFromEvidenceUnlockedV1_() {
   requireWritableV1_('sync the skills matrix from the evidence log');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -815,7 +927,7 @@ function syncMatrixFromEvidenceV1() {
     throw new Error('The matrix is missing TRAINEE. Nothing was written.');
   }
 
-  var updated = 0, markedReady = 0;
+  var updated = 0;
   matrix.rows.forEach(function (r, i) {
     var trainee = String(r[matrix.col['TRAINEE']] || '').trim();
     if (!trainee) return;
@@ -851,27 +963,10 @@ function syncMatrixFromEvidenceV1() {
     if (counts.lastDate) setCol('LAST DATE', counts.lastDate);
     if (counts.stage) setCol('STAGE', counts.stage);
 
-    var needS = cellNumV1_(r, matrix, ['NEED SUCCESSFUL', 'REQUIRED SUCCESSFUL'], 3) || 3;
-    var needI = cellNumV1_(r, matrix, ['NEED INDEPENDENT', 'REQUIRED INDEPENDENT'], 2) || 2;
-    var needD = cellNumV1_(r, matrix, ['NEED DATES', 'REQUIRED DATES'], 2) || 2;
-    var needF = cellNumV1_(r, matrix, ['NEED FTOS', 'REQUIRED FTOS'], 2) || 2;
-    // Live matrix often lacks NEED_* columns — use the same defaults as skillsForV1_.
-    if (matrix.col['NEED SUCCESSFUL'] === undefined &&
-        matrix.col['REQUIRED SUCCESSFUL'] === undefined) {
-      needS = 3; needI = 2; needD = 2; needF = 2;
-    }
-
-    var met = counts.successful >= needS &&
-      counts.independent >= needI &&
-      counts.distinctDates >= needD &&
-      counts.distinctFtos >= needF;
-    if (met && matrix.col['READINESS'] !== undefined &&
-        readiness !== 'READY FOR VALIDATION' &&
-        readiness !== 'SIGNED OFF - REVIEW REQUIRED' &&
-        readiness !== 'LEGACY SIGN-OFF REVIEW REQUIRED') {
-      setCol('READINESS', 'READY FOR VALIDATION');
-      markedReady++;
-    }
+    // READINESS is the tracker's to set (rebuildSkillMatrixV19_ applies the
+    // catalog minimums, outcome order and the unsafe / more-evidence /
+    // revalidation states). This used to overwrite NEEDS REVIEW with READY FOR
+    // VALIDATION from invented thresholds (B-05). Counts only, now.
     if (wrote) updated++;
   });
 
@@ -888,19 +983,19 @@ function syncMatrixFromEvidenceV1() {
     queueMsg = 'Queue refresh skipped: ' + String(eQ.message || eQ);
   }
 
-  auditV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
-    updated + ' row(s) updated, ' + markedReady + ' marked READY, queue +' + added);
+  auditRequiredV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
+    updated + ' row(s) recounted, readiness untouched, queue +' + added,
+    updated + ' matrix row(s) were recounted from the evidence log.');
 
   return {
     ok: true,
     updated: updated,
-    markedReady: markedReady,
+    markedReady: 0,
     queueAdded: added,
-    message: updated
-      ? ('Updated ' + updated + ' matrix row' + (updated === 1 ? '' : 's') +
-         ' from the evidence log' +
-         (markedReady ? ('; marked ' + markedReady + ' READY') : '') +
-         '. ' + queueMsg)
-      : ('No matrix rows needed a recount from the evidence log. ' + queueMsg)
+    message: (updated
+      ? ('Recounted ' + updated + ' matrix row' + (updated === 1 ? '' : 's') +
+         ' from the evidence log. ')
+      : 'No matrix rows needed a recount from the evidence log. ') +
+      'Readiness is left to the tracker\'s matrix rebuild. ' + queueMsg
   };
 }

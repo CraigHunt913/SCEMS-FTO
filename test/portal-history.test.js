@@ -152,6 +152,7 @@ function world(mode) {
   PROPS = {}; SHEETS = {}; LOGS = []; PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
   OPENABLE = { 'STG-BOOK': 'STG_Sandbox', 'PROD-BOOK': 'SCEMS FTPD Tracker' };
   PROPS[PORTAL.PROPERTY_TARGET] = 'STG-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';   // the remembered sandbox (setUpStaging sets this)
   PROPS[PORTAL.PROPERTY_MODE] = mode || PORTAL.MODE_STAGING;
   PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.org';
   PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.org';
@@ -497,14 +498,28 @@ tab(PORTAL.TAB.EVIDENCE,
 TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
 const synced = syncMatrixFromEvidenceV1();
 ok(synced.ok === true && synced.updated >= 1, 'sync updates the matrix from the log: ' + JSON.stringify(synced));
-ok(synced.markedReady >= 1, 'and marks the skill READY when bars are met');
+// portal-2.12.0 (B-05): the portal no longer writes READINESS. It used to mark
+// READY FOR VALIDATION from invented 3/2/2/2 thresholds, overwriting the
+// tracker's NEEDS REVIEW / MORE EVIDENCE / REVALIDATION states. These three
+// assertions used to require that defect; they now require the opposite.
+ok(synced.markedReady === 0, 'and leaves readiness to the tracker (marks nothing READY)');
 const mRow = SHEETS[PORTAL.TAB.SKILLS].g[HR];
-ok(String(mRow[3]) === 'READY FOR VALIDATION', 'readiness is READY FOR VALIDATION: ' + mRow[3]);
+ok(String(mRow[3]) === 'IN PROGRESS', 'readiness is untouched: ' + mRow[3]);
 ok(Number(mRow[5]) >= 3, 'successful reps recounted: ' + mRow[5]);
-ok(synced.queueAdded >= 1, 'OPEN queue row is added after sync');
+ok(synced.queueAdded === 0, 'no OPEN queue row is made for a skill the tracker has not called READY');
+// The gate still opens on evidence alone - against 15 SKILL CATALOG minimums
+// (B-12), not invented ones - and stays shut when no minimum can be read.
+ok(!!portalEvidenceGateV1_('Approve sign-off', 'Jamie Rivers', 'Intubation', 'SK-2',
+  'Evidence thresholds met after sync.'),
+  'with no catalog minimum to compare against, the approve gate does not open on bars');
+tab('15 SKILL CATALOG',
+  ['SKILL ID','DOMAIN','SKILL','EMT REQUIRED','AEMT REQUIRED','PARAMEDIC REQUIRED','ACTIVE',
+   'ALLOWED CONTEXT','MIN SUCCESSFUL REPS','MIN INDEPENDENT REPS','MIN DISTINCT DATES','MIN DISTINCT FTOS'],
+  [['SK-2','Airway','Intubation','No','No','Yes','Yes','Patient care',3,2,2,2]]);
+TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
 ok(!portalEvidenceGateV1_('Approve sign-off', 'Jamie Rivers', 'Intubation', 'SK-2',
   'Evidence thresholds met after sync.'),
-  'approve gate allows when bars/evidence met even before a reload of READY');
+  'approve gate allows when the evidence meets the catalog minimums even before the tracker marks READY');
 
 world();
 as('chief@example.org');
@@ -562,6 +577,10 @@ ok(READS <= 7, 'three full records share one pass over the sources (+ settlement
 
 // the cache must never serve a value that has just been overwritten
 world();
+// The OPEN queue row exists because the matrix called the skill READY; give the
+// fixture that matrix row (a sign-off with no matrix row now needs evidence or
+// an override - D checklist 10.b).
+SHEETS[PORTAL.TAB.SKILLS].g.push(['Jamie Rivers','Intubation','READY FOR VALIDATION','',4,2]);
 as('chief@example.org');
 recordForV1_('Jamie Rivers');
 approveSignoffV1(HR + 1, 'Watched the last attempt myself and it was clean.');

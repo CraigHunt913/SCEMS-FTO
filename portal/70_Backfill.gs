@@ -188,6 +188,7 @@ function backfillPlanAllV1_() {
 /** What would be imported, and what would not. Writes nothing, in any mode,
  *  so this is safe to run against the live tracker. */
 function backfillPreview() {
+  requireOwnerRunV1_('backfillPreview');
   var plans = backfillPlanAllV1_();
   var lines = ['BACKFILL PREVIEW  (read only, nothing was written)', '',
                'Target : ' + safeTargetNameV1_(),
@@ -236,6 +237,7 @@ function safeTargetNameV1_() {
  *  Idempotent: a response already carrying its id in the destination tab is
  *  skipped, so running this twice adds nothing the second time. */
 function backfillIntoStaging() {
+  requireOwnerRunV1_('backfillIntoStaging');
   requireStagingV1_('import historical form responses');
 
   var plans = backfillPlanAllV1_();

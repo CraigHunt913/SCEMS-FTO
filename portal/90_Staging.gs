@@ -46,6 +46,7 @@ function archiveStagingBookV1_(id, reason) {
 }
 
 function setUpStaging(forceNew) {
+  requireOwnerRunV1_('setUpStaging');
   var wantNew = String(forceNew || '').trim().toUpperCase() === 'NEW';
   var props = PropertiesService.getScriptProperties();
   var existingId = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
@@ -95,7 +96,9 @@ function setUpStaging(forceNew) {
     return sh;
   }
 
-  var d = function (s) { return new Date(s); };
+  // Noon local on the day written. new Date('2026-08-17') is UTC midnight,
+  // which is the evening before in the script's zone (C's D12).
+  var d = function (s) { var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); };
 
   tab(PORTAL.TAB.MASTER,
     ['TRAINEE','EMPLOYEE ID','LEVEL','ENTRY PROFILE','ASSIGNED FTO','START DATE',
@@ -135,20 +138,44 @@ function setUpStaging(forceNew) {
 
   tab(PORTAL.TAB.EVAL,
     ['TIMESTAMP','FTO','TRAINEE','LEVEL','PHASE','SHIFT DATE','ASSESSMENT','TREATMENT',
-     'COMMUNICATION','DOCUMENTATION','SCENE LEADERSHIP','PROFESSIONALISM','STRENGTH','IMPROVE'],
+     'COMMUNICATION','DOCUMENTATION','SCENE LEADERSHIP','PROFESSIONALISM','STRENGTH','IMPROVE',
+     'CLINICAL DISAGREEMENT'],
     [
       [d('2026-08-18'),'Dana Whitlock','Jamie Rivers','Paramedic','Phase 2', d('2026-08-18'),4,4,3,3,4,5,
        'Ran the airway on a long resuscitation without prompting and kept the crew calm throughout.',
-       'Radio reports are still rushed. Practise the handover out loud before keying up.'],
+       'Radio reports are still rushed. Practise the handover out loud before keying up.', 'Yes'],
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,3,3,4,
        'Applied a tourniquet quickly and correctly on a chaotic scene.',
-       'Slow down the primary survey. Say the findings out loud.'],
+       'Slow down the primary survey. Say the findings out loud.', 'No'],
       // Deliberately the same day as the row above. The portal flags the pair
       // and keeps both, which is what it does with a real double submission.
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,4,3,4,
        'Second submission for the same shift. Documentation rating corrected after review.',
-       'Same as above. Filed again because the first had the wrong rating.']
+       'Same as above. Filed again because the first had the wrong rating.', 'No']
     ]);
+
+  // The tracker's 72-hour decision queue, in the layout the tracker writes,
+  // with the item Jamie's 08-18 evaluation would have raised for the Medical
+  // Director. And the decision record tab, empty: Priya (Advanced EMT, Phase
+  // 4) cannot be cleared until both keys are filed there.
+  tab(PORTAL.TAB.DECISION_QUEUE,
+    ['Raised','TRAINEE','What it is','OWNER','Due','DECISION','DECIDED BY','Decided on','STATUS'],
+    [[d('2026-08-18'),'Jamie Rivers','Clinical disagreement : Medical Director review',
+      'Division Chief of Training', d('2026-08-21'),'','','','']]);
+  tab(PORTAL.TAB.DECISIONS,
+    ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'], []);
+
+  // Skill minimums, shaped like the live catalog (every live row is 1/1/1/1).
+  tab(PORTAL_CATALOG_TAB,
+    ['SKILL ID','DOMAIN','SKILL','EMT REQUIRED','AEMT REQUIRED','PARAMEDIC REQUIRED','ACTIVE',
+     'ALLOWED CONTEXT','MIN SUCCESSFUL REPS','MIN INDEPENDENT REPS','MIN DISTINCT DATES','MIN DISTINCT FTOS'],
+    [['SK-1','Vascular','IV access','No','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-2','Airway','Intubation','No','No','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-3','Cardiac','12-lead acquisition','No','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-4','Trauma','Needle decompression','No','No','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-5','Airway','Bag-valve-mask','Yes','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-6','Trauma','Tourniquet','Yes','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-7','Vascular','Vascular access','No','Yes','Yes','Yes','Patient care',1,1,1,1]]);
 
   tab(PORTAL.TAB.REFLECT, ['TIMESTAMP','TRAINEE','WHAT WENT WELL','WHAT WAS HARD','WHAT I WANT TO WORK ON'],
     [[d('2026-08-11'),'Jamie Rivers','The arrest finally felt like it clicked.',
@@ -230,6 +257,7 @@ function setUpStaging(forceNew) {
 /** Lets one account preview another role while testing in staging.
  *  Refuses outside staging, so it can never become a production backdoor. */
 function switchRoleForTestingV1(role) {
+  requireOwnerRunV1_('switchRoleForTestingV1');
   requireStagingV1_('switch role');
   var r = String(role || '').toUpperCase();
   var props = PropertiesService.getScriptProperties();
@@ -263,6 +291,7 @@ function switchRoleForTestingV1(role) {
 
 /** Where is this portal pointed, and can it write. Read-only. */
 function portalStatusV1() {
+  requireOwnerRunV1_('portalStatusV1');
   var id = '';
   try { id = targetIdV1_(); } catch (e) { id = '(not set)'; }
   var msg = 'PORTAL STATUS\n\n' +
@@ -283,8 +312,8 @@ function portalStatusV1() {
  *  All of them refuse outside staging.
  * ---------------------------------------------------------------- */
 
-function viewAsTrainee()    { return switchRoleForTestingV1('TRAINEE'); }
-function viewAsFTO()        { return switchRoleForTestingV1('FTO'); }
-function viewAsDivision()   { return switchRoleForTestingV1('DIVISION'); }
-function viewAsSupervisor() { return switchRoleForTestingV1('SUPERVISOR'); }
-function viewAsMedical()    { return switchRoleForTestingV1('MEDICAL'); }
+function viewAsTrainee()    { requireOwnerRunV1_('viewAsTrainee'); return switchRoleForTestingV1('TRAINEE'); }
+function viewAsFTO()        { requireOwnerRunV1_('viewAsFTO'); return switchRoleForTestingV1('FTO'); }
+function viewAsDivision()   { requireOwnerRunV1_('viewAsDivision'); return switchRoleForTestingV1('DIVISION'); }
+function viewAsSupervisor() { requireOwnerRunV1_('viewAsSupervisor'); return switchRoleForTestingV1('SUPERVISOR'); }
+function viewAsMedical()    { requireOwnerRunV1_('viewAsMedical'); return switchRoleForTestingV1('MEDICAL'); }

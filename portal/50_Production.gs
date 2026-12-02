@@ -27,6 +27,7 @@ var PORTAL_PROD_ID_PROPERTY = 'PORTAL_PRODUCTION_SPREADSHEET_ID';
  *  It is not stored in this file, so a copy of this code cannot reach your
  *  production data on its own. */
 function pointAtProductionReadOnly() {
+  requireOwnerRunV1_('pointAtProductionReadOnly');
   var props = PropertiesService.getScriptProperties();
   var raw = String(props.getProperty(PORTAL_PROD_ID_PROPERTY) || '').trim();
   if (!raw) {
@@ -97,6 +98,7 @@ function pointAtProductionReadOnly() {
  *
  *  It refuses if going live would only mean a live empty portal. */
 function goLive() {
+  requireOwnerRunV1_('goLive');
   var props = PropertiesService.getScriptProperties();
   var mode = safeModeV1_();
 
@@ -105,10 +107,15 @@ function goLive() {
     throw new Error('This portal is not pointed at anything yet. Run START. ' +
       'Nothing was changed.');
   }
-  if (mode === PORTAL.MODE_STAGING) {
+  if (mode === PORTAL.MODE_STAGING || targetIsStagingBookV1_()) {
     throw new Error('This portal is pointed at the practice spreadsheet, not ' +
       'your tracker. Writes already work here. Run pointAtProductionReadOnly() ' +
       'first, look at what it can see, then run goLive(). Nothing was changed.');
+  }
+  if (!modeIsSetV1_()) {
+    throw new Error('PORTAL_MODE is not set, so this portal is read only by default. ' +
+      'Run pointAtProductionReadOnly() first, look at what it can see, then run ' +
+      'goLive(). Nothing was changed.');
   }
   if (mode === PORTAL.MODE_LIVE) {
     return noteV1_('Already live.\n\nSpreadsheet : ' + safeTargetNameV1_() +
@@ -124,6 +131,8 @@ function goLive() {
     // reason to refuse the mode, it is a thing to do on the way in.
     if (tn === PORTAL.TAB.COACHING || tn === PORTAL.TAB.AUDIT ||
         tn === PORTAL.TAB.ACKS) return;
+    // Read tolerantly where used; never a reason to refuse the mode.
+    if (portalTabIsTolerantV1_(tn)) return;
     if (!readTabV1_(tn).ok) missing.push(tn);
   });
   if (missing.length) {
@@ -247,6 +256,7 @@ function ensureAuditLogV1_() {
 
 /** Back to look-but-do-not-touch, on the same spreadsheet. */
 function goReadOnly() {
+  requireOwnerRunV1_('goReadOnly');
   var props = PropertiesService.getScriptProperties();
   if (safeModeV1_() === PORTAL.MODE_STAGING) {
     return noteV1_('This portal is on the practice spreadsheet. Nothing here ' +
@@ -264,6 +274,7 @@ function goReadOnly() {
 
 /** Go back to the sandbox. */
 function pointAtStaging() {
+  requireOwnerRunV1_('pointAtStaging');
   var props = PropertiesService.getScriptProperties();
   var id = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
   if (!id) {
@@ -280,6 +291,7 @@ function pointAtStaging() {
 /** A read-only report on whether the portal can serve the target it is
  *  pointed at. It opens tabs and forms and reports. It changes nothing. */
 function productionReadinessCheck() {
+  requireOwnerRunV1_('productionReadinessCheck');
   var lines = [];
   function say(s) { lines.push(s); }
 
@@ -301,7 +313,7 @@ function productionReadinessCheck() {
   // COACHING and AUDIT are the portal's own, not part of the tracker. Against
   // a live book it cannot create them and does not try. Reporting them as
   // "missing" alongside a real source tab reads as breakage when it is not.
-  var optional = [PORTAL.TAB.COACHING, PORTAL.TAB.AUDIT];
+  var optional = [PORTAL.TAB.COACHING, PORTAL.TAB.AUDIT].concat(PORTAL_TOLERANT_TABS_V1);
   var missing = [], absentOptional = [];
   Object.keys(PORTAL.TAB).forEach(function (k) {
     var name = PORTAL.TAB[k];
@@ -400,7 +412,7 @@ function productionReadinessCheck() {
 }
 
 /** Where is this portal pointed and what can it do. Safe to run any time. */
-function whereAmI() { return portalStatusV1(); }
+function whereAmI() { requireOwnerRunV1_('whereAmI'); return portalStatusV1(); }
 
 /** Every setting this portal reads, what it holds, and what it means.
  *
@@ -409,6 +421,7 @@ function whereAmI() { return portalStatusV1(); }
  *  written to. This is the screen that makes that visible instead of leaving
  *  it to be remembered. Read only. */
 function showSettings() {
+  requireOwnerRunV1_('showSettings');
   var props = PropertiesService.getScriptProperties();
   function get(k) { return String(props.getProperty(k) || ''); }
   function nameOf(id) {
@@ -526,6 +539,7 @@ function portalPublicUrlV1_() {
  * Example: setPortalShortAddress('https://sites.google.com/view/scemsfieldtraininghub/home')
  */
 function setPortalShortAddress(url) {
+  requireOwnerRunV1_('setPortalShortAddress');
   var u = String(url == null ? '' : url).trim();
   if (!u) {
     throw new Error('Paste the short https address (Sites page or county link). ' +
@@ -547,6 +561,7 @@ function setPortalShortAddress(url) {
 
 /** Forget the short address; portalAddress() falls back to the deployment URL. */
 function clearPortalShortAddress() {
+  requireOwnerRunV1_('clearPortalShortAddress');
   PropertiesService.getScriptProperties().deleteProperty(PORTAL.PROPERTY_PUBLIC_URL);
   return noteV1_('Short portal address cleared.\n\n' +
     'People will see the long deployment URL until you set another with ' +
@@ -558,6 +573,7 @@ function clearPortalShortAddress() {
  * Safe to run any time. Writes nothing.
  */
 function portalAddress() {
+  requireOwnerRunV1_('portalAddress');
   var shortAddr = '';
   try {
     shortAddr = String(PropertiesService.getScriptProperties()

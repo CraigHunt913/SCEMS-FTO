@@ -88,6 +88,7 @@ function tab(name, headers, rows) {
 function world() {
   PROPS = {}; SHEETS = {}; PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
   PROPS[PORTAL.PROPERTY_TARGET] = 'STG-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';   // the remembered sandbox (setUpStaging sets this)
   PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_STAGING;
   PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.org';
   PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.org';

@@ -176,6 +176,7 @@ if (loaded) {
     SHEETS[name] = new FakeSheet(name, g);
   }
   PROPS[PORTAL.PROPERTY_TARGET] = 'STG-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';   // the remembered sandbox (setUpStaging sets this)
   PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_STAGING;
   PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.org';
   tab(PORTAL.TAB.MASTER,

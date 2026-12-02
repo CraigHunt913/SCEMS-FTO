@@ -160,6 +160,7 @@ function addFtoPlanV1_(requests) {
 
 /** The before picture. Writes nothing. */
 function addFtoBeforeAndAfter() {
+  requireOwnerRunV1_('addFtoBeforeAndAfter');
   var p = addFtoPlanV1_();
   var L = ['ADDING SOMEBODY TO THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -225,6 +226,7 @@ function addFtoBodyV1_(p, L, done) {
 
 /** Puts them on the roster. Appends; touches no existing row. */
 function addFto() {
+  requireOwnerRunV1_('addFto');
   var p = addFtoPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -340,7 +342,12 @@ function applyAddFtoPlanV1_(p, L) {
  * Training Division adds an FTO from Field Training.
  * Writes one row to 22 FTO ROSTER and refreshes FTO LIST choices on forms.
  */
+/** addFtoV1, under the portal lock (B-07). */
 function addFtoV1(payload) {
+  return withPortalLockV1_(function () { return addFtoUnlockedV1_(payload); });
+}
+
+function addFtoUnlockedV1_(payload) {
   requireWritableV1_('add an FTO');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -367,12 +374,16 @@ function addFtoV1(payload) {
   }
   if (!plan.add.length) throw new Error('Nothing to add.');
 
+  LAST_FORM_SYNC_V1 = null;
   applyAddFtoPlanV1_(plan);
-  auditV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email);
+  var sync = LAST_FORM_SYNC_V1;
+  auditRequiredV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.ROSTER + '.');
   return {
     ok: true,
     name: req.name,
-    message: req.name + ' is on the FTO roster and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is on the FTO roster. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 
@@ -400,6 +411,7 @@ function writeAddFtoManifestV1_(rows) {
  *  their own in it - a note, a qualification, an employee number - it is
  *  theirs and it stays. */
 function undoAddFto() {
+  requireOwnerRunV1_('undoAddFto');
   var t = readTabV1_(PORTAL_ADD_FTO_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added anybody to the roster.');
@@ -469,5 +481,5 @@ function undoAddFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_JOINED() { return addFto(); }
-function UNDO_SOMEBODY_JOINING() { return undoAddFto(); }
+function SOMEBODY_JOINED() { requireOwnerRunV1_('SOMEBODY_JOINED'); return addFto(); }
+function UNDO_SOMEBODY_JOINING() { requireOwnerRunV1_('UNDO_SOMEBODY_JOINING'); return undoAddFto(); }

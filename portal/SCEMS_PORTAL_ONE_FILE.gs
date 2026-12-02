@@ -1,6 +1,6 @@
 /**
- * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build def8f587
+ * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
+ * Build f80c8b0e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -34,7 +34,7 @@
  */
 
 var PORTAL = Object.freeze({
-  VERSION: 'portal-2.11.0',
+  VERSION: 'portal-2.12.0',
   PROPERTY_TARGET: 'PORTAL_TARGET_SPREADSHEET_ID',
   PROPERTY_MODE: 'PORTAL_MODE',
   /** Short link people should open (Sites page or county vanity). */
@@ -71,7 +71,14 @@ var PORTAL = Object.freeze({
     ROSTER:     '22 FTO ROSTER',
     COACHING:   'PORTAL COACHING',
     AUDIT:      'PORTAL AUDIT',
-    ACKS:       'PORTAL ACKNOWLEDGEMENTS'
+    ACKS:       'PORTAL ACKNOWLEDGEMENTS',
+    /** The tracker's 72-hour decision queue. Read only, tolerantly: the live
+     *  header row sits one column off from E onward (A-D04), so it is read by
+     *  the positions the tracker writes, with the header as a cross-check. */
+    DECISION_QUEUE: '12 DECISION QUEUE',
+    /** Every Training Decision Record filing, one row per filer. Read only:
+     *  the two-key release check (B-02) reads it. */
+    DECISIONS:  '16 DECISIONS RAW'
   }),
 
   HEADER_ROW: 4,
@@ -85,6 +92,14 @@ var PORTAL = Object.freeze({
     NONE:       'NONE'
   })
 });
+
+/** Tracker tabs the portal reads but never requires, writes, renames or
+ *  merges. Their absence is said where they are used (the release check, the
+ *  Medical Director's screen); it is never a reason to refuse a mode. */
+var PORTAL_TOLERANT_TABS_V1 = ['12 DECISION QUEUE', '16 DECISIONS RAW'];
+function portalTabIsTolerantV1_(name) {
+  return PORTAL_TOLERANT_TABS_V1.indexOf(String(name || '')) >= 0;
+}
 
 /** A spreadsheet id out of whatever got pasted.
  *
@@ -105,29 +120,124 @@ function spreadsheetIdFromV1_(input) {
   return buried ? buried[0] : '';
 }
 
+/** An error the page can act on: refreshV1 hands `portalCode` to the page as
+ *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED'). */
+function portalBookErrorV1_(code, message) {
+  var e = new Error(message);
+  e.portalCode = code;
+  return e;
+}
+
 /** The spreadsheet this portal is pointed at. Throws rather than guessing. */
 function targetIdV1_() {
   var raw = String(PropertiesService.getScriptProperties()
     .getProperty(PORTAL.PROPERTY_TARGET) || '').trim();
   if (!raw) {
-    throw new Error('This portal is not pointed at a spreadsheet yet. Run ' +
-      'setUpStaging() once from the script editor; it builds a staging copy ' +
-      'with invented people and points the portal at that.');
+    throw portalBookErrorV1_('NOT_CONFIGURED',
+      'This portal is not pointed at a spreadsheet yet, so there is nothing it can ' +
+      'show. The owner runs setUpStaging() once from the script editor (a staging ' +
+      'copy with invented people), or pointAtProductionReadOnly() for the tracker.');
   }
   var id = spreadsheetIdFromV1_(raw);
   if (!id) {
-    throw new Error('The portal is pointed at "' + raw + '", and there is no ' +
+    throw portalBookErrorV1_('NOT_CONFIGURED',
+      'The portal is pointed at "' + raw + '", and there is no ' +
       'spreadsheet id in that. Paste the address of the spreadsheet, or its ' +
       'id, into ' + PORTAL.PROPERTY_TARGET + '.');
   }
   return id;
 }
 
-function targetBookV1_() { return SpreadsheetApp.openById(targetIdV1_()); }
+/** The tracker, opened once per execution - or a typed error saying why not.
+ *
+ *  This used to be a bare openById whose failure every reader caught and
+ *  turned into "that tab is not here". A tracker that had been trashed,
+ *  deleted or unshared therefore rendered as an empty programme: zero active
+ *  trainees, no open concerns, and every training officer told they were not
+ *  on the roster. A missing TAB is still a warning; a missing BOOK is an error
+ *  that stops the screen, because nothing on it would be true.
+ *
+ *  A file in the Drive trash can still open until Google purges it, and then
+ *  shows a frozen copy as if it were current. So the trash is checked first,
+ *  where Drive will say. */
+var BOOK_MEMO_KEY_V1 = '\u0000target-book';
+function targetBookV1_() {
+  var id = targetIdV1_();
+  var memo = (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  if (memo && memo.id === id) {
+    if (memo.error) throw memo.error;
+    return memo.book;
+  }
+  var out = { id: id, book: null, error: null };
+  var trashed = bookTrashStateV1_(id);
+  if (trashed.trashed) {
+    out.error = portalBookErrorV1_('BOOK_TRASHED',
+      'The tracker spreadsheet' + (trashed.name ? ' "' + trashed.name + '"' : '') +
+      ' is in the Google Drive trash, so nothing it holds is current and nothing is ' +
+      'shown. The owner must restore it (Drive > Trash > Restore) or point the portal ' +
+      'at the spreadsheet that replaced it. Drive deletes trashed files for good after ' +
+      'about 30 days.');
+  } else {
+    try { out.book = SpreadsheetApp.openById(id); }
+    catch (e) {
+      out.error = portalBookErrorV1_('BOOK_UNAVAILABLE',
+        'The tracker spreadsheet cannot be opened (' + String((e && e.message) || e) +
+        '). It may have been deleted, or its sharing changed. Nothing is shown rather ' +
+        'than an empty programme. Tell the owner of this portal.');
+    }
+  }
+  if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
+  if (out.error) throw out.error;
+  return out.book;
+}
 
+/** Is this file in the Drive trash? Only when Drive is there to say; a Drive
+ *  failure here is not evidence either way, and openById decides the rest. */
+function bookTrashStateV1_(id) {
+  try {
+    if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
+    var f = DriveApp.getFileById(id);
+    if (!f || typeof f.isTrashed !== 'function') return { trashed: false };
+    if (!f.isTrashed()) return { trashed: false };
+    var name = '';
+    try { name = String(f.getName() || ''); } catch (eN) {}
+    return { trashed: true, name: name };
+  } catch (e) { return { trashed: false }; }
+}
+
+/** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
+ *
+ *  It used to fall back to STAGING, which is the mode that writes. A deleted
+ *  or never-set property therefore unlocked writes and the staging-only tools
+ *  (role switching, which writes email cells) against whatever spreadsheet the
+ *  portal happened to be pointed at - including the live tracker. A missing
+ *  setting must fail closed, so it now means look-but-do-not-touch. */
 function modeV1_() {
-  return String(PropertiesService.getScriptProperties()
-    .getProperty(PORTAL.PROPERTY_MODE) || PORTAL.MODE_STAGING).toUpperCase();
+  var raw = String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim().toUpperCase();
+  return raw || PORTAL.MODE_PRODUCTION;
+}
+
+/** Was the mode actually chosen, or is modeV1_() answering a blank property? */
+function modeIsSetV1_() {
+  return !!String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim();
+}
+
+/** The sandbox setUpStaging() built and remembered, or ''. */
+function stagingBookIdV1_() {
+  return spreadsheetIdFromV1_(PropertiesService.getScriptProperties()
+    .getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
+}
+
+/** Is the portal pointed at that remembered sandbox? False when no target is
+ *  set, when no sandbox is remembered, or when they differ. */
+function targetIsStagingBookV1_() {
+  var staging = stagingBookIdV1_();
+  if (!staging) return false;
+  var target = '';
+  try { target = targetIdV1_(); } catch (e) { return false; }
+  return target === staging;
 }
 
 /* ---------------------------------------------------------------- *
@@ -159,14 +269,19 @@ function modeV1_() {
  *  never be pointed at real records.
  * ---------------------------------------------------------------- */
 
-/** May the portal's everyday actions write? True in STAGING and LIVE. */
+/** May the portal's everyday actions write? True in LIVE, and in STAGING
+ *  only while it is pointed at the remembered sandbox. */
 function mayWriteV1_() {
-  var m = modeV1_();
-  return m === PORTAL.MODE_STAGING || m === PORTAL.MODE_LIVE;
+  return isPracticeV1_() || isLiveV1_();
 }
 
-/** Is this made-up data? True only in STAGING. */
-function isPracticeV1_() { return modeV1_() === PORTAL.MODE_STAGING; }
+/** Is this made-up data? True only in STAGING mode AND only when the target
+ *  is the sandbox setUpStaging() built. The mode alone is a property anyone
+ *  with the editor can type; it is not evidence that the spreadsheet behind
+ *  it is a sandbox. STAGING pointed at anything else is treated as read only. */
+function isPracticeV1_() {
+  return modeV1_() === PORTAL.MODE_STAGING && targetIsStagingBookV1_();
+}
 
 /** Is this the real tracker with its everyday actions switched on? */
 function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
@@ -174,9 +289,40 @@ function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
 /** Refuses, loudly, when an everyday action is attempted in a read-only mode. */
 function requireWritableV1_(what) {
   if (mayWriteV1_()) return;
+  if (modeV1_() === PORTAL.MODE_STAGING) {
+    throw new Error('Refusing to ' + what + '. This portal is in STAGING mode but ' +
+      'is not pointed at the remembered staging sandbox, so it is treated as read ' +
+      'only. Run pointAtStaging() or setUpStaging() to practise.');
+  }
   throw new Error('Refusing to ' + what + '. This portal is in ' + modeV1_() +
     ' mode, which is read only. Run goLive() to switch the real tracker on, ' +
     'or pointAtStaging() to practise first.');
+}
+
+/** Refuses unless the script's OWNER is running this from the editor.
+ *
+ *  Apps Script lets a browser call every top-level function whose name does
+ *  not end in "_" through google.script.run, and this web app executes as
+ *  the owner. So a function that switches mode, repoints the portal, edits
+ *  the roster or undoes a run is, without this line, a button any signed-in
+ *  visitor can press from the browser console - and it runs with the
+ *  owner's authority.
+ *
+ *  The web actions the page actually calls are listed in Index.html and each
+ *  re-checks the visitor's role. Everything else public is an editor tool,
+ *  and its first line is this. In the editor the person running the function
+ *  IS the effective user; on the web app the effective user is the owner
+ *  whoever is looking, and the active user is the visitor (or nobody). */
+function requireOwnerRunV1_(what) {
+  var active = activeUserV1_();
+  var effective = '';
+  try {
+    effective = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+  } catch (e) { effective = ''; }
+  if (active && effective && active === effective) return active;
+  throw new Error('Refusing to run ' + (what || 'that') + '. It is an editor tool: only ' +
+    'the owner of this script may run it, from the Apps Script editor. It cannot be ' +
+    'called from the web page. Nothing was changed.');
 }
 
 /** Refuses anything that must only ever touch made-up data.
@@ -188,7 +334,8 @@ function requireWritableV1_(what) {
 function requireStagingV1_(what) {
   if (isPracticeV1_()) return;
   throw new Error('Refusing to ' + what + '. That only ever runs against the ' +
-    'practice spreadsheet, and this portal is pointed at ' + modeV1_() +
+    'practice spreadsheet, and this portal is in ' + modeV1_() + ' mode' +
+    (modeV1_() === PORTAL.MODE_STAGING ? ' pointed at something other than the remembered sandbox' : '') +
     '. Run pointAtStaging() first.');
 }
 
@@ -218,6 +365,7 @@ function requireStagingV1_(what) {
  */
 
 function START() {
+  requireOwnerRunV1_('START');
   var L = [];
   function say(s) { L.push(s === undefined ? '' : s); }
   function rule() { say('---------------------------------------------------------'); }
@@ -283,6 +431,7 @@ function START() {
   Object.keys(PORTAL.TAB).forEach(function (k) {
     var tn = PORTAL.TAB[k];
     if (tn === PORTAL.TAB.COACHING || tn === PORTAL.TAB.AUDIT) return;
+    if (portalTabIsTolerantV1_(tn)) return;
     if (!readTabV1_(tn).ok) missingTabs.push(tn);
   });
   if (missingTabs.length) {
@@ -590,25 +739,25 @@ function START() {
  * ---------------------------------------------------------------- */
 
 /** What is set, what it is pointed at, whether it can write. */
-function WHERE_AM_I() { return showSettings(); }
+function WHERE_AM_I() { requireOwnerRunV1_('WHERE_AM_I'); return showSettings(); }
 
 /** Short portal link for the crew (and how to set one). */
-function PORTAL_ADDRESS() { return portalAddress(); }
+function PORTAL_ADDRESS() { requireOwnerRunV1_('PORTAL_ADDRESS'); return portalAddress(); }
 
 /** Everything that is wrong, in one report. */
-function CHECK_EVERYTHING() { return productionReadinessCheck(); }
+function CHECK_EVERYTHING() { requireOwnerRunV1_('CHECK_EVERYTHING'); return productionReadinessCheck(); }
 
 /** Put the addresses on the roster so training officers can sign in. */
-function FIX_THE_ROSTER() { return applyRosterEmails(); }
+function FIX_THE_ROSTER() { requireOwnerRunV1_('FIX_THE_ROSTER'); return applyRosterEmails(); }
 
 /** Undo the last thing FIX_THE_ROSTER did. */
-function UNDO_THE_ROSTER() { return undoRosterEmails(); }
+function UNDO_THE_ROSTER() { requireOwnerRunV1_('UNDO_THE_ROSTER'); return undoRosterEmails(); }
 
 /** What has been submitted that nothing has read. */
-function WHAT_IS_WAITING() { return unprocessedResponses(); }
+function WHAT_IS_WAITING() { requireOwnerRunV1_('WHAT_IS_WAITING'); return unprocessedResponses(); }
 
 /** Somebody changed their name. Set PORTAL_RENAME first. */
-function FIX_A_NAME_EVERYWHERE() { return applyRename(); }
+function FIX_A_NAME_EVERYWHERE() { requireOwnerRunV1_('FIX_A_NAME_EVERYWHERE'); return applyRename(); }
 
 /** Everything left, in one go.
  *
@@ -624,6 +773,7 @@ function FIX_A_NAME_EVERYWHERE() { return applyRename(); }
  *  It does NOT touch the tracker's own script, and it does NOT deploy - a
  *  deployment is a click in a menu no code can reach. */
 function FINISH() {
+  requireOwnerRunV1_('FINISH');
   var L = [];
   function say(s) { L.push(s === undefined ? '' : s); }
   function rule() { say('---------------------------------------------------------'); }
@@ -741,13 +891,13 @@ function FINISH() {
 }
 
 /** The deployment settings, and how to check it actually worked. */
-function GO_LIVE() { return START(); }
+function GO_LIVE() { requireOwnerRunV1_('GO_LIVE'); return START(); }
 
 /** Somebody left the service. Set PORTAL_RETIRE first. Nothing is deleted. */
-function SOMEBODY_LEFT_THE_SERVICE() { return retireFto(); }
+function SOMEBODY_LEFT_THE_SERVICE() { requireOwnerRunV1_('SOMEBODY_LEFT_THE_SERVICE'); return retireFto(); }
 
 /** Undo the last thing SOMEBODY_LEFT_THE_SERVICE did. */
-function UNDO_SOMEBODY_LEAVING() { return unretireFto(); }
+function UNDO_SOMEBODY_LEAVING() { requireOwnerRunV1_('UNDO_SOMEBODY_LEAVING'); return unretireFto(); }
 
 
 /* ======================================================================
@@ -950,6 +1100,45 @@ HEADER_ALIASES_BY_TAB_V1['19 SKILL EVIDENCE LOG'] = {
   'PROMPTING NEEDED': 'PROMPTING',
   'LEVEL THEN': 'LEVEL AT EVENT'
 };
+
+/** The canonical name of one header on one tab: upper-cased, spaces
+ *  collapsed, and the tracker's plain-English label mapped back through
+ *  HEADER_ALIASES_BY_TAB_V1. Writers use this so a row lands under the
+ *  renamed headers too - the sign-off writer matched 'RATIONALE' by its raw
+ *  text and the live column is 'Reason given', so the typed reason was
+ *  dropped from the permanent record (B-06). */
+function canonicalHeaderV1_(tabName, header) {
+  var H = String(header == null ? '' : header).trim().toUpperCase().replace(/\s+/g, ' ');
+  var plan = HEADER_ALIASES_BY_TAB_V1[tabName];
+  return (plan && plan[H]) ? plan[H] : H;
+}
+
+/* ---------------- one writer at a time (B-07, D13) ---------------- */
+/* The record writers read a row, check it, then write. Two executions doing
+   that at once both pass the check: two approvals of one request each wrote
+   a permanent sign-off row. The portal is a separate script from the tracker,
+   so the tracker's lock never covered it. Each such writer now runs under
+   this project's script lock, with the tabs read fresh once it is held. */
+var PORTAL_LOCK_DEPTH_V1 = 0;
+function withPortalLockV1_(fn) {
+  if (PORTAL_LOCK_DEPTH_V1 > 0) return fn();      // already held by this execution
+  var lock = null;
+  if (typeof LockService !== 'undefined' && LockService && LockService.getScriptLock) {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      throw new Error('Someone else is saving a change in Field Training right now, so ' +
+        'nothing was written. Try again in a moment.');
+    }
+  }
+  PORTAL_LOCK_DEPTH_V1++;
+  try {
+    forgetTabsV1_();                               // read what is there NOW, not before the lock
+    return fn();
+  } finally {
+    PORTAL_LOCK_DEPTH_V1--;
+    if (lock) { try { lock.releaseLock(); } catch (eR) {} }
+  }
+}
 
 function applyHeaderAliasesV1_(tabName, col) {
   var plan = HEADER_ALIASES_BY_TAB_V1[tabName];
@@ -1155,7 +1344,12 @@ function portalPeopleV1_() {
  *  The cache is dropped after any write, so nothing reads a value it has just
  *  changed. */
 var TAB_CACHE_V1 = {};
-function forgetTabsV1_() { TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; }
+function forgetTabsV1_() {
+  // The opened book (and its trash check) outlives a write; the tab data does not.
+  var book = TAB_CACHE_V1 ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
+  if (book && !book.error) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = book;
+}
 
 function readTabV1_(tabName) {
   if (Object.prototype.hasOwnProperty.call(TAB_CACHE_V1, tabName)) return TAB_CACHE_V1[tabName];
@@ -1264,8 +1458,10 @@ function rowSourceV1_(t, index) {
 }
 
 function readTabUncachedV1_(tabName) {
-  var sh;
-  try { sh = targetBookV1_().getSheetByName(tabName); } catch (e) { sh = null; }
+  // A book that cannot be opened throws (targetBookV1_ says why, with a code).
+  // Only a TAB that is not there comes back ok:false - the two used to look
+  // identical, which is how an unreachable tracker became a page of zeros.
+  var sh = targetBookV1_().getSheetByName(tabName);
   if (!sh) return { ok: false, sheet: null, headers: [], col: {}, rows: [], firstDataRow: 0 };
   var hr = PORTAL.HEADER_ROW;
   var lastCol = Math.max(sh.getLastColumn(), 1);
@@ -1393,9 +1589,57 @@ function cellNumV1_(r, t, names, fallback) {
   return fallback || 0;
 }
 
+/* What a skill needs before it is ready: the minimums on 15 SKILL CATALOG
+   (B-12). The portal used to invent 3 / 2 / 2 / 2 whenever the matrix had no
+   NEED columns - which it never has in production, where every catalog skill
+   asks for 1 / 1 / 1 / 1 - so every bar on every screen was wrong. Now a need
+   comes from the matrix's own NEED column, else the catalog row for that
+   SKILL ID, else nowhere: the bar shows the count with need:null rather than
+   a number nobody set. */
+var BAR_NEED_HEADERS_V1 = {
+  Successful:  { matrix: ['NEED SUCCESSFUL', 'REQUIRED SUCCESSFUL', 'SUCCESSFUL NEED'],
+                 catalog: ['MIN SUCCESSFUL REPS', 'MIN SUCCESSFUL'] },
+  Independent: { matrix: ['NEED INDEPENDENT', 'REQUIRED INDEPENDENT', 'INDEPENDENT NEED'],
+                 catalog: ['MIN INDEPENDENT REPS', 'MIN INDEPENDENT'] },
+  Dates:       { matrix: ['NEED DATES', 'REQUIRED DATES', 'DATES NEED'],
+                 catalog: ['MIN DISTINCT DATES', 'MIN DATES'] },
+  FTOs:        { matrix: ['NEED FTOS', 'REQUIRED FTOS', 'FTOS NEED'],
+                 catalog: ['MIN DISTINCT FTOS', 'MIN FTOS'] }
+};
+var BAR_LABELS_V1 = ['Successful', 'Independent', 'Dates', 'FTOs'];
+
+/** A count from a cell: a number, or null when blank or not a number. */
+function numOrNullV1_(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  var n = Number(v);
+  return isNaN(n) ? null : n;
+}
+
+/** { ok, byId: { 'SK-1': { Successful, Independent, Dates, FTOs } } } from
+ *  15 SKILL CATALOG; each value a number or null. */
+function catalogMinimumsV1_() {
+  var out = { ok: false, byId: {} };
+  var t = readTabV1_(PORTAL_CATALOG_TAB);
+  if (!t.ok) return out;
+  var iId = headerIndexV1_(t, ['SKILL ID']);
+  if (iId < 0) return out;
+  var idx = {};
+  BAR_LABELS_V1.forEach(function (k) { idx[k] = headerIndexV1_(t, BAR_NEED_HEADERS_V1[k].catalog); });
+  out.ok = true;
+  t.rows.forEach(function (r) {
+    var id = atV1_(r, iId);
+    if (!id || out.byId[id]) return;
+    var m = {};
+    BAR_LABELS_V1.forEach(function (k) { m[k] = idx[k] < 0 ? null : numOrNullV1_(r[idx[k]]); });
+    out.byId[id] = m;
+  });
+  return out;
+}
+
 function skillsForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
   if (!t.ok) return [];
+  var catalog = null;
   var out = [];
   t.rows.forEach(function (r) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
@@ -1403,33 +1647,36 @@ function skillsForV1_(norm) {
     var independent = cellNumV1_(r, t, ['INDEPENDENT REPS', 'INDEPENDENT'], 0);
     var dates = cellNumV1_(r, t, ['DISTINCT DATES', 'DATES', 'DISTINCT DATE COUNT'], 0);
     var ftos = cellNumV1_(r, t, ['DISTINCT FTOS', 'DISTINCT FTO', 'FTOS', 'FTO COUNT'], 0);
-    var needS = cellNumV1_(r, t, ['NEED SUCCESSFUL', 'REQUIRED SUCCESSFUL', 'SUCCESSFUL NEED'], 3) || 3;
-    var needI = cellNumV1_(r, t, ['NEED INDEPENDENT', 'REQUIRED INDEPENDENT', 'INDEPENDENT NEED'], 2) || 2;
-    var needD = cellNumV1_(r, t, ['NEED DATES', 'REQUIRED DATES', 'DATES NEED'], 2) || 2;
-    var needF = cellNumV1_(r, t, ['NEED FTOS', 'REQUIRED FTOS', 'FTOS NEED'], 2) || 2;
-    // If threshold columns are absent, keep classic defaults so bars still teach.
-    if (t.col['NEED SUCCESSFUL'] === undefined && t.col['REQUIRED SUCCESSFUL'] === undefined) {
-      needS = Math.max(needS, 3); needI = Math.max(needI, 2);
-      needD = Math.max(needD, 2); needF = Math.max(needF, 2);
-    }
+    var skillId = t.col['SKILL ID'] !== undefined ? String(r[t.col['SKILL ID']] || '').trim() : '';
+    var need = {}, source = {};
+    BAR_LABELS_V1.forEach(function (k) {
+      var ci = headerIndexV1_(t, BAR_NEED_HEADERS_V1[k].matrix);
+      var v = ci < 0 ? null : numOrNullV1_(r[ci]);
+      if (v !== null) { need[k] = v; source[k] = 'matrix'; return; }
+      if (catalog === null) catalog = catalogMinimumsV1_();
+      var c = skillId && catalog.ok && catalog.byId[skillId] ? catalog.byId[skillId][k] : null;
+      need[k] = c; source[k] = c === null ? '' : 'catalog';
+    });
     var readiness = String(r[t.col['READINESS']] || '').trim();
     var signed = String(r[t.col['SIGN-OFF']] || '').trim() === 'SIGNED OFF' ||
                  readiness === 'SIGNED OFF';
+    var known = BAR_LABELS_V1.every(function (k) { return need[k] !== null; });
     out.push({
       skill: String(r[t.col['SKILL']] || '').trim(),
-      skillId: t.col['SKILL ID'] !== undefined
-        ? String(r[t.col['SKILL ID']] || '').trim() : '',
+      skillId: skillId,
       readiness: readiness,
       signed: signed,
       successful: successful,
       independent: independent,
       distinctDates: dates,
       distinctFtos: ftos,
+      // 'catalog' or 'matrix' when every need is known; '' when any is not.
+      thresholds: known ? (BAR_LABELS_V1.every(function (k) { return source[k] === 'matrix'; }) ? 'matrix' : 'catalog') : '',
       bars: [
-        { label: 'Successful', have: successful, need: needS },
-        { label: 'Independent', have: independent, need: needI },
-        { label: 'Dates', have: dates, need: needD },
-        { label: 'FTOs', have: ftos, need: needF }
+        { label: 'Successful', have: successful, need: need.Successful },
+        { label: 'Independent', have: independent, need: need.Independent },
+        { label: 'Dates', have: dates, need: need.Dates },
+        { label: 'FTOs', have: ftos, need: need.FTOs }
       ]
     });
   });
@@ -1494,9 +1741,187 @@ function dayInPhaseV1_(t) {
   return Math.max(0, Math.floor((new Date() - d) / 86400000));
 }
 
+/* ---------------- two-key release (B-02) ---------------- */
+/* The tracker's rule, mirrored, not invented: releasing an Advanced EMT or a
+   Paramedic in Phase 4 needs a Training Decision Record "Advancement review"
+   from BOTH the Division Chief of Training and the Medical Director, recorded
+   as separate rows on 16 DECISIONS RAW (tracker DUAL_SIGNOFF_LEVELS_V19,
+   DUAL_SIGNOFF_PHASE_V19, DUAL_ROLE_TRAINING_V19, DUAL_ROLE_MEDICAL_V19,
+   decisionAlerts / signaturesOnFileV19_). The portal used to clear such a
+   trainee on one Training Division account with no Medical Director
+   authorisation anywhere.
+
+   Here the two keys must be filed after the trainee's Phase 4 start, by two
+   different people, and anything the portal cannot read fails closed. */
+var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
+var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
+var DUAL_RELEASE_ITEM_V1          = 'Advancement review';
+var DECISIONS_WHEN_HEADERS_V1  = ['TIMESTAMP', 'DATE'];
+var DECISIONS_BY_HEADERS_V1    = ['FILED BY', 'YOUR NAME', 'NAME'];
+var DECISIONS_ROLE_HEADERS_V1  = ['ROLE', 'YOUR ROLE'];
+var DECISIONS_WHO_HEADERS_V1   = ['TRAINEE', 'TRAINEE NAME'];
+var DECISIONS_ITEM_HEADERS_V1  = ['ITEM TYPE', 'ITEM', 'DECISION TYPE'];
+var DECISIONS_WHAT_HEADERS_V1  = ['DECISION'];
+
+/** Does this level need both keys? Advanced EMT and Paramedic do; EMT does
+ *  not. A level the portal cannot read is treated as needing them. */
+function dualReleaseRequiredV1_(trainee) {
+  var l = normNameV1_(trainee && trainee.level);
+  if (/param|advanc|aemt/.test(l)) return true;
+  if (/^emt\b/.test(l)) return false;
+  return true;
+}
+
+/** { required, division, medical, complete, why } for one trainee. */
+function dualAuthForV1_(trainee) {
+  var out = { required: false, division: false, medical: false, complete: true, why: '' };
+  if (!trainee) return out;
+  out.required = dualReleaseRequiredV1_(trainee);
+  if (!out.required) return out;
+  out.complete = false;
+
+  var since = trainee.phaseStart instanceof Date && !isNaN(trainee.phaseStart.getTime())
+    ? new Date(trainee.phaseStart.getTime()) : null;
+  if (!since) {
+    out.why = 'the Phase 4 start date is blank on ' + PORTAL.TAB.MASTER + ', so the portal ' +
+      'cannot tell which authorisations were filed in Phase 4';
+    return out;
+  }
+  since.setHours(0, 0, 0, 0);
+
+  var t = readTabV1_(PORTAL.TAB.DECISIONS);
+  if (!t.ok) {
+    out.why = PORTAL.TAB.DECISIONS + ' is not in this spreadsheet, so neither authorisation ' +
+      'can be checked';
+    return out;
+  }
+  var iWhen = headerIndexV1_(t, DECISIONS_WHEN_HEADERS_V1);
+  var iBy   = headerIndexV1_(t, DECISIONS_BY_HEADERS_V1);
+  var iRole = headerIndexV1_(t, DECISIONS_ROLE_HEADERS_V1);
+  var iWho  = headerIndexV1_(t, DECISIONS_WHO_HEADERS_V1);
+  var iItem = headerIndexV1_(t, DECISIONS_ITEM_HEADERS_V1);
+  if (iWhen < 0 || iBy < 0 || iRole < 0 || iWho < 0 || iItem < 0) {
+    out.why = PORTAL.TAB.DECISIONS + ' is missing a TIMESTAMP, FILED BY, ROLE, TRAINEE or ' +
+      'ITEM TYPE column, so the authorisations cannot be read';
+    return out;
+  }
+
+  var div = [], md = [];
+  var want = trainee.norm || normNameV1_(trainee.name);
+  var roleDiv = normNameV1_(DUAL_RELEASE_ROLE_DIVISION_V1);
+  var roleMd = normNameV1_(DUAL_RELEASE_ROLE_MEDICAL_V1);
+  var item = normNameV1_(DUAL_RELEASE_ITEM_V1);
+  t.rows.forEach(function (r) {
+    if (normNameV1_(r[iWho]) !== want) return;
+    if (normNameV1_(r[iItem]) !== item) return;
+    var when = asDateV1_(r[iWhen]);
+    if (!when || when < since) return;
+    var by = normNameV1_(r[iBy]);
+    if (!by) return;
+    var role = normNameV1_(r[iRole]);
+    if (role === roleDiv) div.push(by);
+    else if (role === roleMd) md.push(by);
+  });
+
+  out.division = div.length > 0;
+  // The second key only counts when somebody else turned it. One person
+  // filing once as each role is one person, however the form was answered.
+  out.medical = md.some(function (m) {
+    return !div.length || div.some(function (d) { return d !== m; });
+  });
+  out.complete = out.division && out.medical;
+  if (!out.complete) {
+    var missing = [];
+    if (!out.division) missing.push('the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + '\'s');
+    if (!out.medical) {
+      missing.push(md.length ? 'a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s filed by a different ' +
+        'person from the ' + DUAL_RELEASE_ROLE_DIVISION_V1 : 'the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s');
+    }
+    out.why = missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision' +
+      (missing.length > 1 ? 's' : '') + ' since Phase 4 began ' + (missing.length > 1 ? 'are' : 'is') +
+      ' not on ' + PORTAL.TAB.DECISIONS;
+  }
+  return out;
+}
+
+/** Open urgent concerns on 04, newest first, by the same closure rules the
+ *  Medical Director's screen uses. `keepUnnamed` keeps rows whose trainee cell
+ *  is blank. Returns { ok, cases, warnings }. */
+function openUrgentConcernsV1_(keepUnnamed) {
+  var t = readTabAllV1_(PORTAL.TAB.URGENT);
+  if (!t.ok) {
+    return { ok: false, cases: [], warnings: [PORTAL.TAB.URGENT +
+      ' is not in this spreadsheet, so nothing can be shown here.'] };
+  }
+  var iWho  = headerIndexV1_(t, URGENT_TRAINEE_HEADERS_V1);
+  var iFrom = headerIndexV1_(t, URGENT_REPORTER_HEADERS_V1);
+  var iWhat = headerIndexV1_(t, URGENT_WHAT_HEADERS_V1);
+  var iWhen = headerIndexV1_(t, URGENT_WHEN_HEADERS_V1);
+  var iCat  = headerIndexV1_(t, URGENT_CATEGORY_HEADERS_V1);
+  var iStat = headerIndexV1_(t, URGENT_STATUS_HEADERS_V1);
+  var iShut = headerIndexV1_(t, URGENT_CLOSED_HEADERS_V1);
+
+  var warnings = [];
+  if (iWho < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
+    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
+  if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
+    'of what happened, so these cases are shown without one.');
+
+  var cases = [];
+  t.rows.forEach(function (r, i) {
+    if (!rowHasAnythingV1_(r)) return;
+    var who = atV1_(r, iWho);
+    if (iWho >= 0 && !who && !keepUnnamed) return;
+
+    // Already dealt with. A closed concern is history, not a question for you.
+    if (atV1_(r, iShut)) return;
+    if (/^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(atV1_(r, iStat).toUpperCase())) return;
+
+    var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
+    cases.push({
+      row: realRowV1_(t, i),
+      book: rowSourceV1_(t, i),
+      trainee: who || '(nobody is named on this row)',
+      named: !!who,
+      norm: normNameV1_(who),
+      from: atV1_(r, iFrom) || '(the reporter is not named)',
+      category: atV1_(r, iCat),
+      when: when ? when.toDateString() : 'no date on the row',
+      at: when ? when.getTime() : 0,
+      what: atV1_(r, iWhat)
+    });
+  });
+  cases.sort(function (a, b) { return b.at - a.at; });
+  return { ok: true, cases: cases, warnings: warnings };
+}
+
+/** Non-blocking cautions for the release card and screen (C's D9). They do
+ *  not change who can be cleared; they make sure nobody clears a trainee
+ *  without seeing them. */
+function clearanceWarningsV1_(trainee) {
+  var w = [];
+  var evalProblem = '';
+  try { evalProblem = evalHeaderProblemV1_(); } catch (e0) { evalProblem = ''; }
+  if (evalProblem) w.push('Evaluation dates cannot be read: ' + evalProblem);
+  else if (!lastEvalForV1_(trainee.norm)) w.push('Never evaluated');
+  var open = openUrgentConcernsV1_(false);
+  if (!open.ok) w.push('Urgent concerns cannot be read: ' + PORTAL.TAB.URGENT + ' is not in this spreadsheet');
+  var mine = open.cases.filter(function (c) { return c.norm === trainee.norm; });
+  if (mine.length) {
+    w.push(mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns');
+  }
+  return w;
+}
+
 /**
  * Can they clear for the truck? Phase 4 + every matrix skill signed off +
  * no open skill-validation items. Gaps are human-readable for the desk.
+ *
+ * Also returned, and not part of canClear (the criteria are unchanged):
+ *   dualAuth  the two-key status for Advanced EMT / Paramedic. releaseTraineeV1
+ *             refuses until both keys are on file.
+ *   warnings  cautions to show beside the release ('Never evaluated', 'Open
+ *             urgent concern').
  */
 function clearanceAssessmentV1_(trainee) {
   var out = {
@@ -1504,7 +1929,9 @@ function clearanceAssessmentV1_(trainee) {
     canClear: false,
     signed: 0,
     total: 0,
-    gaps: []
+    gaps: [],
+    warnings: [],
+    dualAuth: { required: false, division: false, medical: false, complete: true, why: '' }
   };
   if (!trainee || trainee.closed) {
     out.gaps.push('Not an active trainee.');
@@ -1516,6 +1943,8 @@ function clearanceAssessmentV1_(trainee) {
       ' — Phase 4 comes first.');
     return out;
   }
+  out.dualAuth = dualAuthForV1_(trainee);
+  out.warnings = clearanceWarningsV1_(trainee);
 
   var skills = [];
   try { skills = skillsForV1_(trainee.norm); } catch (e) { skills = []; }
@@ -1594,7 +2023,10 @@ function nextMovesForTraineeV1_(t, heat, waiting, coaching, freshness) {
     moves.push({
       kind: 'queue', urgency: 'ok',
       title: q.skill + ' is with Training Division',
-      blurb: 'Ready ' + (q.since || '') + '. Nothing for you to do.',
+      // daysAgoTextV1_, not the Date itself: a raw Date printed as
+      // "Sun Aug 16 2026 20:00:00 GMT-0400 (Eastern Daylight Time)" (C's D5).
+      blurb: (q.since instanceof Date && !isNaN(q.since.getTime())
+        ? 'Ready ' + daysAgoTextV1_(q.since) + '. ' : '') + 'Nothing for you to do.',
       action: 'wait'
     });
   });
@@ -1867,9 +2299,12 @@ function divisionPayloadV1_() {
     var phase4 = phaseIndexV1_(t.phase) === 3;
     // Clearance only when Phase 4 — skips skills matrix for everyone earlier.
     var clear = phase4 ? clearanceAssessmentV1_(t)
-                       : { phase4: false, canClear: false, signed: 0, total: 0, gaps: [] };
+                       : { phase4: false, canClear: false, signed: 0, total: 0, gaps: [],
+                           warnings: [], dualAuth: { required: false, division: false,
+                           medical: false, complete: true, why: '' } };
     if (clear.canClear) {
-      releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total });
+      releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total,
+                          warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
     return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
              fto: t.fto || '', shift: t.shift || '',
@@ -2031,16 +2466,15 @@ function supervisorPayloadV1_(viewer) {
   var shift = normNameV1_(viewer.shift);
   var mine = traineesV1_().filter(function (t) {
     return !t.closed && (!shift || normNameV1_(t.shift) === shift); });
-  var hot = 0;
   var trainees = mine.map(function (t) {
     var heat = evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
-    if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; hot++; }
-    else if (heat.days > 14) { why = heat.days + 'd silent'; urgency = 'due'; hot++; }
-    else if (heat.days > 7) { why = heat.days + 'd since eval'; urgency = 'soon'; hot++; }
+    if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; }
+    else if (heat.days > 14) { why = heat.days + 'd silent'; urgency = 'due'; }
+    else if (heat.days > 7) { why = heat.days + 'd since eval'; urgency = 'soon'; }
     var ftoWhy = ftoProblemV1_(t);
-    if (ftoWhy) { why = ftoWhy; urgency = 'due'; hot++; }
+    if (ftoWhy) { why = ftoWhy; urgency = 'due'; }
     return {
       name: t.name, level: t.level, levelKey: t.levelKey,
       phase: t.phase, fto: t.fto,
@@ -2052,6 +2486,9 @@ function supervisorPayloadV1_(viewer) {
       nextMove: why ? nextMoveFromFindingV1_(why, t.name) : null
     };
   });
+  // People, not findings: one trainee never evaluated AND with no officer was
+  // counted twice (C's D11).
+  var hot = trainees.filter(function (t) { return t.urgency === 'due' || t.urgency === 'soon'; }).length;
   // Hot first — the strip should put tonight's problems at the start.
   trainees.sort(function (a, b) {
     var rank = { due: 0, soon: 1, '': 2 };
@@ -2098,53 +2535,230 @@ var URGENT_STATUS_HEADERS_V1   = ['STATUS', 'RECORD STATUS'];
 var URGENT_CLOSED_HEADERS_V1   = ['DATE CLOSED', 'CLOSED'];
 
 function medicalPayloadV1_() {
-  var t = readTabAllV1_(PORTAL.TAB.URGENT);
-  if (!t.ok) {
-    return { cases: [], total: 0, warnings: [PORTAL.TAB.URGENT +
-      ' is not in this spreadsheet, so nothing can be shown here.'] };
-  }
-
-  var iWho  = headerIndexV1_(t, URGENT_TRAINEE_HEADERS_V1);
-  var iFrom = headerIndexV1_(t, URGENT_REPORTER_HEADERS_V1);
-  var iWhat = headerIndexV1_(t, URGENT_WHAT_HEADERS_V1);
-  var iWhen = headerIndexV1_(t, URGENT_WHEN_HEADERS_V1);
-  var iCat  = headerIndexV1_(t, URGENT_CATEGORY_HEADERS_V1);
-  var iStat = headerIndexV1_(t, URGENT_STATUS_HEADERS_V1);
-  var iShut = headerIndexV1_(t, URGENT_CLOSED_HEADERS_V1);
-
-  var warnings = [];
-  if (iWho < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
-    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
-  if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
-    'of what happened, so these cases are shown without one.');
-
-  var cases = [];
-  t.rows.forEach(function (r, i) {
-    if (!rowHasAnythingV1_(r)) return;
-    var who = atV1_(r, iWho);
-    if (iWho >= 0 && !who) return;
-
-    // Already dealt with. A closed concern is history, not a question for you.
-    if (atV1_(r, iShut)) return;
-    if (/^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(atV1_(r, iStat).toUpperCase())) return;
-
-    var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
-    cases.push({
-      row: realRowV1_(t, i),
-      book: rowSourceV1_(t, i),
-      trainee: who || '(nobody is named on this row)',
-      from: atV1_(r, iFrom) || '(the reporter is not named)',
-      category: atV1_(r, iCat),
-      when: when ? when.toDateString() : 'no date on the row',
-      at: when ? when.getTime() : 0,
-      what: atV1_(r, iWhat)
-    });
+  // Every open concern, including one filed with the Trainee field blank: it
+  // used to be dropped without a count or a word (C's D8). It is shown, under
+  // "(nobody is named on this row)", and marked named:false so the page does
+  // not offer a record for nobody.
+  var open = openUrgentConcernsV1_(true);
+  var cases = open.cases.map(function (c) {
+    return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
+             category: c.category, when: c.when, at: c.at, what: c.what };
   });
-
+  var dq = medicalDecisionsV1_();
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
-  cases.sort(function (a, b) { return b.at - a.at; });
-  return { cases: cases.slice(0, 20), total: cases.length, warnings: warnings };
+  return {
+    cases: cases.slice(0, 20),
+    total: cases.length,
+    warnings: open.warnings.concat(dq.warnings),
+    decisions: dq.decisions.slice(0, 20),
+    decisionsTotal: dq.decisions.length
+  };
+}
+
+/* ---------------- the Medical Director's review path (B-09) ---------------- */
+/* The tracker routes clinical-disagreement items, and the second key of an
+   Advanced EMT / Paramedic release, to the Medical Director through 12
+   DECISION QUEUE, with a 72-hour clock. This screen never read that tab, so
+   she could not see what was waiting on her. Read only: the decision itself
+   is still the Training Decision Record form -> 16 DECISIONS RAW -> the
+   tracker closing the queue row. Nothing here writes. */
+
+/* 12 DECISION QUEUE as the tracker writes it (queueAdd, decisionAlerts,
+   dailyChecks): A raised | B trainee | C item | D owner | E due (=A+3) |
+   F decision | G decided by | H decided on | I status. The live header row
+   sits one column to the right from E on (A-D04), so the header cannot be
+   trusted to name these; the positions are what the tracker itself uses. */
+var DQ_POS_V1 = { raised: 0, trainee: 1, item: 2, owner: 3, due: 4,
+                  decision: 5, decidedBy: 6, decidedOn: 7, status: 8 };
+
+/** Open 12 DECISION QUEUE items: { ok, items, warnings }. Open is the
+ *  tracker's own rule: a trainee, no DECISION, and STATUS not CLOSED. */
+function decisionQueueOpenV1_() {
+  var out = { ok: false, items: [], warnings: [] };
+  var t = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
+  if (!t.ok) {
+    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, so items ' +
+      'routed to the Medical Director for review cannot be shown.');
+    return out;
+  }
+  var h = t.headers.map(function (x) { return normNameV1_(x); });
+  if (!/^trainee/.test(h[DQ_POS_V1.trainee] || '') ||
+      !/^(what it is|item)/.test(h[DQ_POS_V1.item] || '')) {
+    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' does not have the layout the tracker ' +
+      'writes (Raised | TRAINEE | What it is | ...), so its items cannot be read safely. ' +
+      'Nothing is being guessed at.');
+    return out;
+  }
+  out.ok = true;
+  var now = new Date();
+  t.rows.forEach(function (r, i) {
+    var trainee = String(r[DQ_POS_V1.trainee] == null ? '' : r[DQ_POS_V1.trainee]).trim();
+    if (!trainee) return;
+    if (String(r[DQ_POS_V1.decision] == null ? '' : r[DQ_POS_V1.decision]).trim()) return;
+    var status = String(r[DQ_POS_V1.status] == null ? '' : r[DQ_POS_V1.status]).trim();
+    if (/^CLOSED/i.test(status)) return;
+    var raised = r[DQ_POS_V1.raised] instanceof Date && !isNaN(r[DQ_POS_V1.raised].getTime())
+      ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
+    var dueCell = r[DQ_POS_V1.due];
+    // The tracker's own formula is =A+3; when the cell has no date, that.
+    var due = dueCell instanceof Date && !isNaN(dueCell.getTime()) ? dueCell
+            : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
+    var ms = due ? due.getTime() - now.getTime() : null;
+    out.items.push({
+      row: realRowV1_(t, i),
+      trainee: trainee,
+      norm: normNameV1_(trainee),
+      item: String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]).trim(),
+      owner: String(r[DQ_POS_V1.owner] == null ? '' : r[DQ_POS_V1.owner]).trim(),
+      decidedBy: String(r[DQ_POS_V1.decidedBy] == null ? '' : r[DQ_POS_V1.decidedBy]).trim(),
+      status: status,
+      raisedAt: raised,
+      dueAt: due,
+      hoursLeft: ms === null ? null : Math.floor(ms / 3600000),
+      overdue: ms !== null && ms < 0
+    });
+  });
+  return out;
+}
+
+/** Is this open item one the Medical Director must act on? Items whose type
+ *  names her or a clinical matter, and Advancement reviews of a dual-release
+ *  level that the tracker has marked AWAITING MEDICAL DIRECTOR. */
+function routedToMedicalDirectorV1_(item, byNorm) {
+  if (/medical director|clinical/i.test(item.item)) return true;
+  if (!/advancement/i.test(item.item)) return false;
+  if (!/AWAITING MEDICAL DIRECTOR/i.test(item.decidedBy + ' ' + item.status)) return false;
+  var rec = byNorm[item.norm];
+  return !rec || dualReleaseRequiredV1_(rec);
+}
+
+/** The open items routed to the Medical Director, oldest deadline first. */
+function medicalRoutedItemsV1_() {
+  var q = decisionQueueOpenV1_();
+  var byNorm = {};
+  traineesV1_().forEach(function (t) { if (!byNorm[t.norm]) byNorm[t.norm] = t; });
+  var items = q.items.filter(function (it) { return routedToMedicalDirectorV1_(it, byNorm); });
+  items.sort(function (a, b) {
+    var da = a.dueAt ? a.dueAt.getTime() : Infinity, db = b.dueAt ? b.dueAt.getTime() : Infinity;
+    return da - db;
+  });
+  return { items: items, warnings: q.warnings };
+}
+
+/** Trainees with an open item routed to the Medical Director, by name. */
+function medicalOpenItemTraineesV1_() {
+  var out = {};
+  medicalRoutedItemsV1_().items.forEach(function (it) { out[it.norm] = true; });
+  return out;
+}
+
+var EVAL_FLAG_HEADERS_V1 = {
+  clinical: ['CLINICAL DISAGREEMENT'],
+  advancement: ['ADVANCEMENT REVIEW']
+};
+
+/** The record(s) that raised an item. For a clinical disagreement or an
+ *  advancement request: the shift evaluation that ticked that box, at or
+ *  before the item was raised. For an advancement awaiting the Medical
+ *  Director: the Division Chief's decision record filed since. Nothing is
+ *  guessed at: when no row fits, the list is empty. */
+function decisionEvidenceV1_(item) {
+  var out = [];
+  var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
+           : (/advancement/i.test(item.item) ? 'advancement' : '');
+  var limit = item.raisedAt ? item.raisedAt.getTime() + 24 * 3600000 : Infinity;
+
+  if (kind) {
+    var t = readTabAllV1_(PORTAL.TAB.EVAL);
+    if (t.ok) {
+      var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
+      var iTs = headerIndexV1_(t, ['TIMESTAMP', 'SHIFT DATE', 'DATE']);
+      var iShift = headerIndexV1_(t, ['SHIFT DATE', 'DATE', 'TIMESTAMP']);
+      var iFlag = headerIndexV1_(t, EVAL_FLAG_HEADERS_V1[kind]);
+      var iFto = headerIndexV1_(t, ['FTO', 'FTO NAME', 'EVALUATOR', 'TRAINING OFFICER']);
+      var iStr = headerIndexV1_(t, ['STRENGTH']);
+      var iImp = headerIndexV1_(t, ['IMPROVE']);
+      if (iWho >= 0 && iFlag >= 0) {
+        var hits = [];
+        t.rows.forEach(function (r) {
+          if (normNameV1_(r[iWho]) !== item.norm) return;
+          if (!/^y/i.test(atV1_(r, iFlag))) return;
+          var ts = iTs >= 0 ? asDateV1_(r[iTs]) : null;
+          if (ts && ts.getTime() > limit) return;
+          hits.push({ r: r, ts: ts });
+        });
+        hits.sort(function (a, b) { return (b.ts ? b.ts.getTime() : 0) - (a.ts ? a.ts.getTime() : 0); });
+        hits.slice(0, 1).forEach(function (h) {
+          var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
+          var parts = [(kind === 'clinical' ? 'Clinical disagreement' : 'Advancement review') + ' marked Yes.'];
+          if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
+          if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          out.push({
+            label: 'Shift evaluation' + (atV1_(h.r, iFto) ? ' by ' + atV1_(h.r, iFto) : ''),
+            when: shift ? shift.toDateString() : (h.ts ? h.ts.toDateString() : 'no date on the row'),
+            summary: parts.join(' ')
+          });
+        });
+      }
+    }
+  }
+
+  if (kind === 'advancement') {
+    var d = readTabV1_(PORTAL.TAB.DECISIONS);
+    if (d.ok) {
+      var dWhen = headerIndexV1_(d, DECISIONS_WHEN_HEADERS_V1);
+      var dBy = headerIndexV1_(d, DECISIONS_BY_HEADERS_V1);
+      var dRole = headerIndexV1_(d, DECISIONS_ROLE_HEADERS_V1);
+      var dWho = headerIndexV1_(d, DECISIONS_WHO_HEADERS_V1);
+      var dItem = headerIndexV1_(d, DECISIONS_ITEM_HEADERS_V1);
+      var dWhat = headerIndexV1_(d, DECISIONS_WHAT_HEADERS_V1);
+      var dWhy = headerIndexV1_(d, ['RATIONALE']);
+      if (dWho >= 0 && dItem >= 0) {
+        d.rows.forEach(function (r) {
+          if (normNameV1_(r[dWho]) !== item.norm) return;
+          if (normNameV1_(r[dItem]) !== normNameV1_(DUAL_RELEASE_ITEM_V1)) return;
+          var ts = dWhen >= 0 ? asDateV1_(r[dWhen]) : null;
+          if (item.raisedAt && (!ts || ts < item.raisedAt)) return;
+          out.push({
+            label: 'Training Decision Record' + (atV1_(r, dRole) ? ' (' + atV1_(r, dRole) + ')' : '') +
+              (atV1_(r, dBy) ? ' filed by ' + atV1_(r, dBy) : ''),
+            when: ts ? ts.toDateString() : 'no date on the row',
+            summary: 'Decision: ' + (atV1_(r, dWhat) || '(blank)') +
+              (atV1_(r, dWhy) ? '. Rationale: ' + atV1_(r, dWhy).slice(0, 240) : '')
+          });
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** The Medical Director's queue, shaped for the page: display strings only. */
+function medicalDecisionsV1_() {
+  var routed = medicalRoutedItemsV1_();
+  var entry = formByKeyV1_('DECISION_RECORD');
+  var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  var decisions = routed.items.map(function (it) {
+    var url = '';
+    if (links && entry) {
+      try { url = prefilledUrlV1_(entry, { trainee: it.trainee }) || ''; } catch (e) { url = ''; }
+    }
+    var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+    return {
+      trainee: it.trainee,
+      item: it.item,
+      raised: it.raisedAt ? it.raisedAt.toDateString() : '',
+      due: it.dueAt ? it.dueAt.toDateString() : '',
+      hoursLeft: it.hoursLeft,
+      overdue: !!it.overdue,
+      status: awaiting || it.status || 'OPEN',
+      owner: it.owner,
+      evidence: decisionEvidenceV1_(it),
+      decisionFormUrl: url
+    };
+  });
+  return { decisions: decisions, warnings: routed.warnings };
 }
 
 /* ---------------- forms, defensively ---------------- */
@@ -2184,8 +2798,16 @@ function doGet(e) {
     deferred: true,
     viewer: { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false, why: '' },
     data: {},
-    error: ''
+    error: '',
+    errorCode: ''
   };
+  // Whether a target is configured is a script property, not a spreadsheet
+  // open, so it is safe here. Whether the book opens is refreshV1's to say.
+  try { targetIdV1_(); }
+  catch (exT) {
+    boot.error = String((exT && exT.message) || exT);
+    boot.errorCode = (exT && exT.portalCode) || '';
+  }
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -2233,6 +2855,7 @@ function payloadForV1_(viewer) {
  * web app is not stuck on a grey OAuth iframe.
  */
 function authorizePortalNow() {
+  requireOwnerRunV1_('authorizePortalNow');
   var L = ['Field Training — authorizePortalNow', ''];
   try {
     var email = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();
@@ -2305,7 +2928,8 @@ function ackCoachingV1(row) {
   }
   t.sheet.getRange(r, t.col['ACKNOWLEDGED'] + 1).setValue('YES');
   forgetTabsV1_();
-  auditV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r);
+  auditRequiredV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r,
+    'Your acknowledgement was recorded.');
   return 'Acknowledged.';
 }
 
@@ -2333,10 +2957,18 @@ function submitReflectionV1(answers) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only a trainee may file a reflection.');
 
+  var a = answers || {};
+  // A reflection with nothing in it is not a reflection (C's D10). Refused
+  // before anything is written, whatever the page did or did not check.
+  if (!String(a.wentWell == null ? '' : a.wentWell).trim() &&
+      !String(a.wasHard == null ? '' : a.wasHard).trim() &&
+      !String(a.workOn == null ? '' : a.workOn).trim()) {
+    throw new Error('Write something in at least one box. Nothing was filed.');
+  }
+
   var t = readTabV1_(PORTAL.TAB.REFLECT);
   if (!t.ok) throw new Error('No reflection log.');
 
-  var a = answers || {};
   var byHeader = {};
   byHeader[headerNameV1_(t, ['TIMESTAMP', 'DATE'])] = new Date();
   byHeader[headerNameV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME'])] = viewer.traineeName;
@@ -2353,7 +2985,7 @@ function submitReflectionV1(answers) {
 
   var ref = 'RF-' + String(t.sheet.getLastRow());
   forgetTabsV1_();
-  auditV1_('REFLECTION FILED', viewer.email, ref);
+  auditRequiredV1_('REFLECTION FILED', viewer.email, ref, 'Your reflection was filed (' + ref + ').');
   return { ref: ref, at: new Date().toString() };
 }
 
@@ -2417,8 +3049,9 @@ function acknowledgeFindingV1(trainee, finding, note, days) {
   }));
 
   forgetTabsV1_();
-  auditV1_('FINDING ACKNOWLEDGED', viewer.email,
-    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120));
+  auditRequiredV1_('FINDING ACKNOWLEDGED', viewer.email,
+    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120),
+    'Your acknowledgement of "' + what + '" for ' + who + ' was recorded.');
   return { until: until.toDateString(), days: n };
 }
 
@@ -2451,14 +3084,19 @@ function recordV1(traineeName) {
 /** Refreshes the current role's payload without a page reload.
  *  Also the first real load after doGet's deferred shell. */
 function refreshV1() {
-  var viewer, payload = {}, err = '';
+  var viewer, payload = {}, err = '', code = '', email = '';
+  try { email = whoIsVisitingV1_(); } catch (exE) { email = ''; }
   try {
-    viewer = resolveViewerV1_(whoIsVisitingV1_());
+    viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
   } catch (ex) {
-    viewer = { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false,
-               why: String(ex.message || ex) };
-    err = String(ex.message || ex);
+    // An unreachable, trashed or unconfigured tracker lands here with a code.
+    // The page gets the reason and NO payload: an empty programme, zeros, or
+    // "you are not on the roster" would each be a false statement.
+    err = String((ex && ex.message) || ex);
+    code = (ex && ex.portalCode) || '';
+    viewer = { email: email, role: PORTAL.ROLE.NONE, name: '', ok: false, why: err };
+    payload = {};
   }
   return {
     viewer: { email: viewer.email, role: viewer.role, name: viewer.name,
@@ -2466,7 +3104,8 @@ function refreshV1() {
     data: payload,
     mode: safeModeV1_(),
     portalUrl: portalPublicUrlV1_(),
-    error: err
+    error: err,
+    errorCode: code
   };
 }
 
@@ -2482,7 +3121,12 @@ function clean_(v) {
  * Writes one row to 01 TRAINEE MASTER and refreshes Trainee LIST choices on
  * the registered Google Forms so the forms already in service offer them.
  */
+/** addTraineeV1, under the portal lock (B-07). */
 function addTraineeV1(payload) {
+  return withPortalLockV1_(function () { return addTraineeUnlockedV1_(payload); });
+}
+
+function addTraineeUnlockedV1_(payload) {
   requireWritableV1_('add a trainee');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -2516,30 +3160,66 @@ function addTraineeV1(payload) {
     throw new Error('Name, email, and level are required.');
   }
 
-  var note = applyAddTraineePlanV1_(plan);
-  var msg = typeof note === 'string' ? note : String(note || '');
-  auditV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email);
-  // Short message for the phone; full note is in Executions / Logger.
+  LAST_FORM_SYNC_V1 = null;
+  applyAddTraineePlanV1_(plan);
+  var sync = LAST_FORM_SYNC_V1;
+  auditRequiredV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.MASTER + '.');
+  // Short message for the phone; full note is in Executions / Logger. It says
+  // what happened to the forms, because "on the existing forms" after a refresh
+  // that was skipped or failed sends people to a dropdown without the name.
   return {
     ok: true,
     name: req.name,
     level: req.level,
-    message: req.name + ' is in Field Training and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is in Field Training. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 
 /** The portal's own log. It is a WRITE, so it obeys the same rule everything
  *  else does: in PRODUCTION this portal puts nothing in the live book, not
  *  even a note about itself. Read paths call this too, which is exactly why
- *  the check has to be here and not only on the actions. */
+ *  the check has to be here and not only on the actions.
+ *
+ *  Returns '' when the entry was written (or the mode writes nothing), and
+ *  otherwise the reason it was not. It used to swallow every failure, so a
+ *  decision whose audit entry never landed was reported as a plain success.
+ *  An action that changes a record goes through auditRequiredV1_, which tells
+ *  the person; a read (opening a record, pulling a report) logs and goes on. */
 function auditV1_(what, who, detail) {
-  if (!mayWriteV1_()) return;
+  if (!mayWriteV1_()) return '';
   try {
     var sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
-    if (!sh) return;
+    if (!sh) {
+      // Additive and nothing else: the same portal-owned tab goLive creates.
+      if (ensureAuditLogV1_() === 'failed') {
+        return PORTAL.TAB.AUDIT + ' is not in this spreadsheet and could not be created';
+      }
+      sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
+      if (!sh) return PORTAL.TAB.AUDIT + ' is not in this spreadsheet';
+    }
     sh.appendRow([new Date(), what, who || '(unidentified)',
                   String(detail || '').slice(0, 400), PORTAL.VERSION]);
-  } catch (e) {}
+    return '';
+  } catch (e) {
+    var why = String((e && e.message) || e);
+    try { Logger.log('PORTAL AUDIT NOT WRITTEN: ' + what + ' | ' + why); } catch (eL) {}
+    return why;
+  }
+}
+
+/** The audit entry for an action that changed a record. If it cannot be
+ *  written the person is told - after the change, which DID happen, so the
+ *  message says so and says not to repeat it. Success is only reported when
+ *  the change and its audit entry are both on file. */
+function auditRequiredV1_(what, who, detail, done) {
+  var fail = auditV1_(what, who, detail);
+  if (!fail) return;
+  throw new Error(String(done || 'The change was made.') + '\n\nBUT the portal could not ' +
+    'write its audit entry for it (' + fail + '), so ' + PORTAL.TAB.AUDIT + ' does not record ' +
+    'who did this. The change itself WAS made: do not repeat it. Tell the owner of this ' +
+    'portal so the audit log can be put right.');
 }
 
 
@@ -2877,8 +3557,22 @@ function retiredFormsV1_() {
  * Only touches LIST items whose titles match the names the tracker already
  * syncs. Never adds questions, never changes destinations, never submits.
  */
+var LAST_FORM_SYNC_V1 = null;
+
 function syncRegisteredFormChoicesV1_() {
-  var out = { ok: false, forms: 0, notes: [], why: '' };
+  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
+  LAST_FORM_SYNC_V1 = out;
+  // The registered forms are the PRODUCTION forms. Only LIVE, pointed at
+  // something other than the practice sandbox, may rewrite their dropdowns:
+  // a STAGING add or release used to open all eight and replace their
+  // Trainee / FTO lists with the sandbox's invented names.
+  if (!isLiveV1_() || targetIsStagingBookV1_()) {
+    out.skipped = true;
+    out.why = 'the registered forms are the production forms, and only LIVE mode on the ' +
+      'real tracker refreshes them (this portal is ' + (targetIsStagingBookV1_()
+        ? 'pointed at the practice sandbox' : 'in ' + modeV1_() + ' mode') + ')';
+    return out;
+  }
   var active;
   try {
     active = traineesV1_().filter(function (t) { return !t.closed; });
@@ -2969,16 +3663,34 @@ function syncRegisteredFormChoicesV1_() {
   return out;
 }
 
+/** One sentence for a screen about what happened to the form dropdowns on
+ *  the last sync, so a person is never told someone is "on the forms" when
+ *  the refresh was skipped or failed. */
+function formSyncSentenceV1_(sync, who) {
+  if (sync && sync.ok && sync.forms > 0) {
+    return (who || 'They') + ' now appear on the existing forms (' + sync.forms +
+      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
+  }
+  var why = sync && sync.why ? sync.why : 'the refresh did not run';
+  // Skipped on purpose (not LIVE): nothing to run - the tracker's own
+  // refreshDropdowns would only put the production roster back.
+  if (sync && sync.skipped) return 'Form dropdowns were not refreshed: ' + why + '.';
+  return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
+    'tracker\'s script so the forms offer the change.';
+}
+
 /* ---------------- one-click operator functions ---------------- */
 
 /** Turn the real form links on. Deliberate, because in staging this points
  *  sandbox users at production forms. */
 function enableFormLinks() {
+  requireOwnerRunV1_('enableFormLinks');
   PropertiesService.getScriptProperties().setProperty('PORTAL_FORM_LINKS', 'ON');
   return noteV1_('Form links are ON. In ' + safeModeV1_() + ' mode, cards now open the real forms.');
 }
 
 function disableFormLinks() {
+  requireOwnerRunV1_('disableFormLinks');
   PropertiesService.getScriptProperties().setProperty('PORTAL_FORM_LINKS', 'OFF');
   return noteV1_('Form links are OFF. Cards render but do not open anything.');
 }
@@ -2986,6 +3698,7 @@ function disableFormLinks() {
 /** Reads all nine forms once and caches their URLs and field ids, so the
  *  first person to open the portal does not pay for discovery. Read-only. */
 function warmFormCache() {
+  requireOwnerRunV1_('warmFormCache');
   var lines = [];
   PORTAL_FORMS.forEach(function (f) {
     var url = '', fields = {}, err = '';
@@ -3001,6 +3714,7 @@ function warmFormCache() {
 
 /** Forgets the cached URLs and field ids. Run after a form is edited. */
 function clearFormCache() {
+  requireOwnerRunV1_('clearFormCache');
   var props = PropertiesService.getScriptProperties();
   PORTAL_FORMS.forEach(function (f) {
     props.deleteProperty('PORTAL_FORM_URL_' + f.key);
@@ -3050,6 +3764,7 @@ var PORTAL_PROD_ID_PROPERTY = 'PORTAL_PRODUCTION_SPREADSHEET_ID';
  *  It is not stored in this file, so a copy of this code cannot reach your
  *  production data on its own. */
 function pointAtProductionReadOnly() {
+  requireOwnerRunV1_('pointAtProductionReadOnly');
   var props = PropertiesService.getScriptProperties();
   var raw = String(props.getProperty(PORTAL_PROD_ID_PROPERTY) || '').trim();
   if (!raw) {
@@ -3120,6 +3835,7 @@ function pointAtProductionReadOnly() {
  *
  *  It refuses if going live would only mean a live empty portal. */
 function goLive() {
+  requireOwnerRunV1_('goLive');
   var props = PropertiesService.getScriptProperties();
   var mode = safeModeV1_();
 
@@ -3128,10 +3844,15 @@ function goLive() {
     throw new Error('This portal is not pointed at anything yet. Run START. ' +
       'Nothing was changed.');
   }
-  if (mode === PORTAL.MODE_STAGING) {
+  if (mode === PORTAL.MODE_STAGING || targetIsStagingBookV1_()) {
     throw new Error('This portal is pointed at the practice spreadsheet, not ' +
       'your tracker. Writes already work here. Run pointAtProductionReadOnly() ' +
       'first, look at what it can see, then run goLive(). Nothing was changed.');
+  }
+  if (!modeIsSetV1_()) {
+    throw new Error('PORTAL_MODE is not set, so this portal is read only by default. ' +
+      'Run pointAtProductionReadOnly() first, look at what it can see, then run ' +
+      'goLive(). Nothing was changed.');
   }
   if (mode === PORTAL.MODE_LIVE) {
     return noteV1_('Already live.\n\nSpreadsheet : ' + safeTargetNameV1_() +
@@ -3147,6 +3868,8 @@ function goLive() {
     // reason to refuse the mode, it is a thing to do on the way in.
     if (tn === PORTAL.TAB.COACHING || tn === PORTAL.TAB.AUDIT ||
         tn === PORTAL.TAB.ACKS) return;
+    // Read tolerantly where used; never a reason to refuse the mode.
+    if (portalTabIsTolerantV1_(tn)) return;
     if (!readTabV1_(tn).ok) missing.push(tn);
   });
   if (missing.length) {
@@ -3270,6 +3993,7 @@ function ensureAuditLogV1_() {
 
 /** Back to look-but-do-not-touch, on the same spreadsheet. */
 function goReadOnly() {
+  requireOwnerRunV1_('goReadOnly');
   var props = PropertiesService.getScriptProperties();
   if (safeModeV1_() === PORTAL.MODE_STAGING) {
     return noteV1_('This portal is on the practice spreadsheet. Nothing here ' +
@@ -3287,6 +4011,7 @@ function goReadOnly() {
 
 /** Go back to the sandbox. */
 function pointAtStaging() {
+  requireOwnerRunV1_('pointAtStaging');
   var props = PropertiesService.getScriptProperties();
   var id = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
   if (!id) {
@@ -3303,6 +4028,7 @@ function pointAtStaging() {
 /** A read-only report on whether the portal can serve the target it is
  *  pointed at. It opens tabs and forms and reports. It changes nothing. */
 function productionReadinessCheck() {
+  requireOwnerRunV1_('productionReadinessCheck');
   var lines = [];
   function say(s) { lines.push(s); }
 
@@ -3324,7 +4050,7 @@ function productionReadinessCheck() {
   // COACHING and AUDIT are the portal's own, not part of the tracker. Against
   // a live book it cannot create them and does not try. Reporting them as
   // "missing" alongside a real source tab reads as breakage when it is not.
-  var optional = [PORTAL.TAB.COACHING, PORTAL.TAB.AUDIT];
+  var optional = [PORTAL.TAB.COACHING, PORTAL.TAB.AUDIT].concat(PORTAL_TOLERANT_TABS_V1);
   var missing = [], absentOptional = [];
   Object.keys(PORTAL.TAB).forEach(function (k) {
     var name = PORTAL.TAB[k];
@@ -3423,7 +4149,7 @@ function productionReadinessCheck() {
 }
 
 /** Where is this portal pointed and what can it do. Safe to run any time. */
-function whereAmI() { return portalStatusV1(); }
+function whereAmI() { requireOwnerRunV1_('whereAmI'); return portalStatusV1(); }
 
 /** Every setting this portal reads, what it holds, and what it means.
  *
@@ -3432,6 +4158,7 @@ function whereAmI() { return portalStatusV1(); }
  *  written to. This is the screen that makes that visible instead of leaving
  *  it to be remembered. Read only. */
 function showSettings() {
+  requireOwnerRunV1_('showSettings');
   var props = PropertiesService.getScriptProperties();
   function get(k) { return String(props.getProperty(k) || ''); }
   function nameOf(id) {
@@ -3549,6 +4276,7 @@ function portalPublicUrlV1_() {
  * Example: setPortalShortAddress('https://sites.google.com/view/scemsfieldtraininghub/home')
  */
 function setPortalShortAddress(url) {
+  requireOwnerRunV1_('setPortalShortAddress');
   var u = String(url == null ? '' : url).trim();
   if (!u) {
     throw new Error('Paste the short https address (Sites page or county link). ' +
@@ -3570,6 +4298,7 @@ function setPortalShortAddress(url) {
 
 /** Forget the short address; portalAddress() falls back to the deployment URL. */
 function clearPortalShortAddress() {
+  requireOwnerRunV1_('clearPortalShortAddress');
   PropertiesService.getScriptProperties().deleteProperty(PORTAL.PROPERTY_PUBLIC_URL);
   return noteV1_('Short portal address cleared.\n\n' +
     'People will see the long deployment URL until you set another with ' +
@@ -3581,6 +4310,7 @@ function clearPortalShortAddress() {
  * Safe to run any time. Writes nothing.
  */
 function portalAddress() {
+  requireOwnerRunV1_('portalAddress');
   var shortAddr = '';
   try {
     shortAddr = String(PropertiesService.getScriptProperties()
@@ -3934,7 +4664,15 @@ function recordScopeV1_(viewer, name) {
       return normNameV1_(t.fto) === normNameV1_(viewer.name) && t.norm === norm; });
     return mine.length ? all : null;
   }
-  if (viewer.role === PORTAL.ROLE.MEDICAL) return ['URGENT'];
+  if (viewer.role === PORTAL.ROLE.MEDICAL) {
+    // Urgent concerns always. The shift evaluations too, but only for a
+    // trainee with an item open on 12 DECISION QUEUE that is routed to the
+    // Medical Director - she has to see the evaluation that raised it to
+    // decide it, and nothing more of routine training detail than that.
+    var scope = ['URGENT'];
+    if (medicalOpenItemTraineesV1_()[norm]) scope.push('EVAL');
+    return scope;
+  }
 
   // A supervisor gets situational awareness on their shift, not a training
   // record. That was the rule before this file existed and it does not change
@@ -3983,6 +4721,7 @@ function duplicateSubmissionsV1_() {
 /** The same thing as a report you can read in the script editor, for when the
  *  question is "where do I need to make a call" rather than "show me Jamie". */
 function duplicateSubmissionsReport() {
+  requireOwnerRunV1_('duplicateSubmissionsReport');
   var dupes = duplicateSubmissionsV1_();
   if (!dupes.length) {
     return noteV1_('No two submissions of the same kind landed on the same day ' +
@@ -4201,6 +4940,7 @@ function backfillPlanAllV1_() {
 /** What would be imported, and what would not. Writes nothing, in any mode,
  *  so this is safe to run against the live tracker. */
 function backfillPreview() {
+  requireOwnerRunV1_('backfillPreview');
   var plans = backfillPlanAllV1_();
   var lines = ['BACKFILL PREVIEW  (read only, nothing was written)', '',
                'Target : ' + safeTargetNameV1_(),
@@ -4249,6 +4989,7 @@ function safeTargetNameV1_() {
  *  Idempotent: a response already carrying its id in the destination tab is
  *  skipped, so running this twice adds nothing the second time. */
 function backfillIntoStaging() {
+  requireOwnerRunV1_('backfillIntoStaging');
   requireStagingV1_('import historical form responses');
 
   var plans = backfillPlanAllV1_();
@@ -4318,6 +5059,7 @@ var PORTAL_BACKFILL_LOG = 'PORTAL BACKFILL LOG';
 /** The before picture. Writes nothing, in any mode, against any book.
  *  This is the thing to run first and to keep. */
 function backfillBeforeAndAfter() {
+  requireOwnerRunV1_('backfillBeforeAndAfter');
   var plans = backfillPlanAllV1_().filter(function (p) {
     return p.missing.length || p.blocked.length || p.problem; });
 
@@ -4479,6 +5221,7 @@ function requireImportAuthorityV1_(expectedCode) {
  *  any response cannot be placed in full, because a half-imported record is
  *  worse than one still sitting in the form. */
 function runBackfillForReal() {
+  requireOwnerRunV1_('runBackfillForReal');
   // What would happen is worked out FIRST. It writes nothing, and it means
   // "there is nothing to do" never arrives dressed up as a problem with the
   // confirmation.
@@ -4562,6 +5305,7 @@ function writeManifestV1_(rows) {
  *  nothing is deleted, because a shifted row means the manifest no longer
  *  describes the sheet and guessing is how records get destroyed. */
 function undoLastBackfill() {
+  requireOwnerRunV1_('undoLastBackfill');
   var t = readTabV1_(PORTAL_BACKFILL_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No import has been run against this spreadsheet.');
 
@@ -4620,6 +5364,7 @@ function undoLastBackfill() {
 
 /** Clears the confirmation, so the gate closes behind you. */
 function lockBackfill() {
+  requireOwnerRunV1_('lockBackfill');
   PropertiesService.getScriptProperties().deleteProperty(PORTAL_BACKFILL_CONFIRM);
   return noteV1_('Import is locked again. ' + PORTAL_BACKFILL_CONFIRM +
     ' has been cleared and nothing can be written until it is set once more.');
@@ -4894,6 +5639,7 @@ function mergePlanAllV1_() {
     Object.keys(PORTAL.TAB).forEach(function (k) {
       var name = PORTAL.TAB[k];
       if (name === PORTAL.TAB.AUDIT) return;
+      if (portalTabIsTolerantV1_(name)) return;   // read only to this portal
       var plan = mergePlanV1_(id, name);
       if (plan.total || plan.missing.length || plan.blocked.length) out.push(plan);
     });
@@ -4906,6 +5652,7 @@ function mergePlanAllV1_() {
 /** What is in the other spreadsheets. Opens them read only, writes nothing,
  *  in any mode. This is the one to run first. */
 function whatElseIsOutThere() {
+  requireOwnerRunV1_('whatElseIsOutThere');
   var ids = otherBookIdsV1_();
   if (!ids.length) {
     return noteV1_('No other spreadsheets are listed.\n\n' +
@@ -4951,6 +5698,7 @@ function whatElseIsOutThere() {
 
 /** Every row that would come across, in full. Writes nothing, in any mode. */
 function mergeBeforeAndAfter() {
+  requireOwnerRunV1_('mergeBeforeAndAfter');
   var plans = mergePlanAllV1_();
   var lines = ['BEFORE AND AFTER  (nothing has been written)', '',
     'Into   : ' + safeTargetNameV1_(),
@@ -5027,6 +5775,7 @@ function mergeBeforeAndAfter() {
 /** Brings them across, for real. Same gate as the form import, same manifest,
  *  and undoLastBackfill reverses it the same way. */
 function runMergeForReal() {
+  requireOwnerRunV1_('runMergeForReal');
   // Worked out first, so "nothing to do" and "no spreadsheets listed" never
   // arrive dressed up as a problem with the confirmation.
   if (!otherBookIdsV1_().length) {
@@ -5233,8 +5982,9 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('DUPLICATE SETTLED', viewer.email,
-    dec + ' | ' + trainee + ' | ' + tab + ' | ' + why.slice(0, 100));
+  auditRequiredV1_('DUPLICATE SETTLED', viewer.email,
+    dec + ' | ' + trainee + ' | ' + tab + ' | ' + why.slice(0, 100),
+    'The settlement for ' + trainee + ' was recorded.');
 
   var msg = 'Settled. Both submissions stay on file.';
   if (dec === 'BOTH_STAND') msg = 'Both stand. Recorded — Settle will stop raising this pair.';
@@ -5589,6 +6339,7 @@ function archiveStagingBookV1_(id, reason) {
 }
 
 function setUpStaging(forceNew) {
+  requireOwnerRunV1_('setUpStaging');
   var wantNew = String(forceNew || '').trim().toUpperCase() === 'NEW';
   var props = PropertiesService.getScriptProperties();
   var existingId = spreadsheetIdFromV1_(props.getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
@@ -5638,7 +6389,9 @@ function setUpStaging(forceNew) {
     return sh;
   }
 
-  var d = function (s) { return new Date(s); };
+  // Noon local on the day written. new Date('2026-08-17') is UTC midnight,
+  // which is the evening before in the script's zone (C's D12).
+  var d = function (s) { var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); };
 
   tab(PORTAL.TAB.MASTER,
     ['TRAINEE','EMPLOYEE ID','LEVEL','ENTRY PROFILE','ASSIGNED FTO','START DATE',
@@ -5678,20 +6431,44 @@ function setUpStaging(forceNew) {
 
   tab(PORTAL.TAB.EVAL,
     ['TIMESTAMP','FTO','TRAINEE','LEVEL','PHASE','SHIFT DATE','ASSESSMENT','TREATMENT',
-     'COMMUNICATION','DOCUMENTATION','SCENE LEADERSHIP','PROFESSIONALISM','STRENGTH','IMPROVE'],
+     'COMMUNICATION','DOCUMENTATION','SCENE LEADERSHIP','PROFESSIONALISM','STRENGTH','IMPROVE',
+     'CLINICAL DISAGREEMENT'],
     [
       [d('2026-08-18'),'Dana Whitlock','Jamie Rivers','Paramedic','Phase 2', d('2026-08-18'),4,4,3,3,4,5,
        'Ran the airway on a long resuscitation without prompting and kept the crew calm throughout.',
-       'Radio reports are still rushed. Practise the handover out loud before keying up.'],
+       'Radio reports are still rushed. Practise the handover out loud before keying up.', 'Yes'],
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,3,3,4,
        'Applied a tourniquet quickly and correctly on a chaotic scene.',
-       'Slow down the primary survey. Say the findings out loud.'],
+       'Slow down the primary survey. Say the findings out loud.', 'No'],
       // Deliberately the same day as the row above. The portal flags the pair
       // and keeps both, which is what it does with a real double submission.
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,4,3,4,
        'Second submission for the same shift. Documentation rating corrected after review.',
-       'Same as above. Filed again because the first had the wrong rating.']
+       'Same as above. Filed again because the first had the wrong rating.', 'No']
     ]);
+
+  // The tracker's 72-hour decision queue, in the layout the tracker writes,
+  // with the item Jamie's 08-18 evaluation would have raised for the Medical
+  // Director. And the decision record tab, empty: Priya (Advanced EMT, Phase
+  // 4) cannot be cleared until both keys are filed there.
+  tab(PORTAL.TAB.DECISION_QUEUE,
+    ['Raised','TRAINEE','What it is','OWNER','Due','DECISION','DECIDED BY','Decided on','STATUS'],
+    [[d('2026-08-18'),'Jamie Rivers','Clinical disagreement : Medical Director review',
+      'Division Chief of Training', d('2026-08-21'),'','','','']]);
+  tab(PORTAL.TAB.DECISIONS,
+    ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'], []);
+
+  // Skill minimums, shaped like the live catalog (every live row is 1/1/1/1).
+  tab(PORTAL_CATALOG_TAB,
+    ['SKILL ID','DOMAIN','SKILL','EMT REQUIRED','AEMT REQUIRED','PARAMEDIC REQUIRED','ACTIVE',
+     'ALLOWED CONTEXT','MIN SUCCESSFUL REPS','MIN INDEPENDENT REPS','MIN DISTINCT DATES','MIN DISTINCT FTOS'],
+    [['SK-1','Vascular','IV access','No','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-2','Airway','Intubation','No','No','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-3','Cardiac','12-lead acquisition','No','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-4','Trauma','Needle decompression','No','No','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-5','Airway','Bag-valve-mask','Yes','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-6','Trauma','Tourniquet','Yes','Yes','Yes','Yes','Patient care',1,1,1,1],
+     ['SK-7','Vascular','Vascular access','No','Yes','Yes','Yes','Patient care',1,1,1,1]]);
 
   tab(PORTAL.TAB.REFLECT, ['TIMESTAMP','TRAINEE','WHAT WENT WELL','WHAT WAS HARD','WHAT I WANT TO WORK ON'],
     [[d('2026-08-11'),'Jamie Rivers','The arrest finally felt like it clicked.',
@@ -5773,6 +6550,7 @@ function setUpStaging(forceNew) {
 /** Lets one account preview another role while testing in staging.
  *  Refuses outside staging, so it can never become a production backdoor. */
 function switchRoleForTestingV1(role) {
+  requireOwnerRunV1_('switchRoleForTestingV1');
   requireStagingV1_('switch role');
   var r = String(role || '').toUpperCase();
   var props = PropertiesService.getScriptProperties();
@@ -5806,6 +6584,7 @@ function switchRoleForTestingV1(role) {
 
 /** Where is this portal pointed, and can it write. Read-only. */
 function portalStatusV1() {
+  requireOwnerRunV1_('portalStatusV1');
   var id = '';
   try { id = targetIdV1_(); } catch (e) { id = '(not set)'; }
   var msg = 'PORTAL STATUS\n\n' +
@@ -5826,11 +6605,11 @@ function portalStatusV1() {
  *  All of them refuse outside staging.
  * ---------------------------------------------------------------- */
 
-function viewAsTrainee()    { return switchRoleForTestingV1('TRAINEE'); }
-function viewAsFTO()        { return switchRoleForTestingV1('FTO'); }
-function viewAsDivision()   { return switchRoleForTestingV1('DIVISION'); }
-function viewAsSupervisor() { return switchRoleForTestingV1('SUPERVISOR'); }
-function viewAsMedical()    { return switchRoleForTestingV1('MEDICAL'); }
+function viewAsTrainee()    { requireOwnerRunV1_('viewAsTrainee'); return switchRoleForTestingV1('TRAINEE'); }
+function viewAsFTO()        { requireOwnerRunV1_('viewAsFTO'); return switchRoleForTestingV1('FTO'); }
+function viewAsDivision()   { requireOwnerRunV1_('viewAsDivision'); return switchRoleForTestingV1('DIVISION'); }
+function viewAsSupervisor() { requireOwnerRunV1_('viewAsSupervisor'); return switchRoleForTestingV1('SUPERVISOR'); }
+function viewAsMedical()    { requireOwnerRunV1_('viewAsMedical'); return switchRoleForTestingV1('MEDICAL'); }
 
 
 /* ======================================================================
@@ -5851,12 +6630,16 @@ var PORTAL_CATALOG_TAB = '15 SKILL CATALOG';
 
 /** Approve — permanent. */
 function approveSignoffV1(row, reason, requestId) {
-  return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off');
+  return withPortalLockV1_(function () {
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off');
+  });
 }
 
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId) {
-  return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence');
+  return withPortalLockV1_(function () {
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence');
+  });
 }
 
 /**
@@ -5866,6 +6649,12 @@ function returnSignoffV1(row, reason, requestId) {
  * on Approve, then append the permanent log and close the queue row.
  */
 function recordSignoffDecisionV1_(row, reason, requestId, decision) {
+  // Read-check-write: only ever under the portal lock (B-07).
+  if (PORTAL_LOCK_DEPTH_V1 < 1) {
+    return withPortalLockV1_(function () {
+      return recordSignoffDecisionV1_(row, reason, requestId, decision);
+    });
+  }
   requireWritableV1_('record a sign-off decision');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -5907,6 +6696,19 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
       '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
   }
 
+  // One request, one permanent sign-off. The tracker's own writer refuses a
+  // REQUEST ID already on the log (byRequestId); so does this one now, so the
+  // two writers agree whichever gets there first.
+  var rid = have || want || '';
+  if (rid) {
+    var already = signoffForRequestV1_(rid);
+    if (already) {
+      throw new Error('Request ' + rid + ' already has a permanent sign-off on ' + PORTAL.TAB.SIGNOFF +
+        (already.decisionId ? ' (' + already.decisionId + ')' : '') + (already.decision ? ': ' +
+        already.decision : '') + '. Nothing was written. Reload to see the queue as it is now.');
+    }
+  }
+
   var trainee = String(live[t.col['TRAINEE']] || '').trim();
   var skill = String(live[t.col['SKILL']] || '').trim();
   var skillId = t.col['SKILL ID'] !== undefined
@@ -5926,38 +6728,67 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
   var decisionId = 'SD-P-' + String(new Date().getTime());
   var recordStatus = decision === 'Return for more evidence' ? 'RETURNED' : 'RECORDED';
 
-  appendSignoffLogV1_({
-    decisionId: decisionId,
-    when: new Date(),
-    trainee: trainee,
-    skill: skill,
-    skillId: skillId,
-    decision: decision,
-    decidedBy: viewer.email,
-    decisionDate: today,
-    rationale: why,
-    sourceRow: r,
-    requestId: have || want || ''
-  });
-
-  t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
-  t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
-  t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
-  t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
-  t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
-
+  // 1. The permanent record. If this fails nothing else has been written.
   try {
-    touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why);
-  } catch (eM) {}
+    appendSignoffLogV1_({
+      decisionId: decisionId,
+      when: new Date(),
+      trainee: trainee,
+      skill: skill,
+      skillId: skillId,
+      decision: decision,
+      decidedBy: viewer.email,
+      decisionDate: today,
+      rationale: why,
+      sourceRow: r,
+      requestId: have || want || ''
+    });
+  } catch (eLog) {
+    throw new Error('The permanent sign-off could not be written to ' + PORTAL.TAB.SIGNOFF +
+      ' (' + String((eLog && eLog.message) || eLog) + '). Nothing was written.');
+  }
+
+  // 2. The queue row. The permanent row exists now, so a failure here must say so.
+  try {
+    t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
+    t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
+    t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
+    t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
+    t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
+  } catch (eQ) {
+    forgetTabsV1_();
+    throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
+      ', but queue row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' could not be closed (' +
+      String((eQ && eQ.message) || eQ) + '). Do not decide it again: close that row by hand in ' +
+      'the tracker, marked ' + recordStatus + '.');
+  }
+
+  // 3. The matrix: a convenience so clearance sees the decision before the
+  //    tracker's next rebuild. Its outcome is reported, never assumed.
+  var matrixRows = 0, matrixError = '';
+  try {
+    matrixRows = touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, viewer.email, today, why) || 0;
+  } catch (eM) { matrixError = String((eM && eM.message) || eM); }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120));
 
-  return decision === 'Return for more evidence'
-    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log, matrix updated.'
-    : 'Accepted on the tracker: queue closed, permanent sign-off log, matrix SIGNED OFF.';
+  var msg = decision === 'Return for more evidence'
+    ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log written'
+    : 'Accepted on the tracker: queue closed, permanent sign-off log written';
+  if (matrixError) {
+    msg += '. The skills matrix was NOT updated (' + matrixError + '); it will show the ' +
+      'decision after the tracker\'s next matrix rebuild.';
+  } else if (!matrixRows) {
+    msg += '. No matching row on ' + PORTAL.TAB.SKILLS + ' was found to update; the tracker\'s ' +
+      'next matrix rebuild will show it.';
+  } else {
+    msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
+  }
+
+  auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
+    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120), msg);
+  return msg;
 }
 
 /**
@@ -5965,7 +6796,12 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
  * Ensures an OPEN queue row on the live tracker, then records Approve sign-off
  * (sign-off log + queue RECORDED + matrix SIGNED OFF).
  */
+/** acceptSkillV1, under the portal lock (B-07). */
 function acceptSkillV1(traineeName, skillId, skillName, reason) {
+  return withPortalLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
+}
+
+function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   requireWritableV1_('accept a skill sign-off');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -6055,7 +6891,7 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
   } catch (eD) {}
 
   var line = queue.headers.map(function (h) {
-    var H = String(h || '').trim().toUpperCase();
+    var H = canonicalHeaderV1_(PORTAL.TAB.QUEUE, h);
     if (H === 'READY DATE' || H === 'LAST EVIDENCE DATE') return new Date();
     if (H === 'TRAINEE') return trainee;
     if (H === 'SKILL ID') return sid;
@@ -6082,31 +6918,46 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
   if (String(rationale).indexOf(PORTAL_OVERRIDE_MARKER) >= 0) return '';
-  var skills = [];
-  try { skills = skillsForV1_(normNameV1_(trainee)); } catch (e) { return ''; }
-  if (!skills.length) return '';
+  var skills = skillsForV1_(normNameV1_(trainee));
   var hit = null;
   skills.forEach(function (s) {
     if (hit) return;
     if (skillId && s.skillId && String(s.skillId) === String(skillId)) hit = s;
     else if (normNameV1_(s.skill) === normNameV1_(skill)) hit = s;
   });
-  if (!hit) return '';
+  if (!hit) {
+    // No matrix row is not a pass. It used to be: a permanent sign-off was
+    // written for a skill with no row and no evidence, and no override marker.
+    // The rule is unchanged - not READY needs the evidence or an override -
+    // and with no row the evidence is the log, against the catalog minimums.
+    var mins = catalogMinimumsV1_();
+    var m = skillId && mins.ok ? mins.byId[String(skillId)] : null;
+    var catBars = m ? BAR_LABELS_V1.map(function (k) { return { label: k, have: 0, need: m[k] }; }) : [];
+    var logCounts = evidenceCountsForSkillV1_(trainee, skill, skillId);
+    if (catBars.length && logCounts && skillCountsMeetBarsV1_(logCounts, catBars)) return '';
+    return 'There is no row for this skill on ' + PORTAL.TAB.SKILLS + ', so nothing calls it ' +
+      'READY FOR VALIDATION' + (catBars.length ? ' and the evidence log does not meet the catalog minimums' :
+      ' and its catalog minimums cannot be read') + '. Rebuild the matrix in the tracker first, or type ' +
+      PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
+  }
   if (hit.signed) return '';
-  if (/READY FOR VALIDATION/i.test(hit.readiness || '')) return '';
+  if (/^READY FOR VALIDATION$/i.test(String(hit.readiness || '').trim())) return '';
   if (skillBarsMetV1_(hit)) return '';
   var fromLog = evidenceCountsForSkillV1_(trainee, skill, skillId);
   if (fromLog && skillCountsMeetBarsV1_(fromLog, hit.bars)) return '';
   return 'The matrix does not call this READY FOR VALIDATION (it reads "' +
-    (hit.readiness || 'blank') + '"). Run Sync matrix from evidence first, or type ' +
+    (hit.readiness || 'blank') + '"). Rebuild the matrix in the tracker first, or type ' +
     PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
 }
 
+/** Every bar met. A bar whose need is unknown (null) is not met: a gate that
+ *  cannot say what the bar is does not open. */
 function skillBarsMetV1_(hit) {
   var bars = (hit && hit.bars) || [];
   if (!bars.length) return false;
   for (var i = 0; i < bars.length; i++) {
-    if (Number(bars[i].have || 0) < Number(bars[i].need || 0)) return false;
+    if (bars[i].need === null || bars[i].need === undefined) return false;
+    if (Number(bars[i].have || 0) < Number(bars[i].need)) return false;
   }
   return true;
 }
@@ -6120,9 +6971,10 @@ function skillCountsMeetBarsV1_(counts, bars) {
     FTOs: counts.distinctFtos
   };
   for (var i = 0; i < bars.length; i++) {
+    if (bars[i].need === null || bars[i].need === undefined) return false;
     var have = map[bars[i].label];
     if (have == null) have = 0;
-    if (Number(have) < Number(bars[i].need || 0)) return false;
+    if (Number(have) < Number(bars[i].need)) return false;
   }
   return true;
 }
@@ -6199,6 +7051,24 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   };
 }
 
+/** The sign-off log row already carrying this REQUEST ID, or null. */
+function signoffForRequestV1_(requestId) {
+  var want = String(requestId || '').trim();
+  if (!want) return null;
+  var t = readTabV1_(PORTAL.TAB.SIGNOFF);
+  if (!t.ok || t.col['REQUEST ID'] === undefined) return null;
+  var hit = null;
+  t.rows.forEach(function (r) {
+    if (hit) return;
+    if (String(r[t.col['REQUEST ID']] == null ? '' : r[t.col['REQUEST ID']]).trim() !== want) return;
+    hit = {
+      decisionId: t.col['DECISION ID'] !== undefined ? String(r[t.col['DECISION ID']] || '').trim() : '',
+      decision: t.col['DECISION'] !== undefined ? String(r[t.col['DECISION']] || '').trim() : ''
+    };
+  });
+  return hit;
+}
+
 function ensureSignoffLogV1_() {
   try {
     var book = targetBookV1_();
@@ -6223,7 +7093,7 @@ function appendSignoffLogV1_(f) {
   var t = readTabV1_(PORTAL.TAB.SIGNOFF);
   if (!t.ok) throw new Error('No sign-off log.');
   var row = t.headers.map(function (h) {
-    var H = String(h || '').trim().toUpperCase();
+    var H = canonicalHeaderV1_(PORTAL.TAB.SIGNOFF, h);
     if (H === 'DECISION ID') return f.decisionId || '';
     if (H === 'TIMESTAMP' || H === 'SIGN-OFF DATE') return f.when || new Date();
     if (H === 'TRAINEE') return f.trainee || '';
@@ -6251,13 +7121,14 @@ function appendSignoffLogV1_(f) {
  */
 function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy, decisionDate, rationale) {
   var t = readTabV1_(PORTAL.TAB.SKILLS);
-  if (!t.ok) return;
-  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return;
+  if (!t.ok) return 0;
+  if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return 0;
   var norm = normNameV1_(trainee);
   var skillNorm = normNameV1_(skill);
   var by = String(decidedBy || '').trim();
   var when = decisionDate instanceof Date ? decisionDate : new Date();
   var note = String(rationale || '').trim().slice(0, 240);
+  var touched = 0;
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
     var idHit = skillId && t.col['SKILL ID'] !== undefined &&
@@ -6282,7 +7153,9 @@ function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy
       setCol('SIGNED DATE', '');
       if (note) setCol('DECISION / EVIDENCE NOTE', note);
     }
+    touched++;
   });
+  return touched;
 }
 
 /* ---------------- coaching create ---------------- */
@@ -6355,7 +7228,8 @@ function createCoachingV1(traineeName, note) {
   });
   t.sheet.appendRow(row);
   forgetTabsV1_();
-  auditV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120));
+  auditRequiredV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120),
+    'The coaching note for ' + rec.name + ' was filed.');
   return { ok: true, message: 'Coaching filed for ' + rec.name + '.' };
 }
 
@@ -6365,7 +7239,12 @@ function createCoachingV1(traineeName, note) {
  * One assignment from Field Training. Reuses the same dropdown rebuild and
  * master write as the editor assignFto() path.
  */
+/** assignFtoV1, under the portal lock (B-07). */
 function assignFtoV1(traineeName, ftoName) {
+  return withPortalLockV1_(function () { return assignFtoUnlockedV1_(traineeName, ftoName); });
+}
+
+function assignFtoUnlockedV1_(traineeName, ftoName) {
   requireWritableV1_('assign a training officer');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -6406,7 +7285,8 @@ function assignFtoV1(traineeName, ftoName) {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto);
+  auditRequiredV1_('FTO ASSIGNED', viewer.email, s.trainee + ' -> ' + s.fto,
+    s.trainee + ' is now assigned to ' + s.fto + '.');
   return { ok: true, message: s.trainee + ' is now assigned to ' + s.fto + '.' };
 }
 
@@ -6449,7 +7329,7 @@ function seedSkillMatrixForTraineeV1_(traineeName, level) {
     if (c.id && have['id:' + c.id]) return;
     if (have['sk:' + normNameV1_(c.skill)]) return;
     var row = matrix.headers.map(function (h) {
-      var H = String(h || '').trim().toUpperCase();
+      var H = canonicalHeaderV1_(PORTAL.TAB.SKILLS, h);
       if (H === 'TRAINEE') return name;
       if (H === 'SKILL') return c.skill;
       if (H === 'SKILL ID') return c.id || '';
@@ -6533,7 +7413,12 @@ function skillAppliesToLevelV1_(c, lvl) {
  * until Field Training owns the full rebuild. Division can run this from the desk
  * so READY skills show up without opening the tracker.
  */
+/** refreshValidationQueueV1, under the portal lock (B-07). */
 function refreshValidationQueueV1() {
+  return withPortalLockV1_(function () { return refreshValidationQueueUnlockedV1_(); });
+}
+
+function refreshValidationQueueUnlockedV1_() {
   requireWritableV1_('refresh the validation queue');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -6604,7 +7489,7 @@ function refreshValidationQueueV1() {
     var requestId = 'QR-P-' + String(new Date().getTime()) + '-' + added;
 
     var row = queue.headers.map(function (h) {
-      var H = String(h || '').trim().toUpperCase();
+      var H = canonicalHeaderV1_(PORTAL.TAB.QUEUE, h);
       if (H === 'READY DATE' || H === 'LAST EVIDENCE DATE') return lastDate || new Date();
       if (H === 'TRAINEE') return trainee;
       if (H === 'SKILL ID') return skillId;
@@ -6623,7 +7508,8 @@ function refreshValidationQueueV1() {
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added');
+  auditRequiredV1_('VALIDATION QUEUE REFRESH', viewer.email, added + ' row(s) added',
+    added + ' OPEN row(s) were added to ' + PORTAL.TAB.QUEUE + '.');
   return {
     ok: true,
     added: added,
@@ -6639,7 +7525,12 @@ function refreshValidationQueueV1() {
  * the bars are met. Does not wipe or rebuild the matrix. Optionally refreshes
  * the OPEN queue afterward.
  */
+/** syncMatrixFromEvidenceV1, under the portal lock (B-07). */
 function syncMatrixFromEvidenceV1() {
+  return withPortalLockV1_(function () { return syncMatrixFromEvidenceUnlockedV1_(); });
+}
+
+function syncMatrixFromEvidenceUnlockedV1_() {
   requireWritableV1_('sync the skills matrix from the evidence log');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -6654,7 +7545,7 @@ function syncMatrixFromEvidenceV1() {
     throw new Error('The matrix is missing TRAINEE. Nothing was written.');
   }
 
-  var updated = 0, markedReady = 0;
+  var updated = 0;
   matrix.rows.forEach(function (r, i) {
     var trainee = String(r[matrix.col['TRAINEE']] || '').trim();
     if (!trainee) return;
@@ -6690,27 +7581,10 @@ function syncMatrixFromEvidenceV1() {
     if (counts.lastDate) setCol('LAST DATE', counts.lastDate);
     if (counts.stage) setCol('STAGE', counts.stage);
 
-    var needS = cellNumV1_(r, matrix, ['NEED SUCCESSFUL', 'REQUIRED SUCCESSFUL'], 3) || 3;
-    var needI = cellNumV1_(r, matrix, ['NEED INDEPENDENT', 'REQUIRED INDEPENDENT'], 2) || 2;
-    var needD = cellNumV1_(r, matrix, ['NEED DATES', 'REQUIRED DATES'], 2) || 2;
-    var needF = cellNumV1_(r, matrix, ['NEED FTOS', 'REQUIRED FTOS'], 2) || 2;
-    // Live matrix often lacks NEED_* columns — use the same defaults as skillsForV1_.
-    if (matrix.col['NEED SUCCESSFUL'] === undefined &&
-        matrix.col['REQUIRED SUCCESSFUL'] === undefined) {
-      needS = 3; needI = 2; needD = 2; needF = 2;
-    }
-
-    var met = counts.successful >= needS &&
-      counts.independent >= needI &&
-      counts.distinctDates >= needD &&
-      counts.distinctFtos >= needF;
-    if (met && matrix.col['READINESS'] !== undefined &&
-        readiness !== 'READY FOR VALIDATION' &&
-        readiness !== 'SIGNED OFF - REVIEW REQUIRED' &&
-        readiness !== 'LEGACY SIGN-OFF REVIEW REQUIRED') {
-      setCol('READINESS', 'READY FOR VALIDATION');
-      markedReady++;
-    }
+    // READINESS is the tracker's to set (rebuildSkillMatrixV19_ applies the
+    // catalog minimums, outcome order and the unsafe / more-evidence /
+    // revalidation states). This used to overwrite NEEDS REVIEW with READY FOR
+    // VALIDATION from invented thresholds (B-05). Counts only, now.
     if (wrote) updated++;
   });
 
@@ -6727,20 +7601,20 @@ function syncMatrixFromEvidenceV1() {
     queueMsg = 'Queue refresh skipped: ' + String(eQ.message || eQ);
   }
 
-  auditV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
-    updated + ' row(s) updated, ' + markedReady + ' marked READY, queue +' + added);
+  auditRequiredV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
+    updated + ' row(s) recounted, readiness untouched, queue +' + added,
+    updated + ' matrix row(s) were recounted from the evidence log.');
 
   return {
     ok: true,
     updated: updated,
-    markedReady: markedReady,
+    markedReady: 0,
     queueAdded: added,
-    message: updated
-      ? ('Updated ' + updated + ' matrix row' + (updated === 1 ? '' : 's') +
-         ' from the evidence log' +
-         (markedReady ? ('; marked ' + markedReady + ' READY') : '') +
-         '. ' + queueMsg)
-      : ('No matrix rows needed a recount from the evidence log. ' + queueMsg)
+    message: (updated
+      ? ('Recounted ' + updated + ' matrix row' + (updated === 1 ? '' : 's') +
+         ' from the evidence log. ')
+      : 'No matrix rows needed a recount from the evidence log. ') +
+      'Readiness is left to the tracker\'s matrix rebuild. ' + queueMsg
   };
 }
 
@@ -6821,7 +7695,12 @@ function requireDivisionWritableV1_(what) {
  * Advance one phase. Typed reason required (≥8).
  * Returns { ok, name, from, to, message }.
  */
+/** advanceTraineePhaseV1, under the portal lock (B-07). */
 function advanceTraineePhaseV1(traineeName, reason) {
+  return withPortalLockV1_(function () { return advanceTraineePhaseUnlockedV1_(traineeName, reason); });
+}
+
+function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
   var viewer = requireDivisionWritableV1_('advance a phase');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -6854,25 +7733,45 @@ function advanceTraineePhaseV1(traineeName, reason) {
 
   var today = new Date();
   today.setHours(0, 0, 0, 0);
-  t.sheet.getRange(rec.row, t.col['CURRENT PHASE'] + 1).setValue(next);
-  if (t.col['PHASE START DATE'] !== undefined) {
-    t.sheet.getRange(rec.row, t.col['PHASE START DATE'] + 1).setValue(today);
+
+  // The history row goes first. When 92 ASSIGNMENT HISTORY is there it is a
+  // required record of the move, and it used to fail silently after the phase
+  // had already changed - reported as success. Now a failure stops the advance
+  // before anything moves, so trying again is safe.
+  var history = '';
+  try { history = appendAssignmentHistoryV1_(rec, next, today, viewer.email, why); }
+  catch (eHist) {
+    forgetTabsV1_();
+    throw new Error('Could not write the ' + PORTAL_ASSIGNMENTS_TAB + ' row for ' + rec.name +
+      ' (' + String((eHist && eHist.message) || eHist) + '). Nothing was changed: ' +
+      rec.name + ' is still in ' + rec.phase + '.');
   }
 
-  try { appendAssignmentHistoryV1_(rec, next, today, viewer.email, why); }
-  catch (eHist) {}
+  try {
+    t.sheet.getRange(rec.row, t.col['CURRENT PHASE'] + 1).setValue(next);
+    if (t.col['PHASE START DATE'] !== undefined) {
+      t.sheet.getRange(rec.row, t.col['PHASE START DATE'] + 1).setValue(today);
+    }
+  } catch (ePhase) {
+    forgetTabsV1_();
+    throw new Error('The phase on ' + PORTAL.TAB.MASTER + ' could not be changed (' +
+      String((ePhase && ePhase.message) || ePhase) + '). ' + rec.name + ' is still in ' + rec.phase +
+      '.' + (history === 'written' ? ' A ' + PORTAL_ASSIGNMENTS_TAB + ' row for ' + next +
+      ' WAS written; remove it by hand or the history will show a move that did not happen.' : ''));
+  }
 
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
-  auditV1_('PHASE ADVANCED', viewer.email,
-    rec.name + ' | ' + rec.phase + ' → ' + next + ' | ' + why.slice(0, 200));
+  var msg = rec.name + ' is now in ' + next + '.';
+  auditRequiredV1_('PHASE ADVANCED', viewer.email,
+    rec.name + ' | ' + rec.phase + ' → ' + next + ' | ' + why.slice(0, 200), msg);
 
   return {
     ok: true,
     name: rec.name,
     from: rec.phase,
     to: next,
-    message: rec.name + ' is now in ' + next + '.'
+    message: msg
   };
 }
 
@@ -6881,7 +7780,12 @@ function advanceTraineePhaseV1(traineeName, reason) {
  * Typed reason required. Soft-closes on the master, archives the clearance,
  * cancels open skill requests, refreshes form lists.
  */
+/** releaseTraineeV1, under the portal lock (B-07). */
 function releaseTraineeV1(traineeName, reason) {
+  return withPortalLockV1_(function () { return releaseTraineeUnlockedV1_(traineeName, reason); });
+}
+
+function releaseTraineeUnlockedV1_(traineeName, reason) {
   var viewer = requireDivisionWritableV1_('clear a trainee for independent duty');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -6900,6 +7804,17 @@ function releaseTraineeV1(traineeName, reason) {
   if (!assess.canClear) {
     throw new Error(rec.name + ' is not ready for the truck yet.\n\n' +
       (assess.gaps.length ? assess.gaps.join('\n') : 'Finish Phase 4 and every skill sign-off first.'));
+  }
+  // Two keys for Advanced EMT and Paramedic (the tracker's rule). Fails closed:
+  // anything unreadable leaves the keys "not on file".
+  var dual = assess.dualAuth || dualAuthForV1_(rec);
+  if (dual.required && !(dual.division && dual.medical)) {
+    throw new Error(rec.name + ' (' + (rec.level || 'level not recorded') + ') cannot be cleared ' +
+      'yet. Releasing an Advanced EMT or a Paramedic needs two authorisations on file: the ' +
+      DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ', each filing ' +
+      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ') after Phase 4 began, ' +
+      'as two different people.\n\nNot satisfied: ' + (dual.why || 'an authorisation is missing') +
+      '.\n\nNothing was written.');
   }
 
   var t = readTabV1_(PORTAL.TAB.MASTER);
@@ -6923,13 +7838,15 @@ function releaseTraineeV1(traineeName, reason) {
   var sync = null;
   try { sync = syncRegisteredFormChoicesV1_(); } catch (eSync) {}
 
-  auditV1_('TRAINEE CLEARED', viewer.email,
+  auditRequiredV1_('TRAINEE CLEARED', viewer.email,
     rec.name + ' | phase ' + (rec.phase || '?') + ' | independent partner | cancelled ' +
-    cancelled + ' | ' + why.slice(0, 160));
+    cancelled + ' | ' + why.slice(0, 160),
+    rec.name + ' was cleared for independent partner duty on ' + PORTAL.TAB.MASTER + '.');
 
   var msg = rec.name + ' is cleared for independent partner duty. Captured with your reason.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
     name: rec.name,
@@ -6943,7 +7860,12 @@ function releaseTraineeV1(traineeName, reason) {
  * End training without truck clearance. Sets Closed / Released so they leave
  * Active digests and form Trainee lists. Typed reason required. No Phase 4 gate.
  */
+/** closeTraineeV1, under the portal lock (B-07). */
 function closeTraineeV1(traineeName, reason) {
+  return withPortalLockV1_(function () { return closeTraineeUnlockedV1_(traineeName, reason); });
+}
+
+function closeTraineeUnlockedV1_(traineeName, reason) {
   var viewer = requireDivisionWritableV1_('close a trainee out of training');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -6979,14 +7901,16 @@ function closeTraineeV1(traineeName, reason) {
   var sync = null;
   try { sync = syncRegisteredFormChoicesV1_(); } catch (eSync) {}
 
-  auditV1_('TRAINEE CLOSED', viewer.email,
+  auditRequiredV1_('TRAINEE CLOSED', viewer.email,
     rec.name + ' | phase ' + (rec.phase || '?') + ' | closed / released | cancelled ' +
-    cancelled + ' | ' + why.slice(0, 160));
+    cancelled + ' | ' + why.slice(0, 160),
+    rec.name + ' was closed out of training on ' + PORTAL.TAB.MASTER + '.');
 
   var msg = rec.name + ' is closed out of training (Closed / Released). ' +
     'They will not get Monday status cards. Your reason is on the record.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
     name: rec.name,
@@ -6997,12 +7921,14 @@ function closeTraineeV1(traineeName, reason) {
   };
 }
 
+/** 'written', or 'absent' when this tracker keeps no assignment history.
+ *  Throws when the tab is there and the row cannot be written. */
 function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   var book = targetBookV1_();
   var sh = book.getSheetByName(PORTAL_ASSIGNMENTS_TAB);
-  if (!sh) return;
+  if (!sh) return 'absent';
   var t = readTabUncachedV1_(PORTAL_ASSIGNMENTS_TAB);
-  if (!t.ok) return;
+  if (!t.ok) return 'absent';
   var row = new Array(t.headers.length);
   for (var i = 0; i < row.length; i++) row[i] = '';
   function put(h, v) {
@@ -7018,6 +7944,7 @@ function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   put('SOURCE', 'advancement by ' + by + ' (Field Training)');
   put('NOTES', why);
   sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  return 'written';
 }
 
 function writeReleaseArchiveV1_(rec, by, why, finalStatus, notes) {
@@ -7321,6 +8248,7 @@ function rebuildFtoDropdownV1_() {
 
 /** Rebuilds it and says what happened, on its own. */
 function fixFtoDropdown() {
+  requireOwnerRunV1_('fixFtoDropdown');
   var r = rebuildFtoDropdownV1_();
   if (!r.ok) {
     return noteV1_('Could not rebuild the ASSIGNED FTO dropdown: ' + r.why +
@@ -7441,6 +8369,7 @@ function assignPlanV1_() {
 
 /** The before picture. Writes nothing. */
 function assignBeforeAndAfter() {
+  requireOwnerRunV1_('assignBeforeAndAfter');
   var p = assignPlanV1_();
   var L = ['ASSIGNING TRAINEES  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -7493,6 +8422,7 @@ function assignBodyV1_(p, L, done) {
 
 /** Rebuilds the dropdown from the roster, then writes the assignments. */
 function assignFto() {
+  requireOwnerRunV1_('assignFto');
   var p = assignPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -7582,6 +8512,7 @@ function writeAssignManifestV1_(rows) {
 
 /** Puts the last run's assignments back to what they were. */
 function undoAssign() {
+  requireOwnerRunV1_('undoAssign');
   var t = readTabV1_(PORTAL_ASSIGN_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('This portal has written no assignments.');
   var runs = t.rows.map(function (r) { return String(r[t.col['RUN']] || ''); })
@@ -7631,8 +8562,8 @@ function undoAssign() {
 }
 
 /** Named for the job. */
-function WHO_TRAINS_WHOM() { return assignFto(); }
-function FIX_THE_FTO_DROPDOWN() { return fixFtoDropdown(); }
+function WHO_TRAINS_WHOM() { requireOwnerRunV1_('WHO_TRAINS_WHOM'); return assignFto(); }
+function FIX_THE_FTO_DROPDOWN() { requireOwnerRunV1_('FIX_THE_FTO_DROPDOWN'); return fixFtoDropdown(); }
 
 
 /* ======================================================================
@@ -7659,13 +8590,15 @@ function FIX_THE_FTO_DROPDOWN() { return fixFtoDropdown(); }
 
 /** Every tab in the target that looks like a Google Forms response sheet.
  *
- *  The signature is specific on purpose: the header sits on ROW 1, the first
- *  column is Timestamp, and there is an Email Address column. A tab this
- *  portal already knows by name is never one of these. */
+ *  The signature: the header sits on ROW 1 and its first column is
+ *  Timestamp, as Google writes it. A tab this portal already knows by name is
+ *  never one of these. An Email Address column is NOT required (A-R13): forms
+ *  that do not collect addresses - the combined skills log among them - have
+ *  none, and requiring it made their responses invisible to this scan. A book
+ *  that cannot be opened is an error, never "nothing waiting". */
 function formResponseTabsV1_() {
   var out = [];
-  var book;
-  try { book = targetBookV1_(); } catch (e) { return out; }
+  var book = targetBookV1_();
 
   book.getSheets().forEach(function (sh) {
     var name = sh.getName();
@@ -7681,8 +8614,6 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
-    var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
-    if (!hasEmail) return;
 
     var col = {};
     headers.forEach(function (h, i) { if (h) col[h.toUpperCase()] = i; });
@@ -7711,6 +8642,7 @@ function responseColV1_(tab, patterns) {
 
 /** What has arrived and never been turned into anything. Read only. */
 function unprocessedResponses() {
+  requireOwnerRunV1_('unprocessedResponses');
   var report = waitingFormResponsesV1_();
   var lines = ['UNPROCESSED FORM RESPONSES  (read only, nothing was written)', '',
     'In : ' + safeTargetNameV1_(), ''];
@@ -7925,7 +8857,8 @@ function reviewFormResponseV1(tabName, sheetRow, reason) {
   });
   t.sheet.appendRow(line);
   forgetTabsV1_();
-  auditV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100));
+  auditRequiredV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100),
+    'The review of ' + tab + ' row ' + row + ' was recorded.');
   return { ok: true, message: 'Cleared from Waiting on you. The form-response tab is unchanged.' };
 }
 
@@ -8140,6 +9073,7 @@ function nameShapeScoreV1_(name, address) {
  *
  *  Read only. It suggests; it does not write to the roster. */
 function suggestFtoEmails() {
+  requireOwnerRunV1_('suggestFtoEmails');
   var pairs = {};                       // normalised name -> { name, emails{} }
   function note(name, email) {
     var n = normNameV1_(name), e = String(email || '').trim().toLowerCase();
@@ -8470,6 +9404,7 @@ function rosterEmailPlanV1_() {
 
 /** The before picture, and the code that authorises it. Writes nothing. */
 function rosterEmailsBeforeAndAfter() {
+  requireOwnerRunV1_('rosterEmailsBeforeAndAfter');
   var p = rosterEmailPlanV1_();
   var lines = ['ROSTER ADDRESSES, BEFORE AND AFTER  (nothing has been written)', '',
     'In : ' + safeTargetNameV1_(),
@@ -8561,6 +9496,7 @@ function rosterConfirmCodeV1_(plan) {
 
 /** Fills in the blank EMAIL cells. Refuses without the code for this plan. */
 function applyRosterEmails() {
+  requireOwnerRunV1_('applyRosterEmails');
   var p = rosterEmailPlanV1_();
   if (p.problem) return noteV1_(p.problem);
   if (!p.set.length) {
@@ -8660,6 +9596,7 @@ function writeRosterManifestV1_(rows) {
  *  what was put there. One that has been edited since is left alone and
  *  reported, because someone changing it by hand outranks this. */
 function undoRosterEmails() {
+  requireOwnerRunV1_('undoRosterEmails');
   // No code either. Undoing is the safe direction, and a person reaching for
   // it is usually in a hurry.
   var t = readTabV1_(PORTAL_ROSTER_LOG);
@@ -8767,7 +9704,9 @@ function renamePairsV1_() {
 
 /** Tabs a rename may change. Not the logs, and not a form-response tab. */
 function renameableTabsV1_() {
-  var skip = [PORTAL.TAB.AUDIT, PORTAL_BACKFILL_LOG, PORTAL_ROSTER_LOG, PORTAL_RENAME_LOG];
+  // The tracker's decision tabs are read-only to this portal (tolerant tabs).
+  var skip = [PORTAL.TAB.AUDIT, PORTAL_BACKFILL_LOG, PORTAL_ROSTER_LOG, PORTAL_RENAME_LOG]
+    .concat(PORTAL_TOLERANT_TABS_V1);
   var tabs = Object.keys(PORTAL.TAB).map(function (k) { return PORTAL.TAB[k]; })
     .filter(function (n) { return skip.indexOf(n) < 0; });
   // Settlements are judgments keyed by trainee name — they must follow a rename
@@ -8880,6 +9819,7 @@ function validationReasonV1_(sh, row, col) {
 
 /** Changes the name everywhere it stands alone. One step. Undoable. */
 function applyRename() {
+  requireOwnerRunV1_('applyRename');
   var p = renamePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -9013,6 +9953,7 @@ function writeRenameManifestV1_(rows) {
 
 /** Puts every cell back, where it still holds what the rename wrote. */
 function undoRename() {
+  requireOwnerRunV1_('undoRename');
   var t = readTabV1_(PORTAL_RENAME_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No rename has been run against this spreadsheet.');
 
@@ -9077,8 +10018,8 @@ function undoRename() {
 }
 
 /** Named for the job. */
-function FIX_A_NAME() { return applyRename(); }
-function UNDO_A_NAME() { return undoRename(); }
+function FIX_A_NAME() { requireOwnerRunV1_('FIX_A_NAME'); return applyRename(); }
+function UNDO_A_NAME() { requireOwnerRunV1_('UNDO_A_NAME'); return undoRename(); }
 
 
 /* ======================================================================
@@ -9241,6 +10182,7 @@ function retirePlanV1_() {
 
 /** The before picture. Writes nothing. */
 function retireBeforeAndAfter() {
+  requireOwnerRunV1_('retireBeforeAndAfter');
   var p = retirePlanV1_();
   var L = ['RETIRING SOMEBODY OFF THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -9314,6 +10256,7 @@ function retireBodyV1_(p, L, done) {
 
 /** Marks them as no longer here. One step. Undoable. */
 function retireFto() {
+  requireOwnerRunV1_('retireFto');
   var p = retirePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -9427,6 +10370,7 @@ function writeRetireManifestV1_(rows) {
 
 /** Puts the ACTIVE column back to what it held, where nobody has touched it. */
 function unretireFto() {
+  requireOwnerRunV1_('unretireFto');
   var t = readTabV1_(PORTAL_RETIRE_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('Nobody has been retired off the roster by this portal.');
@@ -9494,8 +10438,8 @@ function unretireFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_LEFT() { return retireFto(); }
-function UNDO_SOMEBODY_LEFT() { return unretireFto(); }
+function SOMEBODY_LEFT() { requireOwnerRunV1_('SOMEBODY_LEFT'); return retireFto(); }
+function UNDO_SOMEBODY_LEFT() { requireOwnerRunV1_('UNDO_SOMEBODY_LEFT'); return unretireFto(); }
 
 
 /* ======================================================================
@@ -9664,6 +10608,7 @@ function addFtoPlanV1_(requests) {
 
 /** The before picture. Writes nothing. */
 function addFtoBeforeAndAfter() {
+  requireOwnerRunV1_('addFtoBeforeAndAfter');
   var p = addFtoPlanV1_();
   var L = ['ADDING SOMEBODY TO THE ROSTER  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -9729,6 +10674,7 @@ function addFtoBodyV1_(p, L, done) {
 
 /** Puts them on the roster. Appends; touches no existing row. */
 function addFto() {
+  requireOwnerRunV1_('addFto');
   var p = addFtoPlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -9844,7 +10790,12 @@ function applyAddFtoPlanV1_(p, L) {
  * Training Division adds an FTO from Field Training.
  * Writes one row to 22 FTO ROSTER and refreshes FTO LIST choices on forms.
  */
+/** addFtoV1, under the portal lock (B-07). */
 function addFtoV1(payload) {
+  return withPortalLockV1_(function () { return addFtoUnlockedV1_(payload); });
+}
+
+function addFtoUnlockedV1_(payload) {
   requireWritableV1_('add an FTO');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -9871,12 +10822,16 @@ function addFtoV1(payload) {
   }
   if (!plan.add.length) throw new Error('Nothing to add.');
 
+  LAST_FORM_SYNC_V1 = null;
   applyAddFtoPlanV1_(plan);
-  auditV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email);
+  var sync = LAST_FORM_SYNC_V1;
+  auditRequiredV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.ROSTER + '.');
   return {
     ok: true,
     name: req.name,
-    message: req.name + ' is on the FTO roster and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is on the FTO roster. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 
@@ -9904,6 +10859,7 @@ function writeAddFtoManifestV1_(rows) {
  *  their own in it - a note, a qualification, an employee number - it is
  *  theirs and it stays. */
 function undoAddFto() {
+  requireOwnerRunV1_('undoAddFto');
   var t = readTabV1_(PORTAL_ADD_FTO_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added anybody to the roster.');
@@ -9973,8 +10929,8 @@ function undoAddFto() {
 }
 
 /** Named for the job. */
-function SOMEBODY_JOINED() { return addFto(); }
-function UNDO_SOMEBODY_JOINING() { return undoAddFto(); }
+function SOMEBODY_JOINED() { requireOwnerRunV1_('SOMEBODY_JOINED'); return addFto(); }
+function UNDO_SOMEBODY_JOINING() { requireOwnerRunV1_('UNDO_SOMEBODY_JOINING'); return undoAddFto(); }
 
 
 /* ======================================================================
@@ -10185,6 +11141,7 @@ function addTraineePlanV1_(explicit) {
 
 /** Read-only preview for the editor. */
 function addTraineeBeforeAndAfter() {
+  requireOwnerRunV1_('addTraineeBeforeAndAfter');
   var p = addTraineePlanV1_();
   var L = ['ADDING A TRAINEE  (nothing has been written)', '',
     'In   : ' + safeTargetNameV1_(),
@@ -10272,6 +11229,7 @@ function setMasterCellV1_(sh, row, t, header, value) {
 
 /** Editor entry: apply PORTAL_ADD_TRAINEE. */
 function addTrainee() {
+  requireOwnerRunV1_('addTrainee');
   return applyAddTraineePlanV1_(addTraineePlanV1_());
 }
 
@@ -10421,6 +11379,7 @@ function writeAddTraineeManifestV1_(rows) {
 
 /** Remove blank-slate rows from the last add run only. */
 function undoAddTrainee() {
+  requireOwnerRunV1_('undoAddTrainee');
   var t = readTabV1_(PORTAL_ADD_TRAINEE_LOG);
   if (!t.ok || !t.rows.length) {
     return noteV1_('This portal has not added any trainees.');
@@ -13169,7 +14128,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'def8f587';
+var PORTAL_BUILD = 'f80c8b0e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

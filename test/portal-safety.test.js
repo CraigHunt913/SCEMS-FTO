@@ -1,0 +1,477 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
+// SCEMS Portal - portal-2.12.0 safety fixes. Synthetic data only.
+//
+//   B-11  an unset PORTAL_MODE is read only; STAGING writes only to the sandbox
+//   D1    STAGING never rewrites the production forms' dropdowns
+//   B-03  an unopenable / trashed / unconfigured tracker is an error, not zeros
+//   B-02  dual-release levels need both keys on 16 DECISIONS RAW to be cleared
+//   6.x   a failed required write is never reported as success
+//
+//   node test/portal-safety.test.js
+
+const fs = require('fs');
+const path = require('path');
+let PASS = 0, FAIL = 0;
+function ok(c, w) { if (c) { PASS++; console.log('  PASS  ' + w); } else { FAIL++; console.log('  FAIL  ' + w); } }
+function section(t) { console.log('\n' + t); }
+function threw(fn) { try { fn(); return ''; } catch (e) { return String(e.message || e); } }
+
+let PROPS = {}, BOOKS = {}, ACTIVE = '', EFFECTIVE = 'owner@example.invalid';
+let OPEN_THROWS = '', TRASHED = {}, FORM_OPENS = 0, FAIL_WRITES_ON = {}, LOCKS = [];
+
+function FakeSheet(name, grid) { this.name = name; this.g = grid; }
+FakeSheet.prototype.getName = function () { return this.name; };
+FakeSheet.prototype.getLastRow = function () {
+  for (let i = this.g.length - 1; i >= 0; i--) if ((this.g[i] || []).some(v => v !== '' && v != null)) return i + 1;
+  return 0;
+};
+FakeSheet.prototype.getLastColumn = function () { return this.g.reduce((w, r) => Math.max(w, (r || []).length), 1); };
+FakeSheet.prototype.getMaxRows = function () { return Math.max(this.g.length, 1000); };
+FakeSheet.prototype.appendRow = function (r) {
+  if (FAIL_WRITES_ON[this.name]) throw new Error('Service error: Spreadsheets (synthetic failure on ' + this.name + ')');
+  this.g[this.getLastRow()] = r.slice(); return this;
+};
+['setFrozenRows', 'setColumnWidth', 'hideSheet', 'showSheet'].forEach(m => FakeSheet.prototype[m] = function () { return this; });
+FakeSheet.prototype.getRange = function (r, c, nr, nc) {
+  const sh = this, R = r, C = c, NR = nr || 1, NC = nc || 1;
+  function guard() { if (FAIL_WRITES_ON[sh.name]) throw new Error('Service error: Spreadsheets (synthetic failure on ' + sh.name + ')'); }
+  const api = {
+    getValues: () => { const o = []; for (let i = 0; i < NR; i++) { const row = sh.g[R - 1 + i] || [], s = [];
+      for (let j = 0; j < NC; j++) s.push(row[C - 1 + j] === undefined ? '' : row[C - 1 + j]); o.push(s); } return o; },
+    getDisplayValues: () => api.getValues().map(x => x.map(String)),
+    getValue: () => { const v = (sh.g[R - 1] || [])[C - 1]; return v === undefined ? '' : v; },
+    setValue: v => { guard(); (sh.g[R - 1] = sh.g[R - 1] || [])[C - 1] = v; return api; },
+    setValues: vs => { guard(); vs.forEach((row, i) => { sh.g[R - 1 + i] = sh.g[R - 1 + i] || [];
+      row.forEach((v, j) => { sh.g[R - 1 + i][C - 1 + j] = v; }); }); return api; },
+    getDataValidation: () => null
+  };
+  ['setFontWeight', 'setFontColor', 'setBackground', 'setWrap', 'setNumberFormat', 'setDataValidation',
+   'clearDataValidations', 'setHorizontalAlignment'].forEach(m => api[m] = () => api);
+  return api;
+};
+function Book(id, name) { this.id = id; this.name = name; this.sheets = {}; }
+Book.prototype.getSheetByName = function (n) { return this.sheets[n] || null; };
+Book.prototype.getId = function () { return this.id; };
+Book.prototype.getName = function () { return this.name; };
+Book.prototype.getUrl = function () { return 'https://example.invalid/' + this.id; };
+Book.prototype.getSheets = function () { return Object.keys(this.sheets).map(n => this.sheets[n]); };
+Book.prototype.insertSheet = function (n) { return (this.sheets[n] = new FakeSheet(n, [])); };
+
+global.SpreadsheetApp = {
+  openById: id => {
+    if (OPEN_THROWS) throw new Error(OPEN_THROWS);
+    if (!BOOKS[id]) throw new Error('No item with the given ID could be found: ' + id);
+    return BOOKS[id];
+  },
+  getUi: () => { throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); },
+  newDataValidation: () => ({ requireValueInList: () => ({ setAllowInvalid: () => ({ setHelpText: () => ({ build: () => ({}) }) }) }) })
+};
+global.DriveApp = {
+  getFileById: id => ({ isTrashed: () => !!TRASHED[id], getName: () => (BOOKS[id] ? BOOKS[id].name : id) })
+};
+global.Session = {
+  getActiveUser: () => ({ getEmail: () => ACTIVE }),
+  getEffectiveUser: () => ({ getEmail: () => EFFECTIVE }),
+  getScriptTimeZone: () => 'America/New_York'
+};
+global.PropertiesService = { getScriptProperties: () => ({
+  getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]),
+  setProperty: (k, v) => { PROPS[k] = String(v); },
+  deleteProperty: k => { delete PROPS[k]; } }) };
+global.LockService = { getScriptLock: () => ({
+  tryLock: () => { LOCKS.push('try'); return true; },
+  waitLock: () => { LOCKS.push('wait'); },
+  releaseLock: () => { LOCKS.push('release'); },
+  hasLock: () => true }) };
+global.Utilities = { formatDate: () => '2026-12-02 12:00:00' };
+global.Logger = { log: () => {} };
+global.ScriptApp = { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/DEPLOYMENT/exec' }) };
+global.HtmlService = {
+  createTemplate: () => { const t = {}; t.evaluate = () => ({ t, setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }); return t; },
+  createTemplateFromFile: () => { const t = {}; t.evaluate = () => ({ t, setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }); return t; },
+  XFrameOptionsMode: { DEFAULT: 'DEFAULT' }
+};
+let FORMS = {};
+function FakeItem(title, choices) { this.title = title; this.choices = choices; }
+FakeItem.prototype.getTitle = function () { return this.title; };
+FakeItem.prototype.getType = function () { return 'LIST'; };
+FakeItem.prototype.asListItem = function () { const it = this; return {
+  getChoices: () => it.choices.map(c => ({ getValue: () => c })),
+  setChoiceValues: function (v) { it.choices = v.slice(); return this; } }; };
+global.FormApp = {
+  ItemType: { LIST: 'LIST' },
+  openById: id => { FORM_OPENS++; if (!FORMS[id]) throw new Error('no form ' + id); return FORMS[id]; }
+};
+
+const PORTAL_DIR = path.join(SCEMS_REPO_ROOT_, 'portal');
+eval(fs.readdirSync(PORTAL_DIR).filter(f => /^\d\d_.*\.gs$/.test(f)).sort()
+  .map(f => fs.readFileSync(path.join(PORTAL_DIR, f), 'utf8')).join('\n'));
+
+const HR = PORTAL.HEADER_ROW;
+function tab(book, name, headers, rows) {
+  const g = []; for (let i = 0; i < HR - 1; i++) g.push([]); g.push(headers.slice()); rows.forEach(r => g.push(r.slice()));
+  book.sheets[name] = new FakeSheet(name, g); return book.sheets[name];
+}
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(12, 0, 0, 0); return d; };
+function reset() { PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; }
+function as(email) { ACTIVE = email; EFFECTIVE = 'owner@example.invalid'; reset(); }
+function asOwner() { ACTIVE = EFFECTIVE = 'owner@example.invalid'; reset(); }
+function rowsOf(bookId, name) { const sh = BOOKS[bookId].sheets[name]; return sh ? sh.g.slice(HR).filter(r => r && r.some(v => v !== '' && v != null)) : []; }
+
+/** A production-shaped book (live header spellings) and a sandbox, both synthetic. */
+function world(mode, opts) {
+  opts = opts || {};
+  PROPS = {}; BOOKS = {}; OPEN_THROWS = ''; TRASHED = {}; FORM_OPENS = 0; FAIL_WRITES_ON = {}; LOCKS = []; reset();
+  const P = BOOKS['PROD-BOOK'] = new Book('PROD-BOOK', 'Prod-shaped (synthetic)');
+  const S = BOOKS['STG-BOOK'] = new Book('STG-BOOK', 'Sandbox (synthetic)');
+  PROPS[PORTAL.PROPERTY_TARGET] = opts.target || 'PROD-BOOK';
+  if (mode) PROPS[PORTAL.PROPERTY_MODE] = mode;
+  PROPS['PORTAL_PRODUCTION_SPREADSHEET_ID'] = 'PROD-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';
+  PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.invalid';
+  PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid';
+  PROPS['PORTAL_FORM_LINKS'] = 'OFF';
+  [P, S].forEach(B => {
+    tab(B, PORTAL.TAB.MASTER, ['Trainee', 'Employee ID', 'Level', 'How they came in', 'Training officer', 'Started',
+      'Current Phase', 'Program status', 'Email address', 'Phase started', 'SHIFT'],
+      [['Pat Medic', 'E1', 'Paramedic', 'A', 'Dana Fto', daysAgo(200), 'Phase 4', 'Active', 'pat@example.invalid', daysAgo(30), 'A'],
+       ['Ada Emt', 'E2', 'EMT', 'A', 'Dana Fto', daysAgo(90), 'Phase 4', 'Active', 'ada@example.invalid', daysAgo(20), 'A'],
+       ['Ann Aemt', 'E3', 'Advanced EMT', 'A', 'Dana Fto', daysAgo(120), 'Phase 4', 'Active', 'ann@example.invalid', daysAgo(25), 'A'],
+       ['Ben Early', 'E4', 'EMT', 'A', 'Dana Fto', daysAgo(30), 'Phase 2', 'Active', 'ben@example.invalid', daysAgo(10), 'A']]);
+    tab(B, PORTAL.TAB.ROSTER, ['FTO NAME', 'SHIFT', 'EMAIL', 'ACTIVE'], [['Dana Fto', 'A', 'dana@example.invalid', 'Y']]);
+    tab(B, PORTAL.TAB.SKILLS, ['TRAINEE', 'SKILL', 'STAGE', 'LAST DATE', 'LAST FTO', 'LEVEL', 'Where this skill stands',
+      'Signed off?', 'DOMAIN', 'SKILL ID', 'Successful', 'Independent', 'Separate days', 'Different FTOs'],
+      [['Pat Medic', 'Skill A', 'I', daysAgo(3), 'Dana Fto', 'Paramedic', 'SIGNED OFF', 'SIGNED OFF', 'D', 'SK-1', 3, 2, 2, 2],
+       ['Ada Emt', 'Skill A', 'I', daysAgo(3), 'Dana Fto', 'EMT', 'SIGNED OFF', 'SIGNED OFF', 'D', 'SK-1', 3, 2, 2, 2],
+       ['Ann Aemt', 'Skill A', 'I', daysAgo(3), 'Dana Fto', 'Advanced EMT', 'SIGNED OFF', 'SIGNED OFF', 'D', 'SK-1', 3, 2, 2, 2],
+       ['Ben Early', 'Skill B', 'I', daysAgo(3), 'Dana Fto', 'EMT', 'READY FOR VALIDATION', '', 'D', 'SK-2', 3, 2, 2, 2]]);
+    tab(B, PORTAL.TAB.QUEUE, ['Ready since', 'TRAINEE', 'SKILL ID', 'DOMAIN', 'SKILL', 'Evidence so far', 'DECISION', 'DECIDED BY',
+      'DECISION DATE', 'EXPIRATION', 'Reason for the decision', 'RECORD STATUS', 'Last evidence', 'REVIEW', 'REQUEST ID', 'RECORD'],
+      [[daysAgo(1), 'Ben Early', 'SK-2', 'D', 'Skill B', '3 / 2 / 2 / 2', '', '', '', '', '', 'OPEN', daysAgo(3), '', 'QR-1', false]]);
+    tab(B, PORTAL.TAB.SIGNOFF, ['DECISION ID', 'TIMESTAMP', 'TRAINEE', 'SKILL ID', 'SKILL', 'DECISION', 'DECIDED BY',
+      'DECISION DATE', 'EXPIRATION', 'Reason given', 'SOURCE QUEUE ROW', 'Standard used', 'REQUEST ID', 'SUPERSEDES',
+      'DECIDED BY PERSON ID', 'WRITER VERSION'], []);
+    tab(B, PORTAL.TAB.EVAL, ['Timestamp', 'FTO name', 'Trainee', 'Shift date'],
+      [[daysAgo(2), 'Dana Fto', 'Pat Medic', daysAgo(2)], [daysAgo(2), 'Dana Fto', 'Ada Emt', daysAgo(2)],
+       [daysAgo(2), 'Dana Fto', 'Ben Early', daysAgo(2)]]);
+    tab(B, PORTAL.TAB.REFLECT, ['Timestamp', 'Trainee', 'What went well', 'What was hard', 'What I want to work on'], []);
+    tab(B, PORTAL.TAB.URGENT, ['Timestamp', 'TRAINING OFFICER CONTACTED', 'Reporter', 'Role', 'Trainee', 'Date', 'Shift',
+      'Category', 'What Happened', 'Action Taken', 'RESOLUTION (TCO)', 'DATE CLOSED', 'STATUS', 'OWNER'], []);
+    tab(B, PORTAL.TAB.EVIDENCE, ['EVENT ID', 'TRAINEE', 'SKILL ID', 'SKILL', 'Accepted?'], []);
+    tab(B, PORTAL.TAB.COACHING, ['DATE', 'TRAINEE', 'FROM', 'NOTE', 'ACKNOWLEDGED'], []);
+    tab(B, PORTAL.TAB.AUDIT, ['WHEN', 'WHAT', 'WHO', 'DETAIL', 'VERSION'], []);
+    tab(B, PORTAL.TAB.ACKS, ['WHEN', 'TRAINEE', 'FINDING', 'WHO', 'NOTE', 'HOLDS UNTIL'], []);
+    tab(B, '92 ASSIGNMENT HISTORY', ['ASSIGNMENT ID', 'PERSON ID', 'TRAINEE', 'LEVEL', 'ENTRY PROFILE', 'FTO', 'FTO PERSON ID',
+      'PHASE', 'PHASE START', 'STATUS', 'OPENED', 'CLOSED', 'SOURCE', 'NOTES'], []);
+    tab(B, '16 DECISIONS RAW', ['TIMESTAMP', 'FILED BY', 'ROLE', 'TRAINEE', 'ITEM TYPE', 'DECISION', 'RATIONALE',
+      'EFFECTIVE DATE', 'PHASE AT DECISION'], []);
+  });
+  FORMS = {};
+  PORTAL_FORMS.filter(f => !f.retired).forEach(f => {
+    FORMS[f.id] = { getItems: () => [new FakeItem('Trainee', ['Pat Medic']), new FakeItem('FTO name', ['Dana Fto'])] };
+    const items = FORMS[f.id].getItems();
+    FORMS[f.id].getItems = () => items;
+  });
+  return P;
+}
+
+/* ================================================================== */
+section('B-11  An unset PORTAL_MODE is read only, whatever the target');
+/* ================================================================== */
+world(null);
+ok(modeV1_() === PORTAL.MODE_PRODUCTION, 'modeV1_() answers PRODUCTION when the property is unset');
+ok(!mayWriteV1_() && !isPracticeV1_(), 'so nothing may write and nothing is practice');
+asOwner();
+ok(/STAGING|practice/i.test(threw(() => switchRoleForTestingV1('DIVISION'))),
+   'switchRoleForTestingV1 is refused against the tracker even for the owner');
+ok(!PROPS['PORTAL_DIVISION_EMAILS'] || PROPS['PORTAL_DIVISION_EMAILS'] === 'chief@example.invalid',
+   'and the role lists are untouched');
+as('ada@example.invalid');
+ok(/read only/i.test(threw(() => ackCoachingV1(5))), 'an everyday web write refuses as read only');
+asOwner();
+ok(/not set|pointAtProductionReadOnly/i.test(threw(() => goLive())), 'goLive refuses until the mode was set deliberately');
+ok(!PROPS[PORTAL.PROPERTY_MODE], 'and leaves the mode unset');
+
+world(PORTAL.MODE_STAGING, { target: 'PROD-BOOK' });
+ok(!isPracticeV1_() && !mayWriteV1_(), 'STAGING pointed at a book that is not the remembered sandbox is read only');
+asOwner();
+const tmBefore = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g);
+ok(/remembered sandbox|practice/i.test(threw(() => switchRoleForTestingV1('TRAINEE'))),
+   'role switching is refused there');
+ok(JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g) === tmBefore, 'and no email cell was overwritten');
+as('ben@example.invalid');
+ok(/read only/i.test(threw(() => submitReflectionV1({ wentWell: 'synthetic' }))) ||
+   /practice/i.test(threw(() => submitReflectionV1({ wentWell: 'synthetic' }))), 'a reflection is refused there too');
+
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+ok(isPracticeV1_() && mayWriteV1_(), 'STAGING pointed at the remembered sandbox still practises');
+asOwner();
+ok(/viewing as DIVISION/.test(switchRoleForTestingV1('DIVISION')), 'and role switching works there');
+
+world(PORTAL.MODE_LIVE, { target: 'STG-BOOK' });
+asOwner();
+ok(/practice spreadsheet/i.test(threw(() => { PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_PRODUCTION; goLive(); })),
+   'goLive refuses to switch the sandbox to LIVE');
+
+/* ================================================================== */
+section('D1  STAGING never opens the production forms');
+/* ================================================================== */
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+as('chief@example.invalid');
+FORM_OPENS = 0;
+const addT = addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT', fto: 'Dana Fto', shift: 'A' });
+ok(addT && addT.ok, 'addTraineeV1 works in the sandbox');
+const addF = addFtoV1({ name: 'Robin Ashe', email: 'robin@example.invalid', level: 'EMT', shift: 'A' });
+ok(addF && addF.ok, 'addFtoV1 works in the sandbox');
+const closed = closeTraineeV1('Ben Early', 'synthetic: closing in the sandbox');
+ok(closed && closed.ok, 'closeTraineeV1 works in the sandbox');
+const rel = releaseTraineeV1('Ada Emt', 'synthetic: completed program in the sandbox');
+ok(rel && rel.ok, 'releaseTraineeV1 (EMT) works in the sandbox');
+ok(FORM_OPENS === 0, 'and FormApp.openById was called ' + FORM_OPENS + ' times (must be 0)');
+ok(!/on the existing forms/.test(addT.message) && !/on the existing forms/.test(addF.message),
+   'D2: neither message claims the person is on the existing forms');
+ok(/not refreshed|NOT refreshed/i.test(addT.message), 'D2: the trainee message says the form dropdowns were not refreshed');
+
+world(PORTAL.MODE_LIVE, { target: 'PROD-BOOK' });
+as('chief@example.invalid');
+FORM_OPENS = 0;
+const liveAdd = addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT', fto: 'Dana Fto', shift: 'A' });
+ok(FORM_OPENS > 0, 'in LIVE the registered forms are refreshed');
+ok(/on the existing forms/.test(liveAdd.message), 'and then (only then) the message says so');
+
+world(PORTAL.MODE_LIVE, { target: 'PROD-BOOK' });
+as('chief@example.invalid');
+global.FormApp = { ItemType: { LIST: 'LIST' }, openById: () => { FORM_OPENS++; throw new Error('Forms scope not granted'); } };
+const liveFail = addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT', fto: 'Dana Fto', shift: 'A' });
+const liveFtoFail = addFtoV1({ name: 'Robin Ashe', email: 'robin@example.invalid', level: 'EMT', shift: 'A' });
+ok(!/on the existing forms/.test(liveFail.message) && !/on the existing forms/.test(liveFtoFail.message),
+   'D2: when every form is unreadable, neither add claims the forms were updated');
+ok(/refreshDropdowns/.test(liveFail.message) && /refreshDropdowns/.test(liveFtoFail.message),
+   'D2: and both say what to run instead');
+global.FormApp = { ItemType: { LIST: 'LIST' }, openById: id => { FORM_OPENS++; if (!FORMS[id]) throw new Error('no form ' + id); return FORMS[id]; } };
+
+/* ================================================================== */
+section('B-03  An unreadable tracker is an error, never an empty programme');
+/* ================================================================== */
+function load(email) { as(email); return refreshV1(); }
+world(PORTAL.MODE_PRODUCTION);
+OPEN_THROWS = 'Document PROD-BOOK is missing (perhaps it was deleted, or you do not have read access?)';
+[['Division', 'chief@example.invalid'], ['Medical Director', 'md@example.invalid'],
+ ['FTO', 'dana@example.invalid'], ['Trainee', 'pat@example.invalid']].forEach(([who, email]) => {
+  const r = load(email);
+  ok(!!r.error && r.errorCode === 'BOOK_UNAVAILABLE',
+     who + ': refreshV1 error names the unopenable tracker (errorCode ' + r.errorCode + ')');
+  ok(JSON.stringify(r.data) === '{}', who + ': and carries no payload (no zeros, no "no open concerns")');
+  ok(!/not on the roster/.test(r.viewer.why), who + ': and is not told they are "not on the roster"');
+  ok(r.viewer.email === email, who + ': the page still knows who is asking');
+});
+as('chief@example.invalid');
+ok(/cannot be opened/.test(threw(() => recordV1('Pat Medic'))), 'recordV1 refuses with the same reason');
+ok(/cannot be opened/.test(threw(() => personDetailV1('Pat Medic'))), 'personDetailV1 too');
+
+world(PORTAL.MODE_PRODUCTION);
+TRASHED['PROD-BOOK'] = true;
+let tr = load('chief@example.invalid');
+ok(tr.errorCode === 'BOOK_TRASHED' && /trash/i.test(tr.error),
+   'a tracker in the Drive trash is BOOK_TRASHED even though it still opens');
+ok(JSON.stringify(tr.data) === '{}', 'and its frozen contents are not shown as current');
+tr = load('md@example.invalid');
+ok(tr.errorCode === 'BOOK_TRASHED', 'the Medical Director gets the same answer');
+
+world(PORTAL.MODE_PRODUCTION);
+delete PROPS[PORTAL.PROPERTY_TARGET];
+const nc = load('chief@example.invalid');
+ok(nc.errorCode === 'NOT_CONFIGURED' && !!nc.error, 'no configured target is NOT_CONFIGURED with a message');
+ok(nc.data.activeCount === undefined, 'and not "0 active"');
+as('chief@example.invalid');
+const page = doGet({});
+const bootJson = JSON.parse(page.t.boot);
+ok(bootJson.errorCode === 'NOT_CONFIGURED' && !!bootJson.error, 'the doGet BOOT object carries the same error/errorCode');
+
+world(PORTAL.MODE_PRODUCTION);
+as('chief@example.invalid');
+const okBoot = JSON.parse(doGet({}).t.boot);
+ok(okBoot.errorCode === '' && okBoot.error === '', 'a configured target boots with no error (doGet opens no spreadsheet)');
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.EVAL];
+const mt = load('chief@example.invalid');
+ok(mt.error === '' && mt.errorCode === '', 'a missing TAB is not an error');
+ok(mt.data.activeCount > 0 && (mt.data.warnings || []).some(w => /02 FTO SHIFT EVAL RAW/.test(w)),
+   'it is a warning on a working screen');
+world(PORTAL.MODE_PRODUCTION);
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT];
+const mm = load('md@example.invalid');
+ok(mm.error === '' && (mm.data.warnings || []).some(w => /04 URGENT CONCERNS RAW is not in this spreadsheet/.test(w)),
+   'the Medical Director keeps the existing wording for a genuinely missing tab');
+
+/* ================================================================== */
+section('B-02  Advanced EMT / Paramedic release needs both keys on 16 DECISIONS RAW');
+/* ================================================================== */
+function dec(bookId, rows) {
+  const sh = BOOKS[bookId].sheets['16 DECISIONS RAW'];
+  rows.forEach(r => sh.g.push(r));
+  reset();
+}
+function patClear() { return clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Pat Medic')[0]); }
+const REASON = 'synthetic: program complete';
+
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+let c = patClear();
+ok(c.canClear === true, 'clearance criteria are unchanged: Pat (Paramedic, Phase 4, all signed) still canClear');
+ok(c.dualAuth.required === true && c.dualAuth.division === false && c.dualAuth.medical === false,
+   'clearance.dualAuth says two keys are required and neither is on file');
+let msg = threw(() => releaseTraineeV1('Pat Medic', REASON));
+ok(/two authorisations/.test(msg) && /Nothing was written/.test(msg), 'release is refused with no keys');
+ok(/Active/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[0][7]), 'and the master still says Active');
+
+dec('PROD-BOOK', [[daysAgo(5), 'Chief One', 'Division Chief of Training', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.division === true && c.dualAuth.medical === false, 'with the Division key alone: division true, medical false');
+ok(/two authorisations/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))), 'and release is still refused');
+
+dec('PROD-BOOK', [[daysAgo(4), 'Chief One', 'Medical Director', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.medical === false, 'the same filer answering as Medical Director does not turn the second key');
+ok(/two authorisations/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))), 'release refused for one person filing twice');
+
+dec('PROD-BOOK', [[daysAgo(45), 'Doctor Two', 'Medical Director', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 3']]);
+as('chief@example.invalid');
+ok(patClear().dualAuth.medical === false, 'a Medical Director row from before the Phase 4 start does not count');
+dec('PROD-BOOK', [[daysAgo(3), 'Doctor Two', 'Medical Director', 'Pat Medic', 'Clinical disagreement', 'Upheld', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+ok(patClear().dualAuth.medical === false, 'nor does a Medical Director row about a different item');
+
+dec('PROD-BOOK', [[daysAgo(2), ' doctor   two ', 'medical director', '  pat   MEDIC ', 'advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+c = patClear();
+ok(c.dualAuth.division && c.dualAuth.medical, 'two different filers after the Phase 4 start: both keys (names matched case/space-insensitively)');
+const okRel = releaseTraineeV1('Pat Medic', REASON);
+ok(okRel && okRel.ok, 'and the release goes through');
+ok(/Cleared/.test(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[0][7]), 'master now says Cleared');
+
+world(PORTAL.MODE_LIVE);
+delete BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'];
+as('chief@example.invalid');
+msg = threw(() => releaseTraineeV1('Pat Medic', REASON));
+ok(/16 DECISIONS RAW is not in this spreadsheet/.test(msg), 'without 16 DECISIONS RAW the release fails closed, and says why');
+
+world(PORTAL.MODE_LIVE);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g[HR][9] = '';
+dec('PROD-BOOK', [[daysAgo(5), 'Chief One', 'Division Chief of Training', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4'],
+                  [daysAgo(4), 'Doctor Two', 'Medical Director', 'Pat Medic', 'Advancement review', 'Released', 'synthetic', '', 'Phase 4']]);
+as('chief@example.invalid');
+ok(/Phase 4 start date is blank/.test(threw(() => releaseTraineeV1('Pat Medic', REASON))),
+   'with no Phase 4 start date the keys cannot be placed in Phase 4, so it fails closed');
+
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+ok(/two authorisations/.test(threw(() => releaseTraineeV1('Ann Aemt', REASON))), 'an Advanced EMT needs both keys too');
+const ada = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Ada Emt')[0]);
+ok(ada.dualAuth.required === false, 'an EMT does not');
+ok(releaseTraineeV1('Ada Emt', REASON).ok, 'and an EMT release is unaffected');
+
+/* ================================================================== */
+section('D9  Release cautions are shown, not hidden (clearance.warnings)');
+/* ================================================================== */
+world(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT].g.push(
+  [daysAgo(1), 'Yes', 'Dana Fto', 'FTO', 'Pat Medic', daysAgo(1), 'A', 'Airway', 'synthetic', 'synthetic', '', '', '', 'Division Chief of Training'],
+  [daysAgo(9), 'Yes', 'Dana Fto', 'FTO', 'Ada Emt', daysAgo(9), 'A', 'Airway', 'synthetic', 'synthetic', 'done', daysAgo(2), 'CLOSED', '']);
+as('chief@example.invalid');
+const div = refreshV1().data;
+const pp = n => div.people.filter(p => p.name === n)[0];
+ok(pp('Ann Aemt').clearance.warnings.indexOf('Never evaluated') >= 0, 'a trainee never evaluated carries "Never evaluated"');
+ok(pp('Pat Medic').clearance.warnings.indexOf('Open urgent concern') >= 0, 'an open urgent concern is a caution');
+ok(pp('Ada Emt').clearance.warnings.length === 0, 'a closed concern and a recent evaluation raise nothing');
+ok(pp('Pat Medic').releaseReady === true, 'cautions do not change who is release-ready (criteria unchanged)');
+const rr = div.releaseReady.filter(r => r.name === 'Pat Medic')[0];
+ok(rr && rr.dualAuth && rr.dualAuth.required === true && Array.isArray(rr.warnings), 'the Ready-for-the-truck list carries dualAuth and warnings');
+ok(pp('Ben Early').clearance.dualAuth && Array.isArray(pp('Ben Early').clearance.warnings),
+   'every person has the same clearance shape, Phase 4 or not');
+world(PORTAL.MODE_PRODUCTION);
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT];
+as('chief@example.invalid');
+ok(refreshV1().data.people.filter(p => p.name === 'Pat Medic')[0].clearance.warnings.some(w => /Urgent concerns cannot be read/.test(w)),
+   'an unreadable urgent-concern tab is itself a caution, not silence');
+world(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT].g.push(
+  [daysAgo(1), 'Yes', 'Dana Fto', 'FTO', 'Pat Medic', daysAgo(1), 'A', 'Airway', 'synthetic', 'synthetic', '', '', '', '']);
+as('chief@example.invalid');
+const det = personDetailV1('Pat Medic');
+ok(det.clearance && det.clearance.dualAuth.required === true && det.clearance.warnings.length > 0,
+   'personDetailV1 returns the same clearance object for the release screen');
+
+/* ================================================================== */
+section('6.a-6.c  A failed required write is never reported as success');
+/* ================================================================== */
+const WHY = 'synthetic reason text for the record';
+function q1(bookId) { return rowsOf(bookId, PORTAL.TAB.QUEUE)[0]; }
+
+world(PORTAL.MODE_LIVE);
+as('chief@example.invalid');
+const good = approveSignoffV1(5, WHY, 'QR-1');
+ok(/matrix SIGNED OFF/.test(good), 'baseline: a clean approval says matrix SIGNED OFF (' + good + ')');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'), 'and the audit row is there');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON['05 SKILLS PROGRESS'] = true;
+as('chief@example.invalid');
+let res = '';
+msg = threw(() => { res = approveSignoffV1(5, WHY, 'QR-1'); });
+ok(!msg && !/matrix SIGNED OFF/.test(res) && /NOT updated/.test(res),
+   '6.a: a failed matrix write is reported as not updated, never "matrix SIGNED OFF" (' + (res || msg).slice(0, 90) + ')');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] === 'RECORDED',
+   '6.a: the required writes (sign-off log, queue) did land');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON[PORTAL.TAB.AUDIT] = true;
+as('chief@example.invalid');
+msg = threw(() => approveSignoffV1(5, WHY, 'QR-1'));
+ok(/audit entry/.test(msg) && /WAS made/.test(msg) && /do not repeat/.test(msg),
+   '6.b: a failed audit write is surfaced, saying the decision was made and not to repeat it');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1, '6.b: exactly one sign-off row exists');
+FAIL_WRITES_ON = {};
+as('chief@example.invalid');
+ok(/not OPEN/.test(threw(() => approveSignoffV1(5, WHY, 'QR-1'))), '6.b: and repeating it is refused');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON[PORTAL.TAB.SIGNOFF] = true;
+as('chief@example.invalid');
+msg = threw(() => approveSignoffV1(5, WHY, 'QR-1'));
+ok(/Nothing was written/.test(msg) && q1('PROD-BOOK')[11] === 'OPEN' && q1('PROD-BOOK')[6] === '',
+   'when the permanent log cannot be written, the queue row is left OPEN and the user is told');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON['92 ASSIGNMENT HISTORY'] = true;
+as('chief@example.invalid');
+msg = threw(() => advanceTraineePhaseV1('Ben Early', WHY));
+ok(/Nothing was changed/.test(msg), '6.c: a failed assignment-history write stops the advance and says so');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[3][6] === 'Phase 2', '6.c: and the phase did not move, so trying again is safe');
+FAIL_WRITES_ON = {};
+as('chief@example.invalid');
+const adv = advanceTraineePhaseV1('Ben Early', WHY);
+ok(adv.ok && rowsOf('PROD-BOOK', PORTAL.TAB.MASTER)[3][6] === 'Phase 3' &&
+   rowsOf('PROD-BOOK', '92 ASSIGNMENT HISTORY').length === 1, 'with the history tab writable, the advance writes both');
+
+world(PORTAL.MODE_LIVE);
+FAIL_WRITES_ON[PORTAL.TAB.AUDIT] = true;
+as('chief@example.invalid');
+msg = threw(() => advanceTraineePhaseV1('Ben Early', WHY));
+ok(/is now in Phase 3/.test(msg) && /audit entry/.test(msg), 'an advance whose audit failed says it happened and that the audit did not');
+
+world(PORTAL.MODE_LIVE);
+delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.AUDIT];
+as('chief@example.invalid');
+approveSignoffV1(5, WHY, 'QR-1');
+ok(rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
+   'a missing audit tab is recreated (as goLive does) rather than the entry silently dropped');
+
+world(PORTAL.MODE_PRODUCTION);
+as('chief@example.invalid');
+ok(auditV1_('X', 'chief@example.invalid', 'd') === '' && rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).length === 0,
+   'in PRODUCTION nothing is written and nothing is reported as failed');
+
+console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
+process.exitCode = FAIL ? 1 : 0;

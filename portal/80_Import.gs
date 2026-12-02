@@ -30,6 +30,7 @@ var PORTAL_BACKFILL_LOG = 'PORTAL BACKFILL LOG';
 /** The before picture. Writes nothing, in any mode, against any book.
  *  This is the thing to run first and to keep. */
 function backfillBeforeAndAfter() {
+  requireOwnerRunV1_('backfillBeforeAndAfter');
   var plans = backfillPlanAllV1_().filter(function (p) {
     return p.missing.length || p.blocked.length || p.problem; });
 
@@ -191,6 +192,7 @@ function requireImportAuthorityV1_(expectedCode) {
  *  any response cannot be placed in full, because a half-imported record is
  *  worse than one still sitting in the form. */
 function runBackfillForReal() {
+  requireOwnerRunV1_('runBackfillForReal');
   // What would happen is worked out FIRST. It writes nothing, and it means
   // "there is nothing to do" never arrives dressed up as a problem with the
   // confirmation.
@@ -274,6 +276,7 @@ function writeManifestV1_(rows) {
  *  nothing is deleted, because a shifted row means the manifest no longer
  *  describes the sheet and guessing is how records get destroyed. */
 function undoLastBackfill() {
+  requireOwnerRunV1_('undoLastBackfill');
   var t = readTabV1_(PORTAL_BACKFILL_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No import has been run against this spreadsheet.');
 
@@ -332,6 +335,7 @@ function undoLastBackfill() {
 
 /** Clears the confirmation, so the gate closes behind you. */
 function lockBackfill() {
+  requireOwnerRunV1_('lockBackfill');
   PropertiesService.getScriptProperties().deleteProperty(PORTAL_BACKFILL_CONFIRM);
   return noteV1_('Import is locked again. ' + PORTAL_BACKFILL_CONFIRM +
     ' has been cleared and nothing can be written until it is set once more.');

@@ -262,6 +262,7 @@ function mergePlanAllV1_() {
     Object.keys(PORTAL.TAB).forEach(function (k) {
       var name = PORTAL.TAB[k];
       if (name === PORTAL.TAB.AUDIT) return;
+      if (portalTabIsTolerantV1_(name)) return;   // read only to this portal
       var plan = mergePlanV1_(id, name);
       if (plan.total || plan.missing.length || plan.blocked.length) out.push(plan);
     });
@@ -274,6 +275,7 @@ function mergePlanAllV1_() {
 /** What is in the other spreadsheets. Opens them read only, writes nothing,
  *  in any mode. This is the one to run first. */
 function whatElseIsOutThere() {
+  requireOwnerRunV1_('whatElseIsOutThere');
   var ids = otherBookIdsV1_();
   if (!ids.length) {
     return noteV1_('No other spreadsheets are listed.\n\n' +
@@ -319,6 +321,7 @@ function whatElseIsOutThere() {
 
 /** Every row that would come across, in full. Writes nothing, in any mode. */
 function mergeBeforeAndAfter() {
+  requireOwnerRunV1_('mergeBeforeAndAfter');
   var plans = mergePlanAllV1_();
   var lines = ['BEFORE AND AFTER  (nothing has been written)', '',
     'Into   : ' + safeTargetNameV1_(),
@@ -395,6 +398,7 @@ function mergeBeforeAndAfter() {
 /** Brings them across, for real. Same gate as the form import, same manifest,
  *  and undoLastBackfill reverses it the same way. */
 function runMergeForReal() {
+  requireOwnerRunV1_('runMergeForReal');
   // Worked out first, so "nothing to do" and "no spreadsheets listed" never
   // arrive dressed up as a problem with the confirmation.
   if (!otherBookIdsV1_().length) {

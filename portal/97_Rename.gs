@@ -48,7 +48,9 @@ function renamePairsV1_() {
 
 /** Tabs a rename may change. Not the logs, and not a form-response tab. */
 function renameableTabsV1_() {
-  var skip = [PORTAL.TAB.AUDIT, PORTAL_BACKFILL_LOG, PORTAL_ROSTER_LOG, PORTAL_RENAME_LOG];
+  // The tracker's decision tabs are read-only to this portal (tolerant tabs).
+  var skip = [PORTAL.TAB.AUDIT, PORTAL_BACKFILL_LOG, PORTAL_ROSTER_LOG, PORTAL_RENAME_LOG]
+    .concat(PORTAL_TOLERANT_TABS_V1);
   var tabs = Object.keys(PORTAL.TAB).map(function (k) { return PORTAL.TAB[k]; })
     .filter(function (n) { return skip.indexOf(n) < 0; });
   // Settlements are judgments keyed by trainee name — they must follow a rename
@@ -161,6 +163,7 @@ function validationReasonV1_(sh, row, col) {
 
 /** Changes the name everywhere it stands alone. One step. Undoable. */
 function applyRename() {
+  requireOwnerRunV1_('applyRename');
   var p = renamePlanV1_();
   if (p.problem) return noteV1_(p.problem);
 
@@ -294,6 +297,7 @@ function writeRenameManifestV1_(rows) {
 
 /** Puts every cell back, where it still holds what the rename wrote. */
 function undoRename() {
+  requireOwnerRunV1_('undoRename');
   var t = readTabV1_(PORTAL_RENAME_LOG);
   if (!t.ok || !t.rows.length) return noteV1_('No rename has been run against this spreadsheet.');
 
@@ -358,5 +362,5 @@ function undoRename() {
 }
 
 /** Named for the job. */
-function FIX_A_NAME() { return applyRename(); }
-function UNDO_A_NAME() { return undoRename(); }
+function FIX_A_NAME() { requireOwnerRunV1_('FIX_A_NAME'); return applyRename(); }
+function UNDO_A_NAME() { requireOwnerRunV1_('UNDO_A_NAME'); return undoRename(); }

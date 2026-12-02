@@ -13,7 +13,7 @@
  */
 
 var PORTAL = Object.freeze({
-  VERSION: 'portal-2.11.0',
+  VERSION: 'portal-2.12.0',
   PROPERTY_TARGET: 'PORTAL_TARGET_SPREADSHEET_ID',
   PROPERTY_MODE: 'PORTAL_MODE',
   /** Short link people should open (Sites page or county vanity). */
@@ -50,7 +50,14 @@ var PORTAL = Object.freeze({
     ROSTER:     '22 FTO ROSTER',
     COACHING:   'PORTAL COACHING',
     AUDIT:      'PORTAL AUDIT',
-    ACKS:       'PORTAL ACKNOWLEDGEMENTS'
+    ACKS:       'PORTAL ACKNOWLEDGEMENTS',
+    /** The tracker's 72-hour decision queue. Read only, tolerantly: the live
+     *  header row sits one column off from E onward (A-D04), so it is read by
+     *  the positions the tracker writes, with the header as a cross-check. */
+    DECISION_QUEUE: '12 DECISION QUEUE',
+    /** Every Training Decision Record filing, one row per filer. Read only:
+     *  the two-key release check (B-02) reads it. */
+    DECISIONS:  '16 DECISIONS RAW'
   }),
 
   HEADER_ROW: 4,
@@ -64,6 +71,14 @@ var PORTAL = Object.freeze({
     NONE:       'NONE'
   })
 });
+
+/** Tracker tabs the portal reads but never requires, writes, renames or
+ *  merges. Their absence is said where they are used (the release check, the
+ *  Medical Director's screen); it is never a reason to refuse a mode. */
+var PORTAL_TOLERANT_TABS_V1 = ['12 DECISION QUEUE', '16 DECISIONS RAW'];
+function portalTabIsTolerantV1_(name) {
+  return PORTAL_TOLERANT_TABS_V1.indexOf(String(name || '')) >= 0;
+}
 
 /** A spreadsheet id out of whatever got pasted.
  *
@@ -84,29 +99,124 @@ function spreadsheetIdFromV1_(input) {
   return buried ? buried[0] : '';
 }
 
+/** An error the page can act on: refreshV1 hands `portalCode` to the page as
+ *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED'). */
+function portalBookErrorV1_(code, message) {
+  var e = new Error(message);
+  e.portalCode = code;
+  return e;
+}
+
 /** The spreadsheet this portal is pointed at. Throws rather than guessing. */
 function targetIdV1_() {
   var raw = String(PropertiesService.getScriptProperties()
     .getProperty(PORTAL.PROPERTY_TARGET) || '').trim();
   if (!raw) {
-    throw new Error('This portal is not pointed at a spreadsheet yet. Run ' +
-      'setUpStaging() once from the script editor; it builds a staging copy ' +
-      'with invented people and points the portal at that.');
+    throw portalBookErrorV1_('NOT_CONFIGURED',
+      'This portal is not pointed at a spreadsheet yet, so there is nothing it can ' +
+      'show. The owner runs setUpStaging() once from the script editor (a staging ' +
+      'copy with invented people), or pointAtProductionReadOnly() for the tracker.');
   }
   var id = spreadsheetIdFromV1_(raw);
   if (!id) {
-    throw new Error('The portal is pointed at "' + raw + '", and there is no ' +
+    throw portalBookErrorV1_('NOT_CONFIGURED',
+      'The portal is pointed at "' + raw + '", and there is no ' +
       'spreadsheet id in that. Paste the address of the spreadsheet, or its ' +
       'id, into ' + PORTAL.PROPERTY_TARGET + '.');
   }
   return id;
 }
 
-function targetBookV1_() { return SpreadsheetApp.openById(targetIdV1_()); }
+/** The tracker, opened once per execution - or a typed error saying why not.
+ *
+ *  This used to be a bare openById whose failure every reader caught and
+ *  turned into "that tab is not here". A tracker that had been trashed,
+ *  deleted or unshared therefore rendered as an empty programme: zero active
+ *  trainees, no open concerns, and every training officer told they were not
+ *  on the roster. A missing TAB is still a warning; a missing BOOK is an error
+ *  that stops the screen, because nothing on it would be true.
+ *
+ *  A file in the Drive trash can still open until Google purges it, and then
+ *  shows a frozen copy as if it were current. So the trash is checked first,
+ *  where Drive will say. */
+var BOOK_MEMO_KEY_V1 = '\u0000target-book';
+function targetBookV1_() {
+  var id = targetIdV1_();
+  var memo = (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  if (memo && memo.id === id) {
+    if (memo.error) throw memo.error;
+    return memo.book;
+  }
+  var out = { id: id, book: null, error: null };
+  var trashed = bookTrashStateV1_(id);
+  if (trashed.trashed) {
+    out.error = portalBookErrorV1_('BOOK_TRASHED',
+      'The tracker spreadsheet' + (trashed.name ? ' "' + trashed.name + '"' : '') +
+      ' is in the Google Drive trash, so nothing it holds is current and nothing is ' +
+      'shown. The owner must restore it (Drive > Trash > Restore) or point the portal ' +
+      'at the spreadsheet that replaced it. Drive deletes trashed files for good after ' +
+      'about 30 days.');
+  } else {
+    try { out.book = SpreadsheetApp.openById(id); }
+    catch (e) {
+      out.error = portalBookErrorV1_('BOOK_UNAVAILABLE',
+        'The tracker spreadsheet cannot be opened (' + String((e && e.message) || e) +
+        '). It may have been deleted, or its sharing changed. Nothing is shown rather ' +
+        'than an empty programme. Tell the owner of this portal.');
+    }
+  }
+  if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
+  if (out.error) throw out.error;
+  return out.book;
+}
 
+/** Is this file in the Drive trash? Only when Drive is there to say; a Drive
+ *  failure here is not evidence either way, and openById decides the rest. */
+function bookTrashStateV1_(id) {
+  try {
+    if (typeof DriveApp === 'undefined' || !DriveApp || !DriveApp.getFileById) return { trashed: false };
+    var f = DriveApp.getFileById(id);
+    if (!f || typeof f.isTrashed !== 'function') return { trashed: false };
+    if (!f.isTrashed()) return { trashed: false };
+    var name = '';
+    try { name = String(f.getName() || ''); } catch (eN) {}
+    return { trashed: true, name: name };
+  } catch (e) { return { trashed: false }; }
+}
+
+/** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
+ *
+ *  It used to fall back to STAGING, which is the mode that writes. A deleted
+ *  or never-set property therefore unlocked writes and the staging-only tools
+ *  (role switching, which writes email cells) against whatever spreadsheet the
+ *  portal happened to be pointed at - including the live tracker. A missing
+ *  setting must fail closed, so it now means look-but-do-not-touch. */
 function modeV1_() {
-  return String(PropertiesService.getScriptProperties()
-    .getProperty(PORTAL.PROPERTY_MODE) || PORTAL.MODE_STAGING).toUpperCase();
+  var raw = String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim().toUpperCase();
+  return raw || PORTAL.MODE_PRODUCTION;
+}
+
+/** Was the mode actually chosen, or is modeV1_() answering a blank property? */
+function modeIsSetV1_() {
+  return !!String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim();
+}
+
+/** The sandbox setUpStaging() built and remembered, or ''. */
+function stagingBookIdV1_() {
+  return spreadsheetIdFromV1_(PropertiesService.getScriptProperties()
+    .getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
+}
+
+/** Is the portal pointed at that remembered sandbox? False when no target is
+ *  set, when no sandbox is remembered, or when they differ. */
+function targetIsStagingBookV1_() {
+  var staging = stagingBookIdV1_();
+  if (!staging) return false;
+  var target = '';
+  try { target = targetIdV1_(); } catch (e) { return false; }
+  return target === staging;
 }
 
 /* ---------------------------------------------------------------- *
@@ -138,14 +248,19 @@ function modeV1_() {
  *  never be pointed at real records.
  * ---------------------------------------------------------------- */
 
-/** May the portal's everyday actions write? True in STAGING and LIVE. */
+/** May the portal's everyday actions write? True in LIVE, and in STAGING
+ *  only while it is pointed at the remembered sandbox. */
 function mayWriteV1_() {
-  var m = modeV1_();
-  return m === PORTAL.MODE_STAGING || m === PORTAL.MODE_LIVE;
+  return isPracticeV1_() || isLiveV1_();
 }
 
-/** Is this made-up data? True only in STAGING. */
-function isPracticeV1_() { return modeV1_() === PORTAL.MODE_STAGING; }
+/** Is this made-up data? True only in STAGING mode AND only when the target
+ *  is the sandbox setUpStaging() built. The mode alone is a property anyone
+ *  with the editor can type; it is not evidence that the spreadsheet behind
+ *  it is a sandbox. STAGING pointed at anything else is treated as read only. */
+function isPracticeV1_() {
+  return modeV1_() === PORTAL.MODE_STAGING && targetIsStagingBookV1_();
+}
 
 /** Is this the real tracker with its everyday actions switched on? */
 function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
@@ -153,9 +268,40 @@ function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
 /** Refuses, loudly, when an everyday action is attempted in a read-only mode. */
 function requireWritableV1_(what) {
   if (mayWriteV1_()) return;
+  if (modeV1_() === PORTAL.MODE_STAGING) {
+    throw new Error('Refusing to ' + what + '. This portal is in STAGING mode but ' +
+      'is not pointed at the remembered staging sandbox, so it is treated as read ' +
+      'only. Run pointAtStaging() or setUpStaging() to practise.');
+  }
   throw new Error('Refusing to ' + what + '. This portal is in ' + modeV1_() +
     ' mode, which is read only. Run goLive() to switch the real tracker on, ' +
     'or pointAtStaging() to practise first.');
+}
+
+/** Refuses unless the script's OWNER is running this from the editor.
+ *
+ *  Apps Script lets a browser call every top-level function whose name does
+ *  not end in "_" through google.script.run, and this web app executes as
+ *  the owner. So a function that switches mode, repoints the portal, edits
+ *  the roster or undoes a run is, without this line, a button any signed-in
+ *  visitor can press from the browser console - and it runs with the
+ *  owner's authority.
+ *
+ *  The web actions the page actually calls are listed in Index.html and each
+ *  re-checks the visitor's role. Everything else public is an editor tool,
+ *  and its first line is this. In the editor the person running the function
+ *  IS the effective user; on the web app the effective user is the owner
+ *  whoever is looking, and the active user is the visitor (or nobody). */
+function requireOwnerRunV1_(what) {
+  var active = activeUserV1_();
+  var effective = '';
+  try {
+    effective = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+  } catch (e) { effective = ''; }
+  if (active && effective && active === effective) return active;
+  throw new Error('Refusing to run ' + (what || 'that') + '. It is an editor tool: only ' +
+    'the owner of this script may run it, from the Apps Script editor. It cannot be ' +
+    'called from the web page. Nothing was changed.');
 }
 
 /** Refuses anything that must only ever touch made-up data.
@@ -167,6 +313,7 @@ function requireWritableV1_(what) {
 function requireStagingV1_(what) {
   if (isPracticeV1_()) return;
   throw new Error('Refusing to ' + what + '. That only ever runs against the ' +
-    'practice spreadsheet, and this portal is pointed at ' + modeV1_() +
+    'practice spreadsheet, and this portal is in ' + modeV1_() + ' mode' +
+    (modeV1_() === PORTAL.MODE_STAGING ? ' pointed at something other than the remembered sandbox' : '') +
     '. Run pointAtStaging() first.');
 }

@@ -155,6 +155,7 @@ function rosterEmailPlanV1_() {
 
 /** The before picture, and the code that authorises it. Writes nothing. */
 function rosterEmailsBeforeAndAfter() {
+  requireOwnerRunV1_('rosterEmailsBeforeAndAfter');
   var p = rosterEmailPlanV1_();
   var lines = ['ROSTER ADDRESSES, BEFORE AND AFTER  (nothing has been written)', '',
     'In : ' + safeTargetNameV1_(),
@@ -246,6 +247,7 @@ function rosterConfirmCodeV1_(plan) {
 
 /** Fills in the blank EMAIL cells. Refuses without the code for this plan. */
 function applyRosterEmails() {
+  requireOwnerRunV1_('applyRosterEmails');
   var p = rosterEmailPlanV1_();
   if (p.problem) return noteV1_(p.problem);
   if (!p.set.length) {
@@ -345,6 +347,7 @@ function writeRosterManifestV1_(rows) {
  *  what was put there. One that has been edited since is left alone and
  *  reported, because someone changing it by hand outranks this. */
 function undoRosterEmails() {
+  requireOwnerRunV1_('undoRosterEmails');
   // No code either. Undoing is the safe direction, and a person reaching for
   // it is usually in a hurry.
   var t = readTabV1_(PORTAL_ROSTER_LOG);

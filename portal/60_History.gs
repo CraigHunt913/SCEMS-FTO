@@ -309,7 +309,15 @@ function recordScopeV1_(viewer, name) {
       return normNameV1_(t.fto) === normNameV1_(viewer.name) && t.norm === norm; });
     return mine.length ? all : null;
   }
-  if (viewer.role === PORTAL.ROLE.MEDICAL) return ['URGENT'];
+  if (viewer.role === PORTAL.ROLE.MEDICAL) {
+    // Urgent concerns always. The shift evaluations too, but only for a
+    // trainee with an item open on 12 DECISION QUEUE that is routed to the
+    // Medical Director - she has to see the evaluation that raised it to
+    // decide it, and nothing more of routine training detail than that.
+    var scope = ['URGENT'];
+    if (medicalOpenItemTraineesV1_()[norm]) scope.push('EVAL');
+    return scope;
+  }
 
   // A supervisor gets situational awareness on their shift, not a training
   // record. That was the rule before this file existed and it does not change
@@ -358,6 +366,7 @@ function duplicateSubmissionsV1_() {
 /** The same thing as a report you can read in the script editor, for when the
  *  question is "where do I need to make a call" rather than "show me Jamie". */
 function duplicateSubmissionsReport() {
+  requireOwnerRunV1_('duplicateSubmissionsReport');
   var dupes = duplicateSubmissionsV1_();
   if (!dupes.length) {
     return noteV1_('No two submissions of the same kind landed on the same day ' +

@@ -16,8 +16,16 @@ function doGet(e) {
     deferred: true,
     viewer: { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false, why: '' },
     data: {},
-    error: ''
+    error: '',
+    errorCode: ''
   };
+  // Whether a target is configured is a script property, not a spreadsheet
+  // open, so it is safe here. Whether the book opens is refreshV1's to say.
+  try { targetIdV1_(); }
+  catch (exT) {
+    boot.error = String((exT && exT.message) || exT);
+    boot.errorCode = (exT && exT.portalCode) || '';
+  }
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -65,6 +73,7 @@ function payloadForV1_(viewer) {
  * web app is not stuck on a grey OAuth iframe.
  */
 function authorizePortalNow() {
+  requireOwnerRunV1_('authorizePortalNow');
   var L = ['Field Training — authorizePortalNow', ''];
   try {
     var email = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();
@@ -137,7 +146,8 @@ function ackCoachingV1(row) {
   }
   t.sheet.getRange(r, t.col['ACKNOWLEDGED'] + 1).setValue('YES');
   forgetTabsV1_();
-  auditV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r);
+  auditRequiredV1_('COACHING ACKNOWLEDGED', viewer.email, 'row ' + r,
+    'Your acknowledgement was recorded.');
   return 'Acknowledged.';
 }
 
@@ -165,10 +175,18 @@ function submitReflectionV1(answers) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only a trainee may file a reflection.');
 
+  var a = answers || {};
+  // A reflection with nothing in it is not a reflection (C's D10). Refused
+  // before anything is written, whatever the page did or did not check.
+  if (!String(a.wentWell == null ? '' : a.wentWell).trim() &&
+      !String(a.wasHard == null ? '' : a.wasHard).trim() &&
+      !String(a.workOn == null ? '' : a.workOn).trim()) {
+    throw new Error('Write something in at least one box. Nothing was filed.');
+  }
+
   var t = readTabV1_(PORTAL.TAB.REFLECT);
   if (!t.ok) throw new Error('No reflection log.');
 
-  var a = answers || {};
   var byHeader = {};
   byHeader[headerNameV1_(t, ['TIMESTAMP', 'DATE'])] = new Date();
   byHeader[headerNameV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME'])] = viewer.traineeName;
@@ -185,7 +203,7 @@ function submitReflectionV1(answers) {
 
   var ref = 'RF-' + String(t.sheet.getLastRow());
   forgetTabsV1_();
-  auditV1_('REFLECTION FILED', viewer.email, ref);
+  auditRequiredV1_('REFLECTION FILED', viewer.email, ref, 'Your reflection was filed (' + ref + ').');
   return { ref: ref, at: new Date().toString() };
 }
 
@@ -249,8 +267,9 @@ function acknowledgeFindingV1(trainee, finding, note, days) {
   }));
 
   forgetTabsV1_();
-  auditV1_('FINDING ACKNOWLEDGED', viewer.email,
-    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120));
+  auditRequiredV1_('FINDING ACKNOWLEDGED', viewer.email,
+    who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120),
+    'Your acknowledgement of "' + what + '" for ' + who + ' was recorded.');
   return { until: until.toDateString(), days: n };
 }
 
@@ -283,14 +302,19 @@ function recordV1(traineeName) {
 /** Refreshes the current role's payload without a page reload.
  *  Also the first real load after doGet's deferred shell. */
 function refreshV1() {
-  var viewer, payload = {}, err = '';
+  var viewer, payload = {}, err = '', code = '', email = '';
+  try { email = whoIsVisitingV1_(); } catch (exE) { email = ''; }
   try {
-    viewer = resolveViewerV1_(whoIsVisitingV1_());
+    viewer = resolveViewerV1_(email);
     payload = viewer.ok ? payloadForV1_(viewer) : {};
   } catch (ex) {
-    viewer = { email: '', role: PORTAL.ROLE.NONE, name: '', ok: false,
-               why: String(ex.message || ex) };
-    err = String(ex.message || ex);
+    // An unreachable, trashed or unconfigured tracker lands here with a code.
+    // The page gets the reason and NO payload: an empty programme, zeros, or
+    // "you are not on the roster" would each be a false statement.
+    err = String((ex && ex.message) || ex);
+    code = (ex && ex.portalCode) || '';
+    viewer = { email: email, role: PORTAL.ROLE.NONE, name: '', ok: false, why: err };
+    payload = {};
   }
   return {
     viewer: { email: viewer.email, role: viewer.role, name: viewer.name,
@@ -298,7 +322,8 @@ function refreshV1() {
     data: payload,
     mode: safeModeV1_(),
     portalUrl: portalPublicUrlV1_(),
-    error: err
+    error: err,
+    errorCode: code
   };
 }
 
@@ -314,7 +339,12 @@ function clean_(v) {
  * Writes one row to 01 TRAINEE MASTER and refreshes Trainee LIST choices on
  * the registered Google Forms so the forms already in service offer them.
  */
+/** addTraineeV1, under the portal lock (B-07). */
 function addTraineeV1(payload) {
+  return withPortalLockV1_(function () { return addTraineeUnlockedV1_(payload); });
+}
+
+function addTraineeUnlockedV1_(payload) {
   requireWritableV1_('add a trainee');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -348,28 +378,64 @@ function addTraineeV1(payload) {
     throw new Error('Name, email, and level are required.');
   }
 
-  var note = applyAddTraineePlanV1_(plan);
-  var msg = typeof note === 'string' ? note : String(note || '');
-  auditV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email);
-  // Short message for the phone; full note is in Executions / Logger.
+  LAST_FORM_SYNC_V1 = null;
+  applyAddTraineePlanV1_(plan);
+  var sync = LAST_FORM_SYNC_V1;
+  auditRequiredV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email,
+    req.name + ' was added to ' + PORTAL.TAB.MASTER + '.');
+  // Short message for the phone; full note is in Executions / Logger. It says
+  // what happened to the forms, because "on the existing forms" after a refresh
+  // that was skipped or failed sends people to a dropdown without the name.
   return {
     ok: true,
     name: req.name,
     level: req.level,
-    message: req.name + ' is in Field Training and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is in Field Training. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 
 /** The portal's own log. It is a WRITE, so it obeys the same rule everything
  *  else does: in PRODUCTION this portal puts nothing in the live book, not
  *  even a note about itself. Read paths call this too, which is exactly why
- *  the check has to be here and not only on the actions. */
+ *  the check has to be here and not only on the actions.
+ *
+ *  Returns '' when the entry was written (or the mode writes nothing), and
+ *  otherwise the reason it was not. It used to swallow every failure, so a
+ *  decision whose audit entry never landed was reported as a plain success.
+ *  An action that changes a record goes through auditRequiredV1_, which tells
+ *  the person; a read (opening a record, pulling a report) logs and goes on. */
 function auditV1_(what, who, detail) {
-  if (!mayWriteV1_()) return;
+  if (!mayWriteV1_()) return '';
   try {
     var sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
-    if (!sh) return;
+    if (!sh) {
+      // Additive and nothing else: the same portal-owned tab goLive creates.
+      if (ensureAuditLogV1_() === 'failed') {
+        return PORTAL.TAB.AUDIT + ' is not in this spreadsheet and could not be created';
+      }
+      sh = targetBookV1_().getSheetByName(PORTAL.TAB.AUDIT);
+      if (!sh) return PORTAL.TAB.AUDIT + ' is not in this spreadsheet';
+    }
     sh.appendRow([new Date(), what, who || '(unidentified)',
                   String(detail || '').slice(0, 400), PORTAL.VERSION]);
-  } catch (e) {}
+    return '';
+  } catch (e) {
+    var why = String((e && e.message) || e);
+    try { Logger.log('PORTAL AUDIT NOT WRITTEN: ' + what + ' | ' + why); } catch (eL) {}
+    return why;
+  }
+}
+
+/** The audit entry for an action that changed a record. If it cannot be
+ *  written the person is told - after the change, which DID happen, so the
+ *  message says so and says not to repeat it. Success is only reported when
+ *  the change and its audit entry are both on file. */
+function auditRequiredV1_(what, who, detail, done) {
+  var fail = auditV1_(what, who, detail);
+  if (!fail) return;
+  throw new Error(String(done || 'The change was made.') + '\n\nBUT the portal could not ' +
+    'write its audit entry for it (' + fail + '), so ' + PORTAL.TAB.AUDIT + ' does not record ' +
+    'who did this. The change itself WAS made: do not repeat it. Tell the owner of this ' +
+    'portal so the audit log can be put right.');
 }
