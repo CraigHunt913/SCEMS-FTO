@@ -338,9 +338,14 @@ function divDecideBoot() {
     'A decision is already on that row (Return for more evidence). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.',
     'Request SVQ-20260818-7 already has a permanent sign-off on 21 SKILL SIGN-OFF LOG (SD-P-1). Nothing was written. Reload to see the queue as it is now.',
     'That is not the row you were looking at any more — the queue moved underneath you. Nothing was written. Reload and try again.',
-    'That skill is already SIGNED OFF on the matrix. Nothing was written.'];
+    'That skill is already SIGNED OFF on the matrix. Nothing was written.',
+    // As they may arrive through google.script.run, with the error's type in
+    // front (review2 UI finding 4: no check exercised the prefix strip).
+    'Exception: That row is RECORDED, not OPEN. Nothing was written.',
+    'Error: A decision is already on that row (Approve sign-off). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.'];
   const notStale = [
     'Could not open or create 21 SKILL SIGN-OFF LOG, so nothing was written. A decision with nowhere permanent to live is worse than none.',
+    'Exception: Could not open or create 21 SKILL SIGN-OFF LOG, so nothing was written. A decision with nowhere permanent to live is worse than none.',
     'Could not open or create PORTAL COACHING. Nothing was written.',
     'That row is recorded, not open. Nothing was written.',
     'The queue is missing RECORD STATUS. Nothing was written. Fix the header row in the tracker first.',
