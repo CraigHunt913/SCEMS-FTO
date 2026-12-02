@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 237ffc4b
+ * Build 485d08bc
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7129,7 +7129,8 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
  * the matrix bars (or the evidence log) already meet the bar. Stale readiness
  * from a stuck tracker rebuild must not trap Division; a tracker hold (NEEDS
  * REVIEW, MORE EVIDENCE REQUIRED, REVALIDATION REQUIRED, anything else) is not
- * stale and is never opened by counts.
+ * stale and is never opened by counts. Plain SIGNED OFF is a completed skill,
+ * not a hold: the signed test decides, as it did before the hold check.
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
@@ -7158,12 +7159,14 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   }
   // A tracker hold is not cleared by counts. NEEDS REVIEW (the latest
   // accepted outcome was unsafe), MORE EVIDENCE REQUIRED, REVALIDATION
-  // REQUIRED and every other state the tracker writes that is not plain
-  // progress need the override marker, whatever the counts say. Only NOT
-  // STARTED, IN PROGRESS, READY FOR VALIDATION or a blank cell (a stale
-  // matrix) go on to the counts.
+  // REQUIRED, SIGNED OFF - REVIEW REQUIRED and every other state the tracker
+  // writes that is not plain progress need the override marker, whatever the
+  // counts say. Only NOT STARTED, IN PROGRESS, READY FOR VALIDATION or a blank
+  // cell (a stale matrix) go on to the counts. Plain SIGNED OFF is not a hold
+  // either: it keeps the behaviour it had before this check, and the signed
+  // test below decides (review2 finding 5).
   var readiness = String(hit.readiness || '').trim();
-  if (!portalReadinessOpenV1_(readiness)) {
+  if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
       'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
       ' in your reason if you are overruling it. Nothing was written.';
@@ -7183,6 +7186,11 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
 var PORTAL_READINESS_OPEN_V1 = ['', 'NOT STARTED', 'IN PROGRESS', 'READY FOR VALIDATION'];
 function portalReadinessOpenV1_(readiness) {
   return PORTAL_READINESS_OPEN_V1.indexOf(normNameV1_(readiness).toUpperCase()) >= 0;
+}
+/** Plain SIGNED OFF (not SIGNED OFF - REVIEW REQUIRED): a completed skill, not
+ *  a hold. */
+function portalReadinessSignedV1_(readiness) {
+  return normNameV1_(readiness).toUpperCase() === 'SIGNED OFF';
 }
 
 /** Every bar met. A bar whose need is unknown (null) is not met: a gate that
@@ -14935,7 +14943,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '237ffc4b';
+var PORTAL_BUILD = '485d08bc';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

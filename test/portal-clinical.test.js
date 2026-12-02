@@ -464,6 +464,23 @@ const signoffs = () => rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length;
 });
 holdWorld('READY FOR VALIDATION');
 ok(/matrix SIGNED OFF/.test(approveSignoffV1(5, 'synthetic reason text', 'QR-1')), 'READY FOR VALIDATION approves as before');
+// review2 finding 5: plain SIGNED OFF is not a tracker hold. It keeps the
+// behaviour it had before the hold check (the skill is signed; hit.signed
+// decides), and needs no override marker.
+holdWorld('SIGNED OFF');
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SKILLS].g[HR + 3][7] = 'SIGNED OFF';
+reset(); as('chief@example.invalid');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
+   'plain SIGNED OFF: the evidence gate does not hold it (no override marker needed)');
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+ok(!/tracker state that evidence counts do not clear/.test(msg) && !/THRESHOLD OVERRIDE/.test(msg) && signoffs() === 1,
+   'plain SIGNED OFF: approving the open queue row is not refused as a hold (' + (msg || 'recorded') + ')');
+holdWorld('SIGNED OFF');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
+   'plain SIGNED OFF in READINESS alone is signed too (hit.signed), so the gate opens');
+holdWorld('signed  off');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
+   'plain SIGNED OFF is recognised whatever its case and spacing, and the counts (met here) decide as before');
 
 section('10.b  A skill with no matrix row is not a free pass');
 world(PORTAL.MODE_LIVE);
