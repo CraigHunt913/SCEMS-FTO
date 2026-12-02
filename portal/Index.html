@@ -387,17 +387,19 @@ function beginWrite_(){ S.busy = true; S.act++; }
    moved on, so the screen was left up (S.stale, see reload). A screen that
    may be out of date must not write: a person sheet read before an advance
    still offers the same advance, and pressing it would advance the trainee
-   one more step. Until the desk is read again, a write goes to "Could not
-   refresh", which says nothing was sent and offers Try again. */
+   one more step.
+
+   Only the write is held. The screen is not repainted and nothing is
+   navigated, so whatever the person typed stays where it is (review4 UI 1).
+   The "Out of date" note at the top says that this was not sent, and offers
+   Read the desk again, which reads the desk underneath without touching the
+   screen (readDeskAgain); once that succeeds the same press sends it. */
 function writeBlocked_(){
   if (S.busy) return true;
   if (!S.stale) return false;
-  S.ctx = null;
-  S.refreshErr = S.staleWhy || '';
-  S.refreshSaved = false;
-  S.refreshBlocked = true;
-  S.screen = 'refreshFailed';
-  render();
+  S.blockedTry = true;
+  showNotice_(stripHtml_());
+  window.scrollTo(0, 0);   // the note sits at the top; scrolling loses nothing typed
   return true;
 }
 
@@ -537,12 +539,15 @@ function paintChrome_(){
   chip.textContent = label;
   chip.style.display = label ? '' : 'none';
   el('foot').innerHTML = footHtml_();
-  showNotice_(BOOT.error || S.screen === 'refreshFailed' ? '' : noticeHtml_());
+  showNotice_(stripHtml_());
 }
 
 /* The strip under the bar, outside the screen itself: filling it never
-   repaints the screen, so nothing typed on it is lost. */
+   repaints the screen, so nothing typed on it is lost. It is empty when the
+   screen itself says what is wrong (a tracker that cannot be read, "Could
+   not refresh"). */
 function showNotice_(h){ var n = el('notice'); if (n) n.innerHTML = h || ''; }
+function stripHtml_(){ return (BOOT.error || S.screen === 'refreshFailed') ? '' : noticeHtml_(); }
 function noticeHtml_(){
   if (!S.stale){
     // "Desk updated" belongs to the screen it was said on (S.updatedOn).
@@ -554,10 +559,26 @@ function noticeHtml_(){
     S.updatedOn = '';
     return '';
   }
-  return '<div class="note n-warn"><b>Out of date</b>The desk could not be read again'+
-    (S.staleWhy ? ' ('+esc(S.staleWhy)+')' : '')+'. What is on screen may be out of date, so changes '+
-    'are paused until it can be read.'+
-    '<button type="button" class="more" style="margin:10px 0 0" onclick="startLine()">Read the desk again</button></div>';
+  /* Out of date. The failure is said as what it was: earlier, after some
+     other change - not this press - or, after Read the desk again was
+     pressed and did not work either, as just now. Once a write has been
+     held (writeBlocked_) the note says it was not sent and that what was
+     typed is still there. The note names the button it offers, as that
+     button is labelled (review4 UI 5). */
+  var why = S.staleWhy ? ' ('+esc(S.staleWhy)+')' : '';
+  var failed = S.staleNow ? 'Reading the desk again did not work'+why
+                          : 'Earlier, the desk could not be read again'+why;
+  var reading = readingDesk_();
+  var act = reading ? 'Reading the desk again now…'
+    : 'Press Read the desk again'+(S.blockedTry ? ', then send it again if it is still needed.' : '.');
+  return '<div class="note n-warn"><b>Out of date</b>'+
+    (S.blockedTry
+      ? 'What you just asked for was not sent, and what you typed is still here. '+failed+
+        ', so this screen may be out of date. '
+      : failed+'. What is on screen may be out of date, so changes are paused until the desk has been '+
+        'read. Nothing you have typed is lost. ')+act+
+    '<button type="button" class="more" id="read-again" style="margin:10px 0 0" onclick="readDeskAgain()"'+
+    (reading ? ' disabled>Reading the desk…' : '>Read the desk again')+'</button></div>';
 }
 
 /* The footer. "Invented people" is said only where it is true: STAGING on the
@@ -2875,6 +2896,8 @@ function takeRefresh_(r){
   BOOT.errorCode = r.errorCode || '';
   BOOT.deferred = false;
   S.stale = false;
+  S.staleNow = false;
+  S.blockedTry = false;
   S.updatedOn = '';   // the screen about to be painted is read as it is now
 }
 
@@ -2911,6 +2934,7 @@ function reload(opt){
     // starts from it until the desk has been read again (writeBlocked_).
     S.stale = true;
     S.staleWhy = why;
+    S.staleNow = false;
     // The person has moved on - another screen, or a write started (perhaps
     // still in flight) since this refresh was asked for. Taking the screen
     // over would throw away what they are doing, so it is only said, here
@@ -2933,24 +2957,61 @@ function reload(opt){
     S.ctx = null;
     S.refreshErr = why;
     S.refreshSaved = saved;
-    S.refreshBlocked = false;
     S.screen = 'refreshFailed';
     render();
   }).refreshV1();
 }
+/* Said only straight after the re-read failed, on the screen it was asked
+   from: a write held on an out-of-date page stays on its own screen (see
+   writeBlocked_), so this screen is never about an earlier failure. */
 function paintRefreshFailed(){
   paint(hero('Field Training', 'Could not refresh', '')+
     '<div class="note n-stop"><b>This screen could not be read again</b>'+esc(S.refreshErr || '')+'</div>'+
-    (S.refreshBlocked
-      ? '<div class="note n-warn"><b>Nothing was sent</b>The desk could not be read again after an earlier '+
-        'change, so the screen you were on may have been out of date. What you just asked for was not sent. '+
-        'Read the desk again, then do it from there if it is still needed.</div>'
-      : S.refreshSaved
+    (S.refreshSaved
       ? '<div class="note n-ok"><b>Your change was saved</b>The server accepted it; only the re-read after it '+
         'failed. The desk is not shown until it can be read as it is now.</div>'
       : '<div class="note n-info"><b>What this means</b>Only the re-read failed. The message you saw just before '+
         'this still says what happened. The desk is not shown until it can be read as it is now.</div>')+
     '<button class="btn" onclick="startLine()">Try again</button>');
+}
+
+/* "Read the desk again", on the Out of date note. The desk is read again
+   underneath and the screen is left as it is - a form may hold what the
+   person typed, and that is never thrown away (review4 UI 1) - with the
+   "Desk updated" note, as when a refresh answers after the person moved on
+   (reload). On the desk itself nothing is typed, so the desk is repainted
+   as it is now. A failure leaves the page out of date and says so in the
+   same note. Once the read succeeds a write from the screen is sent again;
+   advance, release and close still carry what the screen showed
+   (interface C), so a sheet read before a change is refused by the server
+   rather than acted on twice. */
+function readingDesk_(){ return !!S.readingSeq && S.readingSeq === S.reloadSeq; }
+function readDeskAgain(){
+  if (readingDesk_()) return;
+  var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one
+  S.readingSeq = seq;
+  showNotice_(stripHtml_());
+  google.script.run
+    .withSuccessHandler(function(r){
+      if (S.reloadSeq !== seq) return;   // a newer read is on its way; its answer is the one to show
+      S.readingSeq = 0;
+      takeRefresh_(r);
+      if (!BOOT.error && S.screen !== 'main' && S.screen !== 'refreshFailed'){
+        S.updatedOn = S.screen;
+        paintChrome_();
+        return;
+      }
+      S.screen = 'main'; render();
+    })
+    .withFailureHandler(function(e){
+      if (S.reloadSeq !== seq) return;
+      S.readingSeq = 0;
+      S.stale = true;
+      S.staleWhy = String((e && e.message) || e || 'unknown');
+      S.staleNow = true;
+      showNotice_(stripHtml_());
+    })
+    .refreshV1();
 }
 
 function startLine(){

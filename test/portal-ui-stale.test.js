@@ -123,13 +123,15 @@ section('review3 UI 1  After an alert-only refresh failure the page is stale and
   p.api.run('openAdvance()');
   p.node('adv-why').value = 'Second advance from a stale sheet.';
   p.api.run('syncLifeBtns("adv")');
+  const form = p.html();
   p.api.run('submitAdvance()');
   ok(p.count('advanceTraineePhaseV1') === 1, 'a second advance from the stale sheet is not sent');
-  ok(p.api.S.screen === 'refreshFailed' && /could not refresh/i.test(p.html()),
-     'it goes to "Could not refresh" instead');
-  ok(/nothing was sent/i.test(p.html()) && !/saved/i.test(p.html()),
-     'which says nothing was sent, and claims nothing was saved');
-  ok(onclickFor(p.html(), /^Try again$/) === 'startLine()', 'with Try again');
+  // review4 UI 1 (changed): this used to go to "Could not refresh", throwing the typed reason away.
+  ok(p.api.S.screen === 'advance' && p.html() === form && p.nodes['adv-why'].value === 'Second advance from a stale sheet.',
+     'the Advance form stays, with the reason typed on it (it no longer goes to "Could not refresh")');
+  ok(/not sent/i.test(p.notice()) && /what you typed is still here/i.test(p.notice()) && !/saved/i.test(p.notice()),
+     'the note at the top says it was not sent and the typing is kept, and claims nothing was saved');
+  ok(onclickFor(p.notice(), /^Read the desk again$/) === 'readDeskAgain()', 'with Read the desk again');
 }
 {
   // The reviewer's probe3: tool 1 succeeds, tool 2 fails, then tool 1's refresh fails.
@@ -148,8 +150,9 @@ section('review3 UI 1  After an alert-only refresh failure the page is stale and
   ok(r1.disabled === false && !/Working/.test(r1.m.textContent) && r2.disabled === false,
      'no menu row is left disabled on "Working…"');
   p.api.run('refreshQueue(this)', r1);
-  ok(p.count('refreshValidationQueueV1') === 1 && p.api.S.screen === 'refreshFailed',
-     'pressing the tool again on the stale desk sends nothing and goes to "Could not refresh"');
+  ok(p.count('refreshValidationQueueV1') === 1 && p.api.S.screen === 'main' && /not sent/i.test(p.notice()) &&
+     r1.disabled === false && r1.m.textContent === 'READY skills missing from OPEN',
+     'pressing the tool again on the stale desk sends nothing; the desk stays and the note says it was not sent');
 }
 {
   // Every kind of write is held while stale, not just the two above.
@@ -162,20 +165,24 @@ section('review3 UI 1  After an alert-only refresh failure the page is stale and
   ok(p.api.S.screen === 'reflect' && p.api.S.stale === true, 'a trainee who moved on: alert only, page stale');
   p.nodes.q2.value = 'Radio report timing.';
   p.api.run('sendReflection()');
-  ok(p.count('submitReflectionV1') === 0 && p.api.S.screen === 'refreshFailed',
-     'a reflection is not filed from a stale page either');
+  ok(p.count('submitReflectionV1') === 0 && p.api.S.screen === 'reflect' && p.nodes.q2.value === 'Radio report timing.',
+     'a reflection is not filed from a stale page either, and stays on screen as typed');
 }
 {
   // Reading the desk again clears it, and writes work again.
   const p = boot(divBoot());
   advancedThenBackThenRefreshFails(p);
   const again = onclickFor(p.notice(), /Read the desk again/);
-  ok(again === 'startLine()', 'the notice\'s button reads the desk afresh');
+  // review4 UI 1 (changed): the button used to be startLine(), which painted over the screen.
+  ok(again === 'readDeskAgain()', 'the notice\'s button reads the desk again underneath');
+  const sheet = p.html();
   p.api.run(again);
+  ok(p.html() === sheet && p.api.S.screen === 'person', 'reading leaves the screen as it is');
   const b = divBoot(); b.data.people[0].phase = 'Phase 2'; b.data.people[0].nextPhase = 'Phase 3';
   p.last('refreshV1').ok(refreshed(b));
-  ok(p.api.S.stale === false && p.api.S.screen === 'main' && !/out of date/i.test(p.notice()),
-     'a successful read clears the stale mark and the notice');
+  ok(p.api.S.stale === false && p.api.S.screen === 'person' && p.html() === sheet &&
+     !/out of date/i.test(p.notice()) && /Desk updated/.test(p.notice()),
+     'a successful read clears the stale mark; the sheet stays, and the note now says the desk was read again');
   p.api.run('openPerson(0)');
   ok(/Advance to Phase 3/.test(p.html()), 'the sheet now shows the record as it is');
   p.api.run('openAdvance()');
@@ -492,7 +499,7 @@ section('review3 UI 4  A refresh that succeeds does not take the screen from a p
      'a refresh that says the tracker cannot be read shows that, not the old form');
 }
 {
-  // "Could not refresh" holds nothing typed: a refresh that succeeds while it is up shows the desk.
+  // A write held on the stale page leaves the screen alone; the earlier write's own refresh then shows the desk.
   const p = boot(divBoot());
   p.api.run('refreshQueue(null)');
   p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
@@ -503,11 +510,14 @@ section('review3 UI 4  A refresh that succeeds does not take the screen from a p
   r0.fail({ message: 'Service unavailable' });                       // stale, the advance still in flight
   p.last('advanceTraineePhaseV1').ok({ message: 'Sam Ledger is now in Phase 2.' });
   const r1 = p.last('refreshV1');
-  p.api.run('refreshQueue(null)');                                     // blocked: goes to "Could not refresh"
-  ok(p.api.S.screen === 'refreshFailed', 'a write from the stale page goes to "Could not refresh"');
+  p.api.run("S.screen='main';render()");                             // Back to the desk while it is read
+  p.api.run('refreshQueue(null)');                                     // held: nothing sent, nothing navigated
+  // review4 UI 1 (changed): a held write used to go to "Could not refresh".
+  ok(p.api.S.screen === 'main' && p.count('refreshValidationQueueV1') === 1 && /not sent/i.test(p.notice()),
+     'a write from the stale page is held on the screen it was pressed on');
   r1.ok(refreshed(divBoot()));
-  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && !p.api.S.stale,
-     'and the advance\'s own refresh, succeeding, shows the desk in its place');
+  ok(p.api.S.screen === 'main' && /Division desk/.test(p.html()) && !p.api.S.stale && !/not sent/i.test(p.notice()),
+     'and the advance\'s own refresh, succeeding, shows the desk and clears the note');
 }
 {
   // The notice belongs to the screen it was shown on.
@@ -553,6 +563,147 @@ section('review3 UI 4  A refresh that succeeds does not take the screen from a p
   ok(/Desk updated/i.test(p.notice()), 'shown on the desk while a tool runs');
   p.api.run(onclickFor(p.notice(), /Show the desk as it is now/));
   ok(p.api.S.screen === 'main' && !/Desk updated/i.test(p.notice()), 'and gone once the desk is shown as it is');
+}
+
+// ---------------------------------------------------------------- //
+section('review4 UI 1  While stale, nothing typed is thrown away');
+// ---------------------------------------------------------------- //
+/* The reviewer's probes p1 and p2: a held write used to go to "Could not
+   refresh" (the typed reflection was gone), and the coaching draft lived on
+   the S.ctx that was thrown away. Every entry point is covered in
+   test/portal-ui-write-gates.test.js; these are the two journeys as found. */
+function ftoBoot() {
+  function t(name, phase) {
+    return { name: name, level: 'Paramedic', levelKey: 'pmd', phase: phase, dayInPhase: 5, evalCount: 2, evalAvg: 3.5,
+             urgency: '', setupComplete: true, detailLoaded: true, forms: [], skills: [], freshness: [] };
+  }
+  return { version: 'portal-test', mode: 'LIVE', mayWrite: true,
+    viewer: { email: 'dana@example.org', role: 'FTO', name: 'Dana Whitlock', ok: true, why: '' },
+    data: { trainees: [t('Jamie Rivers', 'Phase 2'), t('Alex Bramble', 'Phase 3')], forms: [] },
+    error: '', errorCode: '' };
+}
+{
+  // p1: Got it, then File it and typing; the refresh after Got it fails; Submit.
+  const p = boot(traineeBoot());
+  p.api.run(onclickFor(p.html(), /^Got it$/), fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const pending = p.last('refreshV1');
+  p.api.run(onclickFor(p.html(), /^File it$/));
+  p.nodes.q1.value = 'Calm on the radio tonight.';
+  pending.fail({ message: 'Service unavailable' });
+  const form = p.html();
+  p.api.run('sendReflection()');
+  ok(p.count('submitReflectionV1') === 0 && p.api.S.screen === 'reflect' && p.html() === form &&
+     p.nodes.q1.value === 'Calm on the radio tonight.', 'p1: Submit on the stale page sends nothing and keeps the reflection');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok(refreshed(traineeBoot()));
+  ok(p.api.S.screen === 'reflect' && p.html() === form, 'Read the desk again leaves the reflection form up');
+  p.api.run('sendReflection()');
+  ok(p.count('submitReflectionV1') === 1 && p.last('submitReflectionV1').args[0].wentWell === 'Calm on the radio tonight.',
+     'and Submit then files what was typed');
+}
+{
+  // p2: coaching filed for one trainee, another opened and a note typed; the refresh fails; File coaching.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note, typed while the refresh was out.';
+  p.api.run('syncCoachBtn()');
+  r1.fail({ message: 'Service unavailable' });
+  p.api.run("submitCoaching('Alex Bramble')");
+  ok(p.count('createCoachingV1') === 1 && p.api.S.screen === 'trainee' && p.api.S.ctx.name === 'Alex Bramble' &&
+     p.api.S.ctx.coachDraft === 'Second note, typed while the refresh was out.',
+     'p2: File coaching on the stale page sends nothing; the sheet and its draft stay');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  p.api.run('render()');                                   // e.g. the sheet repainted for any reason
+  ok(/Second note, typed while the refresh was out\./.test(p.html()),
+     'after the read the draft is still on the sheet, even when it is painted again');
+  p.api.run("submitCoaching('Alex Bramble')");
+  ok(p.count('createCoachingV1') === 2 && p.last('createCoachingV1').args[1] === 'Second note, typed while the refresh was out.',
+     'and File coaching sends it');
+}
+{
+  // On the desk itself there is nothing typed: a successful read shows the desk as it is now.
+  const p = boot(divBoot());
+  p.api.run("setDivTab('menu')");
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  p.api.run("S.screen='main';render()");
+  pending.fail({ message: 'Service unavailable' });
+  ok(p.api.S.stale === true && p.api.S.screen === 'main', 'stale on the desk');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  const b = divBoot(); b.data.queue = []; b.data.queueCount = 0;
+  p.last('refreshV1').ok(refreshed(b));
+  ok(p.api.S.stale === false && p.api.S.screen === 'main' && p.api.S.divTab === 'menu' && !/Desk updated/.test(p.notice()) &&
+     p.api.BOOT.data.queueCount === 0, 'a successful read repaints the desk, on the same tab, with no note');
+}
+{
+  // A tracker that cannot be read is said at once, whatever the screen.
+  const p = boot(divBoot());
+  advancedThenBackThenRefreshFails(p);
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok({ viewer: { email: 'chief@example.org', role: 'NONE', ok: false, why: 'x' }, data: {},
+                           mode: 'LIVE', mayWrite: false, error: 'The tracker spreadsheet is in the Drive trash.',
+                           errorCode: 'BOOK_TRASHED' });
+  ok(/Drive trash/i.test(p.html()) && p.notice() === '', 'a read that finds the tracker unreadable shows that, not the old sheet');
+}
+
+// ---------------------------------------------------------------- //
+section('review4 UI 5  The Out of date note names its own button, and says when the failure was');
+// ---------------------------------------------------------------- //
+/* The press the note asks for is the button it offers, by the same name; a
+   failure from before is said as earlier, and one from pressing that button
+   as just now. "Could not refresh" is only ever about the read that just
+   failed: a held write no longer goes there. */
+function pressNamed(h) { const m = h.replace(/<[^>]+>/g, ' ').match(/Press (.+?)[.,]/); return m ? m[1] : null; }
+function buttonText(h) { const m = h.match(/<button\b[^>]*>([\s\S]*?)<\/button>/); return m ? m[1].replace(/<[^>]+>/g, '') : null; }
+{
+  const p = boot(divBoot());
+  advancedThenBackThenRefreshFails(p);
+  let n = p.notice();
+  ok(/Earlier, the desk could not be read again \(Service unavailable\)/.test(n),
+     'the failure is said as earlier, with its reason');
+  ok(pressNamed(n) === 'Read the desk again' && buttonText(n) === 'Read the desk again',
+     'the note asks for the press its button is labelled with');
+  p.api.run('openAdvance()');
+  p.node('adv-why').value = 'Second advance from a stale sheet.';
+  p.api.run('submitAdvance()');
+  n = p.notice();
+  ok(/not sent/i.test(n) && /Earlier, the desk could not be read again \(Service unavailable\)/.test(n) &&
+     !/this screen could not be read again/i.test(n),
+     'a held write says it was not sent, and the failure as earlier - not as if this press had failed');
+  ok(pressNamed(n) === 'Read the desk again' && buttonText(n) === 'Read the desk again' &&
+     /send it again if it is still needed/.test(n), 'and names the same button, then to send again');
+  p.api.run(onclickFor(n, /^Read the desk again$/));
+  n = p.notice();
+  ok(/Reading the desk again now/.test(n) && /<button\b[^>]*\sdisabled[^>]*>Reading the desk…<\/button>/.test(n),
+     'while the desk is read, the note and the button both say so, and the button is off');
+  p.api.run('readDeskAgain()');
+  ok(p.count('refreshV1') === 2, 'a second press while reading sends no second read');
+  p.last('refreshV1').fail({ message: 'Timed out' });
+  n = p.notice();
+  ok(p.api.S.stale === true && p.api.S.screen === 'advance' && p.nodes['adv-why'].value === 'Second advance from a stale sheet.',
+     'a read that fails leaves the page out of date and the form as typed');
+  ok(/Reading the desk again did not work \(Timed out\)/.test(n) && !/Earlier/.test(n),
+     'and says this read failed just now, with its reason');
+  ok(pressNamed(n) === 'Read the desk again' && buttonText(n) === 'Read the desk again' &&
+     !/\sdisabled/.test(n.match(/<button\b[^>]*>/)[0]), 'with the button back on, named as the note names it');
+}
+{
+  // "Could not refresh" is reached only straight after a read fails on the screen it was asked from.
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed' && !/nothing was sent/i.test(p.html()) && !/earlier/i.test(p.html()),
+     '"Could not refresh" speaks only of the read that just failed');
 }
 
 // ---------------------------------------------------------------- //
