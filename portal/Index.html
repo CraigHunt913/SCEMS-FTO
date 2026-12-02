@@ -370,7 +370,12 @@ try {
 // invalid JavaScript, and evaluate() then throws a SyntaxError reported
 // against the line in Code.gs that called it - nowhere near here.
 var BOOT = <?!= boot ?>;
-var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting' };
+var S = { screen: 'main', ctx: null, busy: false, divTab: 'waiting', act: 0 };
+
+/* A write is starting. The page is busy until the server answers, and the
+   count (S.act) tells a refresh asked for before now that something newer
+   has started, so its failure leaves the screen alone (see reload). */
+function beginWrite_(){ S.busy = true; S.act++; }
 
 window.onerror = function (msg, src, line) {
   try {
@@ -778,7 +783,7 @@ function sendReflection(){
   if (S.busy) return;
   var words = reflectionText_();
   if (reflectionEmpty_(words)) { syncReflectBtn(); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('send'); b.disabled = true; b.textContent = 'Sending…';
   google.script.run
     .withSuccessHandler(function(r){ S.busy=false; S.ctx=r; S.screen='receipt'; render(); })
@@ -801,7 +806,7 @@ function paintReceipt(){
    a failure puts it back so it can be tried again. */
 function ack(row, btn){
   if (S.busy) return;
-  S.busy = true;
+  beginWrite_();
   var restore = function(){};
   if (btn){
     // A card carries markup, a plain button only text; put back whichever it had.
@@ -1000,7 +1005,7 @@ function submitCoaching(name){
   if (S.busy) return;
   var note = (el('coach-note') && el('coach-note').value || '').trim();
   if (note.length < 8) { alert('Type the coaching note.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   var sheet = S.ctx;
@@ -1034,7 +1039,7 @@ function submitAssign(traineeName){
   var sel = el('asg-fto');
   var fto = sel && sel.value ? String(sel.value).trim() : '';
   if (!fto) { alert('Pick a training officer.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('asg-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
@@ -1681,9 +1686,13 @@ function paintAdvance(){
 }
 function submitAdvance(){
   if (S.busy) return;
+  // Captured now: by the time the server answers S.ctx may be another
+  // screen's, or null (a failed refresh took the screen over).
+  var t = S.ctx || {};
+  if (!t.name) return;
   var why = (el('adv-why') && el('adv-why').value || '').trim();
   if (why.length < 8) { alert('Type why you are advancing them.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('adv-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
@@ -1695,11 +1704,11 @@ function submitAdvance(){
     })
     .withFailureHandler(function(e){
       S.busy = false;
-      if (b) { b.textContent = 'Advance to '+(S.ctx.nextPhase||''); }
+      if (b) { b.textContent = 'Advance to '+(t.nextPhase||''); }
       syncLifeBtns('adv');
-      alert(e.message||e);
+      alert((e && e.message) || e);
     })
-    .advanceTraineePhaseV1(S.ctx.name, why);
+    .advanceTraineePhaseV1(t.name, why);
 }
 
 function openRelease(){
@@ -1780,7 +1789,7 @@ function submitRelease(){
   var why = (el('rel-why') && el('rel-why').value || '').trim();
   if (why.length < 8) { alert('Type why they are cleared for independent partner duty.'); return; }
   if (!confirm('Clear '+((S.ctx&&S.ctx.name)||'this trainee')+' for independent partner duty? This cannot be undone from Field Training.')) return;
-  S.busy = true;
+  beginWrite_();
   var b = el('rel-go');
   if (b) { b.disabled = true; b.textContent = 'Clearing…'; }
   google.script.run
@@ -1822,7 +1831,7 @@ function submitCloseTrainee(){
   var why = (el('close-why') && el('close-why').value || '').trim();
   if (why.length < 8) { alert('Type why training is ending.'); return; }
   if (!confirm('Close '+((S.ctx&&S.ctx.name)||'this trainee')+' out of training? They will stop getting Monday updates.')) return;
-  S.busy = true;
+  beginWrite_();
   var b = el('close-go');
   if (b) { b.disabled = true; b.textContent = 'Closing…'; }
   google.script.run
@@ -1880,7 +1889,7 @@ function sendAck(){
   if (S.busy) return;
   var why = el('ackwhy').value.trim();
   if (why.length < 8) { alert('Say what you are doing about it.'); return; }
-  S.busy = true; var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
+  beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
   google.script.run.withSuccessHandler(function(){ S.busy=false; S.screen='main'; reload(); })
     .withFailureHandler(function(e){ S.busy=false; b.disabled=false; b.textContent='Record it';
       alert(e.message||e); })
@@ -1940,7 +1949,7 @@ function submitAcceptSkill(){
   var c = S.ctx || {};
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are accepting this.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('acceptGo');
   if (b){ b.disabled = true; b.textContent = 'Saving on tracker…'; }
   google.script.run
@@ -2025,7 +2034,7 @@ function submitAddTrainee(){
   if (!email || email.indexOf('@') < 1) { alert('Type a work email.'); return; }
   if (!level) { alert('Pick a level.'); return; }
 
-  S.busy = true;
+  beginWrite_();
   var b = el('at-go');
   if (b) { b.disabled = true; b.textContent = 'Adding…'; }
   google.script.run
@@ -2088,7 +2097,7 @@ function submitAddFto(){
   if (!name) { alert('Type their full name.'); return; }
   if (!email || email.indexOf('@') < 1) { alert('Type a work email.'); return; }
 
-  S.busy = true;
+  beginWrite_();
   var b = el('af-go');
   if (b) { b.disabled = true; b.textContent = 'Adding…'; }
   google.script.run
@@ -2169,7 +2178,7 @@ function approve(){
   if (S.busy) return;
   var why = el('why').value.trim();
   if (why.length < 8) { alert('Type why you are approving this.'); return; }
-  S.busy = true; var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
+  beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ret')) el('ret').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
@@ -2188,7 +2197,7 @@ function returnSkill(){
   if (S.busy) return;
   var why = el('why').value.trim();
   if (why.length < 8) { alert('Type why you are returning this.'); return; }
-  S.busy = true; var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
+  beginWrite_(); var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ap')) el('ap').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
       S.busy=false;
@@ -2387,7 +2396,7 @@ function menuBusy_(row){
 }
 function refreshQueue(row){
   if (S.busy) return;
-  S.busy = true;
+  beginWrite_();
   var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
@@ -2402,7 +2411,7 @@ function refreshQueue(row){
 function syncMatrixEvidence(row){
   if (S.busy) return;
   if (!confirm('Recount the skills matrix from the evidence log, mark skills READY when the bars are met, then refresh the sign-off queue?')) return;
-  S.busy = true;
+  beginWrite_();
   var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
@@ -2418,18 +2427,18 @@ function openFormWait(i){
   var list = (BOOT.data && BOOT.data.formWaiting && BOOT.data.formWaiting.list) || [];
   var item = list[i];
   if (!item) return;
-  S.ctx = { formMeta: item, form: null, err: '', from: 'main' };
+  var c = (S.ctx = { formMeta: item, form: null, err: '', from: 'main' });
   S.screen = 'formWait';
   var req = (S.formWaitReq = (S.formWaitReq || 0) + 1);
   render();
   google.script.run
     .withSuccessHandler(function(r){
-      if (req !== S.formWaitReq || S.screen !== 'formWait') return;
-      S.ctx.form = r; render();
+      if (req !== S.formWaitReq || S.screen !== 'formWait' || S.ctx !== c) return;
+      c.form = r; render();
     })
     .withFailureHandler(function(e){
-      if (req !== S.formWaitReq || S.screen !== 'formWait') return;
-      S.ctx.err = e.message || String(e); render();
+      if (req !== S.formWaitReq || S.screen !== 'formWait' || S.ctx !== c) return;
+      c.err = (e && e.message) || String(e); render();
     })
     .formResponseDetailV1(item.tab, item.row);
 }
@@ -2480,7 +2489,7 @@ function clearFormWait(){
   if (!p) return;
   var why = (el('formReviewWhy') && el('formReviewWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are clearing this from the desk.'); return; }
-  S.busy = true;
+  beginWrite_();
   var b = el('fw-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
@@ -2531,18 +2540,18 @@ function openSettle(i){
   var list = (BOOT.data && BOOT.data.duplicateSubs) || [];
   var item = list[i];
   if (!item) return;
-  S.ctx = { settleMeta: item, settle: null, err: '', keepRow: '', from: 'main' };
+  var c = (S.ctx = { settleMeta: item, settle: null, err: '', keepRow: '', from: 'main' });
   S.screen = 'settle';
   var req = (S.settleReq = (S.settleReq || 0) + 1);
   render();
   google.script.run
     .withSuccessHandler(function(r){
-      if (req !== S.settleReq || S.screen !== 'settle') return;
-      S.ctx.settle = r; render();
+      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;
+      c.settle = r; render();
     })
     .withFailureHandler(function(e){
-      if (req !== S.settleReq || S.screen !== 'settle') return;
-      S.ctx.err = e.message || String(e); render();
+      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;
+      c.err = (e && e.message) || String(e); render();
     })
     .duplicatePairDetailV1(item.trainee, item.tab, item.dupKey);
 }
@@ -2628,7 +2637,7 @@ function doSettle(decision){
   if (decision === 'KEEP_ROW' && !(Number(c.keepRow) > 0)) {
     alert('Pick which row stands first.'); return;
   }
-  S.busy = true; syncSettleBtns();
+  beginWrite_(); syncSettleBtns();
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
@@ -2728,7 +2737,13 @@ function recCard(s, isCurrent){
   return h + '</div>';
 }
 
+/* Re-read the desk. Each call is numbered (S.act, shared with beginWrite_),
+   and remembers the screen it was asked from, so its failure can tell
+   whether the person has started anything since. */
 function reload(){
+  var seq = ++S.act;
+  S.reloadSeq = seq;
+  var screen0 = S.screen, ctx0 = S.ctx;
   google.script.run.withSuccessHandler(function(r){
     r = r || {};
     BOOT.viewer = r.viewer || BOOT.viewer; BOOT.data = r.data || {}; BOOT.mode = r.mode || BOOT.mode;
@@ -2737,13 +2752,23 @@ function reload(){
     BOOT.error = r.error || ''; BOOT.errorCode = r.errorCode || ''; BOOT.deferred = false;
     S.screen = 'main'; render();
   }).withFailureHandler(function(e){
+    var why = String((e && e.message) || e || 'unknown');
+    // A newer refresh is on its way and will say how it went.
+    if (S.reloadSeq !== seq) return;
+    // The person has moved on - another screen, or a write started (perhaps
+    // still in flight) since this refresh was asked for. Taking the screen
+    // over would throw away what they are doing, so it is only said.
+    if (S.act !== seq || S.busy || S.screen !== screen0 || S.ctx !== ctx0){
+      alert('The desk could not be refreshed: '+why+'\n\nWhat is on screen may be out of date. '+
+            'Reload the page to see it as it is now.');
+      return;
+    }
     // The refresh failed, not whatever came before it - and what came before
     // may have been a refusal (nothing written) as easily as a save. The
     // screen still up is out of date (a stale decision, "Refreshing…", a menu
     // tool on "Working…"), so it is replaced, with a way to read the desk again.
-    S.busy = false;
     S.ctx = null;
-    S.refreshErr = String((e && e.message) || e || 'unknown');
+    S.refreshErr = why;
     S.screen = 'refreshFailed';
     render();
   }).refreshV1();
