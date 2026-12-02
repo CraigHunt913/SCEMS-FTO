@@ -164,13 +164,21 @@ function clockTriggerOnlyV20_8_(handler, e) {
     systemLog_('ERROR', CLOCK_JOB_REFUSED_V20_8,
       handler + ' | refused: its event carried a trigger id that is not one of this project\'s ' + handler +
       ' triggers (' + mine + ' installed for it, ' + total + ' in all), so the job did not run. ' +
-      'Fix: run repairAllTriggersNow() from the script editor, then confirm the next run on ' + TAB.LOG + '.');
+      CLOCK_REFUSED_ADVICE_V20_8 + '.');
   }
   return deny;
 }
 
 /** The 18 SYSTEM LOG event a refused scheduled job writes (C3). */
 var CLOCK_JOB_REFUSED_V20_8 = 'CLOCK JOB REFUSED';
+
+/** v20.8 (C3). What the refusal row, the HOME status line and the health check
+ *  tell the operator to do. A refused genuine-looking trigger means this
+ *  Code.gs does not recognise the project's own triggers: recreating them
+ *  (repairAllTriggersNow, a setup action) does not fix that, so the advice is
+ *  to go back to the code that worked and report it. They used to say run
+ *  repairAllTriggersNow(). */
+var CLOCK_REFUSED_ADVICE_V20_8 = 'Roll back to the previous Code.gs (see the release notes) and report it';
 
 /** v20.8 (C3). READ-ONLY. CLOCK JOB REFUSED rows on 18 SYSTEM LOG in the last
  *  `hours` (default 48), one entry per job: [{ job, count, last }], newest
@@ -342,11 +350,11 @@ function homeStatusLineV20_8_(lastForm) {
   if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
   // v20.8 (C3): a scheduled job that refused its own trigger in the last 48
-  // hours leads the line, with the fix.
+  // hours leads the line, with the advice (CLOCK_REFUSED_ADVICE_V20_8).
   var refused = [];
   try { refused = recentClockRefusalsV20_8_(48).map(function (r) { return r.job; }); } catch (e) {}
   var line = (refused.length
-      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : run repairAllTriggersNow() from the editor   |   '
+      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : ' + CLOCK_REFUSED_ADVICE_V20_8 + '   |   '
       : '') +
     (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
     '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
@@ -862,9 +870,7 @@ function healthCheckV20_2() {
     recentClockRefusalsV20_8_(48).forEach(function (r) {
       add('BLOCKER', 'Scheduled job ' + r.job + ' refused its own trigger ' + r.count + ' time(s) in the ' +
         'last 48 hours (latest ' + dateKeyV20_1_(r.last) + '), so it did not run: the trigger id it was fired ' +
-        'with is not one this project recognises for ' + r.job + '. Run repairAllTriggersNow() from the ' +
-        'script editor, then confirm its next run on ' + TAB.LOG + ' (' + CLOCK_JOB_REFUSED_V20_8 + ' rows).',
-        'repairAllTriggersNow');
+        'with is not one this project recognises for ' + r.job + '. ' + CLOCK_REFUSED_ADVICE_V20_8 + '.', '');
     });
   });
 

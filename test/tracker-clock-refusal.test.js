@@ -7,7 +7,10 @@
 // refused, the heartbeat included. The refusal used to leave only a WARN row
 // nothing reads. Now an event that carried a triggerUid (it looks like a real
 // trigger) writes an ERROR "CLOCK JOB REFUSED" row naming the job, and the
-// health check and the HOME status line report it as a BLOCKER with the fix.
+// health check and the HOME status line report it as a BLOCKER with the advice.
+// The advice is to roll back to the previous Code.gs and report it: recreating
+// the triggers (repairAllTriggersNow) is a setup action and does not fix a
+// trigger-identity mismatch in the code, so it is no longer suggested.
 // The triggerUid check itself is unchanged and no mail is sent. Synthetic data.
 //   node test/tracker-clock-refusal.test.js
 const F = require('./tracker-fakes.js');
@@ -23,6 +26,7 @@ ScriptApp.newTrigger = () => { throw new Error('no trigger may be created'); };
 const trig = (uid, handler) => ({ getUniqueId: () => uid, getHandlerFunction: () => handler, getTriggerSourceId: () => '' });
 const LOG = () => S.SHEETS[TAB.LOG].g.slice(4).filter(r => r && r[2]);
 const refusals = () => LOG().filter(r => r[2] === 'CLOCK JOB REFUSED');
+const ADVICE = /Roll back to the previous Code\.gs \(see the release notes\) and report it/;
 function world() {
   F.reset();
   tab(TAB.LOG, F.PROD_HEADERS['18 SYSTEM LOG'], []);
@@ -40,8 +44,8 @@ CLOCK.forEach(job => {
   const out = eval(job)({ triggerUid: 'uid-stale', authMode: 'FULL' });
   const rows = refusals();
   ok(/^REFUSED/.test(String(out)) && rows.length === 1 && rows[0][1] === 'ERROR' && String(rows[0][3]).split(' | ')[0] === job &&
-     /repairAllTriggersNow\(\)/.test(rows[0][3]),
-     job + ': refused, and one ERROR "CLOCK JOB REFUSED" row names the job and the fix');
+     ADVICE.test(rows[0][3]) && !/repairAllTriggersNow/.test(rows[0][3]),
+     job + ': refused, and one ERROR "CLOCK JOB REFUSED" row names the job and the advice (roll back and report, not repairAllTriggersNow)');
   ok(S.SENT.length === 0, job + ': the refusal sends no mail');
 });
 
@@ -65,11 +69,14 @@ S.ACTIVE = OWNER; S.EFFECTIVE = OWNER;                        // the owner opens
 const hc = healthCheckV20_2();
 const block = hc.split('\n').filter(l => /^BLOCKER/.test(l) && /systemHeartbeat/.test(l));
 ok(block.length === 1 && /refused/i.test(block[0]), 'healthCheckV20_2 lists a BLOCKER naming systemHeartbeat: ' + (block[0] || '(none)'));
-ok(/run: repairAllTriggersNow\(\)/.test(hc.split(block[0] || '\u0000')[1] || ''), 'and names the fix, repairAllTriggersNow()');
+ok(ADVICE.test(block[0] || '') && !/repairAllTriggersNow/.test(block[0] || '') &&
+   !/^\s+run: repairAllTriggersNow\(\)/.test((hc.split(block[0] || '\u0000')[1] || '').split('\n')[1] || ''),
+   'and gives the advice: roll back to the previous Code.gs and report it (no repairAllTriggersNow() line under it)');
 homeStatusLineV20_8_();
 const h3 = String((S.SHEETS.HOME.g[2] || [])[7] || '');
-ok(/^BLOCKER/.test(h3) && /systemHeartbeat/.test(h3) && /repairAllTriggersNow\(\)/.test(h3) && /DELIVERY : TEST MODE/.test(h3),
-   'the HOME status line leads with the BLOCKER, the job and the fix, and keeps the delivery mode: ' + h3);
+ok(/^BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER \(systemHeartbeat\)/.test(h3) && ADVICE.test(h3) && !/repairAllTriggersNow/.test(h3) &&
+   /DELIVERY : TEST MODE/.test(h3) && /LAST FORM RECEIVED/.test(h3),
+   'the HOME status line leads with the BLOCKER, the job and the advice, and keeps the delivery mode: ' + h3);
 ok(S.SENT.length === 0, 'reporting it sends no mail');
 
 world();
