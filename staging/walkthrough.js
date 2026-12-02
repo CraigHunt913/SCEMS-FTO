@@ -5,6 +5,14 @@
  *
  *   node staging/walkthrough.js --out /path/to/shots [--devices desktop,tablet,phone] [--real-clock]
  *
+ * Besides every role's main journey it walks, on each device: the Medical
+ * Director's decision queue against the production-shaped 12 DECISION QUEUE
+ * (fixtures prod-urgent + md-decisions), the two-key release (dual-keys),
+ * and the tracker book in the Drive trash / unopenable / not configured
+ * (Staging controls > Tracker book). Checks that depend on the server side
+ * of CONTRACT.md fail against a server that predates it; the report says
+ * what the screen showed.
+ *
  * Starts its own server on a free port with a throwaway state directory,
  * resets the sandbox before each device pass, and writes:
  *   <out>/*.png                   screenshots (deviceScaleFactor 1)
@@ -177,6 +185,20 @@ async function main() {
     return file;
   }
   async function viewText(page) { return F(page).locator('#view').innerText(); }
+  /** Nothing on the app page is wider than the screen (no sideways scroll). */
+  async function noSideways(page) {
+    return appFrame(page).evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  }
+  async function openPersonByName(page, who) {
+    await F(page).getByRole('tab', { name: /People/ }).click();
+    await page.waitForTimeout(150);
+    const opts = await F(page).locator('#pick-person option').allTextContents();
+    const i = opts.findIndex(o => o.indexOf(who) === 0);
+    if (i < 1) return false;
+    await F(page).locator('#pick-person').selectOption({ index: i });
+    await idle(page);
+    return true;
+  }
   async function setLatency(page, ms) {
     await page.evaluate(ms => { const s = document.getElementById('stg-latency'); s.value = String(ms); s.dispatchEvent(new Event('change')); }, ms);
   }
@@ -263,13 +285,16 @@ async function main() {
       await setLatency(page, 1500);
       const st0 = await serverState(ctx);
       const audit0 = tabRows(st0, 'PORTAL AUDIT').rows.filter(r => r[1] === 'COACHING ACKNOWLEDGED').length;
+      check('ack-offered-once-per-note', cards === 0 || before === 0, before + ' "Got it" + ' + cards + ' coaching cards');
       // A real thumb on a phone at end of shift: two taps.
-      await F(page).locator('button.go-btn', { hasText: 'Got it' }).first().dblclick();
+      const ackBtn = F(page).locator('button.go-btn').filter({ hasText: /Got it|Saving/ }).first();
+      await ackBtn.dblclick();
       await page.waitForTimeout(300);
       await shot(page, 'ack-in-flight');
-      const btnTxt = await F(page).locator('button.go-btn', { hasText: 'Got it' }).first().textContent().catch(() => null);
-      const disabled = await F(page).locator('button.go-btn', { hasText: 'Got it' }).first().isDisabled().catch(() => null);
-      check('ack-button-shows-busy-while-saving', disabled === true, 'disabled=' + disabled + ' text=' + btnTxt);
+      const btnTxt = await ackBtn.textContent().catch(() => null);
+      const disabled = await ackBtn.isDisabled().catch(() => null);
+      check('ack-button-shows-busy-while-saving', disabled === true && /Saving/.test(btnTxt || ''),
+            'disabled=' + disabled + ' text=' + btnTxt);
       await idle(page); await idle(page); await idle(page);
       await setLatency(page, 0);
       const after = await F(page).locator('button.go-btn', { hasText: 'Got it' }).count();
@@ -289,10 +314,14 @@ async function main() {
       await F(page).locator('button.go-btn', { hasText: 'File it' }).first().click();
       await page.waitForTimeout(200);
       await shot(page, 'reflection-form');
+      check('blank-reflection-submit-disabled', await F(page).locator('#send').isDisabled(), '');
+      await F(page).locator('#q1').fill('   ');
+      check('whitespace-reflection-submit-disabled', await F(page).locator('#send').isDisabled(), '');
+      await F(page).locator('#q1').fill('');
       if (dev === 'desktop') {
         const st0 = await serverState(ctx);
         const n0 = tabRows(st0, '03 SELF-REFLECTION RAW').rows.length;
-        await F(page).locator('#send').click();
+        await F(page).locator('#send').click({ force: true });   // a disabled button: the tap goes nowhere
         await idle(page);
         const t = await viewText(page);
         const st1 = await serverState(ctx);
@@ -515,10 +544,14 @@ async function main() {
       const m = await F(page).locator('.tabs').evaluate(el => {
         const box = el.getBoundingClientRect();
         return [...el.querySelectorAll('button')].map(b => ({ t: b.innerText.replace(/\n/g, ' '),
-          visible: b.getBoundingClientRect().left >= box.left - 1 && b.getBoundingClientRect().right <= box.right + 1 }));
+          visible: b.getBoundingClientRect().left >= box.left - 1 && b.getBoundingClientRect().right <= box.right + 1,
+          fits: b.scrollWidth <= b.clientWidth + 1 }));
       });
       const hidden = m.filter(x => !x.visible).map(x => x.t);
       check('division-tabs-all-visible-without-sideways-scroll', !hidden.length, hidden.length ? 'off-screen: ' + hidden.join(', ') : '');
+      const clipped = m.filter(x => !x.fits).map(x => x.t);
+      check('division-tab-labels-not-clipped', !clipped.length, clipped.length ? 'clipped: ' + clipped.join(', ') : '');
+      await shot(page, 'tabs');
     });
     await step('moves-ack', async () => {
       await F(page).getByRole('tab', { name: /Moves/ }).click();
@@ -695,16 +728,13 @@ async function main() {
       await idle(page);
       await page.waitForTimeout(1200);
       check('report-opens-popup', report.popups.length > np, '');
-      const rel = F(page).getByRole('button', { name: /for the truck/ });
-      if (await rel.count()) {
-        await rel.first().click();
-        await F(page).locator('#rel-why').fill('Staging test: completed all phases and required skills.');
-        await shot(page, 'release');
-        await F(page).locator('#rel-go').click();
-        await idle(page); await idle(page);
-        const d = report.dialogs.filter(x => x.device === dev && x.step === 'report-and-release').map(x => x.message);
-        check('release-succeeds', d.some(m => /cleared for independent partner duty/i.test(m)), JSON.stringify(d).slice(0, 240));
-      }
+      // Priya is an Advanced EMT in Phase 4 and the plain seed has no release
+      // authorisation on file: the release must not be offered (CONTRACT
+      // item 3, B-02). The release itself is walked in 'dual-keys-release'.
+      const t = await viewText(page);
+      const rel = F(page).getByRole('button', { name: /Clear Priya for the truck/ });
+      check('release-not-offered-without-both-keys', (await rel.count()) === 0 && /Cannot be cleared yet/i.test(t) &&
+            /Medical Director/.test(t), t.slice(0, 160).replace(/\n/g, ' '));
     });
 
     /* ------------------------------ supervisor --------------------------- */
@@ -726,7 +756,9 @@ async function main() {
       const t = await viewText(page);
       check('md-home', /Clinical review/.test(t), '');
       check('md-sees-open-case', /Alex Bramble/.test(t), '');
-      check('md-does-not-see-other-trainees', !/Jamie Rivers|Priya Okafor|Sam Ledger/.test(t), '');
+      check('md-does-not-see-other-trainees', !/Priya Okafor|Sam Ledger/.test(t), 'trainees with nothing routed to the MD');
+      check('md-home-has-decisions-section', /Decisions waiting for you/i.test(t), '');
+      check('md-home-no-false-authority', !/requires your authority/i.test(t), '');
       await shot(page, 'home');
       await shot(page, 'home-full', true);
     });
@@ -744,7 +776,7 @@ async function main() {
     });
     if (dev === 'desktop') {
       await step('probes', async () => {
-        const a = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
+        const a = await rpcIn(page, 'recordV1', ['Sam Ledger']);
         check('md-record-for-non-case-trainee-is-urgent-only', a.ok && a.v.sections.every(s => s.key === 'URGENT'), JSON.stringify(a).slice(0, 160));
         const b = await rpcIn(page, 'personDetailV1', ['Alex Bramble']);
         check('md-cannot-open-person-detail', !b.ok, JSON.stringify(b).slice(0, 120));
@@ -810,7 +842,9 @@ async function main() {
     await step('prod-urgent-fixture', async () => {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['prod-urgent'] });
       await as(ctx, page, 'medical');
-      const t = await viewText(page);
+      const all = await viewText(page);
+      const at = all.toLowerCase().lastIndexOf('open urgent concerns');   // the section heading, not the hero line
+      const t = at < 0 ? all : all.slice(at);   // the urgent-concern cases; decisions above may name the same people
       check('md-prodshape-shows-open-cases', /Alex Bramble/.test(t) && /Priya Okafor/.test(t), '');
       check('md-prodshape-hides-closed-and-resolved', !/Jamie Rivers|Sam Ledger/.test(t), '');
       check('md-prodshape-shows-category', /Medication/i.test(t) && /Airway/i.test(t), '');
@@ -831,11 +865,127 @@ async function main() {
         await api(ctx, '/__staging/identity', { email: ID.division });
         const d = await rpcIn(page, 'refreshV1', []);
         const pri = d.ok && d.v.data.people.find(x => x.name === 'Priya Okafor');
-        check('release-offer-accounts-for-open-concern-and-no-evaluations', !(pri && pri.releaseReady),
-              pri ? 'Priya Okafor: releaseReady=' + pri.releaseReady + ', flagged "' + pri.needs +
-                    '", open urgent concern on file, clearance gaps ' + JSON.stringify(pri.clearance.gaps) : 'n/a');
+        // CONTRACT item 3: the clearance criteria do not change; the cautions travel with the offer.
+        const w = (pri && pri.clearance && pri.clearance.warnings) || [];
+        check('release-offer-carries-open-concern-and-no-evaluation-cautions',
+              w.some(x => /urgent concern/i.test(x)) && w.some(x => /never evaluated/i.test(x)),
+              pri ? 'Priya Okafor: releaseReady=' + pri.releaseReady + ', warnings ' + JSON.stringify(w) +
+                    ', dualAuth ' + JSON.stringify(pri.clearance.dualAuth || null) : 'n/a');
       }
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    /* ---- the Medical Director's decision queue, production-shaped (CONTRACT item 2) ---- */
+    CUR.role = 'medical';
+    await step('md-decisions', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['prod-urgent', 'md-decisions'] });
+      await as(ctx, page, 'medical');
+      const t = await viewText(page);
+      check('md-decisions-section', /Decisions waiting for you/i.test(t), t.slice(0, 120).replace(/\n/g, ' '));
+      const card = who => F(page).locator('div.card', { hasText: who }).first();
+      const jamie = await card('Jamie Rivers').innerText().catch(() => '');
+      const alex = await F(page).locator('div.card', { hasText: 'Alex Bramble' }).filter({ hasText: 'Clinical disagreement' })
+        .first().innerText().catch(() => '');
+      const priya = await card('Advancement review').innerText().catch(() => '');
+      check('md-decisions-reads-misaligned-prod-header', !!jamie && !!alex && !!priya,
+            'items listed: ' + [jamie && 'Jamie', alex && 'Alex', priya && 'Priya'].filter(Boolean).join(', '));
+      check('md-decision-overdue-emphasised', /OVERDUE/i.test(jamie) && /h past due/i.test(jamie), jamie.slice(0, 120).replace(/\n/g, ' '));
+      check('md-decision-hours-left', /\d+ h left/i.test(alex) && !/OVERDUE/i.test(alex), alex.slice(0, 120).replace(/\n/g, ' '));
+      check('md-decision-raised-due-status-owner', /Raised Fri Aug 14 2026/.test(jamie) && /due Mon Aug 17 2026/.test(jamie) &&
+            /OPEN/.test(jamie) && /Division Chief of Training/.test(jamie), '');
+      check('md-decision-evidence-is-the-raising-eval', /Shift evaluation by Dana Whitlock/.test(jamie) &&
+            /Clinical disagreement marked Yes/.test(jamie), '');
+      check('md-decision-second-key-awaiting-md', /AWAITING MEDICAL DIRECTOR/.test(priya) &&
+            /Training Decision Record/.test(priya), priya.slice(0, 160).replace(/\n/g, ' '));
+      check('md-decision-not-routed-items-absent', !/NRT outcome/.test(t) && !/Sam Ledger/.test(t), '');
+      check('md-decision-closed-item-absent', !/Mon Aug 03 2026/.test(t), '');
+      const links = await F(page).locator('a.btn', { hasText: 'Record your decision' }).count();
+      check('md-decision-form-button-hidden-without-link', links === 0 && /form links are switched off/i.test(t),
+            links + ' "Record your decision" link(s) with form links OFF');
+      check('md-decision-recorded-on-the-form', /recorded on the Training Decision Record/.test(t) &&
+            /closes when the tracker processes/.test(t), '');
+      check('md-decision-no-input-controls', (await F(page).locator('#view textarea, #view input, #view select').count()) === 0, '');
+      check('md-urgent-cases-still-listed', /Open urgent concerns/i.test(t) && /Airway/i.test(t), '');
+      check('md-decisions-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'md-decisions');
+      await shot(page, 'md-decisions-full', true);
+
+      CUR.role = 'division';
+      await as(ctx, page, 'division');
+      const desk = await viewText(page);
+      const readyCard = await F(page).locator('button.card.act', { hasText: 'Priya Okafor' }).first().innerText().catch(() => '');
+      check('ready-card-shows-caution', /Open urgent concern/.test(readyCard), readyCard.replace(/\n/g, ' ').slice(0, 160));
+      check('ready-card-shows-missing-key', /Medical Director authorisation not on file/.test(readyCard), '');
+      await shot(page, 'ready-for-truck-cautions');
+      if (await openPersonByName(page, 'Priya Okafor')) {
+        const sh = await viewText(page);
+        check('person-sheet-shows-two-keys', /Division Chief of Training\s*On file/i.test(sh) && /Medical Director\s*Not on file/i.test(sh),
+              (sh.match(/Two authorisations[\s\S]{0,120}/i) || [''])[0].replace(/\n/g, ' '));
+        check('person-sheet-release-not-offered', (await F(page).getByRole('button', { name: /Clear Priya for the truck/ }).count()) === 0, '');
+        check('person-sheet-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'person-priya-two-keys', true);
+      } else check('people-picker-has-priya', false, desk.slice(0, 80));
+    });
+
+    /* ---- a two-key release, both authorisations on file ---- */
+    CUR.role = 'division';
+    await step('dual-keys-release', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['dual-keys'] });
+      await as(ctx, page, 'division');
+      if (!(await openPersonByName(page, 'Priya Okafor'))) { check('people-picker-has-priya', false, ''); return; }
+      const rel = F(page).getByRole('button', { name: /Clear Priya for the truck/ });
+      check('release-offered-with-both-keys', (await rel.count()) === 1, '');
+      if (!(await rel.count())) return;
+      await rel.click();
+      await page.waitForTimeout(200);
+      const t = await viewText(page);
+      check('release-screen-both-keys-on-file', /both authorisations on file/i.test(t), '');
+      const lower = t.toLowerCase();
+      const cautionAt = lower.indexOf('before you clear them'), reasonAt = lower.indexOf('why they are cleared');
+      check('release-screen-caution-above-reason', cautionAt >= 0 && cautionAt < reasonAt,
+            cautionAt < 0 ? 'no caution shown' : '');
+      check('release-screen-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'release-both-keys', true);
+      await F(page).locator('#rel-why').fill('Staging test: completed all phases, skills, and both authorisations.');
+      await F(page).locator('#rel-go').click();
+      await idle(page); await idle(page);
+      const d = report.dialogs.filter(x => x.device === dev && x.step === 'dual-keys-release').map(x => x.message);
+      check('release-succeeds-with-both-keys', d.some(m => /cleared for independent partner duty/i.test(m)), JSON.stringify(d).slice(0, 240));
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    /* ---- the tracker book cannot be read (CONTRACT item 1) ---- */
+    const BOOK = {
+      trashed: { title: /tracker is in the Drive trash/i, fix: /Restore/ },
+      unavailable: { title: /tracker cannot be opened/i, fix: /deleted|sharing/i },
+      unconfigured: { title: /not connected to a tracker/i, fix: /Apps Script editor/i }
+    };
+    const EMPTY = /Division desk|Queue clear|in training|Tonight|My Line|Clinical review|not set up yet/i;
+    for (const state of Object.keys(BOOK)) {
+      await step('book-' + state, async () => {
+        await api(ctx, '/__staging/book', { state });
+        for (const who of (state === 'trashed' ? ['division', 'medical', 'fto', 'trainee'] : ['division', 'medical'])) {
+          CUR.role = who;
+          await as(ctx, page, who);
+          const t = await viewText(page);
+          check('book-' + state + '-names-problem', BOOK[state].title.test(t), t.slice(0, 120).replace(/\n/g, ' '));
+          check('book-' + state + '-names-fix', /How to fix it/i.test(t) && BOOK[state].fix.test(t), '');
+          check('book-' + state + '-no-empty-desk', !EMPTY.test(t), (t.match(EMPTY) || [''])[0]);
+          check('book-' + state + '-no-sideways-scroll', await noSideways(page), '');
+          await shot(page, 'book-' + state);
+        }
+        await api(ctx, '/__staging/book', { state: 'available' });
+      });
+    }
+    CUR.role = 'division';
+    await step('book-restored-try-again', async () => {
+      await api(ctx, '/__staging/book', { state: 'trashed' });
+      await as(ctx, page, 'division');
+      await api(ctx, '/__staging/book', { state: 'available' });
+      await F(page).getByRole('button', { name: /Try again/ }).click();
+      await settle(page);
+      const t = await viewText(page);
+      check('book-restored-try-again-brings-desk-back', /Division desk/i.test(t) && !/Drive trash/i.test(t), t.slice(0, 80).replace(/\n/g, ' '));
     });
 
     await ctx.close();

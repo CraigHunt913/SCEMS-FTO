@@ -87,7 +87,8 @@ const transport = `
     outbox: function(){ return later(function(){ return rt.state().outbox; }); },
     setMode: function(m){ return later(function(){ rt.setScriptProperty('PORTAL_MODE', m); }); },
     setClock: function(iso){ return later(function(){ rt.setClock(iso || ''); }); },
-    failNext: function(n){ return later(function(){ rt.failNextCall(n); }); }
+    failNext: function(n){ return later(function(){ rt.failNextCall(n); }); },
+    setBook: function(s){ return later(function(){ rt.setBookState(s); }); }
   };
   window.__stagingTransport = transport;
   window.__stagingRuntime = rt;

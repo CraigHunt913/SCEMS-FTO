@@ -33,6 +33,9 @@ node staging/server.js                    # reuses staging/.state if present
 node staging/server.js --fresh            # rebuild the sandbox first
 node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00   # see the sandbox "as of" its own dates
 node staging/server.js --fresh --fixtures prod-urgent              # 04 URGENT CONCERNS RAW in its production shape
+node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00 --fixtures prod-urgent,md-decisions
+                                          # the Medical Director's decision queue, production-shaped
+node staging/server.js --fresh --book trashed                       # the tracker in the Drive trash
 node staging/server.js --source onefile   # run portal/SCEMS_PORTAL_ONE_FILE.gs instead of the split files
 
 # 2. The single-file demo. Open the file in any browser; no server needed.
@@ -60,11 +63,27 @@ and nothing else:
 1. rewrites every `@example.org` address the portal's seed writes to `@staging.invalid`;
 2. sets the leadership script properties an operator would set
    (`PORTAL_DIVISION_EMAILS`, `PORTAL_MEDICAL_EMAILS`, `PORTAL_SUPERVISORS`);
-3. optionally applies a fixture. `prod-urgent` replaces
-   `04 URGENT CONCERNS RAW` with the **production header row** (header names
-   only, taken from the 2026-12-02 snapshot schema) and invented rows that
-   exercise every branch of the Medical Director screen: open, closed by date,
-   closed by status, and a concern filed with no trainee named.
+3. optionally applies fixtures (comma-separated, applied in order). Header
+   rows are the **production header rows** (header names only, taken from the
+   2026-12-02 snapshot schema); every row under them is invented.
+   - `prod-urgent` replaces `04 URGENT CONCERNS RAW` with rows that exercise
+     every branch of the Medical Director's concerns list: open, closed by
+     date, closed by status, and a concern filed with no trainee named.
+   - `md-decisions` is the Medical Director's decision flow. `12 DECISION
+     QUEUE` gets the live header row **as it is**, blank E and every label
+     from E on one column to the right of its data (A-D04 / B-13), over data
+     in the positions the tracker writes. Items, against the sandbox clock:
+     a clinical disagreement for Jamie Rivers that is overdue, one for Alex
+     Bramble inside its 72 hours, Priya Okafor's Advancement review
+     (Advanced EMT, Phase 4) with the Division Chief's key filed and
+     AWAITING MEDICAL DIRECTOR, an NRT outcome for Sam Ledger (a Division
+     item, not hers) and a closed item. `16 DECISIONS RAW` holds the
+     decision records those rows imply, and `02 FTO SHIFT EVAL RAW` gets the
+     production header (the seed's evaluations carried over column by
+     column) plus the three evaluations that raised the open items.
+   - `dual-keys` files both release authorisations for Priya Okafor (Division
+     Chief of Training and Medical Director, two different invented people,
+     after Phase 4 began) so a two-key release can be walked to the end.
 
 ### Test identities
 
@@ -95,6 +114,10 @@ Under **Staging controls** in the bar:
 - **Latency**: how long each `google.script.run` call takes to come back (0 to 4 s), for testing loading states and
   double taps;
 - **Fail next call**: the next server call fails before it runs (nothing written), for testing error handling;
+- **Tracker book**: makes the portal's target book unreadable the ways production's can be: **In the Drive trash**
+  (it still opens, as Google allows until the purge, and `DriveApp` reports `isTrashed()`), **Cannot be opened**
+  (`openById` and `DriveApp` refuse it, as for a deleted or unshared file) or **Not configured** (the target script
+  property removed; **Available** puts it back). Only ever the sandbox book; never a tripwire;
 - **Reset sandbox**: runs the seed again;
 - **Inspector**: tabs and row counts, the captured outbox, tripwires, fidelity notes and the last executions with
   their sheet-read counts.
@@ -109,7 +132,8 @@ refresh, a new browser, or a server restart sees what was written.
 
 Server endpoints (all under `/__staging/`, localhost only, POSTs need
 `x-staging: 1` and a JSON body): `doget`, `rpc`, `identity`, `reset`, `mode`,
-`clock`, `failnext`, `summary`, `outbox`, `state`.
+`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured"}`),
+`summary`, `outbox`, `state`.
 
 ## Layout
 
@@ -168,3 +192,10 @@ walkthrough.js          Playwright walk of every role on three devices.
   the page byte-for-byte and the walkthrough blocks and records the font request.
 - Google's own chrome around a web app (the "created by another user" banner, account chooser, OAuth consent)
   is not reproduced.
+- **Tracker book states**: whether a real trashed spreadsheet still opens with `openById` until it is purged, and
+  the exact error text Google gives for a deleted or unshared one, are assumptions (inferred, not re-checked from
+  here). The production tracker really is in the Drive trash (verified from Drive metadata, 2026-12-02); its
+  behaviour through the deployed portal is BLOCKED.
+- **The Training Decision Record link**: form links are off in staging and the production forms are unreachable,
+  so the Medical Director's "Record your decision" button is never shown here; only its absence and the plain
+  explanation are walked. The button itself is covered by `test/portal-ui-medical.test.js` with a fixture URL.

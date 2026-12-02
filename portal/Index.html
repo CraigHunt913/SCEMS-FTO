@@ -178,6 +178,7 @@ h2 .n{flex:none;font-size:.72rem;letter-spacing:.04em;background:var(--surface);
 .btn:hover{background:var(--navy-2);}
 .btn:active{transform:scale(.994);}
 .btn.ghost{background:none;color:var(--ink-2);border:1px solid var(--line);box-shadow:none;}
+a.btn{text-decoration:none;color:#fff;}
 .btn[disabled]{opacity:.5;cursor:not-allowed;}
 textarea{width:100%;min-height:104px;border:1px solid var(--line);border-radius:var(--r-sm);
   padding:12px 13px;font:inherit;color:inherit;background:var(--paper);resize:vertical;}
@@ -209,6 +210,14 @@ textarea:focus{outline:2.5px solid var(--gold);outline-offset:1px;}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--gold);}
 .tabs button .ct{display:inline-block;min-width:1.1em;margin-left:4px;font-family:"IBM Plex Mono",monospace;
   font-size:.68rem;letter-spacing:0;color:var(--gold);vertical-align:baseline;}
+/* A phone is 390 px wide and the strip has five tabs. At the desktop spacing
+   the fifth (Menu: add trainee, add FTO, reports, the portal link) sat past
+   the edge with its scrollbar hidden. Here every tab shares the width. */
+@media (max-width:480px){
+  .tabs{margin:0 -2px 16px;gap:0;}
+  .tabs button{flex:1 1 0;min-width:0;padding:11px 2px 10px;letter-spacing:.04em;font-size:.7rem;white-space:nowrap;}
+  .tabs button .ct{margin-left:3px;min-width:0;}
+}
 .pane{animation:paneIn .22s ease;}
 @keyframes paneIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
 .menu-list{display:flex;flex-direction:column;gap:8px;margin-top:4px;}
@@ -243,6 +252,12 @@ textarea:focus{outline:2.5px solid var(--gold);outline-offset:1px;}
 .rec .fld .l{font-family:"Oswald",sans-serif;font-size:.7rem;letter-spacing:.13em;
   text-transform:uppercase;color:var(--ink-3);}
 .rec .fld .v{font-size:.94rem;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;}
+/* evidence under a decision: the record that raised it, quoted, not a link */
+.evi{border-left:2px solid var(--line);padding:5px 0 5px 11px;margin-top:8px;}
+.evi .l{font-size:.8rem;color:var(--ink-3);}
+.evi .l b{color:var(--ink-2);font-weight:600;}
+.evi .v{font-size:.9rem;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px;}
+.card .kv{font-size:.88rem;padding:6px 0;}
 .fresh{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 14px;}
 .fresh span{font-size:.78rem;color:var(--ink-2);background:var(--surface);
   border:1px solid var(--line);border-radius:20px;padding:4px 11px;}
@@ -455,9 +470,8 @@ function renderInner_(){
     ? 'Staging sandbox. Invented people. Nothing here is a personnel record.'
     : 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOOT.version);
 
-  var v = BOOT.viewer, d = BOOT.data || {};
-  if (BOOT.error) return paint(hero('', 'Something went wrong', '')+
-    '<div class="note n-stop"><b>Error</b>'+esc(BOOT.error)+'</div>');
+  var v = BOOT.viewer || {}, d = BOOT.data || {};
+  if (BOOT.error) return paintBookError();
   if (!v.ok) return paint(
     hero('', 'You are not set up yet', esc(v.why || 'This account is not recognised.'))+
     '<div class="note n-info"><b>What to do</b>Ask the Training Division to add '+
@@ -489,6 +503,55 @@ function renderInner_(){
   }
 }
 function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }
+
+/* ---------------- the tracker itself cannot be read ----------------
+   The server says why in BOOT.error and which case it is in BOOT.errorCode.
+   Nothing else is painted: an empty desk, a row of zeros, or "you are not on
+   the roster" would each be a false statement about a book nobody can read. */
+function bookErrorKind(code, msg){
+  var c = String(code || '').toUpperCase();
+  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED') return c;
+  // A server older than the code still says it in words.
+  var m = String(msg || '');
+  if (/drive trash|in the trash/i.test(m)) return 'BOOK_TRASHED';
+  if (/not pointed at a spreadsheet/i.test(m)) return 'NOT_CONFIGURED';
+  if (/tracker spreadsheet cannot be opened/i.test(m)) return 'BOOK_UNAVAILABLE';
+  return '';
+}
+function paintBookError(){
+  var kind = bookErrorKind(BOOT.errorCode, BOOT.error);
+  var title = 'Something went wrong', what = '', fix = '';
+  if (kind === 'BOOK_TRASHED'){
+    title = 'The tracker is in the Drive trash';
+    what = 'The tracker spreadsheet this portal reads has been moved to the Google Drive trash. '+
+      'Nothing in it can be treated as current, so nothing is shown.';
+    fix = 'The owner of the tracker restores it: open Google Drive, go to <strong>Trash</strong>, '+
+      'find the tracker spreadsheet and choose <strong>Restore</strong>. Drive deletes trashed files for good '+
+      'after about 30 days. Then press Try again.';
+  } else if (kind === 'BOOK_UNAVAILABLE'){
+    title = 'The tracker cannot be opened';
+    what = 'Field Training could not open the tracker spreadsheet. It may have been deleted, '+
+      'or its sharing changed.';
+    fix = 'Tell the owner of this portal. They check in Google Drive that the tracker still exists '+
+      'and is shared with the account the portal runs as, then press Try again.';
+  } else if (kind === 'NOT_CONFIGURED'){
+    title = 'Field Training is not connected to a tracker';
+    what = 'This portal has not been pointed at a tracker spreadsheet, so there is nothing it can show.';
+    fix = 'The owner of this portal sets the tracker in the Apps Script editor, as the details '+
+      'below say, then presses Try again.';
+  }
+  var h = hero('Field Training', title,
+    kind ? 'Nothing is shown until this is fixed. An empty desk here would be wrong.' : '');
+  if (kind){
+    h += '<div class="note n-stop"><b>What is wrong</b>'+what+'</div>'+
+         '<div class="note n-info"><b>How to fix it</b>'+fix+'</div>'+
+         '<div class="note"><b>Details</b>'+esc(BOOT.error)+'</div>';
+  } else {
+    h += '<div class="note n-stop"><b>Error</b>'+esc(BOOT.error)+'</div>';
+  }
+  h += '<button class="btn" onclick="startLine()">Try again</button>';
+  return paint(h);
+}
 
 /* ---------------- trainee — My Line ---------------- */
 function phaseTrackHtml(phase){
@@ -558,6 +621,7 @@ function paintTrainee(d){
        '</div></div>';
 
   var moves = d.nextMoves || [];
+  var ackOffered = {};
   if (moves.length){
     h += sec('Waiting on you', moves.length);
     moves.forEach(function(m){
@@ -565,7 +629,8 @@ function paintTrainee(d){
       h += '<div class="move '+cls+'"><div class="bd"><div class="h">'+esc(m.title)+'</div>'+
            '<div class="m">'+esc(m.blurb||'')+'</div></div>';
       if (m.action==='ack' && canWrite() && m.row){
-        h += '<button class="go-btn" onclick="ack('+m.row+')">Got it</button>';
+        ackOffered[String(m.row)] = true;
+        h += '<button class="go-btn" onclick="ack('+Number(m.row)+',this)">Got it</button>';
       } else if (m.action==='reflect' && isPractice()){
         h += '<button class="go-btn" onclick="S.screen=\'reflect\';render()">File it</button>';
       }
@@ -574,8 +639,10 @@ function paintTrainee(d){
   }
   h += formCards(d.forms);
   (d.coaching||[]).forEach(function(c){
-    if (canWrite() && !c.book){
-      h += '<button class="card act"'+spine('soon')+' onclick="ack('+c.row+')">'+
+    // One note, one button: a note already offered as a "Got it" move above
+    // is not offered again as a card (two buttons, two acknowledgements).
+    if (canWrite() && !c.book && !ackOffered[String(c.row)]){
+      h += '<button class="card act"'+spine('soon')+' onclick="ack('+Number(c.row)+',this)">'+
            '<span class="bd"><span class="h">Coaching from '+esc(c.from)+'</span>'+
            '<span class="m">'+esc(c.text)+'</span></span><span class="go">&rsaquo;</span></button>';
     }
@@ -651,19 +718,34 @@ function formCards(list){
 function paintReflect(){
   paint(hero('In your own words', 'Weekly reflection', 'No length limit. Nobody edits it.')+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>'+
-    '<div class="panel"><div class="lab">What went well</div><textarea id="q1"></textarea></div>'+
-    '<div class="panel"><div class="lab">What was hard</div><textarea id="q2"></textarea></div>'+
-    '<div class="panel"><div class="lab">What I want to work on</div><textarea id="q3"></textarea></div>'+
-    '<button class="btn" id="send" onclick="sendReflection()">Submit reflection</button>');
+    '<div class="panel"><div class="lab">What went well</div><textarea id="q1" oninput="syncReflectBtn()"></textarea></div>'+
+    '<div class="panel"><div class="lab">What was hard</div><textarea id="q2" oninput="syncReflectBtn()"></textarea></div>'+
+    '<div class="panel"><div class="lab">What I want to work on</div><textarea id="q3" oninput="syncReflectBtn()"></textarea></div>'+
+    '<button class="btn" id="send" disabled onclick="sendReflection()">Submit reflection</button>'+
+    '<div class="next">Write something in at least one box to submit.</div>');
+  syncReflectBtn();
+}
+function reflectionText_(){
+  return { wentWell: (el('q1') && el('q1').value) || '', wasHard: (el('q2') && el('q2').value) || '',
+           workOn: (el('q3') && el('q3').value) || '' };
+}
+function reflectionEmpty_(r){
+  return !String(r.wentWell).trim() && !String(r.wasHard).trim() && !String(r.workOn).trim();
+}
+function syncReflectBtn(){
+  if (el('send')) el('send').disabled = S.busy || reflectionEmpty_(reflectionText_());
 }
 function sendReflection(){
-  if (S.busy) return; S.busy = true;
+  if (S.busy) return;
+  var words = reflectionText_();
+  if (reflectionEmpty_(words)) { syncReflectBtn(); return; }
+  S.busy = true;
   var b = el('send'); b.disabled = true; b.textContent = 'Sending…';
   google.script.run
     .withSuccessHandler(function(r){ S.busy=false; S.ctx=r; S.screen='receipt'; render(); })
-    .withFailureHandler(function(e){ S.busy=false; b.disabled=false; b.textContent='Submit reflection';
-      alert(e.message || e); })
-    .submitReflectionV1({ wentWell: el('q1').value, wasHard: el('q2').value, workOn: el('q3').value });
+    .withFailureHandler(function(e){ S.busy=false; b.textContent='Submit reflection'; syncReflectBtn();
+      alert((e && e.message) || e); })
+    .submitReflectionV1(words);
 }
 function paintReceipt(){
   var r = S.ctx || {};
@@ -675,9 +757,31 @@ function paintReceipt(){
     '<div class="next"><b>What happens next</b>Your FTO reads it before your next shift.</div>'+
     '<button class="btn" onclick="reload()">Back to my record</button>');
 }
-function ack(row){
-  google.script.run.withSuccessHandler(reload)
-    .withFailureHandler(function(e){ alert(e.message||e); }).ackCoachingV1(row);
+/* "Got it" on a coaching note. One acknowledgement per tap, however many
+   taps: the button says Saving and stays disabled until the server answers;
+   a failure puts it back so it can be tried again. */
+function ack(row, btn){
+  if (S.busy) return;
+  S.busy = true;
+  var restore = function(){};
+  if (btn){
+    // A card carries markup, a plain button only text; put back whichever it had.
+    var asHtml = typeof btn.innerHTML === 'string';
+    var before = asHtml ? btn.innerHTML : btn.textContent;
+    restore = function(){
+      if (asHtml) btn.innerHTML = before; else btn.textContent = before;
+      btn.disabled = false;
+    };
+    btn.disabled = true; btn.textContent = 'Saving…';
+  }
+  google.script.run
+    .withSuccessHandler(function(){ S.busy = false; reload(); })
+    .withFailureHandler(function(e){
+      S.busy = false;
+      restore();
+      alert((e && e.message) || e);
+    })
+    .ackCoachingV1(row);
 }
 
 /* ---------------- fto — Tonight ---------------- */
@@ -738,49 +842,76 @@ function paintFto(d){
 function openPerson(i){
   var t = (BOOT.data.people||[])[i];
   if (!t) return;
+  if (!t.detailLoaded) t.detailError = '';
   S.ctx = t; S.screen = 'person'; render();
   if (!t.detailLoaded) loadPersonDetail_(t.name, 'person');
 }
 function openTrainee(i){
   var t = (BOOT.data.trainees||[])[i];
   if (!t) return;
+  if (!t.detailLoaded) t.detailError = '';
   S.ctx = t; S.screen = 'trainee'; render();
   if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee');
 }
+/* Every sheet object for this person: the list entries and the open sheet. */
+function detailTargets_(name){
+  var out = [];
+  [BOOT.data && BOOT.data.people, BOOT.data && BOOT.data.trainees].forEach(function(list){
+    (list || []).forEach(function(p){ if (normMatch(p.name, name) && out.indexOf(p) < 0) out.push(p); });
+  });
+  if (S.ctx && S.ctx.name && normMatch(S.ctx.name, name) && out.indexOf(S.ctx) < 0 &&
+      (S.screen === 'person' || S.screen === 'trainee')) out.push(S.ctx);
+  return out;
+}
+function onSheetFor_(name){
+  return (S.screen === 'person' || S.screen === 'trainee') && S.ctx && normMatch(S.ctx.name, name);
+}
+/* Skills and forms for one person, after the sheet is already up. One request
+   per person at a time - a second person opened meanwhile gets their own -
+   and a failure is said on the sheet with a way to try again, instead of
+   "Loading…" for ever. */
 function loadPersonDetail_(name, screen){
-  if (S.detailBusy) return;
-  S.detailBusy = true;
+  S.detailPending = S.detailPending || {};
+  var key = String(name || '').toLowerCase().replace(/\s+/g, '');
+  if (S.detailPending[key]) return;
+  S.detailPending[key] = true;
   google.script.run
     .withSuccessHandler(function(d){
-      S.detailBusy = false;
-      if (!d || !d.name) return;
-      // Merge into the list entry and the open sheet context.
-      var lists = [BOOT.data.people, BOOT.data.trainees];
-      lists.forEach(function(list){
-        if (!list) return;
-        list.forEach(function(p){
-          if (!normMatch(p.name, d.name)) return;
-          p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
-          if (d.clearance) p.clearance = d.clearance;
-          if (d.releaseReady != null) p.releaseReady = d.releaseReady;
-          if (d.phase4 != null) p.phase4 = d.phase4;
-          p.detailLoaded = true;
-        });
-      });
-      if (S.ctx && normMatch(S.ctx.name, d.name)){
-        S.ctx.skills = d.skills; S.ctx.forms = d.forms; S.ctx.freshness = d.freshness;
-        if (d.clearance) S.ctx.clearance = d.clearance;
-        if (d.releaseReady != null) S.ctx.releaseReady = d.releaseReady;
-        if (d.phase4 != null) S.ctx.phase4 = d.phase4;
-        S.ctx.detailLoaded = true;
+      delete S.detailPending[key];
+      if (!d || !d.name) {
+        detailTargets_(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'; });
+        if (onSheetFor_(name)) render();
+        return;
       }
-      if (S.screen === screen || S.screen === 'person' || S.screen === 'trainee') render();
+      detailTargets_(d.name).forEach(function(p){
+        p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
+        if (d.clearance) p.clearance = d.clearance;
+        if (d.releaseReady != null) p.releaseReady = d.releaseReady;
+        if (d.phase4 != null) p.phase4 = d.phase4;
+        p.detailError = '';
+        p.detailLoaded = true;
+      });
+      if (onSheetFor_(d.name)) render();
     })
     .withFailureHandler(function(e){
-      S.detailBusy = false;
-      alert(e.message || e);
+      delete S.detailPending[key];
+      var msg = (e && e.message) || String(e);
+      detailTargets_(name).forEach(function(p){ p.detailError = msg; });
+      if (onSheetFor_(name)) render();
     })
     .personDetailV1(name);
+}
+function retryDetail(){
+  var t = S.ctx;
+  if (!t || !t.name) return;
+  t.detailError = '';
+  render();
+  loadPersonDetail_(t.name, S.screen);
+}
+function detailErrorHtml(t){
+  return '<div class="note n-stop"><b>Could not load</b>Skills and forms for '+esc(t.name)+
+    ' did not load: '+esc(t.detailError)+'</div>'+
+    '<button class="btn ghost" onclick="retryDetail()">Try again</button>';
 }
 function paintTraineeSheet(){
   var t = S.ctx || {};
@@ -801,17 +932,19 @@ function paintTraineeSheet(){
        '<span class="go">&rsaquo;</span></button>';
   h += sec('File something for '+firstName(t.name));
   if (!t.detailLoaded){
-    h += '<div class="note n-info"><b>Loading forms…</b></div>';
+    h += t.detailError ? detailErrorHtml(t) : '<div class="note n-info"><b>Loading forms…</b></div>';
   } else {
     h += (t.forms && t.forms.length)
       ? formCards(t.forms)
       : '<div class="note n-info"><b>No forms available</b>Form links are switched off, or the registry could not reach them.</div>';
   }
   if (canWrite() && (BOOT.viewer.role === 'FTO' || BOOT.viewer.role === 'TRAINING_DIVISION')){
+    // The draft lives on the sheet's context, so a repaint (forms arriving,
+    // a failed save) never empties what was typed.
     h += sec('Coaching note');
     h += '<div class="panel"><div class="lab">Note for '+esc(firstName(t.name))+'</div>'+
          '<textarea id="coach-note" placeholder="What they need to hear. Goes on their record in your name." '+
-         'oninput="syncCoachBtn()"></textarea></div>'+
+         'oninput="syncCoachBtn()">'+esc(t.coachDraft || '')+'</textarea></div>'+
          '<button class="btn" id="coach-go" disabled onclick="submitCoaching('+jsStr(t.name)+')">File coaching</button>';
   }
   h += '<div class="next"><b>Where it goes</b>Straight into the tracker vault — same forms, same record. Field Training just opens the right door.</div>';
@@ -819,7 +952,9 @@ function paintTraineeSheet(){
   syncCoachBtn();
 }
 function syncCoachBtn(){
-  var why = (el('coach-note') && el('coach-note').value || '').trim();
+  var why = (el('coach-note') && el('coach-note').value || '');
+  if (S.ctx && S.screen === 'trainee') S.ctx.coachDraft = why;
+  why = why.trim();
   if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;
 }
 function submitCoaching(name){
@@ -850,6 +985,8 @@ function submitAssign(traineeName){
   var fto = sel && sel.value ? String(sel.value).trim() : '';
   if (!fto) { alert('Pick a training officer.'); return; }
   S.busy = true;
+  var b = el('asg-go');
+  if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
@@ -859,7 +996,8 @@ function submitAssign(traineeName){
     })
     .withFailureHandler(function(e){
       S.busy = false;
-      alert(e.message||e);
+      if (b) { b.disabled = false; b.textContent = 'Save assignment'; }
+      alert((e && e.message) || e);
     })
     .assignFtoV1(traineeName, fto);
 }
@@ -957,8 +1095,19 @@ function ensureDivisionInbox_(){
       }
       if (S.screen === 'main') render();
     })
-    .withFailureHandler(function(){ S.inboxBusy = false; })
+    .withFailureHandler(function(e){
+      // Said on the Inbox tab, with a way to try again - not "Loading inbox"
+      // for ever, and not a silent retry on every repaint.
+      S.inboxBusy = false;
+      if (BOOT.data) BOOT.data.inboxError = (e && e.message) || String(e);
+      if (S.screen === 'main' && S.divTab === 'inbox') render();
+    })
     .divisionInboxV1();
+}
+function retryInbox(){
+  if (BOOT.data) BOOT.data.inboxError = '';
+  render();
+  ensureDivisionInbox_();
 }
 
 function paintDivWaiting_(d, q, ready, showReady){
@@ -982,11 +1131,16 @@ function paintDivWaiting_(d, q, ready, showReady){
       var idx = -1, person = null;
       (d.people||[]).forEach(function(p,i){ if (p.name === r.name) { idx = i; person = p; } });
       if (idx < 0) return;
-      h += '<button class="card act"'+spine('gold')+' onclick="openPerson('+idx+')">'+
+      var cl = (person && person.clearance) || {};
+      var warns = r.warnings || cl.warnings || [];
+      var dual = r.dualAuth || cl.dualAuth || null;
+      var missing = keysMissing(dual);
+      h += '<button class="card act"'+spine(missing.length ? 'soon' : 'gold')+' onclick="openPerson('+idx+')">'+
            '<span class="bd"><span class="hd"><span class="h">'+esc(r.name)+'</span>'+
            lvlChip((person&&person.levelKey), r.level)+'</span>'+
            '<span class="m">'+esc(String(r.signed||0))+' / '+esc(String(r.total||0))+
-           ' skills signed · clear for the truck</span></span>'+
+           ' skills signed · '+(missing.length ? 'waiting on an authorisation' : 'clear for the truck')+'</span>'+
+           cautionLines(warns)+keysLine(dual)+'</span>'+
            '<span class="go">&rsaquo;</span></button>';
     });
   }
@@ -1025,6 +1179,10 @@ function paintDivPeople_(d, quiet){
 function paintDivInbox_(d, fw, house){
   var h = '';
   if (!d.inboxLoaded){
+    if (d.inboxError){
+      return '<div class="note n-stop"><b>The inbox could not load</b>'+esc(d.inboxError)+'</div>'+
+        '<button class="btn ghost" onclick="retryInbox()">Try again</button>';
+    }
     h += '<div class="note n-info"><b>Loading inbox…</b>Form responses and Settle load after the desk is open.</div>';
     ensureDivisionInbox_();
     return h;
@@ -1079,10 +1237,10 @@ function paintDivMenu_(d, closed){
          '<span class="go">&rsaquo;</span></button>';
   }
   if (canWrite() && BOOT.viewer.role === 'TRAINING_DIVISION'){
-    h += '<button type="button" class="menu-row" onclick="syncMatrixEvidence()">'+
+    h += '<button type="button" class="menu-row" onclick="syncMatrixEvidence(this)">'+
          '<span><span class="h">Sync matrix from evidence</span><span class="m">Logged skills stuck IN PROGRESS</span></span>'+
          '<span class="go">&rsaquo;</span></button>';
-    h += '<button type="button" class="menu-row" onclick="refreshQueue()">'+
+    h += '<button type="button" class="menu-row" onclick="refreshQueue(this)">'+
          '<span><span class="h">Refresh sign-off queue</span><span class="m">READY skills missing from OPEN</span></span>'+
          '<span class="go">&rsaquo;</span></button>';
   }
@@ -1256,7 +1414,8 @@ function paintPersonSheet(){
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
 
   if (!t.detailLoaded){
-    h += '<div class="note n-info"><b>Loading record…</b>Skills and forms are loading — the rest of the desk is already up.</div>';
+    h += t.detailError ? detailErrorHtml(t)
+      : '<div class="note n-info"><b>Loading record…</b>Skills and forms are loading — the rest of the desk is already up.</div>';
   }
 
   h += '<div class="panel">'+
@@ -1277,19 +1436,35 @@ function paintPersonSheet(){
     }
 
     if (t.releaseReady){
-      h += '<div class="note n-ok"><b>Ready for the truck</b>'+
-           esc(String(clear.signed||0))+' / '+esc(String(clear.total||0))+
-           ' skills signed off. Clear them as an independent partner.</div>';
-      h += '<button class="card act"'+spine('due')+' onclick="openRelease()">'+
-           '<span class="bd"><span class="h">Clear '+esc(firstName(t.name)||'trainee')+' for the truck</span>'+
-           '<span class="m">Successful completion — independent partner on a truck.</span></span>'+
-           '<span class="go">&rsaquo;</span></button>';
+      var missingKeys = keysMissing(clear.dualAuth);
+      if (missingKeys.length){
+        h += '<div class="note n-warn"><b>Phase 4 and every skill signed off</b>'+
+             esc(String(clear.signed||0))+' / '+esc(String(clear.total||0))+
+             ' skills signed off. The release still needs two authorisations.</div>';
+      } else {
+        h += '<div class="note n-ok"><b>Ready for the truck</b>'+
+             esc(String(clear.signed||0))+' / '+esc(String(clear.total||0))+
+             ' skills signed off. Clear them as an independent partner.</div>';
+      }
+      h += clearanceCautionsHtml(clear);
+      if (missingKeys.length){
+        // The server refuses this release until both keys are on file, so it
+        // is not offered as a button that would only be refused.
+        h += '<div class="card"'+spine('soon')+'><div class="h">Clear '+esc(firstName(t.name)||'trainee')+
+             ' for the truck</div><div class="m">Not offered until both authorisations are on file.</div></div>';
+      } else {
+        h += '<button class="card act"'+spine('due')+' onclick="openRelease()">'+
+             '<span class="bd"><span class="h">Clear '+esc(firstName(t.name)||'trainee')+' for the truck</span>'+
+             '<span class="m">Successful completion — independent partner on a truck.</span></span>'+
+             '<span class="go">&rsaquo;</span></button>';
+      }
     } else if (t.phase4){
       h += '<div class="note n-warn"><b>Not ready for the truck yet</b>Phase 4, but skills or sign-offs are still open:</div>';
       (clear.gaps||[]).slice(0,8).forEach(function(g){
         h += '<div class="m" style="margin:0 0 6px 2px">· '+esc(g)+'</div>';
       });
       h += '<div class="next" style="margin-top:10px">Finish those before clearing for the truck.</div>';
+      h += clearanceCautionsHtml(clear);
     } else if (!t.canAdvance){
       h += '<div class="note n-info"><b>Phase</b>Fix the phase on the master before advancing or clearing.</div>';
     }
@@ -1388,7 +1563,7 @@ function paintPersonSheet(){
              esc(o.name)+'</option>';
       });
       h += '</select></div>'+
-           '<button class="btn" onclick="submitAssign('+jsStr(t.name)+')">Save assignment</button>';
+           '<button class="btn" id="asg-go" onclick="submitAssign('+jsStr(t.name)+')">Save assignment</button>';
     }
   }
   h += '<button class="card act" onclick="openRecord('+jsStr(t.name)+')">'+
@@ -1397,7 +1572,8 @@ function paintPersonSheet(){
        '<span class="go">&rsaquo;</span></button>';
   h += sec('File something for '+firstName(t.name));
   if (!t.detailLoaded){
-    h += '<div class="note n-info"><b>Loading forms…</b></div>';
+    h += t.detailError ? '<div class="note n-warn"><b>Forms did not load</b>See above.</div>'
+                       : '<div class="note n-info"><b>Loading forms…</b></div>';
   } else {
     h += (t.forms && t.forms.length)
       ? formCards(t.forms)
@@ -1454,11 +1630,66 @@ function openRelease(){
   if (!t.name) return;
   S.screen = 'release'; render();
 }
+/* The two-key release (the tracker's rule for the levels it names): which
+   authorisations are not on file. Empty when not required or both are. The
+   server decides `required`; this page only reads it. */
+function keysMissing(dual){
+  if (!dual || !dual.required) return [];
+  var m = [];
+  if (!dual.division) m.push('Division Chief of Training');
+  if (!dual.medical) m.push('Medical Director');
+  return m;
+}
+/* One line for a card in a list. */
+function keysLine(dual){
+  if (!dual || !dual.required) return '';
+  var m = keysMissing(dual);
+  if (!m.length) return '<span class="m" style="color:var(--ok)">Both authorisations on file</span>';
+  return '<span class="flag" style="--accent:var(--stop)">'+esc(m.join(' and '))+' authorisation'+
+    (m.length > 1 ? 's' : '')+' not on file</span>';
+}
+/* Cautions from the server ('Never evaluated', 'Open urgent concern'). They
+   do not block a release; they make sure nobody clears someone without
+   seeing them. */
+function cautionLines(warnings){
+  var h = '';
+  (warnings || []).forEach(function(w){ h += '<span class="flag" style="--accent:var(--warn)">'+esc(w)+'</span>'; });
+  return h;
+}
+/* The same two things, in full, for the person sheet and the release screen. */
+function clearanceCautionsHtml(clear){
+  clear = clear || {};
+  var h = '';
+  var w = clear.warnings || [];
+  if (w.length){
+    h += '<div class="note n-warn"><b>Before you clear them</b>'+
+         w.map(function(x){ return esc(x); }).join('<br>')+'</div>';
+  }
+  var dual = clear.dualAuth;
+  if (dual && dual.required){
+    var m = keysMissing(dual);
+    var on = '<span class="chip c-ok">On file</span>', off = '<span class="chip c-stop">Not on file</span>';
+    h += '<div class="panel"><div class="lab">Two authorisations'+(m.length ? '' : ' &middot; both authorisations on file')+'</div>'+
+         kv('Division Chief of Training', dual.division ? on : off)+
+         kv('Medical Director', dual.medical ? on : off)+'</div>';
+    if (m.length){
+      h += '<div class="note n-stop"><b>Cannot be cleared yet</b>'+esc(m.join(' and '))+' authorisation'+
+           (m.length > 1 ? 's are' : ' is')+' not on file. Each is filed on the Training Decision Record form '+
+           '(Item type: Advancement review) and recorded by the tracker. The release opens once both are on file.'+
+           (dual.why ? '<br><br>'+esc(cap(dual.why))+'.' : '')+'</div>';
+    }
+  }
+  return h;
+}
+
 function paintRelease(){
   var t = S.ctx || {};
+  var clear = t.clearance || {};
   var h = hero('Clear for the truck', t.name, esc(t.phase||'no phase')+' · '+esc(t.level||''))+
-    '<button class="back" onclick="S.screen=\'person\';render()">&larr; Back</button>'+
-    '<div class="note n-ok"><b>Independent partner</b>They finished training. Status becomes Cleared / Independent. '+
+    '<button class="back" onclick="S.screen=\'person\';render()">&larr; Back</button>';
+  h += clearanceCautionsHtml(clear);
+  if (keysMissing(clear.dualAuth).length) return paint(h);
+  h += '<div class="note n-ok"><b>Independent partner</b>They finished training. Status becomes Cleared / Independent. '+
     'Open skill requests cancel. Form Trainee lists drop their name. Your reason is archived with who and when.</div>'+
     '<div class="panel"><div class="lab">Why they are cleared</div>'+
     '<textarea id="rel-why" placeholder="Completed all phases and required skills — cleared to ride as an independent partner." '+
@@ -1541,13 +1772,20 @@ function syncLifeBtns(kind){
   if (el(btn)) el(btn).disabled = why.length < 8 || S.busy;
 }
 function openAck(name, finding){
-  S.ctx = { name:name, finding:finding, from:S.screen };
+  // The person sheet keeps its own context in `prev`; Back puts it back (as for the record).
+  S.ctx = { name:name, finding:finding, from:S.screen, prev:S.ctx };
   S.screen = 'ack'; render();
+}
+function backFromAck(){
+  var c = S.ctx || {};
+  S.ctx = c.prev || null;
+  S.screen = (c.from && c.from !== 'ack') ? c.from : 'main';
+  render();
 }
 function paintAck(){
   var c = S.ctx || {};
   paint(hero('Seen by you', c.name, esc(cap(c.finding||'')))+
-    '<button class="back" onclick="S.screen=\''+(c.from||'main')+'\';render()">&larr; Back</button>'+
+    '<button class="back" onclick="backFromAck()">&larr; Back</button>'+
     '<div class="note n-info"><b>Does not clear the finding</b>Records that you saw it and holds it off the list for the days you choose. When that ends, it returns unchanged.</div>'+
     '<div class="panel"><div class="lab">What are you doing about it</div>'+
     '<textarea id="ackwhy" placeholder="Goes on the record in your name."></textarea></div>'+
@@ -1637,8 +1875,10 @@ function submitAcceptSkill(){
     })
     .withFailureHandler(function(e){
       S.busy = false;
+      var msg = (e && e.message) || String(e);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
       if (b){ b.textContent = 'Accept on tracker'; syncAcceptBtn(); }
-      alert(e.message || e);
+      alert(msg);
     })
     .acceptSkillV1(c.acceptTrainee, c.acceptSkillId || '', c.acceptSkill || '', why);
 }
@@ -1823,6 +2063,19 @@ function syncDecideBtns(){
   if (el('ap')) el('ap').disabled = !ok || S.busy;
   if (el('ret')) el('ret').disabled = !ok || S.busy;
 }
+/* The server refused because the row is no longer what this screen shows:
+   someone else decided it, or the queue moved. Nothing was written, and this
+   screen is out of date, so the desk is re-read rather than left up. */
+function staleRefusal_(msg){
+  return /not OPEN|already on that row|already has a permanent sign-off|moved underneath|not the row you were looking at|already SIGNED OFF/i
+    .test(String(msg || ''));
+}
+function refreshAfterStale_(msg){
+  alert(msg + '\n\nThe desk will now reload to show the queue as it is.');
+  S.screen = 'main';
+  paint(hero('Division desk', 'Refreshing…', 'Reading the queue as it is now.'));
+  reload();
+}
 function approve(){
   if (S.busy) return;
   var why = el('why').value.trim();
@@ -1834,8 +2087,12 @@ function approve(){
       if (msg) alert(msg);
       S.screen='main'; reload();
     })
-    .withFailureHandler(function(e){ S.busy=false; b.textContent='Approve sign-off'; syncDecideBtns();
-      alert(e.message||e); })
+    .withFailureHandler(function(e){
+      S.busy=false;
+      var msg = (e && e.message) || String(e);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      b.textContent='Approve sign-off'; syncDecideBtns();
+      alert(msg); })
     .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
 }
 function returnSkill(){
@@ -1849,8 +2106,12 @@ function returnSkill(){
       if (msg) alert(msg);
       S.screen='main'; reload();
     })
-    .withFailureHandler(function(e){ S.busy=false; b.textContent='Return for more evidence'; syncDecideBtns();
-      alert(e.message||e); })
+    .withFailureHandler(function(e){
+      S.busy=false;
+      var msg = (e && e.message) || String(e);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
+      b.textContent='Return for more evidence'; syncDecideBtns();
+      alert(msg); })
     .returnSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
 }
 
@@ -1890,28 +2151,115 @@ function paintSupervisor(d){
   h += '<div class="next"><b>Deliberately thin</b>You get situational awareness for tonight — not a second Training desk.</div>';
   paint(h);
 }
+/* The Medical Director's screen. Read only, in every mode: her decision is
+   recorded on the Training Decision Record form, the tracker files it on
+   16 DECISIONS RAW and closes the item on its decision queue. This screen
+   shows what is waiting for her and what raised it, and hands her the form. */
 function paintMedical(d){
   var cases = d.cases || [];
   var total = (d.total === undefined) ? cases.length : d.total;
-  var h = hero('Medical Direction', 'Clinical review',
-    total+(total===1?' open case':' open cases')+' for you. Nothing else.');
-  h += warnRow(d.warnings);
+  var listed = Array.isArray(d.decisions);
+  var decisions = listed ? d.decisions : [];
+  var dTotal = listed ? ((d.decisionsTotal === undefined) ? decisions.length : d.decisionsTotal) : 0;
+  var overdue = decisions.filter(function(x){ return x && x.overdue; }).length;
+  var warns = d.warnings || [];
+  var queueUnread = warns.some(function(w){ return /DECISION QUEUE/i.test(String(w)); });
+  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)); });
 
-  if (!total) h += '<div class="note n-ok"><b>Nothing pending</b>No open concern requires your authority.</div>';
+  var bits = [];
+  if (listed) bits.push(dTotal+(dTotal===1?' decision':' decisions')+' waiting for you');
+  bits.push(total+(total===1?' open urgent concern':' open urgent concerns'));
+  var h = hero('Medical Direction', 'Clinical review', esc(bits.join(' · '))+
+    (overdue ? ' &middot; <span style="color:var(--gold)">'+overdue+' overdue</span>' : ''));
+  h += warnRow(warns);
+
+  h += sec('Decisions waiting for you', listed ? dTotal : undefined);
+  if (!listed){
+    h += '<div class="note n-warn"><b>Not listed here</b>This version of Field Training cannot list the '+
+         'decisions routed to you. Ask the Training Division which decision-queue items are waiting for you.</div>';
+  } else if (!decisions.length){
+    h += queueUnread
+      ? '<div class="note n-warn"><b>Not listed here</b>The decision queue could not be read (see above), '+
+        'so it is not known whether anything is waiting for you.</div>'
+      : '<div class="note n-ok"><b>Nothing waiting</b>No decision is routed to you right now.</div>';
+  } else {
+    h += '<div class="note n-info"><b>How your decision is recorded</b>Your decision is recorded on the '+
+         'Training Decision Record form, not on this page. The item closes when the tracker processes your '+
+         'form response; until then it stays on this list.</div>';
+    decisions.forEach(function(x){ h += mdDecisionCard(x || {}); });
+    if (dTotal > decisions.length)
+      h += '<p class="sub">Showing '+decisions.length+' of '+dTotal+'.</p>';
+  }
+
+  h += sec('Open urgent concerns', total);
+  if (!total){
+    h += urgentUnread
+      ? '<div class="note n-warn"><b>Not listed here</b>Urgent concerns could not be read (see above).</div>'
+      : '<div class="note n-ok"><b>None open</b>No urgent concern is open.</div>';
+  }
   cases.forEach(function(c){
-    h += '<button class="card act"'+spine('pmd')+' onclick="openRecord('+jsStr(c.trainee)+')">'+
-      '<span class="bd">'+
+    var inner = '<span class="bd">'+
       '<span class="hd"><span class="h">'+esc(c.trainee)+'</span>'+
       (c.category ? '<span class="chip c-pmd">'+esc(c.category)+'</span>' : '')+'</span>'+
       '<span class="m">Raised by '+esc(c.from)+' &middot; '+esc(c.when)+
       (c.book ? ' &middot; in '+esc(c.book) : '')+'</span>'+
-      (c.what ? '<span class="m" style="color:var(--ink-2);margin-top:7px">'+esc(c.what)+'</span>' : '')+
-      '</span><span class="go">&rsaquo;</span></button>';
+      (c.what ? '<span class="m" style="color:var(--ink-2);margin-top:7px">'+esc(c.what)+'</span>' : '');
+    if (c.named === false){
+      // Nobody is named on the row, so there is no record to open.
+      h += '<div class="card"'+spine('pmd')+'>'+inner+
+        '<span class="m" style="margin-top:7px">No trainee is named on this concern, so there is no record to open.</span>'+
+        '</span></div>';
+    } else {
+      h += '<button class="card act"'+spine('pmd')+' onclick="openRecord('+jsStr(c.trainee)+')">'+inner+
+        '</span><span class="go">&rsaquo;</span></button>';
+    }
   });
   if (total > cases.length)
     h += '<p class="sub">Showing the '+cases.length+' most recent of '+total+'.</p>';
-  h += '<div class="next"><b>Only your cases</b>Concerns already closed are not shown, and you never see routine evaluations, reflections, or other trainees.</div>';
+  h += '<div class="next"><b>Read only</b>Nothing on this screen records anything. Closed concerns and items the '+
+       'tracker has closed are not shown. You see the record that raised an item, not routine evaluations or reflections.</div>';
   paint(h);
+}
+
+/* A decision-queue item routed to the Medical Director, as a card. */
+function mdDecisionCard(x){
+  var over = !!x.overdue;
+  var hrs = (x.hoursLeft === null || x.hoursLeft === undefined || x.hoursLeft === '') ? null : Number(x.hoursLeft);
+  if (hrs !== null && isNaN(hrs)) hrs = null;
+  var soon = !over && hrs !== null && hrs <= 24;
+  var clock = over
+    ? '<span class="chip c-stop">Overdue'+(hrs !== null ? ' &middot; '+Math.abs(hrs)+' h past due' : '')+'</span>'
+    : (hrs !== null ? '<span class="chip '+(soon ? 'c-warn' : 'c-mute')+'">'+hrs+' h left</span>'
+                    : '<span class="chip c-mute">No due date</span>');
+  // Red only when the window has passed, amber inside its last day.
+  var h = '<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
+    '<div class="hd"><span class="h">'+esc(x.trainee)+'</span>'+clock+'</div>'+
+    '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
+    '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>';
+  if (over) h += '<div class="flag" style="--accent:var(--stop)">OVERDUE: the 72-hour window has passed.</div>';
+  h += '<div style="margin-top:10px">'+kv('Status', esc(x.status || 'OPEN'))+
+       kv('Owner on the queue', esc(x.owner || 'not set'))+'</div>';
+
+  var ev = x.evidence || [];
+  h += '<div class="lab" style="margin:12px 0 0">What raised it</div>';
+  if (!ev.length){
+    h += '<div class="m">No record could be matched to this item.</div>';
+  } else {
+    ev.forEach(function(e){
+      e = e || {};
+      h += '<div class="evi"><div class="l"><b>'+esc(e.label)+'</b>'+(e.when ? ' &middot; '+esc(e.when) : '')+'</div>'+
+           (e.summary ? '<div class="v">'+esc(e.summary)+'</div>' : '')+'</div>';
+    });
+  }
+  if (x.decisionFormUrl){
+    h += '<a class="btn" href="'+esc(x.decisionFormUrl)+'" target="_blank" rel="noopener">Record your decision</a>'+
+         '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
+  } else {
+    h += '<div class="m" style="margin-top:12px">No button here: form links are switched off in this mode, so this '+
+         'page cannot open the Training Decision Record for you. Use the form link you already have, or ask the '+
+         'Training Division for it.</div>';
+  }
+  return h + '</div>';
 }
 
 /* A column this screen depends on is missing. Doctrine: that is a defect to
@@ -1939,30 +2287,41 @@ function freshRow(list){
   return h + '</div>';
 }
 
-function refreshQueue(){
+/* A menu tool is working: say so on its row until the server answers. */
+function menuBusy_(row){
+  if (!row) return function(){};
+  var m = row.querySelector ? row.querySelector('.m') : null;
+  var before = m ? m.textContent : '';
+  row.disabled = true;
+  if (m) m.textContent = 'Working…';
+  return function(){ row.disabled = false; if (m) m.textContent = before; };
+}
+function refreshQueue(row){
   if (S.busy) return;
   S.busy = true;
+  var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Done.');
       reload();
     })
-    .withFailureHandler(function(e){ S.busy = false; alert(e.message || e); })
+    .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .refreshValidationQueueV1();
 }
 
-function syncMatrixEvidence(){
+function syncMatrixEvidence(row){
   if (S.busy) return;
   if (!confirm('Recount the skills matrix from the evidence log, mark skills READY when the bars are met, then refresh the sign-off queue?')) return;
   S.busy = true;
+  var done = menuBusy_(row);
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
       alert((r && r.message) || 'Done.');
       reload();
     })
-    .withFailureHandler(function(e){ S.busy = false; alert(e.message || e); })
+    .withFailureHandler(function(e){ S.busy = false; done(); alert((e && e.message) || e); })
     .syncMatrixFromEvidenceV1();
 }
 
@@ -2019,7 +2378,7 @@ function paintFormWait(){
   if (canWrite() && !p.deskCleared){
     h += '<div class="panel" style="margin-top:14px"><div class="lab">Clear from this desk (required)</div>'+
          '<textarea id="formReviewWhy" placeholder="Why this can leave Waiting on you. Does not ingest or delete the form response."></textarea></div>'+
-         '<button class="btn" onclick="clearFormWait()">Clear from Waiting on you</button>';
+         '<button class="btn" id="fw-go" onclick="clearFormWait()">Clear from Waiting on you</button>';
   }
   h += '<div class="next"><b>What this is</b>'+esc(p.note||'')+'</div>';
   paint(h);
@@ -2033,6 +2392,8 @@ function clearFormWait(){
   var why = (el('formReviewWhy') && el('formReviewWhy').value || '').trim();
   if (why.length < 8) { alert('Type why you are clearing this from the desk.'); return; }
   S.busy = true;
+  var b = el('fw-go');
+  if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   google.script.run
     .withSuccessHandler(function(r){
       S.busy = false;
@@ -2040,21 +2401,27 @@ function clearFormWait(){
       S.screen = 'main';
       reload();
     })
-    .withFailureHandler(function(e){ S.busy = false; alert(e.message || e); })
+    .withFailureHandler(function(e){
+      S.busy = false;
+      if (b) { b.disabled = false; b.textContent = 'Clear from Waiting on you'; }
+      alert((e && e.message) || e);
+    })
     .reviewFormResponseV1(p.tab, p.row, why);
 }
 
 function openTraineeReport(name){
-  if (!name) return;
+  if (!name || S.reportBusy) return;
+  S.reportBusy = true;   // one report per tap, not one per tap of an impatient thumb
   google.script.run
     .withSuccessHandler(function(html){
+      S.reportBusy = false;
       var w = window.open('', '_blank');
       if (!w){ alert('Allow pop-ups to open the report, then Print → Save as PDF.'); return; }
       w.document.open();
       w.document.write(html);
       w.document.close();
     })
-    .withFailureHandler(function(e){ alert(e.message || e); })
+    .withFailureHandler(function(e){ S.reportBusy = false; alert((e && e.message) || e); })
     .traineeReportHtmlV1(name);
 }
 
@@ -2188,18 +2555,32 @@ function doSettle(decision){
                        c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) || '');
 }
 
+/* The record is its own screen with its own context. The screen it was opened
+   from keeps its context in `prev`, and Back puts it back: a trainee or person
+   sheet returns exactly as it was (phase, counts, loaded forms), instead of
+   being re-drawn from the record's context, which has none of those. */
 function openRecord(name){
-  S.ctx = { name: name, rec: null, from: S.screen, show: {} };
-  S.screen = 'record'; render();
+  var c = { name: name, rec: null, from: S.screen, show: {}, prev: S.ctx };
+  S.ctx = c; S.screen = 'record'; render();
+  // An answer that arrives after Back belongs to a screen that is gone.
   google.script.run
-    .withSuccessHandler(function(r){ S.ctx.rec = r; render(); })
-    .withFailureHandler(function(e){ S.ctx.err = e.message || String(e); render(); })
+    .withSuccessHandler(function(r){ if (S.ctx !== c) return; c.rec = r; render(); })
+    .withFailureHandler(function(e){ if (S.ctx !== c) return; c.err = (e && e.message) || String(e); render(); })
     .recordV1(name);
+}
+function backFromRecord(){
+  var c = S.ctx || {};
+  S.ctx = c.prev || null;
+  S.screen = (c.from && c.from !== 'record') ? c.from : 'main';
+  render();
+  var t = S.ctx;
+  if ((S.screen === 'trainee' || S.screen === 'person') && t && t.name && !t.detailLoaded && !t.detailError)
+    loadPersonDetail_(t.name, S.screen);
 }
 
 function paintRecord(){
   var c = S.ctx || {};
-  var back = '<button class="back" onclick="S.screen=\''+(c.from||'main')+'\';render()">&larr; Back</button>';
+  var back = '<button class="back" onclick="backFromRecord()">&larr; Back</button>';
   if (c.err) return paint(hero('The whole record', c.name, '')+back+
     '<div class="note n-stop"><b>Cannot open</b>'+esc(c.err)+'</div>');
   if (!c.rec) return paint(hero('The whole record', c.name, 'Reading the record&hellip;')+back);
@@ -2260,11 +2641,17 @@ function recCard(s, isCurrent){
 
 function reload(){
   google.script.run.withSuccessHandler(function(r){
-    BOOT.viewer = r.viewer; BOOT.data = r.data; BOOT.mode = r.mode;
+    r = r || {};
+    BOOT.viewer = r.viewer || BOOT.viewer; BOOT.data = r.data || {}; BOOT.mode = r.mode || BOOT.mode;
     if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
-    BOOT.error = r.error || ''; BOOT.deferred = false;
+    BOOT.error = r.error || ''; BOOT.errorCode = r.errorCode || ''; BOOT.deferred = false;
     S.screen = 'main'; render();
-  }).withFailureHandler(function(e){ alert(e.message||e); }).refreshV1();
+  }).withFailureHandler(function(e){
+    // Called after a write that already succeeded: this is the refresh
+    // failing, not the write. Say which.
+    alert('This screen could not refresh: '+((e && e.message) || e)+
+      '\n\nAnything you just saved is saved. Reload the page to see it.');
+  }).refreshV1();
 }
 
 function startLine(){
@@ -2277,11 +2664,12 @@ function startLine(){
       BOOT.mode = r.mode || BOOT.mode;
       if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;
       BOOT.error = r.error || '';
+      BOOT.errorCode = r.errorCode || '';
       BOOT.deferred = false;
       S.screen = 'main';
       render();
       // Inbox is heavy (FormApp / response tabs) — fill it in the background.
-      if (BOOT.viewer && BOOT.viewer.role === 'TRAINING_DIVISION') ensureDivisionInbox_();
+      if (!BOOT.error && BOOT.viewer && BOOT.viewer.role === 'TRAINING_DIVISION') ensureDivisionInbox_();
     })
     .withFailureHandler(function(e){
       var msg = String((e && e.message) || e || 'unknown');

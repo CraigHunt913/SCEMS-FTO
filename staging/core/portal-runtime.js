@@ -24,6 +24,8 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function (GE) {
   'use strict';
 
+  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured'];
+
   /** The order test/portal.test.js evals the split sources in. */
   var PORTAL_FILE_ORDER = ['00_Config', '01_Start', '10_Identity', '20_Data', '30_WebApp', '40_Forms',
     '50_Production', '60_History', '70_Backfill', '80_Import', '85_Merge', '87_Settle', '88_Report',
@@ -214,6 +216,34 @@
       },
       now: function () { var f = clockFn(); return new GE.RealDate(f ? f() : GE.RealDate.now()); },
 
+      /** Make the portal's target book unreadable the ways production's can be:
+       *    'trashed'      in the Drive trash (it still opens, as Google allows
+       *                   until the purge; DriveApp says isTrashed() = true);
+       *    'unavailable'  openById and DriveApp refuse it (deleted / unshared);
+       *    'unconfigured' PORTAL_TARGET_SPREADSHEET_ID removed (kept here, so
+       *                   'available' can put it back);
+       *    'available'    all of the above undone.
+       *  Synthetic book only: the target is always the sandbox seedStaging built. */
+      setBookState: function (want) {
+        var s = String(want || 'available');
+        if (BOOK_STATES.indexOf(s) < 0) throw new Error('Unknown book state: ' + s);
+        var props = state.scriptProperties;
+        var prev = state.harness.book || null;
+        var target = props.PORTAL_TARGET_SPREADSHEET_ID || (prev && prev.target) || '';
+        if (!target || !state.books[target]) throw new Error('There is no sandbox target book to change.');
+        var book = state.books[target], file = state.drive.files[target] || null;
+        book.trashed = false; delete book.unavailable;
+        if (file) { file.trashed = false; delete file.unavailable; }
+        props.PORTAL_TARGET_SPREADSHEET_ID = target;
+        if (s === 'trashed') { book.trashed = true; if (file) file.trashed = true; }
+        else if (s === 'unavailable') { book.unavailable = true; if (file) file.unavailable = true; }
+        else if (s === 'unconfigured') { delete props.PORTAL_TARGET_SPREADSHEET_ID; }
+        state.harness.book = s === 'available' ? null : { state: s, target: target };
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setBookState ' + s });
+        return { state: s, target: target };
+      },
+      bookState: function () { return (state.harness.book && state.harness.book.state) || 'available'; },
+
       /** Harness-level script property (mode switch etc.). Synthetic book only. */
       setScriptProperty: function (k, v) {
         if (v === null || v === undefined) delete state.scriptProperties[k];
@@ -235,6 +265,7 @@
             return { name: s.name, lastRow: last };
           }) : [],
           clock: state.harness.clock || null,
+          book: rt.bookState(),
           now: rt.now().toISOString(),
           outbox: state.outbox.length,
           tripwires: state.tripwires.slice(-50),
@@ -324,6 +355,51 @@
   var PROD_URGENT_HEADERS = ['Timestamp', 'TRAINING OFFICER CONTACTED', 'Reporter', 'Role', 'Trainee', 'Date',
     'Shift', 'Category', 'What Happened', 'Action Taken', 'RESOLUTION (TCO)', 'DATE CLOSED', 'STATUS', 'OWNER'];
   function nyDate(y, m, d, H, M) { return new GE.RealDate(GE.zonedToUtc(y, m, d, H || 0, M || 0, 0, GE.DEFAULT_TZ)); }
+
+  /* Header rows of the production tabs, by name only (A's 2026-12-02 schema
+     of the snapshot; no data rows). A blank cell in a header is ''. */
+  var PROD_DQ_HEADERS = ['Raised', 'TRAINEE', 'What it is', 'OWNER', '', 'Due', 'DECISION', 'DECIDED BY',
+    'Decided on', 'STATUS'];
+  var PROD_DECISIONS_HEADERS = ['TIMESTAMP', 'FILED BY', 'ROLE', 'TRAINEE', 'ITEM TYPE', 'DECISION', 'RATIONALE',
+    'EFFECTIVE DATE', 'PHASE AT DECISION'];
+  var PROD_EVAL_HEADERS = ['Timestamp', 'FTO', 'Trainee', 'Level', 'Entry Profile', 'Phase', 'Shift Date', 'Shift',
+    'Unit / Station', 'Calls Run', 'Trainee Role', 'Focus Area', 'Assessment', 'Treatment', 'Communication',
+    'Documentation', 'Scene Leadership', 'Professionalism', 'Scored 1 or 5', 'Documented Situation', 'Call Numbers',
+    'Strength', 'Improve', 'Next Shift Focus', 'Skills Progressed', 'Red Flag', 'Red Flag Detail', 'CS Issue',
+    'Documentation Issue', 'NRT', 'Prior Coaching', 'Still Not Improving', 'Advancement Review', 'TO Review',
+    'Clinical Disagreement'];
+
+  function sheetByName(book, name) {
+    return book.sheets.filter(function (s) { return s.name === name; })[0] || null;
+  }
+  /** The tab, created the way the emulator creates one if the seed has none. */
+  function ensureSheet(book, name) {
+    var sd = sheetByName(book, name);
+    if (sd) return sd;
+    var id = 0;
+    for (var i = 0; i < name.length; i++) id = (id * 31 + name.charCodeAt(i)) % 2000000000;
+    sd = { sheetId: id, name: name, grid: [['STAGING — invented data. Not a personnel record.']], maxRows: 1000,
+           maxCols: 26, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    book.sheets.push(sd);
+    return sd;
+  }
+  /** Replace a tab's header (row 4) and data (row 5 on), keeping its banner. */
+  function setTab(sd, headers, rows) {
+    var banner = (sd.grid[0] || []).slice();
+    sd.grid = [banner.length ? banner : ['STAGING — invented data. Not a personnel record.'], [], [], headers.slice()]
+      .concat(rows.map(function (r) { return r.slice(); }));
+    sd.formulas = {};
+    sd.maxCols = Math.max(sd.maxCols || 26, headers.length);
+  }
+  function rowsOf(sd) {
+    var headers = (sd.grid[3] || []).map(function (h) { return String(h == null ? '' : h).trim().toUpperCase(); });
+    var rows = sd.grid.slice(4).filter(function (r) {
+      return r && r.some(function (v) { return v !== '' && v !== null && v !== undefined; });
+    });
+    return { headers: headers, rows: rows };
+  }
+  var DAY_MS = 24 * 3600 * 1000;
+
   var FIXTURES = {
     'prod-urgent': function (book) {
       var sd = book.sheets.filter(function (s) { return s.name === '04 URGENT CONCERNS RAW'; })[0];
@@ -348,11 +424,135 @@
       var banner = (sd.grid[0] || []).slice();
       sd.grid = [banner, [], [], PROD_URGENT_HEADERS.slice()].concat(rows);
       sd.maxCols = Math.max(sd.maxCols, PROD_URGENT_HEADERS.length);
+    },
+
+    /* The Medical Director's decision flow, in production shape.
+     *
+     * 12 DECISION QUEUE with the LIVE header row, including its blank E and
+     * the labels from E on sitting one column to the right of their data
+     * (A-D04 / B-13): the data is what the tracker writes - A raised, B
+     * trainee, C item, D owner, E due (=A+3), F decision, G decided by, H
+     * decided on, I status. Rows (sandbox clock 2026-08-19 10:00 ET):
+     *   Jamie Rivers  Clinical disagreement, raised 08-14 - OVERDUE
+     *   Alex Bramble  Clinical disagreement, raised 08-18 - inside the window
+     *   Priya Okafor  Advancement review (Advanced EMT, Phase 4) raised by her
+     *                 08-16 evaluation, the Division Chief's key filed 08-17,
+     *                 AWAITING MEDICAL DIRECTOR - due inside 24 hours
+     *   Sam Ledger    NRT outcome - a Division item, not routed to the MD
+     *   Alex Bramble  an older clinical item, decided and CLOSED
+     * 16 DECISIONS RAW (production header) holds the decision records those
+     * rows imply, and 02 FTO SHIFT EVAL RAW (production header; the seed's
+     * own evaluations are carried over column by column) gains the three
+     * evaluations that raised the open items. Every person and word is
+     * invented. */
+    'md-decisions': function (book) {
+      var dq = ensureSheet(book, '12 DECISION QUEUE');
+      var q = [
+        [nyDate(2026, 8, 14, 16, 20), 'Jamie Rivers', 'Clinical disagreement : Medical Director review',
+         'Division Chief of Training', null, '', '', '', 'OPEN'],
+        [nyDate(2026, 8, 18, 7, 30), 'Alex Bramble', 'Clinical disagreement : Medical Director review',
+         'Division Chief of Training', null, '', '', '', 'OPEN'],
+        [nyDate(2026, 8, 16, 18, 35), 'Priya Okafor', 'Advancement review',
+         'Division Chief of Training', null, '', 'AWAITING MEDICAL DIRECTOR', '', 'OPEN'],
+        [nyDate(2026, 8, 18, 9, 0), 'Sam Ledger', 'NRT outcome : extend / reassign / release',
+         'Division Chief of Training', null, '', '', '', 'OPEN'],
+        [nyDate(2026, 8, 3, 15, 0), 'Alex Bramble', 'Clinical disagreement : Medical Director review',
+         'Division Chief of Training', null, 'Approved', 'Medical Director', nyDate(2026, 8, 5, 9, 0), 'CLOSED']
+      ];
+      q.forEach(function (r) { r[4] = new GE.RealDate(r[0].getTime() + 3 * DAY_MS); });   // E = A + 3
+      setTab(dq, PROD_DQ_HEADERS, q);
+      q.forEach(function (r, i) {
+        var row = 5 + i;
+        dq.formulas[row + ':5'] = '=IF(A' + row + '="","",A' + row + '+3)';
+      });
+
+      var dec = ensureSheet(book, '16 DECISIONS RAW');
+      setTab(dec, PROD_DECISIONS_HEADERS, [
+        [nyDate(2026, 8, 5, 9, 0), 'Staging Medical Director', 'Medical Director', 'Alex Bramble',
+         'Clinical disagreement', 'Approved',
+         'STAGING (invented): the FTO assessment stands; reassess airway management next phase.', '', 'Phase 3'],
+        [nyDate(2026, 8, 17, 10, 40), 'Staging Division Chief', 'Division Chief of Training', 'Priya Okafor',
+         'Advancement review', 'Released',
+         'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.', '', 'Phase 4']
+      ]);
+
+      var ev = sheetByName(book, '02 FTO SHIFT EVAL RAW');
+      var carried = [];
+      if (ev) {
+        var seed = rowsOf(ev);
+        carried = seed.rows.map(function (r) {
+          return PROD_EVAL_HEADERS.map(function (h) {
+            var at = seed.headers.indexOf(h.toUpperCase());
+            return at < 0 ? '' : (r[at] === undefined ? '' : r[at]);
+          });
+        });
+      } else {
+        ev = ensureSheet(book, '02 FTO SHIFT EVAL RAW');
+      }
+      function evalRow(at, fto, trainee, level, phase, scores, strength, improve, flags) {
+        // at = [y, m, d, H, M] in the script's zone, so the demo (browser zone) agrees with the server
+        var r = PROD_EVAL_HEADERS.map(function () { return ''; });
+        function put(h, v) { r[PROD_EVAL_HEADERS.indexOf(h)] = v; }
+        put('Timestamp', nyDate(at[0], at[1], at[2], at[3], at[4])); put('FTO', fto); put('Trainee', trainee);
+        put('Level', level); put('Phase', phase); put('Shift Date', nyDate(at[0], at[1], at[2], 12, 0));
+        ['Assessment', 'Treatment', 'Communication', 'Documentation', 'Scene Leadership', 'Professionalism']
+          .forEach(function (h, i) { put(h, scores[i]); });
+        put('Strength', strength); put('Improve', improve);
+        ['Red Flag', 'NRT', 'Advancement Review', 'TO Review', 'Clinical Disagreement']
+          .forEach(function (h) { put(h, flags[h] || 'No'); });
+        return r;
+      }
+      carried.push(evalRow([2026, 8, 14, 16, 5], 'Dana Whitlock', 'Jamie Rivers', 'Paramedic', 'Phase 2',
+        [3, 3, 4, 3, 3, 4],
+        'STAGING (invented): calm, organised scene; good rapport with the family.',
+        'STAGING (invented): FTO and trainee disagreed on the rhythm interpretation before the second shock.',
+        { 'Clinical Disagreement': 'Yes' }));
+      carried.push(evalRow([2026, 8, 18, 7, 10], 'Dana Whitlock', 'Alex Bramble', 'EMT', 'Phase 3',
+        [4, 3, 4, 3, 3, 4],
+        'STAGING (invented): thorough secondary survey.',
+        'STAGING (invented): FTO judged the spinal motion restriction decision differently from the trainee.',
+        { 'Clinical Disagreement': 'Yes' }));
+      carried.push(evalRow([2026, 8, 16, 18, 30], 'Marcus Vane', 'Priya Okafor', 'Advanced EMT', 'Phase 4',
+        [5, 4, 5, 4, 4, 5],
+        'STAGING (invented): ran the call start to finish without prompting.',
+        'STAGING (invented): keep handovers to the receiving nurse this tight.',
+        { 'Advancement Review': 'Yes' }));
+      setTab(ev, PROD_EVAL_HEADERS, carried);
+    },
+
+    /* Both release authorisations on file for Priya Okafor (Advanced EMT,
+     * Phase 4 since 2026-08-01): the Division Chief of Training and the
+     * Medical Director, filed by two different (invented) people after
+     * Phase 4 began, on a 16 DECISIONS RAW with the production header. Used
+     * to walk a two-key release through to the end. */
+    'dual-keys': function (book) {
+      var dec = ensureSheet(book, '16 DECISIONS RAW');
+      var have = rowsOf(dec);
+      var keep = have.headers.join('|') === PROD_DECISIONS_HEADERS.map(function (h) { return h.toUpperCase(); }).join('|')
+        ? have.rows : [];
+      keep = keep.filter(function (r) { return !(r[3] === 'Priya Okafor' && r[4] === 'Advancement review'); });
+      setTab(dec, PROD_DECISIONS_HEADERS, keep.concat([
+        [nyDate(2026, 8, 17, 10, 40), 'Staging Division Chief', 'Division Chief of Training', 'Priya Okafor',
+         'Advancement review', 'Released',
+         'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.', '', 'Phase 4'],
+        [nyDate(2026, 8, 18, 14, 5), 'Staging Medical Director', 'Medical Director', 'Priya Okafor',
+         'Advancement review', 'Released',
+         'STAGING (invented): concur; cleared for independent Advanced EMT practice.', '', 'Phase 4']
+      ]));
+      var dq = sheetByName(book, '12 DECISION QUEUE');
+      if (dq) {
+        dq.grid.forEach(function (r, i) {
+          if (i < 4 || !r || r[1] !== 'Priya Okafor' || r[2] !== 'Advancement review' || r[5]) return;
+          r[5] = 'Released'; r[6] = 'Training + Medical Director'; r[7] = nyDate(2026, 8, 18, 14, 6); r[8] = 'CLOSED';
+        });
+      }
     }
   };
 
   return {
     PORTAL_FILE_ORDER: PORTAL_FILE_ORDER,
+    BOOK_STATES: BOOK_STATES,
+    FIXTURE_NAMES: Object.keys(FIXTURES),
     IDENTITIES: IDENTITIES,
     OWNER: OWNER,
     DOMAIN: DOMAIN,
