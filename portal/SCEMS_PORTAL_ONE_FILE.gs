@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 73f80c9d
+ * Build 485d08bc
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1759,33 +1759,45 @@ function dayInPhaseV1_(t) {
   return Math.max(0, Math.floor((new Date() - d) / 86400000));
 }
 
-/* ---------------- two-key release (B-02) ---------------- */
-/* The tracker's rule, mirrored, not invented: releasing an Advanced EMT or a
-   Paramedic in Phase 4 needs a Training Decision Record "Advancement review"
-   from BOTH the Division Chief of Training and the Medical Director, recorded
-   as separate rows on 16 DECISIONS RAW (tracker DUAL_SIGNOFF_LEVELS_V19,
-   DUAL_SIGNOFF_PHASE_V19, DUAL_ROLE_TRAINING_V19, DUAL_ROLE_MEDICAL_V19,
-   decisionAlerts / signaturesOnFileV19_). The portal used to clear such a
-   trainee on one Training Division account with no Medical Director
-   authorisation anywhere.
+/* ---------------- two-key release (B-02, rule B', owner decision D-2) ---------------- */
+/* The tracker's rule, mirrored, not invented: releasing a Paramedic in Phase 4
+   needs a Training Decision Record "Advancement review" from BOTH the Division
+   Chief of Training and the Medical Director, recorded as separate rows on
+   16 DECISIONS RAW (tracker DUAL_SIGNOFF_LEVELS_V19, DUAL_SIGNOFF_PHASE_V19,
+   DUAL_ROLE_TRAINING_V19, DUAL_ROLE_MEDICAL_V19, decisionAlerts /
+   signaturesOnFileV19_). Owner decision D-2 (2026-12-02, "Just paramedics"):
+   the two keys are for Paramedic only; an Advanced EMT, like an EMT, is
+   released on the Training Division key alone.
 
-   Here the two keys must be filed by two different people, and anything the
-   portal cannot read fails closed.
-
-   Which filings are keys (shared rule B, the same in the tracker): ITEM TYPE
-   'Advancement review' and a DECISION that, trimmed, with its spaces collapsed
-   and ignoring case, is exactly 'approved' or 'released'. Anything else
-   ('Reviewed : No Action', blank, a value nobody listed) is a filing but not a
-   key, and dualAuth.why says so. A role's newest filing in the window is its
-   word: an approval followed by a no-action filing from the same role is not
-   a key.
-
-   Which filings are in the window: those filed on or after the Raised time of
-   the latest 'Advancement review' 12 DECISION QUEUE row for the trainee that
-   was raised on or after their Phase 4 start (the tracker counts from the
-   queue row's Raised time too). With no such row, or a queue the portal
-   cannot read, from the Phase 4 start. With no Phase 4 start, no queue row
-   can be placed in Phase 4 either, so nothing is known and it fails closed. */
+   Rule B' is shared with the tracker, and test/fixtures/release-key-vectors.json
+   pins it (test/portal-release-keys.test.js). Normalised means whitespace
+   collapsed, trimmed and lower-cased (normNameV1_).
+   R1 Two keys are required when CURRENT PHASE is Phase 4 and LEVEL is
+      Paramedic. A blank LEVEL, or one that is not EMT, Advanced EMT or
+      Paramedic, is unreadable and needs two keys too (fail closed).
+   R2 The window opens at the Raised time of the FIRST open 12 DECISION QUEUE
+      row for the trainee whose item contains 'Advancement', scanning from the
+      top, as the tracker's openQueueRowV19_ does. Open is the tracker's one
+      closure rule: DECISION blank and STATUS not CLOSED. With no open row, the
+      window opens at local midnight of the PHASE START DATE. With neither,
+      nothing counts. When 12 DECISION QUEUE cannot be read (no tab, or not in
+      the tracker's layout), the PHASE START DATE window is used and
+      dualAuth.why says that it is the wider one.
+   R3 For each role, only the NEWEST 'Advancement review' filing for the
+      trainee in the window counts: it is that role's key only if its DECISION
+      is 'Approved' or 'Released' AND its PHASE AT DECISION is 'Phase 4'.
+      Anything else ('Reviewed : No Action', a Phase 3 stamp, a blank stamp)
+      means that role has no key.
+   R4 One person cannot turn both keys: when the two FILED BY values are the
+      same, the Medical Director key does not count.
+   Where the vectors are silent the portal fails closed and says why: an open
+   review whose Raised time cannot be read counts nothing, and a newest filing
+   with no FILED BY is not a key, because nobody can show it was a second
+   person. */
+var DUAL_RELEASE_LEVELS_V1        = ['Paramedic'];            // owner decision D-2
+var DUAL_RELEASE_ONE_KEY_LEVELS_V1 = ['EMT', 'Advanced EMT'];  // released on the Division key alone
+var DUAL_RELEASE_PHASE_V1         = 'Phase 4';
+var DUAL_RELEASE_QUEUE_KEY_V1     = 'Advancement';            // the tracker's queue key (openQueueRowV19_)
 var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
 var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
 var DUAL_RELEASE_ITEM_V1          = 'Advancement review';
@@ -1796,14 +1808,33 @@ var DECISIONS_ROLE_HEADERS_V1  = ['ROLE', 'YOUR ROLE'];
 var DECISIONS_WHO_HEADERS_V1   = ['TRAINEE', 'TRAINEE NAME'];
 var DECISIONS_ITEM_HEADERS_V1  = ['ITEM TYPE', 'ITEM', 'DECISION TYPE'];
 var DECISIONS_WHAT_HEADERS_V1  = ['DECISION'];
+// The tracker stamps the phase into PHASE (or PHASE AT DECISION) by name.
+var DECISIONS_PHASE_HEADERS_V1 = ['PHASE AT DECISION', 'PHASE'];
 
-/** Does this level need both keys? Advanced EMT and Paramedic do; EMT does
- *  not. A level the portal cannot read is treated as needing them. */
+function inNormListV1_(v, list) {
+  var n = normNameV1_(v);
+  return list.some(function (x) { return normNameV1_(x) === n; });
+}
+
+/** Does this LEVEL need both keys? Paramedic does; EMT and Advanced EMT do not
+ *  (D-2). Blank, or anything else, is unreadable and does (fail closed). */
+function dualReleaseLevelV1_(level) {
+  if (inNormListV1_(level, DUAL_RELEASE_LEVELS_V1)) return true;
+  return !inNormListV1_(level, DUAL_RELEASE_ONE_KEY_LEVELS_V1);
+}
+
+/** Is this CURRENT PHASE Phase 4? 'Phase 4', normalised, or anything the
+ *  release screen itself reads as Phase 4 (phaseIndexV1_), so that the two can
+ *  never disagree in the one-key direction. */
+function dualReleasePhaseV1_(phase) {
+  return normNameV1_(phase) === normNameV1_(DUAL_RELEASE_PHASE_V1) ||
+    phaseIndexV1_(phase) === PORTAL_PHASES_V1.indexOf(DUAL_RELEASE_PHASE_V1);
+}
+
+/** R1: does releasing this trainee need both keys? */
 function dualReleaseRequiredV1_(trainee) {
-  var l = normNameV1_(trainee && trainee.level);
-  if (/param|advanc|aemt/.test(l)) return true;
-  if (/^emt\b/.test(l)) return false;
-  return true;
+  if (!trainee) return false;
+  return dualReleasePhaseV1_(trainee.phase) && dualReleaseLevelV1_(trainee.level);
 }
 
 /** Is this DECISION value a release key? Exactly one of
@@ -1813,132 +1844,153 @@ function releaseDecisionQualifiesV1_(v) {
   return !!d && DUAL_RELEASE_DECISIONS_V1.some(function (x) { return normNameV1_(x) === d; });
 }
 
-/** Raised time of the latest 'Advancement review' 12 DECISION QUEUE row for
- *  this trainee raised on or after `since`, open or closed. null when there is
- *  none, or the queue is missing or not in the tracker's layout. */
-function latestAdvancementRaisedV1_(traineeNorm, since) {
-  var t = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
-  if (!t.ok || !decisionQueueLayoutOkV1_(t)) return null;
-  var best = null;
-  t.rows.forEach(function (r) {
-    if (normNameV1_(r[DQ_POS_V1.trainee]) !== traineeNorm) return;
-    if (!/advancement/i.test(String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]))) return;
-    var cell = r[DQ_POS_V1.raised];
-    var raised = cell instanceof Date ? (isNaN(cell.getTime()) ? null : cell)
-               : (String(cell == null ? '' : cell).trim() ? asDateV1_(cell) : null);
-    if (!raised || raised < since) return;
-    if (!best || raised > best) best = raised;
-  });
-  return best ? new Date(best.getTime()) : null;
+/** A date cell, or null. A blank cell is null, never 1970. */
+function cellDateOrNullV1_(cell) {
+  if (cell instanceof Date) return isNaN(cell.getTime()) ? null : cell;
+  return String(cell == null ? '' : cell).trim() ? asDateV1_(cell) : null;
 }
 
-/** { required, division, medical, complete, why } for one trainee. */
+/** R2: where the keys are counted from, for one trainee.
+ *  { at: Date|null, text, note, why }: `text` describes the window for the
+ *  messages, `note` is set when 12 DECISION QUEUE could not be read and the
+ *  wider PHASE START DATE window was used, `why` when no window is known. */
+function dualReleaseWindowV1_(trainee, want) {
+  var out = { at: null, text: '', note: '', why: '' };
+  var q = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
+  var readable = q.ok && decisionQueueLayoutOkV1_(q);
+  if (readable) {
+    for (var i = 0; i < q.rows.length; i++) {
+      var r = q.rows[i];
+      if (normNameV1_(r[DQ_POS_V1.trainee]) !== want) continue;
+      if (String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]).indexOf(DUAL_RELEASE_QUEUE_KEY_V1) < 0) continue;
+      if (!decisionQueueRowOpenV1_(r)) continue;
+      var raised = cellDateOrNullV1_(r[DQ_POS_V1.raised]);
+      if (!raised) {
+        out.why = 'the open ' + DUAL_RELEASE_ITEM_V1 + ' on ' + PORTAL.TAB.DECISION_QUEUE + ' (row ' +
+          realRowV1_(q, i) + ') has no Raised time the portal can read, so it cannot tell which ' +
+          'authorisations were filed for it';
+        return out;
+      }
+      out.at = new Date(raised.getTime());
+      out.text = 'since the open ' + DUAL_RELEASE_ITEM_V1 + ' was raised on ' + raised.toDateString();
+      return out;
+    }
+  }
+  var start = trainee.phaseStart instanceof Date && !isNaN(trainee.phaseStart.getTime())
+    ? new Date(trainee.phaseStart.getTime()) : null;
+  if (!start) {
+    out.why = 'there is no open ' + DUAL_RELEASE_ITEM_V1 + ' on ' + PORTAL.TAB.DECISION_QUEUE +
+      (readable ? '' : ' the portal can read') + ' and the Phase 4 start date is blank on ' +
+      PORTAL.TAB.MASTER + ', so the portal cannot tell which authorisations were filed in Phase 4';
+    return out;
+  }
+  start.setHours(0, 0, 0, 0);
+  out.at = start;
+  out.text = 'since Phase 4 began on ' + start.toDateString();
+  if (!readable) {
+    out.note = PORTAL.TAB.DECISION_QUEUE + (q.ok ? ' is not in the layout the tracker writes' :
+      ' is not in this spreadsheet') + ', so the authorisations are counted from the Phase 4 start (' +
+      start.toDateString() + ', the PHASE START DATE), a wider window than the open ' + DUAL_RELEASE_ITEM_V1 +
+      ' would give: an authorisation filed for an earlier review in this Phase 4 counts too';
+  }
+  return out;
+}
+
+/** { required, division, medical, complete, why } for one trainee (rule B').
+ *  complete = required && division && medical. */
 function dualAuthForV1_(trainee) {
-  var out = { required: false, division: false, medical: false, complete: true, why: '' };
+  var out = { required: false, division: false, medical: false, complete: false, why: '' };
   if (!trainee) return out;
   out.required = dualReleaseRequiredV1_(trainee);
   if (!out.required) return out;
-  out.complete = false;
 
-  var since = trainee.phaseStart instanceof Date && !isNaN(trainee.phaseStart.getTime())
-    ? new Date(trainee.phaseStart.getTime()) : null;
-  if (!since) {
-    out.why = 'the Phase 4 start date is blank on ' + PORTAL.TAB.MASTER + ', so the portal ' +
-      'cannot tell which authorisations were filed in Phase 4';
+  var want = trainee.norm || normNameV1_(trainee.name);
+  var win = dualReleaseWindowV1_(trainee, want);
+  var withNote = function (s) { return [win.note, s].filter(Boolean).join('; '); };
+  if (!win.at) {
+    out.why = win.why;
     return out;
   }
-  since.setHours(0, 0, 0, 0);
-  var want = trainee.norm || normNameV1_(trainee.name);
-  var sinceText = 'since Phase 4 began';
-  var raised = latestAdvancementRaisedV1_(want, since);
-  if (raised) {
-    since = raised;
-    sinceText = 'since the current ' + DUAL_RELEASE_ITEM_V1 + ' was raised on ' + raised.toDateString();
-  }
+  if (win.note) out.windowNote = win.note;
 
   var t = readTabV1_(PORTAL.TAB.DECISIONS);
   if (!t.ok) {
-    out.why = PORTAL.TAB.DECISIONS + ' is not in this spreadsheet, so neither authorisation ' +
-      'can be checked';
+    out.why = withNote(PORTAL.TAB.DECISIONS + ' is not in this spreadsheet, so neither authorisation ' +
+      'can be checked');
     return out;
   }
-  var iWhen = headerIndexV1_(t, DECISIONS_WHEN_HEADERS_V1);
-  var iBy   = headerIndexV1_(t, DECISIONS_BY_HEADERS_V1);
-  var iRole = headerIndexV1_(t, DECISIONS_ROLE_HEADERS_V1);
-  var iWho  = headerIndexV1_(t, DECISIONS_WHO_HEADERS_V1);
-  var iItem = headerIndexV1_(t, DECISIONS_ITEM_HEADERS_V1);
-  var iWhat = headerIndexV1_(t, DECISIONS_WHAT_HEADERS_V1);
-  if (iWhen < 0 || iBy < 0 || iRole < 0 || iWho < 0 || iItem < 0 || iWhat < 0) {
-    out.why = PORTAL.TAB.DECISIONS + ' is missing a TIMESTAMP, FILED BY, ROLE, TRAINEE, ' +
-      'ITEM TYPE or DECISION column, so the authorisations cannot be read';
+  var iWhen  = headerIndexV1_(t, DECISIONS_WHEN_HEADERS_V1);
+  var iBy    = headerIndexV1_(t, DECISIONS_BY_HEADERS_V1);
+  var iRole  = headerIndexV1_(t, DECISIONS_ROLE_HEADERS_V1);
+  var iWho   = headerIndexV1_(t, DECISIONS_WHO_HEADERS_V1);
+  var iItem  = headerIndexV1_(t, DECISIONS_ITEM_HEADERS_V1);
+  var iWhat  = headerIndexV1_(t, DECISIONS_WHAT_HEADERS_V1);
+  var iPhase = headerIndexV1_(t, DECISIONS_PHASE_HEADERS_V1);
+  if (iWhen < 0 || iBy < 0 || iRole < 0 || iWho < 0 || iItem < 0 || iWhat < 0 || iPhase < 0) {
+    out.why = withNote(PORTAL.TAB.DECISIONS + ' is missing a TIMESTAMP, FILED BY, ROLE, TRAINEE, ' +
+      'ITEM TYPE, DECISION or PHASE AT DECISION column, so the authorisations cannot be read');
     return out;
   }
 
-  var div = [], md = [];
+  // R3: the newest filing of each role in the window. On an equal timestamp
+  // the lower row (filed later) is the newer.
   var roleDiv = normNameV1_(DUAL_RELEASE_ROLE_DIVISION_V1);
   var roleMd = normNameV1_(DUAL_RELEASE_ROLE_MEDICAL_V1);
   var item = normNameV1_(DUAL_RELEASE_ITEM_V1);
+  var phase4 = normNameV1_(DUAL_RELEASE_PHASE_V1);
+  var newest = { division: null, medical: null };
   t.rows.forEach(function (r) {
     if (normNameV1_(r[iWho]) !== want) return;
     if (normNameV1_(r[iItem]) !== item) return;
-    var when = asDateV1_(r[iWhen]);
-    if (!when || when < since) return;
-    var by = normNameV1_(r[iBy]);
-    if (!by) return;
-    var f = { by: by, at: when.getTime(), when: when, decision: atV1_(r, iWhat),
-              key: releaseDecisionQualifiesV1_(r[iWhat]) };
+    var when = cellDateOrNullV1_(r[iWhen]);
+    if (!when || when < win.at) return;
     var role = normNameV1_(r[iRole]);
-    if (role === roleDiv) div.push(f);
-    else if (role === roleMd) md.push(f);
+    var slot = role === roleDiv ? 'division' : (role === roleMd ? 'medical' : '');
+    if (!slot) return;
+    var f = { by: normNameV1_(r[iBy]), when: when, decision: atV1_(r, iWhat), phase: atV1_(r, iPhase) };
+    f.decides = releaseDecisionQualifiesV1_(f.decision);
+    f.inPhase4 = normNameV1_(f.phase) === phase4;
+    f.key = f.decides && f.inPhase4 && !!f.by;
+    if (!newest[slot] || when.getTime() >= newest[slot].when.getTime()) newest[slot] = f;
   });
-
-  // Newest first. A role's keys are its affirmative filings newer than its
-  // newest non-qualifying one; when its newest filing does not qualify, it
-  // has no key.
-  var keysOf = function (list) {
-    list.sort(function (a, b) { return b.at - a.at; });
-    var ks = [];
-    for (var i = 0; i < list.length && list[i].key; i++) ks.push(list[i].by);
-    return ks;
-  };
-  var divKeys = keysOf(div), mdKeys = keysOf(md);
-  out.division = divKeys.length > 0;
-  // The second key only counts when somebody else turned it. One person
-  // filing once as each role is one person, however the form was answered.
-  out.medical = mdKeys.some(function (m) {
-    return !divKeys.length || divKeys.some(function (d) { return d !== m; });
-  });
+  var div = newest.division, md = newest.medical;
+  out.division = !!(div && div.key);
+  // R4: the second key only counts when somebody else turned it.
+  var sameFiler = !!(div && div.key && md && md.key && div.by === md.by);
+  out.medical = !!(md && md.key) && !sameFiler;
   out.complete = out.division && out.medical;
-  if (!out.complete) {
-    var missing = [], notes = [];
-    var notKey = function (role, f) {
-      return 'the ' + role + '\'s ' + DUAL_RELEASE_ITEM_V1 + ' filing of ' + f.when.toDateString() +
-        ' reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') + ', which is not a ' +
+
+  var parts = [];
+  var notKey = function (role, f) {
+    var head = 'the ' + role + '\'s newest ' + DUAL_RELEASE_ITEM_V1 + ' filing (' + f.when.toDateString() + ') ';
+    if (!f.decides) {
+      return head + 'reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') + ', which is not a ' +
         'release key: only "' + DUAL_RELEASE_DECISIONS_V1.join('" or "') + '" is';
-    };
-    if (!out.division) {
-      if (div.length) notes.push(notKey(DUAL_RELEASE_ROLE_DIVISION_V1, div[0]));
-      else missing.push('the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + '\'s');
     }
-    if (!out.medical) {
-      if (mdKeys.length) {
-        missing.push('a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s filed by a different person from the ' +
-          DUAL_RELEASE_ROLE_DIVISION_V1);
-      } else if (md.length) {
-        notes.push(notKey(DUAL_RELEASE_ROLE_MEDICAL_V1, md[0]));
-      } else {
-        missing.push('the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s');
-      }
+    if (!f.inPhase4) {
+      return head + (f.phase ? 'is stamped PHASE AT DECISION "' + f.phase + '"' : 'has a blank PHASE AT DECISION') +
+        ', not ' + DUAL_RELEASE_PHASE_V1 + ', so it is not a release key for this ' + DUAL_RELEASE_PHASE_V1 + ' release';
     }
-    var parts = [];
-    if (missing.length) {
-      parts.push(missing.join(' and ') + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision' +
-        (missing.length > 1 ? 's' : '') + ' ' + sinceText + ' ' + (missing.length > 1 ? 'are' : 'is') +
-        ' not on ' + PORTAL.TAB.DECISIONS);
-    }
-    if (notes.length) parts.push(notes.join('; ') + ' (counting filings ' + sinceText + ')');
-    out.why = parts.join('; ');
+    return head + 'has no FILED BY, so nobody can show it was filed by a second person; it is not a release key';
+  };
+  if (!out.division) {
+    parts.push(div ? notKey(DUAL_RELEASE_ROLE_DIVISION_V1, div)
+      : 'no ' + DUAL_RELEASE_ROLE_DIVISION_V1 + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision is on ' +
+        PORTAL.TAB.DECISIONS);
   }
+  if (!out.medical) {
+    if (sameFiler) {
+      parts.push('the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s ' + DUAL_RELEASE_ITEM_V1 + ' filing was filed by the ' +
+        'same person as the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + '\'s, and one person cannot turn both keys: a ' +
+        DUAL_RELEASE_ROLE_MEDICAL_V1 + '\'s decision filed by a different person is needed');
+    } else {
+      parts.push(md ? notKey(DUAL_RELEASE_ROLE_MEDICAL_V1, md)
+        : 'no ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ' "' + DUAL_RELEASE_ITEM_V1 + '" decision is on ' +
+          PORTAL.TAB.DECISIONS);
+    }
+  }
+  if (parts.length) parts[parts.length - 1] += ' (counting filings ' + win.text + ')';
+  out.why = withNote(parts.join('; '));
   return out;
 }
 
@@ -2016,10 +2068,12 @@ function clearanceWarningsV1_(trainee) {
  * no open skill-validation items. Gaps are human-readable for the desk.
  *
  * Also returned, and not part of canClear (the criteria are unchanged):
- *   dualAuth  the two-key status for Advanced EMT / Paramedic. releaseTraineeV1
- *             refuses until both keys are on file.
+ *   dualAuth  the two-key status (rule B': a Paramedic in Phase 4, owner
+ *             decision D-2). releaseTraineeV1 refuses until both keys are on
+ *             file.
  *   warnings  cautions to show beside the release ('Never evaluated', 'Open
- *             urgent concern').
+ *             urgent concern', and the wider-window note when 12 DECISION
+ *             QUEUE cannot be read).
  */
 function clearanceAssessmentV1_(trainee) {
   var out = {
@@ -2029,7 +2083,7 @@ function clearanceAssessmentV1_(trainee) {
     total: 0,
     gaps: [],
     warnings: [],
-    dualAuth: { required: false, division: false, medical: false, complete: true, why: '' }
+    dualAuth: { required: false, division: false, medical: false, complete: false, why: '' }
   };
   if (!trainee || trainee.closed) {
     out.gaps.push('Not an active trainee.');
@@ -2043,6 +2097,7 @@ function clearanceAssessmentV1_(trainee) {
   }
   out.dualAuth = dualAuthForV1_(trainee);
   out.warnings = clearanceWarningsV1_(trainee);
+  if (out.dualAuth.windowNote) out.warnings.push(out.dualAuth.windowNote);
 
   var skills = [];
   try { skills = skillsForV1_(trainee.norm); } catch (e) { skills = []; }
@@ -2399,7 +2454,7 @@ function divisionPayloadV1_() {
     var clear = phase4 ? clearanceAssessmentV1_(t)
                        : { phase4: false, canClear: false, signed: 0, total: 0, gaps: [],
                            warnings: [], dualAuth: { required: false, division: false,
-                           medical: false, complete: true, why: '' } };
+                           medical: false, complete: false, why: '' } };
     if (clear.canClear) {
       releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total,
                           warnings: clear.warnings, dualAuth: clear.dualAuth });
@@ -2655,8 +2710,8 @@ function medicalPayloadV1_() {
 }
 
 /* ---------------- the Medical Director's review path (B-09) ---------------- */
-/* The tracker routes clinical-disagreement items, and the second key of an
-   Advanced EMT / Paramedic release, to the Medical Director through 12
+/* The tracker routes clinical-disagreement items, and the second key of a
+   Paramedic release, to the Medical Director through 12
    DECISION QUEUE, with a 72-hour clock. This screen never read that tab, so
    she could not see what was waiting on her. Read only: the decision itself
    is still the Training Decision Record form -> 16 DECISIONS RAW -> the
@@ -2676,6 +2731,14 @@ function decisionQueueLayoutOkV1_(t) {
   var h = t.headers.map(function (x) { return normNameV1_(x); });
   return /^trainee/.test(h[DQ_POS_V1.trainee] || '') &&
          /^(what it is|item)/.test(h[DQ_POS_V1.item] || '');
+}
+
+/** The tracker's one closure rule (decisionQueueRowClosedV20_8_), used by the
+ *  Medical Director's list and by the two-key window alike: a 12 DECISION
+ *  QUEUE row is open while DECISION is blank and STATUS does not read CLOSED. */
+function decisionQueueRowOpenV1_(r) {
+  if (String(r[DQ_POS_V1.decision] == null ? '' : r[DQ_POS_V1.decision]).trim()) return false;
+  return !/^CLOSED$/i.test(String(r[DQ_POS_V1.status] == null ? '' : r[DQ_POS_V1.status]).trim());
 }
 
 /** Open 12 DECISION QUEUE items: { ok, items, warnings }. Open is the
@@ -2699,9 +2762,8 @@ function decisionQueueOpenV1_() {
   t.rows.forEach(function (r, i) {
     var trainee = String(r[DQ_POS_V1.trainee] == null ? '' : r[DQ_POS_V1.trainee]).trim();
     if (!trainee) return;
-    if (String(r[DQ_POS_V1.decision] == null ? '' : r[DQ_POS_V1.decision]).trim()) return;
+    if (!decisionQueueRowOpenV1_(r)) return;
     var status = String(r[DQ_POS_V1.status] == null ? '' : r[DQ_POS_V1.status]).trim();
-    if (/^CLOSED/i.test(status)) return;
     var raised = r[DQ_POS_V1.raised] instanceof Date && !isNaN(r[DQ_POS_V1.raised].getTime())
       ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
     var dueCell = r[DQ_POS_V1.due];
@@ -2727,14 +2789,15 @@ function decisionQueueOpenV1_() {
 }
 
 /** Is this open item one the Medical Director must act on? Items whose type
- *  names her or a clinical matter, and Advancement reviews of a dual-release
- *  level that the tracker has marked AWAITING MEDICAL DIRECTOR. */
+ *  names her or a clinical matter, and Advancement reviews of a two-key level
+ *  (Paramedic, or a level nobody can read; D-2) that the tracker has marked
+ *  AWAITING MEDICAL DIRECTOR. */
 function routedToMedicalDirectorV1_(item, byNorm) {
   if (/medical director|clinical/i.test(item.item)) return true;
   if (!/advancement/i.test(item.item)) return false;
   if (!/AWAITING MEDICAL DIRECTOR/i.test(item.decidedBy + ' ' + item.status)) return false;
   var rec = byNorm[item.norm];
-  return !rec || dualReleaseRequiredV1_(rec);
+  return !rec || dualReleaseLevelV1_(rec.level);
 }
 
 /** The open items routed to the Medical Director, oldest deadline first. */
@@ -6530,7 +6593,8 @@ function setUpStaging(forceNew) {
       ['Alex Bramble','STG-02','EMT','A','Dana Whitlock', d('2026-05-04'),'Phase 3','Active','alex.bramble@example.org', d('2026-07-01'),'A'],
       ['Priya Okafor','STG-03','Advanced EMT','B','Marcus Vane', d('2026-04-12'),'Phase 4','Active','priya.okafor@example.org', d('2026-08-01'),'B'],
       ['Sam Ledger','STG-04','EMT','A','', '', '','Active','sam.ledger@example.org','','A'],
-      ['Rosa Quill','STG-05','Paramedic','C','Marcus Vane', d('2026-01-06'),'Phase 4','Cleared / Independent','rosa.quill@example.org', d('2026-03-01'),'B']
+      ['Rosa Quill','STG-05','Paramedic','C','Marcus Vane', d('2026-01-06'),'Phase 4','Cleared / Independent','rosa.quill@example.org', d('2026-03-01'),'B'],
+      ['Theo Marsh','STG-06','Paramedic','A','Dana Whitlock', d('2026-02-02'),'Phase 4','Active','theo.marsh@example.org', d('2026-07-20'),'A']
     ]);
 
   tab(PORTAL.TAB.ROSTER, ['FTO','EMAIL','LEVEL','ACTIVE'],
@@ -6547,7 +6611,9 @@ function setUpStaging(forceNew) {
       ['Jamie Rivers','Needle decompression','','','','Paramedic','NOT STARTED','','Trauma','SK-4',0,0,0,0],
       ['Alex Bramble','Bag-valve-mask','I', d('2026-08-15'),'Dana Whitlock','EMT','SIGNED OFF','SIGNED OFF','Airway','SK-5',6,4,4,2],
       ['Alex Bramble','Tourniquet','A', d('2026-08-16'),'Dana Whitlock','EMT','READY FOR VALIDATION','','Trauma','SK-6',3,3,3,2],
-      ['Priya Okafor','Vascular access','I', d('2026-08-14'),'Marcus Vane','Advanced EMT','SIGNED OFF','SIGNED OFF','Vascular','SK-7',8,5,5,3]
+      ['Priya Okafor','Vascular access','I', d('2026-08-14'),'Marcus Vane','Advanced EMT','SIGNED OFF','SIGNED OFF','Vascular','SK-7',8,5,5,3],
+      ['Theo Marsh','IV access','I', d('2026-08-10'),'Dana Whitlock','Paramedic','SIGNED OFF','SIGNED OFF','Vascular','SK-1',6,4,3,2],
+      ['Theo Marsh','Intubation','I', d('2026-08-12'),'Dana Whitlock','Paramedic','SIGNED OFF','SIGNED OFF','Airway','SK-2',5,3,3,2]
     ]);
 
   tab(PORTAL.TAB.QUEUE,
@@ -6561,31 +6627,44 @@ function setUpStaging(forceNew) {
   tab(PORTAL.TAB.EVAL,
     ['TIMESTAMP','FTO','TRAINEE','LEVEL','PHASE','SHIFT DATE','ASSESSMENT','TREATMENT',
      'COMMUNICATION','DOCUMENTATION','SCENE LEADERSHIP','PROFESSIONALISM','STRENGTH','IMPROVE',
-     'CLINICAL DISAGREEMENT'],
+     'CLINICAL DISAGREEMENT','ADVANCEMENT REVIEW'],
     [
       [d('2026-08-18'),'Dana Whitlock','Jamie Rivers','Paramedic','Phase 2', d('2026-08-18'),4,4,3,3,4,5,
        'Ran the airway on a long resuscitation without prompting and kept the crew calm throughout.',
-       'Radio reports are still rushed. Practise the handover out loud before keying up.', 'Yes'],
+       'Radio reports are still rushed. Practise the handover out loud before keying up.', 'Yes', 'No'],
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,3,3,4,
        'Applied a tourniquet quickly and correctly on a chaotic scene.',
-       'Slow down the primary survey. Say the findings out loud.', 'No'],
+       'Slow down the primary survey. Say the findings out loud.', 'No', 'No'],
       // Deliberately the same day as the row above. The portal flags the pair
       // and keeps both, which is what it does with a real double submission.
       [d('2026-08-16'),'Dana Whitlock','Alex Bramble','EMT','Phase 3', d('2026-08-16'),4,3,4,4,3,4,
        'Second submission for the same shift. Documentation rating corrected after review.',
-       'Same as above. Filed again because the first had the wrong rating.', 'No']
+       'Same as above. Filed again because the first had the wrong rating.', 'No', 'No'],
+      // The evaluation that asked for Theo's release review (raised on 12 below).
+      [d('2026-08-16'),'Dana Whitlock','Theo Marsh','Paramedic','Phase 4', d('2026-08-16'),5,4,5,4,5,5,
+       'Ran a cardiac arrest start to finish without prompting.',
+       'Keep handovers to the receiving nurse this tight.', 'No', 'Yes']
     ]);
 
   // The tracker's 72-hour decision queue, in the layout the tracker writes,
   // with the item Jamie's 08-18 evaluation would have raised for the Medical
-  // Director. And the decision record tab, empty: Priya (Advanced EMT, Phase
-  // 4) cannot be cleared until both keys are filed there.
+  // Director, and the two-key release (owner decision D-2: Paramedic only).
+  // Theo (Paramedic, Phase 4) has every skill signed off and the Division
+  // Chief's key on 16, so the tracker marked his open review AWAITING MEDICAL
+  // DIRECTOR: he cannot be cleared until she files hers. Priya (Advanced EMT,
+  // Phase 4) is released on the Division key alone.
   tab(PORTAL.TAB.DECISION_QUEUE,
     ['Raised','TRAINEE','What it is','OWNER','Due','DECISION','DECIDED BY','Decided on','STATUS'],
     [[d('2026-08-18'),'Jamie Rivers','Clinical disagreement : Medical Director review',
-      'Division Chief of Training', d('2026-08-21'),'','','','']]);
+      'Division Chief of Training', d('2026-08-21'),'','','',''],
+     [d('2026-08-16'),'Theo Marsh','Advancement review',
+      'Division Chief of Training', d('2026-08-19'),'','AWAITING MEDICAL DIRECTOR','','']]);
   tab(PORTAL.TAB.DECISIONS,
-    ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'], []);
+    ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'],
+    [[d('2026-08-17'),'Staging Division Chief','Division Chief of Training','Theo Marsh','Advancement review','Released',
+      'STAGING (invented): Phase 4 objectives met and every matrix skill signed off.','','Phase 4'],
+     [d('2026-08-17'),'Staging Division Chief','Division Chief of Training','Priya Okafor','Advancement review','Released',
+      'STAGING (invented): Phase 4 objectives met; an Advanced EMT needs the Division key only.','','Phase 4']]);
 
   // Skill minimums, shaped like the live catalog (every live row is 1/1/1/1).
   tab(PORTAL_CATALOG_TAB,
@@ -6660,7 +6739,7 @@ function setUpStaging(forceNew) {
     'Spreadsheet : ' + book.getName() + '\n' +
     'Link        : ' + book.getUrl() + '\n\n' +
     (archivedUrl ? 'Previous sandbox archived (not deleted):\n  ' + archivedUrl + '\n\n' : '') +
-    'The portal now points at this sandbox. Five invented trainees, two\n' +
+    'The portal now points at this sandbox. Six invented trainees, two\n' +
     'invented FTOs. Nothing here is a personnel record and nothing of yours\n' +
     'was opened to build it.\n\n' +
     (me ? 'You (' + me + ') are set as Training Division so you can see that view.\n' +
@@ -7050,7 +7129,8 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
  * the matrix bars (or the evidence log) already meet the bar. Stale readiness
  * from a stuck tracker rebuild must not trap Division; a tracker hold (NEEDS
  * REVIEW, MORE EVIDENCE REQUIRED, REVALIDATION REQUIRED, anything else) is not
- * stale and is never opened by counts.
+ * stale and is never opened by counts. Plain SIGNED OFF is a completed skill,
+ * not a hold: the signed test decides, as it did before the hold check.
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
@@ -7079,12 +7159,14 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   }
   // A tracker hold is not cleared by counts. NEEDS REVIEW (the latest
   // accepted outcome was unsafe), MORE EVIDENCE REQUIRED, REVALIDATION
-  // REQUIRED and every other state the tracker writes that is not plain
-  // progress need the override marker, whatever the counts say. Only NOT
-  // STARTED, IN PROGRESS, READY FOR VALIDATION or a blank cell (a stale
-  // matrix) go on to the counts.
+  // REQUIRED, SIGNED OFF - REVIEW REQUIRED and every other state the tracker
+  // writes that is not plain progress need the override marker, whatever the
+  // counts say. Only NOT STARTED, IN PROGRESS, READY FOR VALIDATION or a blank
+  // cell (a stale matrix) go on to the counts. Plain SIGNED OFF is not a hold
+  // either: it keeps the behaviour it had before this check, and the signed
+  // test below decides (review2 finding 5).
   var readiness = String(hit.readiness || '').trim();
-  if (!portalReadinessOpenV1_(readiness)) {
+  if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
       'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
       ' in your reason if you are overruling it. Nothing was written.';
@@ -7104,6 +7186,11 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
 var PORTAL_READINESS_OPEN_V1 = ['', 'NOT STARTED', 'IN PROGRESS', 'READY FOR VALIDATION'];
 function portalReadinessOpenV1_(readiness) {
   return PORTAL_READINESS_OPEN_V1.indexOf(normNameV1_(readiness).toUpperCase()) >= 0;
+}
+/** Plain SIGNED OFF (not SIGNED OFF - REVIEW REQUIRED): a completed skill, not
+ *  a hold. */
+function portalReadinessSignedV1_(readiness) {
+  return normNameV1_(readiness).toUpperCase() === 'SIGNED OFF';
 }
 
 /** Every bar met. A bar whose need is unknown (null) is not met: a gate that
@@ -7961,17 +8048,28 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
     throw new Error(rec.name + ' is not ready for the truck yet.\n\n' +
       (assess.gaps.length ? assess.gaps.join('\n') : 'Finish Phase 4 and every skill sign-off first.'));
   }
-  // Two keys for Advanced EMT and Paramedic (the tracker's rule). Fails closed:
-  // anything unreadable leaves the keys "not on file".
+  // Two keys for a Paramedic in Phase 4 (rule B', owner decision D-2; the
+  // tracker's rule). An Advanced EMT or an EMT is released on the Division
+  // key alone. Fails closed: a level nobody can read is treated as Paramedic,
+  // and anything unreadable leaves the keys "not on file".
   var dual = assess.dualAuth || dualAuthForV1_(rec);
   if (dual.required && !(dual.division && dual.medical)) {
-    throw new Error(rec.name + ' (' + (rec.level || 'level not recorded') + ') cannot be cleared ' +
-      'yet. Releasing an Advanced EMT or a Paramedic needs two authorisations on file: the ' +
-      DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ', each filing ' +
-      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ', Decision: ' +
-      DUAL_RELEASE_DECISIONS_V1.join(' or ') + ') after the current ' + DUAL_RELEASE_ITEM_V1 +
-      ' was raised on 12 DECISION QUEUE, or after Phase 4 began when none was, ' +
-      'as two different people.\n\nNot satisfied: ' + (dual.why || 'an authorisation is missing') +
+    var levelText = inNormListV1_(rec.level, DUAL_RELEASE_LEVELS_V1) ? rec.level
+      : (rec.level ? 'level "' + rec.level + '" is not one the portal recognises, so it is treated as ' +
+         DUAL_RELEASE_LEVELS_V1.join(' or ') : 'level not recorded, so it is treated as ' +
+         DUAL_RELEASE_LEVELS_V1.join(' or '));
+    var missingKeys = [];
+    if (!dual.division) missingKeys.push(DUAL_RELEASE_ROLE_DIVISION_V1);
+    if (!dual.medical) missingKeys.push(DUAL_RELEASE_ROLE_MEDICAL_V1);
+    throw new Error(rec.name + ' (' + levelText + ') cannot be cleared yet. Releasing a ' +
+      DUAL_RELEASE_LEVELS_V1.join(' or ') + ' in ' + DUAL_RELEASE_PHASE_V1 + ' needs two authorisations ' +
+      'on file: the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 +
+      ', each filing a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ', Decision: ' +
+      DUAL_RELEASE_DECISIONS_V1.join(' or ') + ', Phase at decision: ' + DUAL_RELEASE_PHASE_V1 +
+      '), as two different people, after the open ' + DUAL_RELEASE_ITEM_V1 + ' on 12 DECISION QUEUE was ' +
+      'raised, or after ' + DUAL_RELEASE_PHASE_V1 + ' began when none is open. Each role\'s newest filing ' +
+      'is the one that counts.\n\nMissing: the ' + missingKeys.join(' and the ') + ' key' +
+      (missingKeys.length > 1 ? 's' : '') + '. Why: ' + (dual.why || 'an authorisation is missing') +
       '.\n\nNothing was written.');
   }
 
@@ -14845,7 +14943,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '73f80c9d';
+var PORTAL_BUILD = '485d08bc';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

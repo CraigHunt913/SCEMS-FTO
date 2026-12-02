@@ -133,7 +133,7 @@ function world() {
       'Airway','Second attempt without asking for help.','Debriefed on scene','','','',''],
      [new Date(2026,7,3),'Yes','Priya Okafor','FTO','Alex Bramble',new Date(2026,7,3),'C',
       'Scene safety','Walked into the lane without checking.','Coached','Resolved on shift',
-      new Date(2026,7,4),'Closed','C. Hunt']]);
+      new Date(2026,7,4),'Closed','Staging Division Chief']]);
   tab(PORTAL.TAB.COACHING, ['DATE','TRAINEE','FROM','NOTE','ACKNOWLEDGED'],
     [[new Date(),'Jamie Rivers','Dana Whitlock','Radio reports still rushed.',''],
      [new Date(),'Alex Bramble','Dana Whitlock','Slow the primary survey down.','']]);

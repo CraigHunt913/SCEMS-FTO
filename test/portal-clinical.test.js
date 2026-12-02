@@ -191,17 +191,24 @@ function clinicalWorld(mode) {
   world(mode || PORTAL.MODE_PRODUCTION);
   ['PROD-BOOK', 'STG-BOOK'].forEach(id => {
     const B = BOOKS[id];
+    // A second Paramedic in Phase 4, whose release is waiting on the Medical
+    // Director (owner decision D-2: the two keys are for Paramedic only).
+    B.sheets[PORTAL.TAB.MASTER].g.push(
+      ['Mia Medic', 'E5', 'Paramedic', 'A', 'Dana Fto', daysAgo(150), 'Phase 4', 'Active', 'mia@example.invalid', daysAgo(15), 'A']);
     tab(B, PORTAL.TAB.EVAL, ['Timestamp', 'FTO', 'Trainee', 'Shift Date', 'Strength', 'Improve', 'Advancement Review', 'Clinical Disagreement'],
       [[hoursFromNow(-30), 'Dana Fto', 'Pat Medic', hoursFromNow(-30), 'synthetic strength text', 'synthetic improve text', 'No', 'Yes'],
        [hoursFromNow(-200), 'Dana Fto', 'Pat Medic', hoursFromNow(-200), 'older synthetic', 'older synthetic', 'No', 'No'],
        [daysAgo(2), 'Dana Fto', 'Ada Emt', daysAgo(2), 'x', 'y', 'No', 'No'],
        [daysAgo(2), 'Dana Fto', 'Ben Early', daysAgo(2), 'x', 'y', 'No', 'No'],
-       [hoursFromNow(-100), 'Dana Fto', 'Ann Aemt', hoursFromNow(-100), 'adv strength', 'adv improve', 'Yes', 'No']]);
+       [hoursFromNow(-100), 'Dana Fto', 'Mia Medic', hoursFromNow(-100), 'adv strength', 'adv improve', 'Yes', 'No'],
+       [hoursFromNow(-120), 'Dana Fto', 'Ann Aemt', hoursFromNow(-120), 'adv strength', 'adv improve', 'Yes', 'No']]);
     tab(B, PORTAL.TAB.DECISION_QUEUE, DQ_LIVE_HEADER, [
       // open, routed to the MD (clinical), raised 30h ago -> 42h left
       [hoursFromNow(-30), 'Pat Medic', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(42), '', '', '', ''],
-      // open advancement awaiting the MD (dual), overdue
-      [hoursFromNow(-100), 'Ann Aemt', 'Advancement review', 'Division Chief of Training', hoursFromNow(-28), '', 'AWAITING MEDICAL DIRECTOR', '', ''],
+      // open advancement awaiting the MD (a Paramedic, two keys), overdue
+      [hoursFromNow(-100), 'Mia Medic', 'Advancement review', 'Division Chief of Training', hoursFromNow(-28), '', 'AWAITING MEDICAL DIRECTOR', '', ''],
+      // an Advanced EMT's advancement marked AWAITING MEDICAL DIRECTOR before D-2: not the MD's any more
+      [hoursFromNow(-120), 'Ann Aemt', 'Advancement review', 'Division Chief of Training', hoursFromNow(-48), '', 'AWAITING MEDICAL DIRECTOR', '', ''],
       // open NRT item: not the MD's
       [hoursFromNow(-10), 'Ben Early', 'NRT outcome : extend / reassign / release', 'Division Chief of Training', hoursFromNow(62), '', '', '', ''],
       // closed clinical item: not shown
@@ -210,7 +217,8 @@ function clinicalWorld(mode) {
       ['', '', '', '', '', '', '', '', '']]);
   });
   BOOKS['PROD-BOOK'].sheets['16 DECISIONS RAW'].g.push(
-    [hoursFromNow(-90), 'Chief One', 'Division Chief of Training', 'Ann Aemt', 'Advancement review', 'Released', 'synthetic rationale', '', 'Phase 4']);
+    [hoursFromNow(-90), 'Chief One', 'Division Chief of Training', 'Mia Medic', 'Advancement review', 'Released', 'synthetic rationale', '', 'Phase 4'],
+    [hoursFromNow(-110), 'Chief One', 'Division Chief of Training', 'Ann Aemt', 'Advancement review', 'Released', 'synthetic rationale', '', 'Phase 4']);
   reset();
 }
 
@@ -227,8 +235,10 @@ const md = r.data;
 ok(r.error === '' && Array.isArray(md.decisions), 'the medical payload has decisions');
 ok(Array.isArray(md.cases) && typeof md.total === 'number' && Array.isArray(md.warnings), 'and keeps cases, total and warnings');
 ok(md.decisionsTotal === 2 && md.decisions.length === 2, 'exactly the two open MD-routed items (got ' + md.decisionsTotal + ')');
-const ann = md.decisions[0], pat = md.decisions[1];
-ok(ann.trainee === 'Ann Aemt' && pat.trainee === 'Pat Medic', 'oldest deadline first (the overdue one leads)');
+const ann = md.decisions[0], pat = md.decisions[1];   // `ann` is now Mia Medic's advancement (D-2)
+ok(ann.trainee === 'Mia Medic' && pat.trainee === 'Pat Medic', 'oldest deadline first (the overdue one leads)');
+ok(!/Ann Aemt/.test(JSON.stringify(md.decisions)),
+   'an Advanced EMT\'s advancement is not routed to the Medical Director, even marked AWAITING MEDICAL DIRECTOR (D-2)');
 ok(pat.item === 'Clinical disagreement : Medical Director review', 'the item text is the queue text');
 ok(typeof pat.raised === 'string' && typeof pat.due === 'string' && pat.due === hoursFromNow(42).toDateString(),
    'raised and due are display strings, and due is the queue\'s 72-hour date');
@@ -454,6 +464,23 @@ const signoffs = () => rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length;
 });
 holdWorld('READY FOR VALIDATION');
 ok(/matrix SIGNED OFF/.test(approveSignoffV1(5, 'synthetic reason text', 'QR-1')), 'READY FOR VALIDATION approves as before');
+// review2 finding 5: plain SIGNED OFF is not a tracker hold. It keeps the
+// behaviour it had before the hold check (the skill is signed; hit.signed
+// decides), and needs no override marker.
+holdWorld('SIGNED OFF');
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SKILLS].g[HR + 3][7] = 'SIGNED OFF';
+reset(); as('chief@example.invalid');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
+   'plain SIGNED OFF: the evidence gate does not hold it (no override marker needed)');
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+ok(!/tracker state that evidence counts do not clear/.test(msg) && !/THRESHOLD OVERRIDE/.test(msg) && signoffs() === 1,
+   'plain SIGNED OFF: approving the open queue row is not refused as a hold (' + (msg || 'recorded') + ')');
+holdWorld('SIGNED OFF');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
+   'plain SIGNED OFF in READINESS alone is signed too (hit.signed), so the gate opens');
+holdWorld('signed  off');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
+   'plain SIGNED OFF is recognised whatever its case and spacing, and the counts (met here) decide as before');
 
 section('10.b  A skill with no matrix row is not a free pass');
 world(PORTAL.MODE_LIVE);
@@ -510,8 +537,27 @@ ok(!!BOOKS['NEW-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE] && !!BOOKS['NEW-BOOK'].
 PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid';
 as('md@example.invalid');
 const stgMd = refreshV1().data;
-ok(stgMd.decisionsTotal === 1 && stgMd.decisions[0].trainee === 'Jamie Rivers' && stgMd.decisions[0].evidence.length === 1,
+const stgJamie = stgMd.decisions.filter(x => x.trainee === 'Jamie Rivers')[0];
+const stgTheo = stgMd.decisions.filter(x => x.trainee === 'Theo Marsh')[0];
+ok(stgJamie && stgJamie.evidence.length === 1,
    'and in it the Medical Director sees the open clinical item with the evaluation that raised it');
+// The sandbox's two-key demonstration is a Paramedic in Phase 4 (owner decision D-2).
+ok(stgMd.decisionsTotal === 2 && stgTheo && /AWAITING MEDICAL DIRECTOR/.test(stgTheo.status) &&
+   stgTheo.evidence.some(e => /Division Chief of Training/.test(e.label)) &&
+   stgTheo.evidence.some(e => /Advancement review marked Yes/.test(e.summary)),
+   'and the Paramedic release waiting on her, with the Division Chief\'s record and the evaluation that asked for it');
+ok(!/Priya Okafor/.test(JSON.stringify(stgMd.decisions)), 'the Advanced EMT is not routed to her (D-2)');
+asOwner();   // setUpStaging made the owner the Training Division in the sandbox
+const stgTheoC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Theo Marsh')[0]);
+ok(stgTheoC.canClear && stgTheoC.dualAuth.required && stgTheoC.dualAuth.division && !stgTheoC.dualAuth.medical,
+   'sandbox: the Paramedic in Phase 4 can clear, has the Division key and not the Medical Director\'s');
+msg = threw(() => releaseTraineeV1('Theo Marsh', 'synthetic: staging two-key demonstration'));
+ok(/two authorisations/.test(msg) && /Missing: the Medical Director key/.test(msg),
+   'sandbox: so his release is refused, naming the missing key (' + msg.replace(/\n/g, ' ').slice(0, 90) + ')');
+const stgPriyaC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Priya Okafor')[0]);
+ok(stgPriyaC.canClear && stgPriyaC.dualAuth.required === false, 'sandbox: the Advanced EMT in Phase 4 needs one key');
+const stgRel = releaseTraineeV1('Priya Okafor', 'synthetic: staging one-key demonstration');
+ok(stgRel && stgRel.ok, 'sandbox: and is released on the Division key alone (D-2)');
 
 /* ================================================================== */
 section('Names are normalised at the join boundaries');

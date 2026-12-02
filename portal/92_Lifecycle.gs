@@ -180,17 +180,28 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
     throw new Error(rec.name + ' is not ready for the truck yet.\n\n' +
       (assess.gaps.length ? assess.gaps.join('\n') : 'Finish Phase 4 and every skill sign-off first.'));
   }
-  // Two keys for Advanced EMT and Paramedic (the tracker's rule). Fails closed:
-  // anything unreadable leaves the keys "not on file".
+  // Two keys for a Paramedic in Phase 4 (rule B', owner decision D-2; the
+  // tracker's rule). An Advanced EMT or an EMT is released on the Division
+  // key alone. Fails closed: a level nobody can read is treated as Paramedic,
+  // and anything unreadable leaves the keys "not on file".
   var dual = assess.dualAuth || dualAuthForV1_(rec);
   if (dual.required && !(dual.division && dual.medical)) {
-    throw new Error(rec.name + ' (' + (rec.level || 'level not recorded') + ') cannot be cleared ' +
-      'yet. Releasing an Advanced EMT or a Paramedic needs two authorisations on file: the ' +
-      DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ', each filing ' +
-      'a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ', Decision: ' +
-      DUAL_RELEASE_DECISIONS_V1.join(' or ') + ') after the current ' + DUAL_RELEASE_ITEM_V1 +
-      ' was raised on 12 DECISION QUEUE, or after Phase 4 began when none was, ' +
-      'as two different people.\n\nNot satisfied: ' + (dual.why || 'an authorisation is missing') +
+    var levelText = inNormListV1_(rec.level, DUAL_RELEASE_LEVELS_V1) ? rec.level
+      : (rec.level ? 'level "' + rec.level + '" is not one the portal recognises, so it is treated as ' +
+         DUAL_RELEASE_LEVELS_V1.join(' or ') : 'level not recorded, so it is treated as ' +
+         DUAL_RELEASE_LEVELS_V1.join(' or '));
+    var missingKeys = [];
+    if (!dual.division) missingKeys.push(DUAL_RELEASE_ROLE_DIVISION_V1);
+    if (!dual.medical) missingKeys.push(DUAL_RELEASE_ROLE_MEDICAL_V1);
+    throw new Error(rec.name + ' (' + levelText + ') cannot be cleared yet. Releasing a ' +
+      DUAL_RELEASE_LEVELS_V1.join(' or ') + ' in ' + DUAL_RELEASE_PHASE_V1 + ' needs two authorisations ' +
+      'on file: the ' + DUAL_RELEASE_ROLE_DIVISION_V1 + ' and the ' + DUAL_RELEASE_ROLE_MEDICAL_V1 +
+      ', each filing a Training Decision Record (Item type: ' + DUAL_RELEASE_ITEM_V1 + ', Decision: ' +
+      DUAL_RELEASE_DECISIONS_V1.join(' or ') + ', Phase at decision: ' + DUAL_RELEASE_PHASE_V1 +
+      '), as two different people, after the open ' + DUAL_RELEASE_ITEM_V1 + ' on 12 DECISION QUEUE was ' +
+      'raised, or after ' + DUAL_RELEASE_PHASE_V1 + ' began when none is open. Each role\'s newest filing ' +
+      'is the one that counts.\n\nMissing: the ' + missingKeys.join(' and the ') + ' key' +
+      (missingKeys.length > 1 ? 's' : '') + '. Why: ' + (dual.why || 'an authorisation is missing') +
       '.\n\nNothing was written.');
   }
 
