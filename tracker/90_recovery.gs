@@ -79,6 +79,7 @@ function previewPhantomRepairV20_1() {
 /** APPLY: reopen the phantoms, then record them through the validated
  *  stranded-decision path (closed trainees included). Token-gated. */
 function fixPhantomsNowV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('fixPhantomsNowV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'FIX PHANTOMS') {
     return 'Not run. Review previewPhantomRepairV20_1(), then call fixPhantomsNowV20_1("FIX PHANTOMS").';
   }
@@ -112,10 +113,16 @@ function fixPhantomsNowV20_1(confirmToken) {
 }
 
 /** One-click runner for the phantom repair (token baked in). */
-function stepD_fixPhantoms() { Logger.log(fixPhantomsNowV20_1('FIX PHANTOMS')); }
+function stepD_fixPhantoms() {
+  var deny8 = editorOnlyV20_8_('stepD_fixPhantoms'); if (deny8) return deny8;
+  Logger.log(fixPhantomsNowV20_1('FIX PHANTOMS'));
+}
 
 /** One-click runner: replay everything lost since the restore point. */
-function stepE_replayLostResponses() { Logger.log(replayMissingSinceV20_1_('8/5/2026')); }
+function stepE_replayLostResponses() {
+  var deny8 = editorOnlyV20_8_('stepE_replayLostResponses'); if (deny8) return deny8;
+  Logger.log(replayMissingSinceV20_1_('8/5/2026'));
+}
 
 /** Recovers form submissions that never reached the evidence log.
  *
@@ -260,6 +267,7 @@ function replayMissingSinceV20_1_(cutoffText) {
 /** One-click: backfill the recovered shift evals. Auto-finds the largest
  *  eval-classified response tab, so relink renumbering never breaks it. */
 function stepF_backfillEvals() {
+  var deny8 = editorOnlyV20_8_('stepF_backfillEvals'); if (deny8) return deny8;
   var best = null, bestRows = 0;
   ss().getSheets().forEach(function (sh) {
     if (sh.getName().replace(/[_\s]/g, ' ').toLowerCase().indexOf('form responses') !== 0 &&
@@ -277,6 +285,7 @@ function stepF_backfillEvals() {
 
 /** Auto-find the fullest eval response tab and backfill it. */
 function stepH_backfillNewestEvals() {
+  var deny8 = editorOnlyV20_8_('stepH_backfillNewestEvals'); if (deny8) return deny8;
   var best = null, bestRows = 0;
   ss().getSheets().forEach(function (sh) {
     var kind = '';
@@ -294,6 +303,7 @@ function stepH_backfillNewestEvals() {
 
 /** Diagnose and force-fix the eval form's spreadsheet link. */
 function stepG_fixEvalLink() {
+  var deny8 = editorOnlyV20_8_('stepG_fixEvalLink'); if (deny8) return deny8;
   var out = [];
   var evalId = '';
   storedFormIdsV20_1_().forEach(function (id) {
@@ -331,6 +341,7 @@ function stepG_fixEvalLink() {
 
 /** Check and fix every stored form's delivery address. */
 function stepI_fixAllFormLinks() {
+  var deny8 = editorOnlyV20_8_('stepI_fixAllFormLinks'); if (deny8) return deny8;
   var liveId = ss().getId();
   var out = [], relinked = 0;
   storedFormIdsV20_1_().forEach(function (id) {
@@ -368,6 +379,7 @@ function stepI_fixAllFormLinks() {
 
 /** Backfill every hub form kind from its fullest response tab. */
 function stepJ_backfillAllHubTabs() {
+  var deny8 = editorOnlyV20_8_('stepJ_backfillAllHubTabs'); if (deny8) return deny8;
   var mirrors = [TAB.EVAL, TAB.REFLECT, TAB.URGENT, TAB.DECISIONS];
   var best = { eval: null, reflect: null, urgent: null, decision: null };
   ss().getSheets().forEach(function (sh) {
@@ -399,6 +411,7 @@ function backfillRowKeysV20_1_(ts, a, b) {
 
 /** INTENTIONAL OVERRIDE : hub backfill with the minute-tolerant matcher. */
 function backfillHubTabV20_1(tabName) {
+  var deny8 = editorOnlyV20_8_('backfillHubTabV20_1'); if (deny8) return deny8;
   var S = ss();
   var src = S.getSheetByName(tabName);
   if (!src) {
@@ -546,6 +559,7 @@ function previewBackfillCleanupV20_1() {
 
 /** APPLY the cleanup. Token baked into the stepK runner. */
 function applyBackfillCleanupV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyBackfillCleanupV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'CLEAN BACKFILL') {
     return 'Not run. Review previewBackfillCleanupV20_1(), then use stepK_cleanBackfill.';
   }
@@ -579,10 +593,14 @@ function applyBackfillCleanupV20_1(confirmToken) {
 }
 
 /** One-click runner, token baked in. */
-function stepK_cleanBackfill() { Logger.log(applyBackfillCleanupV20_1('CLEAN BACKFILL')); }
+function stepK_cleanBackfill() {
+  var deny8 = editorOnlyV20_8_('stepK_cleanBackfill'); if (deny8) return deny8;
+  Logger.log(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+}
 
 /** One-click: acknowledge historical form responses in the ledger. */
 function stepL_acknowledgeHistorical() {
+  var deny8 = editorOnlyV20_8_('stepL_acknowledgeHistorical'); if (deny8) return deny8;
   var cutoff = parseDateSafeV20_1_('8/5/2026');
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
   if (!ledger.ok) { Logger.log('Ledger not present.'); return; }
@@ -631,7 +649,10 @@ function stepL_acknowledgeHistorical() {
  *  One response failing does not stop the rest. Each is reported by name.
  *
  *  catchUpUnprocessedPreview() shows what it would do and writes nothing. */
-function catchUpUnprocessed() { return catchUpUnprocessedV20_2_(false); }
+function catchUpUnprocessed() {
+  var deny8 = editorOnlyV20_8_('catchUpUnprocessed'); if (deny8) return deny8;
+  return catchUpUnprocessedV20_2_(false);
+}
 
 function catchUpUnprocessedPreview() { return catchUpUnprocessedV20_2_(true); }
 
@@ -720,6 +741,316 @@ function catchUpUnprocessedV20_2_(previewOnly) {
   systemLog_('INFO', 'CATCH-UP REPLAY',
     done + ' replayed, ' + failed.length + ' failed, of ' + todo.length + ' waiting');
 
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8 : skill evidence SHIFT DATE one day early (A-D08 / A-R03)
+ *
+ *  Until v20.8, a date-only Shift date answer ('2026-08-06') was read as
+ *  midnight UTC, which in Eastern time is 8 PM (7 PM in winter) the evening
+ *  BEFORE. parseDateSafeV20_1_ now reads it as the local calendar day, so
+ *  new rows are right. Rows already written are evidence records: they are
+ *  only REPORTED here. Any correction is a human decision and must be
+ *  appended as superseding rows, never typed over the original.
+ * ---------------------------------------------------------------- */
+
+/** (internal, read-only) evidence rows whose SHIFT DATE is exactly midnight
+ *  UTC but not midnight where the script runs - the signature of the old
+ *  parse. Returns [{ row, eventId, skillId, stored, proposed, writer, result }]. */
+function shiftDateAffectedRowsV20_8_() {
+  var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  var out = [];
+  if (!t.ok || t.col['SHIFT DATE'] === undefined) return out;
+  var c = t.col;
+  t.rows.forEach(function (r, i) {
+    var d = r[c['SHIFT DATE']];
+    if (!(d instanceof Date) || isNaN(d.getTime())) return;
+    var utcMidnight = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+    var localMidnight = d.getHours() === 0 && d.getMinutes() === 0;
+    if (!utcMidnight || localMidnight) return;
+    out.push({
+      row: t.firstDataRow + i,
+      eventId: c['EVENT ID'] !== undefined ? String(r[c['EVENT ID']] || '') : '',
+      skillId: c['SKILL ID'] !== undefined ? String(r[c['SKILL ID']] || '') : '',
+      stored: d,
+      proposed: new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+      writer: c['WRITER VERSION'] !== undefined ? String(r[c['WRITER VERSION']] || '') : '',
+      result: c['VALIDATION RESULT'] !== undefined ? String(r[c['VALIDATION RESULT']] || '') : ''
+    });
+  });
+  return out;
+}
+
+/** READ-ONLY report: every 19 SKILL EVIDENCE LOG row whose SHIFT DATE was
+ *  stored a day early, with the date the form actually held. Writes nothing,
+ *  sends nothing. Names are left out on purpose; rows are identified by
+ *  sheet row and EVENT ID. */
+function skillShiftDateReportV20_8() {
+  var deny8 = editorOnlyV20_8_('skillShiftDateReportV20_8'); if (deny8) return deny8;
+  var rows = shiftDateAffectedRowsV20_8_();
+  var tz = Session.getScriptTimeZone() || 'America/New_York';
+  var fmt = function (d, f) { return Utilities.formatDate(d, tz, f); };
+  var L = ['SKILL EVIDENCE SHIFT DATES STORED ONE DAY EARLY — READ ONLY', ''];
+  if (!rows.length) {
+    L.push('None found on ' + TAB.SKILL_EVIDENCE + '. Nothing to review.');
+  } else {
+    var byWriter = {};
+    rows.forEach(function (x) { byWriter[x.writer || '(blank)'] = (byWriter[x.writer || '(blank)'] || 0) + 1; });
+    L.push(rows.length + ' row(s) on ' + TAB.SKILL_EVIDENCE + ' hold the evening before the shift.');
+    L.push('By writer version: ' + Object.keys(byWriter).map(function (k) { return k + ' ' + byWriter[k]; }).join(', '));
+    L.push('');
+    L.push('ROW | EVENT ID | SKILL ID | STORED | FORM SAID | ACCEPTED?');
+    rows.forEach(function (x) {
+      L.push(x.row + ' | ' + x.eventId + ' | ' + x.skillId + ' | ' + fmt(x.stored, 'yyyy-MM-dd HH:mm') +
+        ' | ' + fmt(x.proposed, 'yyyy-MM-dd') + ' | ' + (x.result || '(blank)'));
+    });
+    L.push('');
+    L.push('Downstream: 05 SKILLS PROGRESS LAST DATE / DISTINCT DATES and the queue\'s');
+    L.push('"Ready since" are computed from these rows, so they carry the same shift.');
+  }
+  L.push('');
+  L.push('NOTHING WAS CHANGED. New rows are parsed correctly from v20.8. Correcting');
+  L.push('these needs Training Division approval and is done by appending superseding');
+  L.push('rows, never by editing an evidence record.');
+  var msg = L.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8 : reconciliation PREVIEW
+ *
+ *  READ-ONLY. Lists the historical corrections a human may want to approve.
+ *  It writes nothing, sends nothing, and fixes nothing: duplicates are
+ *  settled through the human-approved settlement flow, re-validation needs
+ *  Training Division approval and is appended, never edited in place, and
+ *  every queue or header change is its own governed action. Rows are named
+ *  by tab and row number (plus IDs), never by a person's name.
+ * ---------------------------------------------------------------- */
+
+/** (internal) groups of rows sharing a key. keyFn(row, table) returns '' to skip. */
+function duplicateGroupsV20_8_(tabName, keyFn) {
+  var t = readTableV20_1_(tabName, 4);
+  var out = { ok: t.ok, groups: [], extra: 0 };
+  if (!t.ok) return out;
+  var byKey = {};
+  t.rows.forEach(function (r, i) {
+    var k = keyFn(r, t);
+    if (!k) return;
+    (byKey[k] = byKey[k] || []).push(t.firstDataRow + i);
+  });
+  Object.keys(byKey).forEach(function (k) {
+    if (byKey[k].length > 1) { out.groups.push(byKey[k]); out.extra += byKey[k].length - 1; }
+  });
+  return out;
+}
+
+/** (internal) ms of a cell value, or '' (a date-only shift is read on its local day). */
+function msKeyV20_8_(v) { var d = parseDateSafeV20_1_(v); return d ? String(d.getTime()) : ''; }
+
+/** (internal) the calendar day an evidence SHIFT DATE really meant: a value
+ *  stored as UTC midnight by the pre-v20.8 parse is read on its UTC day. */
+function shiftDayKeyV20_8_(v) {
+  var d = parseDateSafeV20_1_(v);
+  if (!d) return '';
+  if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && (d.getHours() !== 0 || d.getMinutes() !== 0)) {
+    d = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+/** (internal) the structured plan behind reconciliationPreviewV20_8. READ-ONLY. */
+function reconciliationPlanV20_8_() {
+  var plan = {};
+  var cell = function (r, t, h) { return t.col[h] !== undefined ? r[t.col[h]] : ''; };
+  var nm = function (v) { return normalizeNameV20_1_(v); };
+
+  // 1. duplicate rows
+  plan.dupReflect = duplicateGroupsV20_8_(TAB.REFLECT, function (r, t) {
+    var ts = msKeyV20_8_(r[0]); if (!ts) return '';
+    return ts + '|' + nm(cell(r, t, 'TRAINEE')) + '|' + msKeyV20_8_(cell(r, t, 'SHIFT DATE'));
+  });
+  plan.dupDecisions = duplicateGroupsV20_8_(TAB.DECISIONS, function (r, t) {
+    var ts = msKeyV20_8_(r[0]); if (!ts) return '';
+    return ts + '|' + nm(cell(r, t, 'FILED BY')) + '|' + nm(cell(r, t, 'TRAINEE')) + '|' +
+      String(cell(r, t, 'ITEM TYPE')).trim() + '|' + String(cell(r, t, 'DECISION')).trim();
+  });
+  plan.dupArchive = duplicateGroupsV20_8_(TAB.ARCHIVE, function (r, t) {
+    var who = nm(cell(r, t, 'TRAINEE')); if (!who) return '';
+    return who + '|' + String(cell(r, t, 'FINAL STATUS')).trim().toLowerCase();
+  });
+  // Evidence: the same event content arriving through two ingestions (two
+  // writer versions or two source responses). Repeated reps from ONE source
+  // are legitimate and are not listed.
+  (function () {
+    var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+    var res = { ok: t.ok, groups: [], extra: 0 };
+    if (t.ok) {
+      var byKey = {};
+      t.rows.forEach(function (r, i) {
+        var who = nm(cell(r, t, 'TRAINEE')), sid = String(cell(r, t, 'SKILL ID')).trim();
+        if (!who || !sid) return;
+        var k = [who, sid, shiftDayKeyV20_8_(cell(r, t, 'SHIFT DATE')), String(cell(r, t, 'STAGE')).trim(),
+          String(cell(r, t, 'OUTCOME')).trim(), nm(cell(r, t, 'FTO'))].join('|');
+        var src = String(cell(r, t, 'SOURCE RESPONSE ID') || '').trim() || String(cell(r, t, 'WRITER VERSION') || '').trim() ||
+          ('row-src:' + String(cell(r, t, 'SOURCE ROW') || ''));
+        (byKey[k] = byKey[k] || []).push({ row: t.firstDataRow + i, src: src });
+      });
+      Object.keys(byKey).forEach(function (k) {
+        var g = byKey[k], srcs = {};
+        g.forEach(function (x) { srcs[x.src] = true; });
+        if (g.length > 1 && Object.keys(srcs).length > 1) {
+          res.groups.push(g.map(function (x) { return x.row; }));
+          res.extra += g.length - 1;
+        }
+      });
+    }
+    plan.dupEvidence = res;
+  })();
+
+  // 2. date-shifted evidence rows
+  plan.shifted = shiftDateAffectedRowsV20_8_();
+
+  // 3. evidence rejected ONLY because the catalog row was not APPROVED, whose
+  //    catalog row is APPROVED and active today
+  (function () {
+    var out = [];
+    var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+    var cat = {};
+    try { catalogObjectsV19_(true).forEach(function (c) { cat[c.id] = c; }); } catch (e) {}
+    if (t.ok) t.rows.forEach(function (r, i) {
+      var vr = String(cell(r, t, 'VALIDATION RESULT') || '').trim();
+      if (vr.indexOf('REJECTED') !== 0) return;
+      var reasons = vr.replace(/^REJECTED\s*:\s*/, '').split(/\s*;\s*/).filter(String);
+      if (reasons.length !== 1 || reasons[0] !== 'catalog row is not APPROVED') return;
+      var sid = String(cell(r, t, 'SKILL ID')).trim();
+      var c = cat[sid];
+      if (!c || String(c.status).toUpperCase() !== 'APPROVED' || !c.active) return;
+      out.push({ row: t.firstDataRow + i, eventId: String(cell(r, t, 'EVENT ID') || ''), skillId: sid });
+    });
+    plan.revalidate = out;
+  })();
+
+  // 4. RECORDED queue rows with no sign-off record
+  (function () {
+    var out = [];
+    var q = queueTableV20_1_(), so = readTableV20_1_(TAB.SKILL_SIGNOFF, 4);
+    if (q.ok) {
+      var byReq = {}, byPair = {};
+      if (so.ok) so.rows.forEach(function (r) {
+        if (!String(cell(r, so, 'DECISION ID') || '').trim()) return;
+        var req = String(cell(r, so, 'REQUEST ID') || '').trim();
+        if (req) byReq[req] = true;
+        byPair[nm(cell(r, so, 'TRAINEE')) + '||' + String(cell(r, so, 'SKILL ID')).trim()] = true;
+      });
+      q.rows.forEach(function (r, i) {
+        if (!String(cell(r, q, 'TRAINEE') || '').trim()) return;
+        if (String(cell(r, q, 'RECORD STATUS')).trim() !== 'RECORDED') return;
+        var req = String(cell(r, q, 'REQUEST ID') || '').trim();
+        if (req && byReq[req]) return;
+        var pair = nm(cell(r, q, 'TRAINEE')) + '||' + String(cell(r, q, 'SKILL ID')).trim();
+        out.push({ row: q.firstDataRow + i, requestId: req, skillId: String(cell(r, q, 'SKILL ID')).trim(),
+                   pairHasSignoff: !!byPair[pair] });
+      });
+    }
+    plan.phantomRecorded = out;
+  })();
+
+  // 5. closed decision-queue items with no matching decision record
+  (function () {
+    var out = [];
+    var sh = getSheetOrNullV20_1_(TAB.QUEUE);
+    var dec = readTableV20_1_(TAB.DECISIONS, 4);
+    var decs = [];
+    if (dec.ok) dec.rows.forEach(function (r) {
+      var ts = parseDateSafeV20_1_(r[0]);
+      decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0 });
+    });
+    if (sh && sh.getLastRow() >= 5) {
+      sh.getRange(5, 1, sh.getLastRow() - 4, 9).getValues().forEach(function (r, i) {
+        var who = nm(r[DQ_COL_V20_8.TRAINEE]);
+        if (!who) return;
+        var decision = String(r[DQ_COL_V20_8.DECISION] || '').trim();
+        var closed = decision || /^CLOSED$/i.test(String(r[DQ_COL_V20_8.STATUS] || '').trim());
+        if (!closed) return;
+        var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
+        var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
+        var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
+        var match = decs.some(function (d) {
+          return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since;
+        });
+        if (match) return;
+        out.push({ row: 5 + i, item: item.split(':')[0].trim(),
+          bySystem: /trainee released/i.test(decision) || String(r[DQ_COL_V20_8.DECIDED_BY] || '').trim() === 'System' });
+      });
+    }
+    plan.unbackedClosures = out;
+  })();
+
+  // 6. checkbox padding on 20 SKILL VALIDATION QUEUE
+  (function () {
+    var q = getSheetOrNullV20_1_(TAB.SKILL_VALIDATION);
+    plan.padding = { lastReal: 0, lastRow: 0, rows: 0 };
+    if (!q) return;
+    var lastReal = lastRealRowV20_8_(q, 4), lastRow = q.getLastRow();
+    plan.padding = { lastReal: lastReal, lastRow: lastRow, rows: Math.max(lastRow - lastReal, 0) };
+  })();
+  return plan;
+}
+
+/** READ-ONLY: every proposed historical correction, for human approval.
+ *  Writes nothing, sends nothing, changes nothing. */
+function reconciliationPreviewV20_8() {
+  var deny8 = editorOnlyV20_8_('reconciliationPreviewV20_8'); if (deny8) return deny8;
+  var p = reconciliationPlanV20_8_();
+  var rowsOf = function (list, n) {
+    return list.slice(0, n || 15).join(', ') + (list.length > (n || 15) ? ', ... (' + list.length + ' in all)' : '');
+  };
+  var groupsOf = function (g) {
+    return g.groups.slice(0, 12).map(function (x) { return 'keep ' + x[0] + ' / review ' + x.slice(1).join(' ') ; })
+      .join('; ') + (g.groups.length > 12 ? '; ... (' + g.groups.length + ' groups)' : '');
+  };
+  var L = ['RECONCILIATION PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED', ''];
+  L.push('Each item is a PROPOSAL for a person to approve. None of it is applied by this tool.');
+  L.push('');
+  L.push('1. DUPLICATE ROWS  (settle through the approved settlement flow; never delete a record)');
+  [['03 SELF-REFLECTION RAW', p.dupReflect], ['16 DECISIONS RAW', p.dupDecisions],
+   ['19 SKILL EVIDENCE LOG (same event from two ingestions)', p.dupEvidence], ['17 TRAINEE ARCHIVE', p.dupArchive]]
+    .forEach(function (x) {
+      L.push('   ' + x[0] + ' : ' + (x[1].ok ? x[1].extra + ' extra row(s) in ' + x[1].groups.length + ' group(s)' : 'tab not found'));
+      if (x[1].ok && x[1].groups.length) L.push('      ' + groupsOf(x[1]));
+    });
+  L.push('');
+  L.push('2. EVIDENCE SHIFT DATE ONE DAY EARLY : ' + p.shifted.length + ' row(s) on ' + TAB.SKILL_EVIDENCE);
+  if (p.shifted.length) L.push('      rows ' + rowsOf(p.shifted.map(function (x) { return x.row; })) +
+    '  (details: skillShiftDateReportV20_8())');
+  L.push('      Proposed: append superseding rows with the date the form held, after approval.');
+  L.push('');
+  L.push('3. REJECTED ONLY FOR "catalog row is not APPROVED", NOW APPROVED : ' + p.revalidate.length + ' row(s)');
+  if (p.revalidate.length) L.push('      rows ' + rowsOf(p.revalidate.map(function (x) { return x.row; })));
+  L.push('      Proposed: re-validate against today\'s criteria and APPEND new events; needs Training');
+  L.push('      Division approval. Clinical criteria are unchanged.');
+  L.push('');
+  var noPair = p.phantomRecorded.filter(function (x) { return !x.pairHasSignoff; }).length;
+  L.push('4. RECORDED QUEUE ROWS WITH NO SIGN-OFF RECORD FOR THEIR REQUEST : ' + p.phantomRecorded.length +
+    ' (' + noPair + ' with no sign-off for that trainee and skill at all)');
+  if (p.phantomRecorded.length) L.push('      ' + TAB.SKILL_VALIDATION + ' rows ' + rowsOf(p.phantomRecorded.map(function (x) { return x.row; })));
+  L.push('      Proposed: human review of each; nothing is re-recorded automatically.');
+  L.push('');
+  var sys = p.unbackedClosures.filter(function (x) { return x.bySystem; }).length;
+  L.push('5. CLOSED DECISION-QUEUE ITEMS WITH NO MATCHING 16 DECISIONS RAW RECORD : ' + p.unbackedClosures.length +
+    (sys ? ' (' + sys + ' closed by the system when the trainee was released)' : ''));
+  if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
+  L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
+  L.push('');
+  L.push('6. CHECKBOX PADDING ON ' + TAB.SKILL_VALIDATION + ' : ' + p.padding.rows + ' row(s) below the last real row (' +
+    p.padding.lastReal + ') hold only an unticked RECORD box (sheet reports last row ' + p.padding.lastRow + ').');
+  L.push('      Proposed: remove those checkboxes (no data) after approval. v20.8 no longer appends below them.');
+  L.push('');
+  L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;

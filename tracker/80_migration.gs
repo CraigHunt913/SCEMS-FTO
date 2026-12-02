@@ -124,6 +124,7 @@ function previewMigrationV20_1() {
 /** THE APPLY STEP. Requires the literal confirmation token. Additive
  *  only; verifies each step and reports it. */
 function applyMigrationV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyMigrationV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'APPLY V20_1') {
     return 'Not run. Review previewMigrationV20_1(), then call applyMigrationV20_1("APPLY V20_1").';
   }
@@ -162,9 +163,13 @@ function applyMigrationV20_1(confirmToken) {
     if (back) done.push('backfilled ' + back + ' queue REQUEST ID(s)');
     var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
     if (q.ok && q.col['RECORD'] !== undefined) {
-      var rows = Math.max(q.sheet.getMaxRows() - 4, 1);
-      q.sheet.getRange(5, q.col['RECORD'] + 1, rows, 1).insertCheckboxes();
-      done.push('armed RECORD checkboxes on the queue');
+      // v20.8 (B-15): real rows only. Arming every physical row made each
+      // unticked box count as data, and appends landed below ~2,000 of them.
+      var realRows = lastRealRowV20_8_(q.sheet, 4, q.rows) - 4;
+      if (realRows > 0) {
+        q.sheet.getRange(5, q.col['RECORD'] + 1, realRows, 1).insertCheckboxes();
+        done.push('armed RECORD checkboxes on ' + realRows + ' queue row(s)');
+      }
     }
 
     var an = getSheetOrNullV20_1_(TAB.ANALYTICS);
@@ -271,6 +276,7 @@ function migrationRollbackNotesV20_1() {
 /** Removes ONLY the four migration-created sheets, ONLY when marked and
  *  ONLY when they contain no data rows. */
 function removeMigrationSheetsV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('removeMigrationSheetsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'REMOVE EMPTY V20_1 SHEETS') {
     return 'Not run. Call removeMigrationSheetsV20_1("REMOVE EMPTY V20_1 SHEETS").';
   }

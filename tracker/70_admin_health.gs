@@ -115,7 +115,12 @@ function safeEnsureSystemSheetV20_1_(name, rows, cols, anchorHeader, headers) {
   if (!sh) { sh = S.insertSheet(name); created = true; }
   ensureSheetCapacityV19_(sh, rows, cols);
   var a4 = String(sh.getRange('A4').getValue() || '').trim();
-  if (!created && a4 && a4 !== anchorHeader) {
+  // v20.8 (A-R12): the display label renameHeadersV20_4 writes ("Ready since"
+  // for READY DATE) is the same column, not a mismatch.
+  var a4Canon = canonicalHeaderV20_4_(a4, name);
+  var anchorOk = a4 === anchorHeader || a4.toUpperCase() === String(anchorHeader).toUpperCase() ||
+    (a4Canon && a4Canon.toUpperCase() === String(anchorHeader).toUpperCase());
+  if (!created && a4 && !anchorOk) {
     systemLog_('BLOCKER', 'HEADER MISMATCH — SHEET NOT TOUCHED',
       name + ' A4 reads "' + a4 + '", expected "' + anchorHeader +
       '". v20.1 never clears on mismatch. Repair the header row or run previewMigrationV20_1().');
@@ -155,6 +160,7 @@ function buildSkillValidationQueueV19_() {
 /** Safe install: ensures the three system sheets and layouts exist.
  *  Contains no purge step and no destructive path. */
 function installSkillsV19() {
+  var deny8 = editorOnlyV20_8_('installSkillsV19'); if (deny8) return deny8;
   return withScriptLockV20_1_('installSkillsV19', 30000, function () {
     buildSkillEvidenceLogV19_();
     buildSkillSignoffLogV19_();
@@ -194,6 +200,7 @@ function purgeExamples() {
 /** ZZ TEST cleanup: preview first; delete only rows whose trainee/name
  *  field begins with the ZZ TEST prefix. Never touches other rows. */
 function purgeTestRows(confirmToken) {
+  var deny8 = editorOnlyV20_8_('purgeTestRows'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('DELETE TEST ROWS');
   if (denyV20_2) return denyV20_2;
   var targets = [
@@ -345,6 +352,7 @@ function verifyPortalV20_1() {
  *  leadership surfaces visible. Hiding is usability, not security —
  *  security is the editor list, reported by permissionsAuditV20_1(). */
 function applyOperationalTabsV20_1() {
+  var deny8 = editorOnlyV20_8_('applyOperationalTabsV20_1'); if (deny8) return deny8;
   var S = ss();
   var visible = ['HOME', TAB.MASTER, TAB.SKILL_VALIDATION, TAB.TRAINEE_SKILLS,
                  TAB.CATALOG, TAB.QUEUE, TAB.AUDIT];
@@ -941,7 +949,10 @@ function previewEngineRepairV20_6() { return engineRepairV20_6_(''); }
  *  near a record, a name, or an address — the twenty-three columns beside it
  *  recalculate on their own once the key is right, and so do the seven tabs
  *  downstream. */
-function applyEngineRepairV20_6(confirmToken) { return engineRepairV20_6_(confirmToken); }
+function applyEngineRepairV20_6(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyEngineRepairV20_6'); if (deny8) return deny8;
+  return engineRepairV20_6_(confirmToken);
+}
 
 function engineRepairV20_6_(confirmToken) {
   var TOKEN = 'REPAIR THE ENGINE KEY COLUMN';

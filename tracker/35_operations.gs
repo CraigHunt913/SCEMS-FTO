@@ -122,6 +122,12 @@ function decisionAlerts(v) {
     var sigs = signaturesOnFileV19_(trainee, itemType, openedMs);
     var haveTraining = !!sigs[DUAL_ROLE_TRAINING_V19];
     var haveMedical  = !!sigs[DUAL_ROLE_MEDICAL_V19];
+    if (sigs.sameFiler) {
+      // v20.8: one person filed under both roles. That is one key, not two.
+      systemLog_('WARN', 'PARAMEDIC RELEASE : SAME FILER FOR BOTH ROLES',
+        trainee + ' | ' + filedBy + ' filed as both ' + DUAL_ROLE_TRAINING_V19 + ' and ' +
+        DUAL_ROLE_MEDICAL_V19 + '; counted once');
+    }
 
     if (haveTraining && haveMedical) {
       if (qRow > 0) {
@@ -177,6 +183,28 @@ function decisionAlerts(v) {
     systemLog_('WARN', 'PARAMEDIC RELEASE : AWAITING SECOND SIGNATURE',
       trainee + ' | have ' + role + ' | need ' + missingRole);
     return;
+  }
+
+  // ---------- clinical disagreement : the Medical Director decides ----------
+  // evalAlerts tells the Medical Director "Your decision governs per the FTO
+  // Guide" and raises a "Medical Director review" item. v20.8: only a filing
+  // in the Medical Director role closes that item; any other filing is kept
+  // on 16 DECISIONS RAW, the item stays open, and the Medical Director is told.
+  if (key === 'Clinical' && qRow > 0) {
+    var itemText = String(S.getSheetByName(TAB.QUEUE).getRange(qRow, 3).getValue() || '');
+    if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
+      systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
+        trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
+      sendMail(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+        'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
+        'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
+        filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
+        '\n\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
+        'The 72-hour Decision Queue item stays OPEN until the Medical Director files on the\n' +
+        'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
+        'Their filing is kept on 16 DECISIONS RAW.');
+      return;
+    }
   }
 
   // ---------- everything else, unchanged behaviour ----------
@@ -268,6 +296,7 @@ function weeklyRollup() {
 
 /* ---- ported from zz (effective winner) ---- */
 function modernHome() {
+  var deny8 = editorOnlyV20_8_('modernHome'); if (deny8) return deny8;
   var S = ss();
   var old = S.getSheetByName('HOME');
   if (old) {
@@ -421,6 +450,7 @@ function modernHome() {
 
 /* ---- ported from zz (effective winner) ---- */
 function installRosterBoard() {
+  var deny8 = editorOnlyV20_8_('installRosterBoard'); if (deny8) return deny8;
   var S = ss();
   var h = S.getSheetByName('HOME');
   if (!h) return;
@@ -444,7 +474,11 @@ function installRosterBoard() {
 
   for (var i = 0; i < 40; i++) {
     var er = 5 + i, br = 31 + i;
-    var A = E + '!$A$' + er;
+    // v20.8: a row whose human-set status is inactive (Cleared, Closed,
+    // released, withdrawn, archived) is blank on the ACTIVE board. Same test
+    // as INACTIVE_STATUS_RE_V20_8.
+    var A = 'IF(REGEXMATCH(LOWER(' + E + '!$F$' + er + '&""),"closed|released|cleared|independent|withdraw|archiv"),"",' +
+            E + '!$A$' + er + ')';
     h.getRange(br, 2, 1, 7).setBackground('#ffffff')
       .setBorder(false, false, false, false, false, true, HAIR, SpreadsheetApp.BorderStyle.SOLID);
     h.getRange(br, 2).setFormula('=IF(' + A + '="","",' + A + ')')
@@ -1342,13 +1376,16 @@ function refreshSkillValidationQueueV19_() {
 
   var matrixRows = matrix.getLastRow() >= 5
     ? matrix.getRange(5, 1, matrix.getLastRow() - 4, 20).getValues() : [];
-  var queueRows = queue.getLastRow() >= 5
-    ? queue.getRange(5, 1, queue.getLastRow() - 4, 13).getValues() : [];
+  // v20.8 (B-15): read real rows only; checkbox padding below them is not data.
+  var queueLast = lastRealRowV20_8_(queue, 4);
+  var queueRows = queueLast >= 5
+    ? queue.getRange(5, 1, queueLast - 4, 13).getValues() : [];
   var catalogById = catalogMapsV19_(true).byId;
 
   var open = {}, readyKeys = {};
   queueRows.forEach(function (r, i) {
-    var key = String(r[1]) + '||' + String(r[2]);
+    // v20.8 (A-R09): the same join key as the matrix rebuild (normalised name).
+    var key = normalizeNameV20_1_(r[1]) + '||' + String(r[2]).trim();
     if (String(r[11]) === 'OPEN') open[key] = i + 5;
   });
 
@@ -1358,7 +1395,7 @@ function refreshSkillValidationQueueV19_() {
     if (readiness !== 'READY FOR VALIDATION' &&
         readiness !== 'SIGNED OFF - REVIEW REQUIRED' &&
         readiness !== 'LEGACY SIGN-OFF REVIEW REQUIRED') return;
-    var key = String(r[0]) + '||' + String(r[9]);
+    var key = normalizeNameV20_1_(r[0]) + '||' + String(r[9]).trim();
     readyKeys[key] = true;
     if (open[key]) return;
     var catalog = catalogById[String(r[9])] || {};
@@ -1373,7 +1410,7 @@ function refreshSkillValidationQueueV19_() {
   sweepStaleQueueRowsV20_2_(queue, open, readyKeys, matrixRows.length, queueRows);
 
   if (add.length) {
-    var start = Math.max(queue.getLastRow() + 1, 5);
+    var start = Math.max(lastRealRowV20_8_(queue, 4) + 1, 5);
     var needed = start + add.length - 1;
     if (queue.getMaxRows() < needed) {
       queue.insertRowsAfter(queue.getMaxRows(), needed - queue.getMaxRows() + 20);
@@ -1381,6 +1418,7 @@ function refreshSkillValidationQueueV19_() {
     var target = queue.getRange(start, 1, add.length, 13);
     target.clearDataValidations();
     target.setValues(add);
+    armQueueRecordBoxesV20_8_(queue, start, add.length);
     systemLog_('INFO', 'SKILL VALIDATION QUEUE APPEND',
       add.length + ' row(s) added starting at row ' + start + '.');
   }
@@ -1509,8 +1547,10 @@ function armQueueValidationV20_(sheet) {
 /** Sorts the queue body by trainee, then skill. */
 function sortQueueByTraineeV20_(sheet) {
   var q = sheet || ss().getSheetByName(TAB.SKILL_VALIDATION);
-  if (!q || q.getLastRow() < 6) return;
-  var n = q.getLastRow() - 4;
+  if (!q) return;
+  var lastReal = lastRealRowV20_8_(q, 4);   // v20.8: never sort the checkbox padding in
+  if (lastReal < 6) return;
+  var n = lastReal - 4;
   var width = Math.max(q.getLastColumn(), QUEUE_REVIEW_COL_V20);
   q.getRange(5, 1, n, width).sort([
     { column: 12, ascending: true },   // OPEN before RECORDED
@@ -1694,6 +1734,7 @@ function skillAuditFindingsV20_() {
 /* ---- ported from zz (effective winner) ---- */
 /** Adds the REVIEW column. Run once. */
 function setupQueueReviewV20() {
+  var deny8 = editorOnlyV20_8_('setupQueueReviewV20'); if (deny8) return deny8;
   var q = ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q) return 'Validation queue not found.';
 
@@ -1941,7 +1982,7 @@ function evalAlerts(v) {
     sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.MD_EMAIL,
       'Clinical Readiness Disagreement : ' + t + ' : Medical Director Review',
       'Filed by ' + fto + ' on ' + dt + '.\nStrength noted: ' + v[EV.STRENGTH] + '\nImprovement noted: ' + v[EV.IMPROVE] + '\nYour decision governs per the FTO Guide.');
-    queueAdd(t, 'Clinical disagreement : Medical Director review');
+    queueAdd(t, 'Clinical disagreement : Medical Director review', DUAL_ROLE_MEDICAL_V19);
   }
   if (v[EV.NRT] === 'Yes') {
     sendMail(CONFIG.TCO_EMAIL,
@@ -1991,15 +2032,17 @@ function urgentAlerts(v) {
 }
 
 /* ---- ported from master (effective winner) ---- */
-function queueAdd(trainee, type) {
+function queueAdd(trainee, type, owner) {
   // First empty row inside the seeded 300-row queue; never append outside its formulas.
+  // v20.8: the owner is the person the item waits on. A Medical Director review
+  // belongs to the Medical Director; everything else stays with the Division Chief.
   var q = ss().getSheetByName(TAB.QUEUE);
   if (!q) throw new Error('Decision Queue is missing.');
   var colA = q.getRange(5, 1, 296, 1).getValues();
   for (var i = 0; i < colA.length; i++) {
     if (!colA[i][0]) {
       var row = 5 + i;
-      q.getRange(row, 1, 1, 4).setValues([[new Date(), trainee, type, 'Division Chief of Training']]);
+      q.getRange(row, 1, 1, 4).setValues([[new Date(), trainee, type, owner || 'Division Chief of Training']]);
       q.getRange(row, 5).setFormula('=IF(A' + row + '="","",A' + row + '+3)');
       return;
     }
@@ -2097,17 +2140,19 @@ function dailyChecks() {
   var q = S.getSheetByName(TAB.QUEUE);
   var qv = q.getRange(5, 1, 296, 6).getValues();
   var today = new Date(); today.setHours(0, 0, 0, 0);
-  var breached = [];
+  var breached = [], mdBreached = false;
   qv.forEach(function (r) {
     var trainee = r[1], due = r[4], decision = r[5];
     if (!trainee || decision) return;
     if (due instanceof Date && due < today) {
       breached.push(trainee + ' : ' + r[2] + ' : was due ' +
         Utilities.formatDate(due, 'America/New_York', 'MM/dd'));
+      // v20.8: a Medical Director item's breach goes to the Medical Director too.
+      if (/medical director/i.test(String(r[2] || '')) || /medical director/i.test(String(r[3] || ''))) mdBreached = true;
     }
   });
   if (breached.length) {
-    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS,
+    sendMail(CONFIG.TCO_EMAIL + ',' + CONFIG.SUPERVISOR_EMAILS + (mdBreached ? ',' + CONFIG.MD_EMAIL : ''),
       'BREACH : 72-Hour Decision Window Missed : ' + breached.length + ' Item(s)',
       'These Decision-Required items are past their 72-hour window with no documented decision. The 72-hour promise is the credibility of the reporting system.\n\n' +
       breached.join('\n') + '\n\nFile the decision through the Decision Record form today.');
@@ -2168,7 +2213,9 @@ function dailyChecks() {
   }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
-  try { homeCountersV20_1(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
+  // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt
+  // only by interactive menu actions, so it kept showing items closed months ago.
+  try { refreshHomeNowV20_1(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }
 }
 
 /* ---- ported from master (effective winner) ---- */

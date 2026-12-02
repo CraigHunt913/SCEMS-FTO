@@ -47,13 +47,88 @@ var OPERATOR_PROP_V20_2 = 'SCEMS_OPERATOR_EMAIL';
  *  at decision time and treating it as authority. */
 var IDENTITY_TIERS_V20_2 = ['ACTIVE', 'EFFECTIVE', 'OPERATOR'];
 
+/* ---------------------------------------------------------------- *
+ *  Execution context  (v20.8)
+ *
+ *  The tracker is also deployed as a web app (doGet). Every HtmlService
+ *  page a web app serves carries google.script.run, and google.script.run
+ *  can call ANY function in this project whose name does not end in an
+ *  underscore: goLive, setOperatorAccountV20_2, the apply/repair runners,
+ *  all of them. When that deployment executes as its owner, a visitor the
+ *  platform does not name has an empty active user and the owner as the
+ *  effective user, so the EFFECTIVE tier used to answer "the owner" and
+ *  every role gate passed.
+ *
+ *  Apps Script has no call that says "this execution came from
+ *  google.script.run", so trust is established positively instead:
+ *    UI       SpreadsheetApp.getUi() answers only inside the spreadsheet
+ *             (a menu click or dialog). Only an editor of the spreadsheet
+ *             gets there, and an editor can already open the script.
+ *    TRIGGER  set for the length of an installable-trigger execution whose
+ *             event carried real platform objects (google.script.run can
+ *             only send plain data, never a Range).
+ *    EDITOR   the platform names the person and it is the account the
+ *             script runs as (active user non-empty and equal to the
+ *             effective user): the owner in the script editor, or anyone
+ *             running under their own authority.
+ *  A web request is none of these, so it can never borrow the owner.
+ * ---------------------------------------------------------------- */
+
+/** Set by a genuine installable-trigger entry point for its own execution
+ *  only (each Apps Script execution starts with fresh globals). '' otherwise. */
+var TRIGGER_CONTEXT_V20_8_ = '';
+
+/** True when a spreadsheet UI is present (menu, dialog, sidebar). */
+function uiContextV20_8_() {
+  try { return !!SpreadsheetApp.getUi(); } catch (e) { return false; }
+}
+
+/** The attested tiers (EFFECTIVE, OPERATOR) may be used only where the
+ *  platform puts a human or a genuine trigger behind the call. */
+function attestedTiersAllowedV20_8_() {
+  return !!TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_();
+}
+
+/** Editor-only / destructive entry points call this first.
+ *  Returns '' when the caller is trusted, else the refusal (logged).
+ *  Allowed: the owner in the script editor (active user non-empty and equal
+ *  to the effective user), a menu click inside the spreadsheet, or a
+ *  genuine trigger execution. Refused: everything else, which includes any
+ *  web-app visitor calling the function through google.script.run. */
+function editorOnlyV20_8_(fnName) {
+  var a = '', f = '';
+  try { a = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
+  try { f = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e2) {}
+  if (a && f && a === f) return '';
+  if (TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_()) return '';
+  var msg = 'REFUSED : ' + fnName + '\n\n' +
+    'This is an editor-only action. Run it from the script editor as the\n' +
+    'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
+    'from the web app or by an unnamed caller. Nothing was changed.';
+  try {
+    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', fnName + ' | active ' + (a || '(none)') +
+      ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
+      ' | no spreadsheet UI, no trigger');
+  } catch (e3) {}
+  Logger.log(msg);
+  return msg;
+}
+
 /** Resolves who is acting. Returns { email, tier, verified, note }.
- *  email is '' only when nothing could identify the session at all. */
+ *  email is '' only when nothing could identify the session at all.
+ *  v20.8: the attested tiers are not consulted outside a spreadsheet UI or
+ *  a genuine trigger, so a web request can never resolve to the owner. */
 function identityV20_2_() {
   var e1 = '';
   try { e1 = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   if (e1) {
     return { email: e1, tier: 'ACTIVE', verified: true, note: '' };
+  }
+
+  if (!attestedTiersAllowedV20_8_()) {
+    return { email: '', tier: '', verified: false,
+      note: 'the platform named nobody, and this is not a spreadsheet menu or a trigger ' +
+            '(for example a web-app request), so the script owner is not used as the actor' };
   }
 
   var e2 = '';
@@ -96,6 +171,7 @@ function identityStampV20_2_(id) {
  *  does not restore the v20.1 hole, which let anyone who typed "Medical
  *  Director" into a cell sign off a clinical competency. */
 function setOperatorAccountV20_2(email) {
+  var deny8 = editorOnlyV20_8_('setOperatorAccountV20_2'); if (deny8) return deny8;
   var e = String(email || '').trim().toLowerCase();
   if (!e) {
     var cur = PropertiesService.getScriptProperties().getProperty(OPERATOR_PROP_V20_2) || '(none)';
@@ -142,6 +218,18 @@ var ACTION_ROLES_V20_2 = Object.freeze({
   'PROTECT RECORD TABS':    ['PROGRAM_DIRECTOR', 'TRAINING_DIVISION'],
   'DELETE TEST ROWS':       ['PROGRAM_DIRECTOR']
 });
+
+/** One line saying where alerts are going right now. Read-only. */
+function deliveryModeBannerV20_8_() {
+  var stored = '(unreadable)';
+  try { stored = PropertiesService.getScriptProperties().getProperty(LIVE_FLAG_KEY) || '(never set)'; } catch (e) {}
+  if (isTestMode_()) {
+    return '*** DELIVERY MODE : TEST *** Every alert, digest and status card goes ONLY to ' +
+      CONFIG.TEST_INBOX + '. Nobody else receives anything (stored flag: ' + stored + '). ' +
+      'Whether to go live is a leadership decision; this check does not change it.';
+  }
+  return 'DELIVERY MODE : LIVE. Alerts go to the real recipients (stored flag: ' + stored + ').';
+}
 
 /** Writes one row to the access log, and always to the system log. The access
  *  log may not exist before migration; that must never lose the entry. */
@@ -767,7 +855,11 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only', ''];
+  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only'];
+  // v20.8 (A-R10): the delivery mode is the first thing on the page, every
+  // time, whatever else is listed. Reporting only: this check never changes it.
+  L.push(deliveryModeBannerV20_8_());
+  L.push('');
   if (!items.length) {
     L.push('CLEAR. Nothing needs you.');
   } else {

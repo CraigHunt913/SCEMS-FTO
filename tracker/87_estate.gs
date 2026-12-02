@@ -177,6 +177,7 @@ function formEstateReport() {
  * Never trashes. Never touches a live FORM_IDS form. Safe to run twice.
  */
 function archiveFormCopies(confirmToken) {
+  var deny8 = editorOnlyV20_8_('archiveFormCopies'); if (deny8) return deny8;
   return archiveFormCopiesV20_6_(confirmToken);
 }
 
@@ -386,11 +387,10 @@ function decisionQueueHeaderGapV20_6_() {
   var sh = getSheetOrNullV20_1_(TAB.QUEUE);
   if (!sh) return { missing: true, gap: false };
   var headers = sh.getRange(4, 1, 1, Math.max(sh.getLastColumn(), 14)).getValues()[0];
-  var blankD = String(headers[3] || '').trim() === '';
-  var hasOwner = headers.some(function (h) {
-    return String(h || '').trim().toUpperCase() === 'OWNER';
-  });
-  return { missing: false, gap: blankD && !hasOwner };
+  // v20.8 (A-R04): also catches the live shape - OWNER named, E blank, every
+  // later label one column right - which the old blank-D test missed.
+  var lay = decisionQueueLayoutV20_8_(headers);
+  return { missing: false, gap: lay.shape !== 'aligned', shape: lay.shape };
 }
 
 /**
@@ -452,9 +452,9 @@ function estateHealthItemsV20_6_() {
     var gap = decisionQueueHeaderGapV20_6_();
     if (gap.gap) {
       add('WARN',
-        'Decision queue header row has a blank column that shifts every label to its left. ' +
-        'Anything reading by header name is reading a neighbour.',
-        'repairDecisionQueueHeaderV20_4');
+        'Decision queue header row is misaligned (' + gap.shape + '): labels do not sit over their data. ' +
+        'Anything reading by header name is reading a neighbour. Preview the header-only fix.',
+        gap.shape === 'shifted-after-owner' ? 'previewDecisionQueueHeaderV20_8' : 'repairDecisionQueueHeaderV20_4');
     }
   } catch (e5) {}
 

@@ -43,7 +43,7 @@ function openQueueRowV19_(trainee, key) {
   if (!q) return -1;
   var rows = q.getRange(5, 1, 296, 6).getValues();
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][1]) === String(trainee) && !rows[i][5] &&
+    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !rows[i][5] &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
@@ -52,9 +52,15 @@ function openQueueRowV19_(trainee, key) {
 function needsDualSignoffV19_(trainee, itemType) {
   if (String(itemType) !== 'Advancement review') return false;
   var rec = traineeRecordV19_(trainee);
-  if (!rec) return false;
-  if (DUAL_SIGNOFF_LEVELS_V19.indexOf(rec.level) < 0) return false;
-  return rec.phase === DUAL_SIGNOFF_PHASE_V19;
+  // v20.8: fail CLOSED. If the trainee cannot be found, nobody can say the
+  // release is not a two-key one, so it is treated as one. It used to return
+  // false here, which let one signature close a Paramedic release whenever a
+  // name differed by a space or sat below master row 44.
+  if (!rec) return true;
+  var lvl = normalizeNameV20_1_(rec.level);
+  var dualLevel = DUAL_SIGNOFF_LEVELS_V19.some(function (l) { return normalizeNameV20_1_(l) === lvl; });
+  if (!dualLevel) return false;
+  return normalizeNameV20_1_(rec.phase) === normalizeNameV20_1_(DUAL_SIGNOFF_PHASE_V19);
 }
 
 /* ---- ported round 4 : preflight + matrix metric helpers ---- */
@@ -218,6 +224,8 @@ function deciderAuthorityV20_1_(decidedByText) {
 function onSheetEdit(e) {
   try {
     var sh = e.range.getSheet();
+    // v20.8: a real edit event carries a Range; google.script.run cannot send one.
+    TRIGGER_CONTEXT_V20_8_ = 'onSheetEdit';
     var name = sh.getName();
 
     // v20.3: the TRAINEES console owns its own ticks.
@@ -305,6 +313,8 @@ function onSheetEdit(e) {
     }
   } catch (err) {
     systemLog_('ERROR', 'EDIT HANDLER FAILED', String(err));
+  } finally {
+    TRIGGER_CONTEXT_V20_8_ = '';
   }
 }
 
@@ -441,6 +451,7 @@ function statusForDecisionV20_1_(decision) {
 /** Menu action: records every OPEN row whose four fields are complete.
  *  One lock for the batch; sequential, no per-cell storms; per-row report. */
 function recordPendingDecisionsV20_1() {
+  var deny8 = editorOnlyV20_8_('recordPendingDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   var candidates = [];
@@ -605,6 +616,7 @@ function previewStrandedDecisionsV20_1() {
  *  the validated path, preserving the original decider/date/rationale.
  *  Closed-trainee rows are skipped unless explicitly included. */
 function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
+  var deny8 = editorOnlyV20_8_('applyStrandedDecisionsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'RECORD STRANDED') {
     return 'Not run. Call applyStrandedDecisionsV20_1("RECORD STRANDED") after reviewing the preview.';
   }
@@ -660,6 +672,7 @@ var PHASES_V20_1 = ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4'];
 /** Applies an approved advancement atomically: master phase + phase-start
  *  date + assignment history + audit + notification, under one lock. */
 function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale) {
+  var deny8 = editorOnlyV20_8_('applyAdvancementV20_1'); if (deny8) return deny8;
   return withScriptLockV20_1_('applyAdvancement', 30000, function () {
     var resolved = resolveTraineeV20_1_(traineeName);
     if (!resolved.ok || !resolved.record) {
@@ -853,6 +866,7 @@ function previewLinkDecisionsV20_1() {
 /** APPLY: writes each REQUEST ID into its matched legacy sign-off row's
  *  empty REQUEST ID cell. Nothing else changes. */
 function applyLinkDecisionsV20_1(confirmToken) {
+  var deny8 = editorOnlyV20_8_('applyLinkDecisionsV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'LINK LEGACY') {
     return 'Not run. Review previewLinkDecisionsV20_1(), then call applyLinkDecisionsV20_1("LINK LEGACY").';
   }
