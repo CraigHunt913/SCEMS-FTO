@@ -655,6 +655,28 @@ function ftoBoot() {
   ok(/Drive trash/i.test(p.html()) && p.notice() === '', 'a read that finds the tracker unreadable shows that, not the old sheet');
 }
 
+{
+  // p2, to the end: after the read, the FTO leaves the sheet and comes back to it. The draft is still there.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note, typed while the refresh was out.';
+  p.api.run('syncCoachBtn()');
+  r1.fail({ message: 'Service unavailable' });
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  p.api.run(onclickFor(p.notice(), /Show the desk as it is now/));
+  p.api.run('openTrainee(1)');
+  ok(/Second note, typed while the refresh was out\./.test(p.html()),
+     'a note not yet filed is still on the sheet after the desk was read again and the sheet reopened');
+  p.api.run('openTrainee(0)');
+  ok(!/First coaching note/.test(p.html()), 'a note that was filed does not come back');
+}
+
 // ---------------------------------------------------------------- //
 section('review4 UI 5  The Out of date note names its own button, and says when the failure was');
 // ---------------------------------------------------------------- //

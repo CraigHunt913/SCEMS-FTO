@@ -1127,6 +1127,23 @@ function submitCoaching(name){
     })
     .createCoachingV1(name, note);
 }
+/* A coaching note being typed lives on the trainee's entry in the desk
+   (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so
+   a note not yet filed is carried over to them: leaving the sheet after the
+   desk was read again, and coming back, does not empty it. A filed note was
+   cleared before its refresh (clearCoachDraft_), so it does not come back. */
+function keepCoachDrafts_(before, after){
+  var drafts = [];
+  [before && before.trainees, before && before.people, S.ctx ? [S.ctx] : null].forEach(function(list){
+    (list || []).forEach(function(p){ if (p && p.name && p.coachDraft) drafts.push(p); });
+  });
+  if (!drafts.length) return;
+  [after && after.trainees, after && after.people].forEach(function(list){
+    (list || []).forEach(function(p){
+      drafts.forEach(function(d){ if (p && !p.coachDraft && normMatch(p.name, d.name)) p.coachDraft = d.coachDraft; });
+    });
+  });
+}
 function clearCoachDraft_(name, sheet){
   if (sheet) sheet.coachDraft = '';
   // Only this trainee's: the sheet up now may be another's, with a note
@@ -2913,8 +2930,10 @@ function recCard(s, isCurrent){
    on the page is stale any more. */
 function takeRefresh_(r){
   r = r || {};
+  var before = BOOT.data;
   BOOT.viewer = r.viewer || BOOT.viewer;
   BOOT.data = r.data || {};
+  keepCoachDrafts_(before, BOOT.data);
   BOOT.mode = r.mode || BOOT.mode;
   takeMayWrite_(r);
   if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;

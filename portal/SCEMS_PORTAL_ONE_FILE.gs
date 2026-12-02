@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build ad53a76e
+ * Build 6d3404c3
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -13100,6 +13100,26 @@ var PORTAL_PAGE_HTML = [
   "    })\n",
   "    .createCoachingV1(name, note);\n",
   "}\n",
+  "/* A coaching note being typed lives on the trainee's entry in the desk\n",
+  "   (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so\n",
+  "   a note not yet filed is carried over to them: leaving the sheet after the\n",
+  "   desk was read again, and coming back, does not empty it. A filed note was\n",
+  "   cleared before its refresh (clearCoachDraft_), so it does not come back. */\n",
+  "function keepCoachDrafts_(before, after){\n",
+  "  var drafts = [];\n",
+  "  [before && before.trainees, before && before.people, S.ctx ? [S.ctx] : null].forEach(fun",
+  "ction(list){\n",
+  "    (list || []).forEach(function(p){ if (p && p.name && p.coachDraft) drafts.push(p); });",
+  "\n",
+  "  });\n",
+  "  if (!drafts.length) return;\n",
+  "  [after && after.trainees, after && after.people].forEach(function(list){\n",
+  "    (list || []).forEach(function(p){\n",
+  "      drafts.forEach(function(d){ if (p && !p.coachDraft && normMatch(p.name, d.name)) p.c",
+  "oachDraft = d.coachDraft; });\n",
+  "    });\n",
+  "  });\n",
+  "}\n",
   "function clearCoachDraft_(name, sheet){\n",
   "  if (sheet) sheet.coachDraft = '';\n",
   "  // Only this trainee's: the sheet up now may be another's, with a note\n",
@@ -15106,8 +15126,10 @@ var PORTAL_PAGE_HTML = [
   "   on the page is stale any more. */\n",
   "function takeRefresh_(r){\n",
   "  r = r || {};\n",
+  "  var before = BOOT.data;\n",
   "  BOOT.viewer = r.viewer || BOOT.viewer;\n",
   "  BOOT.data = r.data || {};\n",
+  "  keepCoachDrafts_(before, BOOT.data);\n",
   "  BOOT.mode = r.mode || BOOT.mode;\n",
   "  takeMayWrite_(r);\n",
   "  if (r.portalUrl !== undefined) BOOT.portalUrl = r.portalUrl;\n",
@@ -15318,7 +15340,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'ad53a76e';
+var PORTAL_BUILD = '6d3404c3';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
