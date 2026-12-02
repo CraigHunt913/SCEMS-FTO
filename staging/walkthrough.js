@@ -1003,6 +1003,41 @@ async function main() {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
+    /* ---- Interface addition C: a sheet read before an advance does not advance twice ---- */
+    if (dev === 'desktop') {
+      CUR.role = 'division';
+      await step('stale-advance', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+        await as(ctx, page, 'division');
+        if (!(await openPersonByName(page, 'Jamie Rivers'))) { check('people-picker-has-jamie', false, ''); return; }
+        const adv = F(page).getByRole('button', { name: /Advance to Phase 3/ });
+        check('stale-advance-offered', (await adv.count()) === 1, '');
+        if (!(await adv.count())) return;
+        // Jamie is advanced from somewhere else while this sheet is up (the
+        // same server function, called directly, as an older page would).
+        const other = await rpcIn(page, 'advanceTraineePhaseV1', ['Jamie Rivers', 'Staging walkthrough: advanced from another screen.']);
+        check('stale-advance-elsewhere-succeeds', other.ok, JSON.stringify(other).slice(0, 160));
+        await adv.click();
+        await F(page).locator('#adv-why').fill('Staging walkthrough: pressed on the sheet read before that.');
+        const nd = report.dialogs.length;
+        await F(page).locator('#adv-go').click();
+        await idle(page); await idle(page);
+        const said = report.dialogs.slice(nd).map(x => x.message);
+        // Needs the server side of interface addition C (expected phase on advanceTraineePhaseV1).
+        check('stale-advance-refused-as-stale', said.some(m => /is not the phase you were looking at\. Nothing was written\./.test(m)),
+              JSON.stringify(said).slice(0, 240));
+        const m = tabRows(await serverState(ctx), '01 TRAINEE MASTER');
+        const row = m && m.rows.find(r => r[m.col('TRAINEE')] === 'Jamie Rivers');
+        const phase = row ? String(row[m.col('CURRENT PHASE')]) : '?';
+        check('stale-advance-advanced-once', phase === 'Phase 3', 'CURRENT PHASE is now ' + phase);
+        const t = await viewText(page);
+        check('stale-advance-desk-read-again', /Division desk/i.test(t) && !/could not refresh/i.test(t),
+              t.slice(0, 80).replace(/\n/g, ' '));
+        await shot(page, 'stale-advance');
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      });
+    }
+
     /* ---- Interface addition A: the server says whether a write would be accepted ---- */
     if (dev === 'desktop') {
       CUR.role = 'division';

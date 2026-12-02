@@ -522,5 +522,108 @@ section('review3 UI 4  A refresh that succeeds does not take the screen from a p
   ok(!/Desk updated/i.test(p.notice()), 'and gone once they move to another screen');
 }
 
+// ---------------------------------------------------------------- //
+section('Interface addition C  Advance, release and close send what the screen showed');
+// ---------------------------------------------------------------- //
+/* CONTRACT Phase 2d, interface addition C: advanceTraineePhaseV1,
+   releaseTraineeV1 and closeTraineeV1 take the phase / status the page showed
+   as an extra trailing argument; a record that no longer matches is refused
+   with "... is not the phase (status) you were looking at. Nothing was
+   written." The page always supplies it and treats that as a stale refusal. */
+function phase4Boot() {
+  const b = divBoot();
+  Object.assign(b.data.people[0], { name: 'Rosa Quill', level: 'Paramedic', levelKey: 'pmd', phase: 'Phase 4',
+    nextPhase: '', canAdvance: false, releaseReady: true, phase4: true,
+    clearance: { phase4: true, canClear: true, signed: 4, total: 4, gaps: [], warnings: [],
+                 dualAuth: { required: true, division: true, medical: true } } });
+  return b;
+}
+const STALE_PHASE = "Sam Ledger's phase on 01 TRAINEE MASTER changed after this screen was loaded: it is now " +
+  '"Phase 2" (the screen showed "Phase 1"), which is not the phase you were looking at. Nothing was written.';
+const STALE_STATUS = "Rosa Quill's status on 01 TRAINEE MASTER changed after this screen was loaded: it is now " +
+  '"Cleared / Independent" (the screen showed "Active"), which is not the status you were looking at. Nothing was written.';
+{
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  p.node('adv-why').value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+  const a = p.last('advanceTraineePhaseV1').args;
+  ok(a.length === 3 && a[0] === 'Sam Ledger' && a[2] === 'Phase 1', 'advance sends the phase the sheet showed');
+}
+{
+  const p = boot(phase4Boot());
+  p.api.run('openPerson(0)'); p.api.run('openRelease()');
+  p.node('rel-why').value = 'Completed all phases and every required skill.';
+  p.api.run('submitRelease()');
+  const a = p.last('releaseTraineeV1').args;
+  ok(a.length === 3 && a[0] === 'Rosa Quill' && a[2] === 'Active', 'release sends the status the sheet was read with');
+}
+{
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)'); p.api.run('openCloseTrainee()');
+  p.node('close-why').value = 'Resigned from the service.';
+  p.api.run('submitCloseTrainee()');
+  const a = p.last('closeTraineeV1').args;
+  ok(a.length === 3 && a[0] === 'Sam Ledger' && a[2] === 'Active', 'close sends the status too');
+}
+{
+  // A status that is blank on the master is sent as blank; a payload with no status at all (an older
+  // server) sends null, which the server reads as "not supplied".
+  const b = divBoot(); b.data.people[0].status = '';
+  const p = boot(b);
+  p.api.run('openPerson(0)'); p.api.run('openCloseTrainee()');
+  p.node('close-why').value = 'Resigned from the service.';
+  p.api.run('submitCloseTrainee()');
+  ok(p.last('closeTraineeV1').args[2] === '', 'a blank status is sent as blank');
+  const b2 = divBoot(); delete b2.data.people[0].status;
+  const q = boot(b2);
+  q.api.run('openPerson(0)'); q.api.run('openCloseTrainee()');
+  q.node('close-why').value = 'Resigned from the service.';
+  q.api.run('submitCloseTrainee()');
+  ok(q.last('closeTraineeV1').args[2] === null, 'no status from the server is sent as null');
+}
+[['advance', divBoot, 'openAdvance()', 'adv-why', 'submitAdvance()', 'advanceTraineePhaseV1', STALE_PHASE],
+ ['release', phase4Boot, 'openRelease()', 'rel-why', 'submitRelease()', 'releaseTraineeV1', STALE_STATUS],
+ ['close', divBoot, 'openCloseTrainee()', 'close-why', 'submitCloseTrainee()', 'closeTraineeV1',
+  STALE_STATUS.replace('Rosa Quill', 'Sam Ledger')]].forEach(function (c) {
+  ['', 'Exception: '].forEach(function (prefix) {
+    const p = boot(c[1]());
+    p.api.run('openPerson(0)'); p.api.run(c[2]);
+    p.node(c[3]).value = 'A reason that is long enough.';
+    p.api.run(c[4]);
+    p.last(c[5]).fail({ message: prefix + c[6] });
+    const label = c[0] + (prefix ? ' (with "' + prefix.trim() + '")' : '');
+    ok(p.alerts.some(a => /you were looking at\. Nothing was written\./.test(a)), label + ': the refusal is shown');
+    ok(p.api.S.screen === 'main' && p.count('refreshV1') === 1 && /Refreshing/.test(p.html()),
+       label + ': it is a stale refusal - the desk is read again instead of keeping the out-of-date screen');
+    ok(!/queue/i.test(p.html()), label + ': and the refresh does not talk about the sign-off queue');
+    const r = p.last('refreshV1');
+    if (r) r.ok(refreshed(divBoot()));
+    ok(!!r && p.api.S.screen === 'main' && /Division desk/.test(p.html()), label + ': then shows the desk as it is');
+  });
+});
+{
+  // An ordinary refusal of a lifecycle write keeps the screen and the reason (as before).
+  const p = boot(divBoot());
+  p.api.run('openPerson(0)'); p.api.run('openCloseTrainee()');
+  p.node('close-why').value = 'Resigned from the service.';
+  p.api.run('submitCloseTrainee()');
+  p.last('closeTraineeV1').fail({ message: 'Could not open 01 TRAINEE MASTER. Nothing was written.' });
+  ok(p.api.S.screen === 'closeTrainee' && p.nodes['close-why'].value === 'Resigned from the service.' &&
+     p.count('refreshV1') === 0, 'a refusal that is not about a stale screen keeps it, with the reason');
+}
+{
+  const p = boot(divBoot());
+  const yes = [STALE_PHASE, STALE_STATUS, 'Error: ' + STALE_PHASE,
+    'Sam Ledger: that is not the phase you were looking at. Nothing was written.'];
+  const no = ['That is not the phase you were looking at.',                       // nothing about the write
+    'Sam Ledger has 2 open findings. Nothing was written.',
+    'Sam Ledger\'s phase is not the Phase you were looking at. nothing was written.'];
+  ok(yes.every(m => p.api.run('staleRefusal_(' + JSON.stringify(m) + ')') === true),
+     'the contract wording is recognised wherever it sits in the message');
+  ok(no.every(m => p.api.run('staleRefusal_(' + JSON.stringify(m) + ')') === false),
+     'near misses are not');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

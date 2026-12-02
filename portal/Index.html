@@ -1737,6 +1737,13 @@ function paintAdvance(){
   paint(h);
   syncLifeBtns('adv');
 }
+/* Interface addition C: advance, release and close send the phase or status
+   the screen was drawn from, and the server refuses ("... is not the phase
+   you were looking at. Nothing was written.") if the record has moved on -
+   a second press on an out-of-date sheet must not advance, clear or close
+   anyone twice. A value the server never sent goes as null, which it reads
+   as not supplied; a blank one is sent as blank. */
+function shownValue_(v){ return (v === undefined || v === null) ? null : String(v); }
 function submitAdvance(){
   if (writeBlocked_()) return;
   // Captured now: by the time the server answers S.ctx may be another
@@ -1757,11 +1764,13 @@ function submitAdvance(){
     })
     .withFailureHandler(function(e){
       S.busy = false;
+      var msg = (e && e.message) || String(e);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
       if (b) { b.textContent = 'Advance to '+(t.nextPhase||''); }
       syncLifeBtns('adv');
-      alert((e && e.message) || e);
+      alert(msg);
     })
-    .advanceTraineePhaseV1(t.name, why);
+    .advanceTraineePhaseV1(t.name, why, shownValue_(t.phase));
 }
 
 function openRelease(){
@@ -1839,9 +1848,11 @@ function paintRelease(){
 }
 function submitRelease(){
   if (writeBlocked_()) return;
+  var t = S.ctx || {};
+  if (!t.name) return;
   var why = (el('rel-why') && el('rel-why').value || '').trim();
   if (why.length < 8) { alert('Type why they are cleared for independent partner duty.'); return; }
-  if (!confirm('Clear '+((S.ctx&&S.ctx.name)||'this trainee')+' for independent partner duty? This cannot be undone from Field Training.')) return;
+  if (!confirm('Clear '+(t.name||'this trainee')+' for independent partner duty? This cannot be undone from Field Training.')) return;
   beginWrite_();
   var b = el('rel-go');
   if (b) { b.disabled = true; b.textContent = 'Clearing…'; }
@@ -1854,11 +1865,13 @@ function submitRelease(){
     })
     .withFailureHandler(function(e){
       S.busy = false;
+      var msg = (e && e.message) || String(e);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
       if (b) { b.textContent = 'Clear for independent partner duty'; }
       syncLifeBtns('rel');
-      alert(e.message||e);
+      alert(msg);
     })
-    .releaseTraineeV1(S.ctx.name, why);
+    .releaseTraineeV1(t.name, why, shownValue_(t.status));
 }
 
 function openCloseTrainee(){
@@ -1881,9 +1894,11 @@ function paintCloseTrainee(){
 }
 function submitCloseTrainee(){
   if (writeBlocked_()) return;
+  var t = S.ctx || {};
+  if (!t.name) return;
   var why = (el('close-why') && el('close-why').value || '').trim();
   if (why.length < 8) { alert('Type why training is ending.'); return; }
-  if (!confirm('Close '+((S.ctx&&S.ctx.name)||'this trainee')+' out of training? They will stop getting Monday updates.')) return;
+  if (!confirm('Close '+(t.name||'this trainee')+' out of training? They will stop getting Monday updates.')) return;
   beginWrite_();
   var b = el('close-go');
   if (b) { b.disabled = true; b.textContent = 'Closing…'; }
@@ -1896,11 +1911,13 @@ function submitCloseTrainee(){
     })
     .withFailureHandler(function(e){
       S.busy = false;
+      var msg = (e && e.message) || String(e);
+      if (staleRefusal_(msg)) return refreshAfterStale_(msg);
       if (b) { b.textContent = 'End training / close'; }
       syncLifeBtns('close');
-      alert(e.message||e);
+      alert(msg);
     })
-    .closeTraineeV1(S.ctx.name, why);
+    .closeTraineeV1(t.name, why, shownValue_(t.status));
 }
 
 function syncLifeBtns(kind){
@@ -2208,13 +2225,17 @@ function syncDecideBtns(){
    Matched as portal/91_Record.gs words them: from the start of the message,
    case and all. Other refusals ("Could not open or create 21 SKILL SIGN-OFF
    LOG, so nothing was written") change nothing about the row, so they keep
-   the screen and the typed reason. */
+   the screen and the typed reason. Advance, release and close (interface
+   addition C, portal/92_Lifecycle.gs) are refused with the contract's words
+   after the trainee's name and both values, so those are matched wherever
+   they sit in the message. */
 var STALE_REFUSALS_ = [
   /^That row is .+, not OPEN\. Nothing was written\./,
   /^A decision is already on that row \(/,
   /^Request .+ already has a permanent sign-off on /,
   /^That is not the row you were looking at any more/,
-  /^That skill is already SIGNED OFF on the matrix\./
+  /^That skill is already SIGNED OFF on the matrix\./,
+  /is not the (?:phase|status) you were looking at\. Nothing was written\./
 ];
 function staleRefusal_(msg){
   var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');
@@ -2222,9 +2243,9 @@ function staleRefusal_(msg){
   return false;
 }
 function refreshAfterStale_(msg){
-  alert(msg + '\n\nThe desk will now reload to show the queue as it is.');
+  alert(msg + '\n\nThe desk will now reload to show it as it is now.');
   S.screen = 'main';
-  paint(hero('Division desk', 'Refreshing…', 'Reading the queue as it is now.'));
+  paint(hero('Division desk', 'Refreshing…', 'Reading the desk as it is now.'));
   reload();
 }
 function approve(){
