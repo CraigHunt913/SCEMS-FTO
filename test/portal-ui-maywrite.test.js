@@ -175,5 +175,67 @@ section('Every refreshV1 answer keeps it current');
   ok(p.api.canWrite() === false, 'nor a stale true');
 }
 
+// ---------------------------------------------------------------- //
+section('The footer and the mode chip claim invented people only on the sandbox');
+// ---------------------------------------------------------------- //
+/* STAGING with mayWrite false is a STAGING portal pointed at a book that is
+   not the remembered sandbox - the case the server treats as possibly the
+   real tracker. Saying "Invented people. Nothing here is a personnel record."
+   under it would tell the viewer that what may be real records are made up
+   (review2 UI finding 1). */
+const SYNTHETIC_CLAIM = /invented|synthetic|made[- ]up|not a personnel record|staging sandbox\./i;
+function chrome(p) { return { foot: p.nodes.foot.innerHTML, chip: p.nodes.mode.textContent,
+                              chipShown: p.nodes.mode.style.display !== 'none' }; }
+{
+  const c = chrome(boot(divBoot('STAGING', true)));
+  ok(/Staging sandbox\. Invented people\. Nothing here is a personnel record\./.test(c.foot),
+     'on the sandbox (mayWrite true) the footer says it is the sandbox, with invented people');
+  ok(c.chip === 'Staging' && c.chipShown, 'and the chip says Staging');
+}
+{
+  const c = chrome(boot(divBoot('STAGING')));
+  ok(/Invented people/.test(c.foot) && c.chip === 'Staging',
+     'an older server (no mayWrite) in STAGING keeps the sandbox wording, as before');
+}
+{
+  const p = boot(divBoot('STAGING', false));
+  const c = chrome(p);
+  ok(!SYNTHETIC_CLAIM.test(c.foot), 'off the sandbox (mayWrite false) the footer makes no claim that the data is invented');
+  ok(/staging/i.test(c.foot) && /not (on|pointed at) (the|its) (staging )?sandbox/i.test(c.foot) && /read only/i.test(c.foot),
+     'it says the portal is in STAGING, not on the sandbox, and read only');
+  ok(/may be real/i.test(c.foot), 'and that what is shown may be real records');
+  ok(/Signed in as chief@example\.org/.test(c.foot) && /portal-test/.test(c.foot),
+     'and who is signed in, with the version, as on any other non-practice screen');
+  ok(/staging/i.test(c.chip) && /read only/i.test(c.chip) && c.chipShown, 'the chip says Staging, read only');
+}
+{
+  // The tracker cannot be read: mayWrite is false because of that, not because
+  // of which book it is, so "not on the sandbox" would be a guess.
+  const b = divBoot('STAGING', false);
+  b.error = 'The tracker spreadsheet cannot be opened (gone). Nothing is shown rather than an empty programme.';
+  b.errorCode = 'BOOK_UNAVAILABLE'; b.viewer = Object.assign({}, DIVISION, { ok: false, role: 'NONE' }); b.data = {};
+  const c = chrome(boot(b));
+  ok(!SYNTHETIC_CLAIM.test(c.foot) && /read only/i.test(c.foot) && !/sandbox/i.test(c.foot),
+     'with the tracker unreadable the footer says read only, and claims neither invented people nor which book it is');
+}
+{
+  const live = chrome(boot(divBoot('LIVE', true)));
+  ok(/Signed in as chief@example\.org/.test(live.foot) && !live.chipShown, 'LIVE: who is signed in, and no chip');
+  const prod = chrome(boot(divBoot('PRODUCTION', false)));
+  ok(/Signed in as/.test(prod.foot) && prod.chip === 'PRODUCTION' && !SYNTHETIC_CLAIM.test(prod.foot),
+     'PRODUCTION: who is signed in, and the mode on the chip');
+}
+{
+  // Kept current: the refresh after a write says the sandbox is no longer the target.
+  const p = boot(divBoot('STAGING', true));
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  p.last('refreshV1').ok({ viewer: DIVISION, data: divData('STAGING'), mode: 'STAGING', mayWrite: false,
+                          portalUrl: '', error: '', errorCode: '' });
+  const c = chrome(p);
+  ok(!SYNTHETIC_CLAIM.test(c.foot) && /read only/i.test(c.foot) && /read only/i.test(c.chip),
+     'a refresh that turns mayWrite false changes the footer and the chip with it');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

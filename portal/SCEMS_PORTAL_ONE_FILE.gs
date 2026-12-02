@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 73f80c9d
+ * Build d94e11ac
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12210,14 +12210,12 @@ var PORTAL_PAGE_HTML = [
   "     what shipped was a small amber lozenge with nothing written in it, sitting\n",
   "     where a warning goes. An empty warning is worse than no warning. */\n",
   "  var chip = el('mode');\n",
-  "  var label = BOOT.mode === 'STAGING' ? 'Staging' : (BOOT.mode === 'LIVE' ? '' : BOOT.mode",
-  ");\n",
+  "  var label = BOOT.mode === 'STAGING' ? (isPractice() ? 'Staging' : 'Staging · read only')",
+  "\n",
+  "            : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);\n",
   "  chip.textContent = label;\n",
   "  chip.style.display = label ? '' : 'none';\n",
-  "  el('foot').innerHTML = BOOT.mode === 'STAGING'\n",
-  "    ? 'Staging sandbox. Invented people. Nothing here is a personnel record.'\n",
-  "    : 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOOT.vers",
-  "ion);\n",
+  "  el('foot').innerHTML = footHtml_();\n",
   "\n",
   "  var v = BOOT.viewer || {}, d = BOOT.data || {};\n",
   "  if (BOOT.error) return paintBookError();\n",
@@ -12254,6 +12252,24 @@ var PORTAL_PAGE_HTML = [
   "  }\n",
   "}\n",
   "function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }\n",
+  "\n",
+  "/* The footer. \"Invented people\" is said only where it is true: STAGING on the\n",
+  "   remembered sandbox (isPractice). STAGING pointed at any other book is read\n",
+  "   only on the server because that book may be the real tracker, so the footer\n",
+  "   says so and makes no claim about who is in it. With the tracker unreadable\n",
+  "   the page cannot tell which book it is, so it says only that it is read only. */\n",
+  "function footHtml_(){\n",
+  "  var who = 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOO",
+  "T.version);\n",
+  "  if (BOOT.mode !== 'STAGING') return who;\n",
+  "  if (isPractice()) return 'Staging sandbox. Invented people. Nothing here is a personnel ",
+  "record.';\n",
+  "  return (BOOT.error\n",
+  "    ? 'Staging mode, read only while the tracker cannot be read.'\n",
+  "    : 'Staging mode, but not pointed at the staging sandbox, so read only. The records sho",
+  "wn may be real.') +\n",
+  "    ' &middot; ' + who;\n",
+  "}\n",
   "\n",
   "/* ---------------- the tracker itself cannot be read ----------------\n",
   "   The server says why in BOOT.error and which case it is in BOOT.errorCode.\n",
@@ -14845,7 +14861,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '73f80c9d';
+var PORTAL_BUILD = 'd94e11ac';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

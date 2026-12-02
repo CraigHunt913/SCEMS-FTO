@@ -463,12 +463,11 @@ function renderInner_(){
      what shipped was a small amber lozenge with nothing written in it, sitting
      where a warning goes. An empty warning is worse than no warning. */
   var chip = el('mode');
-  var label = BOOT.mode === 'STAGING' ? 'Staging' : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);
+  var label = BOOT.mode === 'STAGING' ? (isPractice() ? 'Staging' : 'Staging · read only')
+            : (BOOT.mode === 'LIVE' ? '' : BOOT.mode);
   chip.textContent = label;
   chip.style.display = label ? '' : 'none';
-  el('foot').innerHTML = BOOT.mode === 'STAGING'
-    ? 'Staging sandbox. Invented people. Nothing here is a personnel record.'
-    : 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOOT.version);
+  el('foot').innerHTML = footHtml_();
 
   var v = BOOT.viewer || {}, d = BOOT.data || {};
   if (BOOT.error) return paintBookError();
@@ -504,6 +503,21 @@ function renderInner_(){
   }
 }
 function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }
+
+/* The footer. "Invented people" is said only where it is true: STAGING on the
+   remembered sandbox (isPractice). STAGING pointed at any other book is read
+   only on the server because that book may be the real tracker, so the footer
+   says so and makes no claim about who is in it. With the tracker unreadable
+   the page cannot tell which book it is, so it says only that it is read only. */
+function footHtml_(){
+  var who = 'Signed in as ' + esc(BOOT.viewer.email || 'unknown') + ' &middot; ' + esc(BOOT.version);
+  if (BOOT.mode !== 'STAGING') return who;
+  if (isPractice()) return 'Staging sandbox. Invented people. Nothing here is a personnel record.';
+  return (BOOT.error
+    ? 'Staging mode, read only while the tracker cannot be read.'
+    : 'Staging mode, but not pointed at the staging sandbox, so read only. The records shown may be real.') +
+    ' &middot; ' + who;
+}
 
 /* ---------------- the tracker itself cannot be read ----------------
    The server says why in BOOT.error and which case it is in BOOT.errorCode.
