@@ -322,6 +322,37 @@ ok(/Paramedic Release Needs Your Authorisation/.test(last.subject) && intended(l
    /Why: No filing can count: the open Advancement review for Syn Medic on 12 DECISION QUEUE row 5 has no Raised time/.test(last.body),
    'V29: the mail names both keys as still needed and says why: the open row on 12 DECISION QUEUE has no readable Raised time');
 ok(allTest() && noAemtText(), 'V29: every mail went to the TEST inbox, and no text names Advanced EMT');
+// review4:TRACKER finding 2: the real blocker is column A, not a missing key.
+const raisedBlocker = (id, last) => {
+  ok(qrow()[6] === 'AWAITING RAISED DATE (column A)',
+     id + ': the queue status names the real blocker, AWAITING RAISED DATE (column A), not a missing key: ' + qrow()[6]);
+  ok(intended(last).indexOf(TCO) >= 0 && intended(last).indexOf(MD) < 0,
+     id + ': the mail goes to the Division Chief of Training, not the Medical Director');
+  ok(/BLOCKER: the open Advancement review on 12 DECISION QUEUE row 5 has no Raised date the tracker can read \(column A\)/.test(last.body) &&
+     /enter the date the review was raised in column A of 12 DECISION QUEUE row 5/.test(last.body),
+     id + ': the mail names the blocker and the cell to correct');
+  ok(/after column A is corrected, either role \(the Division Chief of Training or the Medical Director\) must file the Advancement review again/.test(last.body) &&
+     /never closed without that new filing/.test(last.body),
+     id + ': the mail says that after column A is corrected either role must file again, and nothing closes without it');
+  ok(S.SYSLOG.some(l => l.kind === 'PARAMEDIC RELEASE : AWAITING RAISED DATE' && /column A/.test(l.detail)),
+     id + ': the blocker is logged as AWAITING RAISED DATE');
+};
+raisedBlocker('V29', last);
+{
+  // column A corrected by hand, no new filing: nothing re-runs, and nothing closes on its own
+  S.SHEETS[QUEUE].g[4][0] = at('2026-11-11T09:00:00');
+  const sent = S.SENT.length;
+  ok(!qrow()[5] && qrow()[6] === 'AWAITING RAISED DATE (column A)' && S.SENT.length === sent && releaseKeysV20_8_('Syn Medic').complete === true,
+     'V29: correcting column A alone does not close the item (no auto-close), although the keys now read complete');
+  const again = { ts: '2026-11-14T10:00:00', filedBy: 'Staging Medical Director', role: 'Medical Director', trainee: 'Syn Medic',
+    itemType: 'Advancement review', decision: 'Released', phaseAtDecision: 'Phase 4' };
+  const row = [at(again.ts), again.filedBy, again.role, again.trainee, again.itemType, again.decision, 'synthetic rationale', at(again.ts)];
+  S.SHEETS[DEC].g.push(row.concat(['']));
+  decisionAlerts_(row.slice());
+  ok(qrow()[5] === 'Released' && qrow()[6] === 'Training + Medical Director' &&
+     S.SENT.filter(m => /Paramedic Release Authorised : Syn Medic$/.test(m.subject)).length === 1 && allTest(),
+     'V29: after column A is corrected, one new filing (here the Medical Director\'s) re-checks the keys and closes the item');
+}
 
 replay(byId('V39'));
 ok(S.SHEETS[QUEUE].g[4][0] === '11/10' && !qrow()[5] && /^AWAITING /.test(qrow()[6]) &&
@@ -330,6 +361,7 @@ ok(S.SHEETS[QUEUE].g[4][0] === '11/10' && !qrow()[5] && /^AWAITING /.test(qrow()
 last = S.SENT[S.SENT.length - 1];
 ok(/Why: No filing can count: the open Advancement review for Syn Medic on 12 DECISION QUEUE row 5 has no Raised time/.test(last.body),
    'V39: the mail says the open row has no readable Raised time');
+raisedBlocker('V39', last);
 ok(allTest() && noAemtText(), 'V39: every mail went to the TEST inbox, and no text names Advanced EMT');
 
 replay(byId('V36'));
@@ -340,5 +372,22 @@ ok(qrow()[5] === 'Released' && qrow()[6] === 'Training + Medical Director' &&
    !S.SYSLOG.some(l => /NOT A RELEASE KEY/.test(l.kind)),
    'V36: CURRENT PHASE "4" and stamps "4" read as Phase 4 (R1, R3): the two keys close the item and the release is authorised');
 ok(allTest() && noAemtText(), 'V36: every mail went to the TEST inbox, and no text names Advanced EMT');
+
+{
+  // V41: no open row and an unreadable PHASE START DATE. There is no queue item to
+  // mark, but the mail still says what to correct and that a new filing is needed.
+  build(byId('V41'), []);
+  byId('V41').filings.forEach(f => {
+    const row = [at(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'synthetic rationale', at(f.ts)];
+    S.SHEETS[DEC].g.push(row.concat(['']));
+    decisionAlerts_(row.slice());
+  });
+  last = S.SENT[S.SENT.length - 1];
+  ok(!S.SENT.some(m => /Release Authorised/.test(m.subject)) && intended(last).indexOf(TCO) >= 0 && intended(last).indexOf(MD) < 0 &&
+     /BLOCKER: the PHASE START DATE on 01 TRAINEE MASTER \(column J\) is blank or unreadable/.test(last.body) &&
+     /after it is corrected, either role \(the Division Chief of Training or the Medical Director\) must file the Advancement review again/.test(last.body),
+     'V41: an unreadable PHASE START DATE with no open row: no release, and the Division Chief is told what to correct and to file again');
+  ok(allTest(), 'V41: every mail went to the TEST inbox');
+}
 
 F.done();
