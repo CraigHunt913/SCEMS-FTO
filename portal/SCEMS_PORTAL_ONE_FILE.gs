@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b749ee42
+ * Build 1a4aad4b
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -13282,22 +13282,32 @@ var PORTAL_PAGE_HTML = [
   "   sheet up now may be another's, with a note typed on it while this one was\n",
   "   being filed (review4 UI 3). On the sheet it was sent from, still up and\n",
   "   about to give way to the desk (stillThere), every draft for the trainee is\n",
-  "   spent. A sheet opened since may be the same trainee's again (review5 UI 3):\n",
-  "   it opened showing the note being sent, so what is there is spent only\n",
-  "   while it still reads as that note - in its box too - and anything else\n",
-  "   is a new note, and is kept. */\n",
+  "   spent, and so is its box when it begins with the note: a keystroke there\n",
+  "   would put the filed note back into the drafts. A sheet opened since may be\n",
+  "   the same trainee's again (review5 UI 3): it opened showing the note being\n",
+  "   sent. Wherever the FTO is, a draft or box that begins with the filed note\n",
+  "   keeps only what was typed after it; anything else is a new note, and is\n",
+  "   kept (review6 UI 1). */\n",
   "function clearCoachDraft_(name, sheet, note, stillThere){\n",
-  "  var spent = function(d){ return stillThere || String(d || '').trim() === note; };\n",
+  "  var spend = function(d){ return stillThere ? '' : afterFiled_(d, note); };\n",
   "  var list = [sheet].concat(detailTargets_(name));\n",
   "  if (S.ctx && normMatch(S.ctx.name, name)) list.push(S.ctx);\n",
-  "  list.forEach(function(p){ if (p && normMatch(p.name, name) && spent(p.coachDraft)) p.coa",
-  "chDraft = ''; });\n",
+  "  list.forEach(function(p){ if (p && normMatch(p.name, name) && p.coachDraft) p.coachDraft",
+  " = spend(p.coachDraft); });\n",
   "  var box = el('coach-note');\n",
-  "  if (!stillThere && S.screen === 'trainee' && onSheetFor_(name) && box && spent(box.value",
-  ")){\n",
-  "    box.value = '';\n",
+  "  if (S.screen === 'trainee' && onSheetFor_(name) && box && afterFiled_(box.value, note) !",
+  "== box.value){\n",
+  "    box.value = spend(box.value);\n",
   "    syncCoachBtn();\n",
   "  }\n",
+  "}\n",
+  "/* What is left of a draft once `note` is filed: the draft itself when it does\n",
+  "   not begin with the note, else only what was typed after it. */\n",
+  "function afterFiled_(d, note){\n",
+  "  d = String(d || '');\n",
+  "  var lead = d.replace(/^\\s+/, '');\n",
+  "  if (!note || lead.slice(0, note.length) !== note) return d;\n",
+  "  return lead.slice(note.length).replace(/^\\s+/, '');\n",
   "}\n",
   "function submitAssign(traineeName){\n",
   "  if (writeBlocked_()) return;\n",
@@ -15522,7 +15532,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b749ee42';
+var PORTAL_BUILD = '1a4aad4b';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

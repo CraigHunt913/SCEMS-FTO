@@ -19,6 +19,14 @@
 //   4  The "not sent / what you typed is still here" wording stayed after the
 //      person left the screen the write was held on.
 //
+// review6 UI findings:
+//
+//   1  Off the sheet a note was sent from, a draft or box was spent only if it
+//      read exactly as the filed note, so one that began with it and went on
+//      came back with the filed sentences in it and File coaching on. Now a
+//      draft or box that begins with the filed note keeps only what was typed
+//      after it, wherever the FTO is.
+//
 //   node test/portal-ui-write-answers.test.js
 
 const fs = require('fs');
@@ -613,6 +621,95 @@ function staleOnTheDesk(p) {
   p.api.run("S.screen='main';render()");
   pending.fail({ message: 'Service unavailable' });
 }
+
+// ---------------------------------------------------------------- //
+section('review6 UI 1  A filed note is spent wherever it is, even with more typed after it');
+// ---------------------------------------------------------------- //
+/* The reviewer's b6 / r6a: a draft or box that begins with the filed note
+   came back with the filed sentences in it and File coaching on, once the
+   FTO had left the sheet it was sent from. One press filed them twice. */
+const NOTE1 = 'First coaching note for the evening.';
+const ADDED = 'And one more line, typed while it was sent.';
+/* Presses File coaching as a browser would: only when the button is on. */
+function pressCoach(p, name) {
+  if (p.nodes['coach-go'] && p.nodes['coach-go'].disabled === false) p.api.run("submitCoaching('" + name + "')");
+}
+function filedTwice(p) { return p.calls.filter(c => c.fn === 'createCoachingV1' && c.args[1].indexOf(NOTE1) >= 0).length > 1; }
+['before its refresh answers', 'after its refresh answers'].forEach(function (when) {
+  guard(function () {
+    // (a) Extended on the note's own sheet while it was sent, then left.
+    const p = boot(ftoBoot());
+    p.api.run('openTrainee(0)');
+    p.nodes['coach-note'].value = NOTE1;
+    p.api.run('syncCoachBtn()');
+    p.api.run("submitCoaching('Jamie Rivers')");
+    p.nodes['coach-note'].value = NOTE1 + ' ' + ADDED;
+    p.api.run('syncCoachBtn()');
+    p.api.run(onclickFor(p.html(), /Back to Tonight/));
+    p.api.run('openTrainee(1)');
+    p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+    if (when === 'after its refresh answers') p.last('refreshV1').ok(refreshed(ftoBoot()));
+    ok(p.api.S.screen === 'trainee' && p.api.S.ctx.name === 'Alex Bramble',
+       'extended then left (' + when + '): the other trainee\'s sheet is left up');
+    p.api.run(onclickFor(p.html(), /Back to Tonight/));
+    p.api.run('openTrainee(0)');
+    const box = textareaIn(p.html(), 'coach-note');
+    ok(box !== null && box.indexOf(NOTE1) < 0,
+       'extended then left (' + when + '): the sheet opened again does not hold the filed note');
+    ok(box === ADDED, 'extended then left (' + when + '): only what was added after it is kept');
+    pressCoach(p, 'Jamie Rivers');
+    ok(!filedTwice(p), 'extended then left (' + when + '): File coaching cannot send the filed sentences again');
+  });
+  guard(function () {
+    // (b) The same trainee's sheet opened again during the write, and the note in it extended.
+    const p = boot(ftoBoot());
+    p.api.run('openTrainee(0)');
+    p.nodes['coach-note'].value = NOTE1;
+    p.api.run('syncCoachBtn()');
+    p.api.run("submitCoaching('Jamie Rivers')");
+    p.api.run(onclickFor(p.html(), /Back to Tonight/));
+    p.api.run('openTrainee(0)');
+    ok(p.nodes['coach-note'].value === NOTE1, 'reopened and extended: the sheet opened again shows the note being sent');
+    p.nodes['coach-note'].value = NOTE1 + ' ' + ADDED;
+    p.api.run('syncCoachBtn()');
+    p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+    if (when === 'after its refresh answers') p.last('refreshV1').ok(refreshed(ftoBoot()));
+    ok(p.api.S.screen === 'trainee' && p.nodes['coach-note'].value === ADDED,
+       'reopened and extended (' + when + '): the box keeps only what was added after the filed note');
+    ok(p.api.BOOT.data.trainees[0].coachDraft === ADDED,
+       'reopened and extended (' + when + '): and so does the trainee\'s draft');
+    pressCoach(p, 'Jamie Rivers');
+    ok(!filedTwice(p), 'reopened and extended (' + when + '): File coaching cannot send the filed sentences again');
+    ok(p.count('createCoachingV1') === 2 && p.last('createCoachingV1').args[1] === ADDED,
+       'reopened and extended (' + when + '): it sends only what was added');
+  });
+});
+guard(function () {
+  // Still on the sheet it was sent from: its box is spent too, so a keystroke cannot put the filed note back
+  // into the draft that a sheet opened later is painted from (here, after its refresh failed).
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = NOTE1;
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.api.S.screen === 'trainee' && p.nodes['coach-note'].value.indexOf(NOTE1) < 0,
+     'still on its sheet: once it is filed, the box no longer holds the filed note');
+  p.nodes['coach-note'].value += ' ';                  // a keystroke
+  p.api.run('syncCoachBtn()');
+  ok(!p.api.BOOT.data.trainees[0].coachDraft || p.api.BOOT.data.trainees[0].coachDraft.indexOf(NOTE1) < 0,
+     'still on its sheet: a keystroke does not put the filed note back into the trainee\'s draft');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed', 'its refresh failing takes the sheet down');
+  p.api.run(onclickFor(p.html(), /^Try again$/));
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  p.api.run('openTrainee(0)');
+  const box = textareaIn(p.html(), 'coach-note');
+  ok(box !== null && box.indexOf(NOTE1) < 0 && p.nodes['coach-go'].disabled === true,
+     'still on its sheet: the sheet opened again does not hold the filed note, and File coaching is off');
+  pressCoach(p, 'Jamie Rivers');
+  ok(p.count('createCoachingV1') === 1, 'still on its sheet: so it is not filed a second time');
+});
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
