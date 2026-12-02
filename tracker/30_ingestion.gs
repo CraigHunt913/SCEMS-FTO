@@ -422,13 +422,14 @@ function reconcileIngestionV20_1() {
     var isHandover = title === FORM_TITLES.HANDOVER;
     var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      f.getResponses().forEach(function (resp) {
-        var rid = resp.getId();
-        if (ledgerByResp[rid]) return;
-        // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
-        // only a 93 ACCESS LOG entry. That entry is the record it was handled.
-        if (isHandover && handoverWasLoggedV20_8_(resp, delivered)) return;
-        missing.push(rid);
+      var unledgered = f.getResponses().filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+      // only a 93 ACCESS LOG entry. That entry is the record it was handled,
+      // and one entry vouches for ONE response (nearest first, used once).
+      var logged = isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
+      unledgered.forEach(function (resp, i) {
+        if (logged[i]) return;
+        missing.push(resp.getId());
       });
     }
     missingTotal += missing.length;
@@ -486,14 +487,31 @@ function handoverAccessTimesV20_8_() {
   return out;
 }
 
-/** True when an access-log handover row was written within 15 minutes after
- *  the response was submitted (the handler writes it in the same execution). */
-function handoverWasLoggedV20_8_(resp, times) {
-  var ts = null;
-  try { ts = resp.getTimestamp(); } catch (e) { return false; }
-  if (!(ts instanceof Date) || !times || !times.length) return false;
-  var a = ts.getTime();
-  return times.some(function (x) { return x >= a - 60000 && x <= a + 15 * 60000; });
+/** v20.8 (B-16). Pairs handover responses with 93 ACCESS LOG HANDOVER CARD
+ *  rows one to one. A row is a candidate for a response when it was written
+ *  from 1 minute before to 15 minutes after the response (the handler writes
+ *  it in the same execution); the closest candidate pairs are taken first and
+ *  each response and each access-log row is used at most once, so one log
+ *  row can never vouch for two responses. Returns { responseIndex: true }
+ *  for the responses that found a row. */
+function handoverPairsV20_8_(resps, times) {
+  var cands = [];
+  (resps || []).forEach(function (resp, i) {
+    var ts = null;
+    try { ts = resp.getTimestamp(); } catch (e) { return; }
+    if (!(ts instanceof Date)) return;
+    var a = ts.getTime();
+    (times || []).forEach(function (x, j) {
+      if (x >= a - 60000 && x <= a + 15 * 60000) cands.push({ i: i, j: j, d: Math.abs(x - a) });
+    });
+  });
+  cands.sort(function (p, q) { return p.d - q.d || p.i - q.i || p.j - q.j; });
+  var usedR = {}, usedT = {}, matched = {};
+  cands.forEach(function (c) {
+    if (usedR[c.i] || usedT[c.j]) return;
+    usedR[c.i] = true; usedT[c.j] = true; matched[c.i] = true;
+  });
+  return matched;
 }
 
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.

@@ -153,6 +153,19 @@ ok(/1 NOT IN LEDGER/.test(rec) && !/OLD-1/.test(rec) && /OLD-2/.test(rec),
    'a pre-v20.8 card with an access-log record is accounted for; one with no record is still listed');
 ok(/CAUTION: a replay e-mails the card/.test(rec), 'and the listing warns that a replay re-sends the card');
 
+// One access-log row cannot vouch for two responses: two pre-v20.8 cards
+// submitted two minutes apart, one HANDOVER CARD row on 93 ACCESS LOG.
+handoverWorld();
+S.FORMS['HANDOVER-FORM'] = HF; S.PROPS.FORM_IDS = JSON.stringify(['HANDOVER-FORM']);
+const w1 = new Date(Date.now() - 2 * 86400000), w2 = new Date(w1.getTime() + 120000);
+HF.responses = [handoverResponse('PAIR-1', w1), handoverResponse('PAIR-2', w2)];
+S.SHEETS[TAB.ACCESS].g.push(['AC-9', new Date(w2.getTime() + 10000), 'HANDOVER CARD', 'x', 'x', 'YES', 'x', 'x', 'x', 'card delivered']);
+rec = reconcileIngestionV20_1();
+ok(/1 NOT IN LEDGER/.test(rec) && /PAIR-1/.test(rec) && !/PAIR-2/.test(rec),
+   'two responses, one access-log row: the row pairs with the NEAREST response only, and the other is still listed');
+S.SHEETS[TAB.ACCESS].g.push(['AC-10', new Date(w1.getTime() + 30000), 'HANDOVER CARD', 'x', 'x', 'YES', 'x', 'x', 'x', 'card delivered']);
+ok(/No missing downstream/.test(reconcileIngestionV20_1()), 'with a second access-log row both are accounted for');
+
 // ---------------------------------------------------------------- //
 section('B-13 / A-D04  12 DECISION QUEUE header: detect, preview, governed repair');
 // ---------------------------------------------------------------- //
