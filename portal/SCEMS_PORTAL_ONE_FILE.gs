@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 93580f87
+ * Build 7b8f0512
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -13183,7 +13183,13 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "function syncCoachBtn(){\n",
   "  var why = (el('coach-note') && el('coach-note').value || '');\n",
-  "  if (S.ctx && S.screen === 'trainee') S.ctx.coachDraft = why;\n",
+  "  // On the sheet up, and on every entry for this trainee in the desk as it is\n",
+  "  // now: after a read of the desk the sheet up is the old entry, and it is\n",
+  "  // the new one that a reopened sheet is painted from (review5 UI 2).\n",
+  "  if (S.ctx && S.screen === 'trainee'){\n",
+  "    S.ctx.coachDraft = why;\n",
+  "    detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });\n",
+  "  }\n",
   "  why = why.trim();\n",
   "  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;\n",
   "}\n",
@@ -13215,8 +13221,10 @@ var PORTAL_PAGE_HTML = [
   "/* A coaching note being typed lives on the trainee's entry in the desk\n",
   "   (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so\n",
   "   a note not yet filed is carried over to them: leaving the sheet after the\n",
-  "   desk was read again, and coming back, does not empty it. A filed note was\n",
-  "   cleared before its refresh (clearCoachDraft_), so it does not come back. */\n",
+  "   desk was read again, and coming back, does not empty it, and what is typed\n",
+  "   on the kept sheet after the read goes onto them too (syncCoachBtn). A\n",
+  "   filed note was cleared before its refresh (clearCoachDraft_), so it does\n",
+  "   not come back. */\n",
   "function keepCoachDrafts_(before, after){\n",
   "  var drafts = [];\n",
   "  [before && before.trainees, before && before.people, S.ctx ? [S.ctx] : null].forEach(fun",
@@ -15466,7 +15474,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '93580f87';
+var PORTAL_BUILD = '7b8f0512';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

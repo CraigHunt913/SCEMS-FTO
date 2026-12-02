@@ -1119,7 +1119,13 @@ function paintTraineeSheet(){
 }
 function syncCoachBtn(){
   var why = (el('coach-note') && el('coach-note').value || '');
-  if (S.ctx && S.screen === 'trainee') S.ctx.coachDraft = why;
+  // On the sheet up, and on every entry for this trainee in the desk as it is
+  // now: after a read of the desk the sheet up is the old entry, and it is
+  // the new one that a reopened sheet is painted from (review5 UI 2).
+  if (S.ctx && S.screen === 'trainee'){
+    S.ctx.coachDraft = why;
+    detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });
+  }
   why = why.trim();
   if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;
 }
@@ -1151,8 +1157,10 @@ function submitCoaching(name){
 /* A coaching note being typed lives on the trainee's entry in the desk
    (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so
    a note not yet filed is carried over to them: leaving the sheet after the
-   desk was read again, and coming back, does not empty it. A filed note was
-   cleared before its refresh (clearCoachDraft_), so it does not come back. */
+   desk was read again, and coming back, does not empty it, and what is typed
+   on the kept sheet after the read goes onto them too (syncCoachBtn). A
+   filed note was cleared before its refresh (clearCoachDraft_), so it does
+   not come back. */
 function keepCoachDrafts_(before, after){
   var drafts = [];
   [before && before.trainees, before && before.people, S.ctx ? [S.ctx] : null].forEach(function(list){

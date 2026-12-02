@@ -305,5 +305,59 @@ function answerReads(p, how, b) {
   ok(p.api.S.screen === 'main' && p.api.S.stale === false && p.notice() === '', 'its answer shows the desk');
 }
 
+// ---------------------------------------------------------------- //
+section('review5 UI 2  A coaching draft typed after a read of the desk is kept on the desk\'s entries');
+// ---------------------------------------------------------------- //
+/* The reviewer's q4: a sheet is kept up while the desk is read underneath
+   (Read the desk again, or a refresh that answers after the FTO moved on).
+   The FTO keeps typing, leaves the sheet and opens it again. */
+['Read the desk again', 'a refresh that answers after the FTO moved on'].forEach(function (via) {
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = 'First coaching note for the evening.';
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note, part one.';
+  p.api.run('syncCoachBtn()');
+  if (via === 'Read the desk again') {
+    r1.fail({ message: 'Service unavailable' });
+    p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+    p.last('refreshV1').ok(refreshed(ftoBoot()));
+  } else {
+    r1.ok(refreshed(ftoBoot()));
+  }
+  ok(p.api.S.screen === 'trainee' && /Desk updated/.test(p.notice()), 'q4 (' + via + '): the sheet is kept');
+  p.nodes['coach-note'].value = 'Second note, part one. And part two, typed after the read.';
+  p.api.run('syncCoachBtn()');                         // as the box's oninput does
+  ok(p.api.BOOT.data.trainees[1].coachDraft === 'Second note, part one. And part two, typed after the read.',
+     'q4 (' + via + '): what is typed after the read is on the trainee\'s entry in the desk as it is now');
+  ok(!p.api.BOOT.data.trainees[0].coachDraft, 'q4 (' + via + '): and on no other trainee\'s');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(1)');
+  ok(textareaIn(p.html(), 'coach-note') === 'Second note, part one. And part two, typed after the read.',
+     'q4 (' + via + '): leaving the sheet and opening it again shows all of it');
+  p.api.run("submitCoaching('Alex Bramble')");
+  ok(p.last('createCoachingV1').args[1] === 'Second note, part one. And part two, typed after the read.',
+     'q4 (' + via + '): and File coaching sends all of it');
+});
+{
+  // "Show the desk as it is now" is the other way off the kept sheet.
+  const p = boot(ftoBoot());
+  p.api.run('reload()');                               // a read asked for on Tonight
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Part one.';
+  p.api.run('syncCoachBtn()');
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  ok(p.api.S.screen === 'trainee' && /Desk updated/.test(p.notice()), 'q4: the sheet is kept');
+  p.nodes['coach-note'].value = 'Part one. Part two.';
+  p.api.run('syncCoachBtn()');
+  p.api.run(onclickFor(p.notice(), /Show the desk as it is now/));
+  p.api.run('openTrainee(1)');
+  ok(textareaIn(p.html(), 'coach-note') === 'Part one. Part two.',
+     'q4: through "Show the desk as it is now" too');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
