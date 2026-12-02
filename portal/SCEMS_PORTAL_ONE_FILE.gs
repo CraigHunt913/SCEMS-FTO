@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build d18b45d7
+ * Build 1d1a37f7
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -6998,8 +6998,11 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 
 /**
  * Approve without READY FOR VALIDATION needs an explicit override in the reason —
- * unless the matrix bars (or the evidence log) already meet the bar. Stale
- * readiness from a stuck tracker rebuild must not trap Division.
+ * unless the readiness is plain progress (NOT STARTED, IN PROGRESS or blank) and
+ * the matrix bars (or the evidence log) already meet the bar. Stale readiness
+ * from a stuck tracker rebuild must not trap Division; a tracker hold (NEEDS
+ * REVIEW, MORE EVIDENCE REQUIRED, REVALIDATION REQUIRED, anything else) is not
+ * stale and is never opened by counts.
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
@@ -7026,14 +7029,33 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
       ' and its catalog minimums cannot be read') + '. Rebuild the matrix in the tracker first, or type ' +
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
   }
+  // A tracker hold is not cleared by counts. NEEDS REVIEW (the latest
+  // accepted outcome was unsafe), MORE EVIDENCE REQUIRED, REVALIDATION
+  // REQUIRED and every other state the tracker writes that is not plain
+  // progress need the override marker, whatever the counts say. Only NOT
+  // STARTED, IN PROGRESS, READY FOR VALIDATION or a blank cell (a stale
+  // matrix) go on to the counts.
+  var readiness = String(hit.readiness || '').trim();
+  if (!portalReadinessOpenV1_(readiness)) {
+    return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
+      'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
+      ' in your reason if you are overruling it. Nothing was written.';
+  }
   if (hit.signed) return '';
-  if (/^READY FOR VALIDATION$/i.test(String(hit.readiness || '').trim())) return '';
+  if (/^READY FOR VALIDATION$/i.test(readiness)) return '';
   if (skillBarsMetV1_(hit)) return '';
   var fromLog = evidenceCountsForSkillV1_(trainee, skill, skillId);
   if (fromLog && skillCountsMeetBarsV1_(fromLog, hit.bars)) return '';
   return 'The matrix does not call this READY FOR VALIDATION (it reads "' +
     (hit.readiness || 'blank') + '"). Rebuild the matrix in the tracker first, or type ' +
     PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
+}
+
+/** Matrix READINESS values that are progress, not a tracker hold: the only
+ *  ones from which the evidence counts may open the approval gate. */
+var PORTAL_READINESS_OPEN_V1 = ['', 'NOT STARTED', 'IN PROGRESS', 'READY FOR VALIDATION'];
+function portalReadinessOpenV1_(readiness) {
+  return PORTAL_READINESS_OPEN_V1.indexOf(normNameV1_(readiness).toUpperCase()) >= 0;
 }
 
 /** Every bar met. A bar whose need is unknown (null) is not met: a gate that
@@ -14664,7 +14686,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'd18b45d7';
+var PORTAL_BUILD = '1d1a37f7';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
