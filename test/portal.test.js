@@ -193,18 +193,18 @@ world();
 tab(PORTAL.TAB.MASTER,
   ['TRAINEE','LEVEL','Training officer','Started','CURRENT PHASE','Program status',
    'Email address','Phase started','SHIFT'],
-  [['Elizabeth McInville','EMT','Dana Whitlock',new Date('2026-01-05'),'Phase 2','Active',
-    'elizabeth@example.com',new Date('2026-01-05'),'A'],
-   ['Latavia Cole','EMT','Dana Whitlock',new Date('2026-01-05'),'Phase 1','Active',
-    'latavia@example.com',new Date('2026-01-05'),'A']]);
+  [['Elspeth Sampleton','EMT','Dana Whitlock',new Date('2026-01-05'),'Phase 2','Active',
+    'elspeth@example.com',new Date('2026-01-05'),'A'],
+   ['Linnea Fakeham','EMT','Dana Whitlock',new Date('2026-01-05'),'Phase 1','Active',
+    'linnea@example.com',new Date('2026-01-05'),'A']]);
 PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
-ok(resolveViewerV1_('elizabeth@example.com').role === PORTAL.ROLE.TRAINEE,
-   'Email address column signs Elizabeth in as a trainee');
-ok(resolveViewerV1_('latavia@example.com').name === 'Latavia Cole',
-   'and Latavia resolves from the same renamed header');
+ok(resolveViewerV1_('elspeth@example.com').role === PORTAL.ROLE.TRAINEE,
+   'Email address column signs Elspeth in as a trainee');
+ok(resolveViewerV1_('linnea@example.com').name === 'Linnea Fakeham',
+   'and Linnea resolves from the same renamed header');
 ok(traineesV1_().filter(t => !t.closed).every(t => !!t.email),
    'traineeRowsV1_ sees those emails too, not only portalPeopleV1_');
-ok(traineesV1_().filter(t => t.name === 'Elizabeth McInville')[0].fto === 'Dana Whitlock',
+ok(traineesV1_().filter(t => t.name === 'Elspeth Sampleton')[0].fto === 'Dana Whitlock',
    'Training officer rename still fills ASSIGNED FTO');
 
 // ---------------------------------------------------------------- //

@@ -410,7 +410,7 @@ var PORTAL_DIRECTORY_PROPERTY = 'PORTAL_DIRECTORY_EMAILS';
  *  report. Anything on the line that is not the address is taken as the name.
  *
  *  A name is worth far more than an address on its own: matching Ada Robins
- *  to her row is a fact, and matching ali.robinson248@ to her by its shape is
+ *  to her row is a fact, and matching ada.robins248@ to her by its shape is
  *  a guess that happens to be right. */
 function directoryEntriesV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -450,7 +450,7 @@ function directoryNameMatchV1_(name, entryName) {
   if (a === b) return true;
   var bp = b.split(' ');
   if (bp.length >= 2) {
-    if (bp.slice(1).join(' ') + ' ' + bp[0] === a) return true;   // "Robinson Ali"
+    if (bp.slice(1).join(' ') + ' ' + bp[0] === a) return true;   // "Robins Ada"
     if (bp[bp.length - 1] + ' ' + bp.slice(0, -1).join(' ') === a) return true;
   }
   return false;
@@ -458,7 +458,7 @@ function directoryNameMatchV1_(name, entryName) {
 
 /** How much an address LOOKS like it belongs to a name, and why.
  *
- *  This is shape, not evidence. jhead@ looks like Justin Hale and probably is,
+ *  This is shape, not evidence. jhale@ looks like Juniper Hale and probably is,
  *  but it looks exactly as much like Jane Hale. The score exists so the report
  *  can separate what it is confident about from what it is guessing at, and
  *  the "why" exists so a person can judge it rather than trust it. */

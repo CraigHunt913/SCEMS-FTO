@@ -29,7 +29,7 @@
 var PORTAL_RENAME_PROPERTY = 'PORTAL_RENAME';
 var PORTAL_RENAME_LOG = 'PORTAL RENAME LOG';
 
-/** The renames asked for. "Harley Pack -> Harley Simms", and if there is more
+/** The renames asked for. "Hollis Formerby -> Hollis Laterby", and if there is more
  *  than one, a semicolon between them. The arrow may be -> or to. */
 function renamePairsV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -67,7 +67,7 @@ function renamePlanV1_() {
   if (!plan.pairs.length) {
     plan.problem = 'Nothing is in ' + PORTAL_RENAME_PROPERTY + '.\n\n' +
       'Put the old name, an arrow, and the new one:\n' +
-      '  Harley Pack -> Harley Simms\n\n' +
+      '  Hollis Formerby -> Hollis Laterby\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }

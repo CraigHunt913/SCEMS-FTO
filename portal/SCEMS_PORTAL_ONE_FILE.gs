@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build e524df99
+ * Build 79ea1126
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1252,7 +1252,7 @@ function rosterRetiredPeopleV1_(includeOtherBooks) {
 /** Does this look like a person's name, or like something that fell into the
  *  cell by accident?
  *
- *  Latavia Cole's ASSIGNED FTO ended up holding the sentence "Now on the tab
+ *  Linnea Fakeham's ASSIGNED FTO ended up holding the sentence "Now on the tab
  *  called 22 FTO ROSTER. Add or retire an FTO there, then run Refresh form
  *  dropdowns." - the dropdown's own help text, pasted in. Nothing noticed,
  *  because to every name-matching lookup in this system that is simply an
@@ -1519,6 +1519,16 @@ function daysAgoTextV1_(d) {
 }
 function asDateV1_(v) {
   if (v instanceof Date && !isNaN(v.getTime())) return v;
+  // A date-only text cell such as '2026-10-01' is a calendar day where the
+  // programme runs (rule B' R2; the tracker's parseDateSafeV20_1_ reads it the
+  // same way). new Date('2026-10-01') reads it as midnight UTC, which in
+  // Eastern time is 8 PM the evening BEFORE: a PHASE START DATE typed as text
+  // opened the two-key window a day early, and displays showed the day before.
+  var ymd = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(String(v == null ? '' : v));
+  if (ymd) {
+    var dl = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return isNaN(dl.getTime()) ? null : dl;
+  }
   var d = new Date(v);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -1772,31 +1782,37 @@ function dayInPhaseV1_(t) {
    Rule B' is shared with the tracker, and test/fixtures/release-key-vectors.json
    pins it (test/portal-release-keys.test.js). Normalised means whitespace
    collapsed, trimmed and lower-cased (normNameV1_).
-   R1 Two keys are required when CURRENT PHASE is Phase 4 and LEVEL is
-      Paramedic. A blank LEVEL, or one that is not EMT, Advanced EMT or
-      Paramedic, is unreadable and needs two keys too (fail closed).
+   R1 Two keys are required when CURRENT PHASE reads as Phase 4 and LEVEL is
+      Paramedic. CURRENT PHASE reads as Phase 4 when, normalised, it matches
+      /^(phase\s*)?4\b/ ('Phase 4', '4', 'phase4', 'Phase 4 (extended)'; not
+      'Phase 14'), exactly as the rule says; the release screen's own Phase 4
+      gate (phaseIndexV1_) is a separate check and is unchanged. A blank LEVEL,
+      or one that is not EMT, Advanced EMT or Paramedic, is unreadable and
+      needs two keys too (fail closed).
    R2 The window opens at the Raised time of the FIRST open 12 DECISION QUEUE
       row for the trainee whose item contains 'Advancement', scanning from the
       top, as the tracker's openQueueRowV19_ does. Open is the tracker's one
       closure rule: DECISION blank and STATUS not CLOSED. With no open row, the
-      window opens at local midnight of the PHASE START DATE. With neither,
+      window opens at local midnight of the PHASE START DATE (date-only text
+      such as '2026-10-01' is that local calendar day, asDateV1_; a value with
+      a time of day still opens at midnight of its day). With neither,
       nothing counts. When 12 DECISION QUEUE cannot be read (no tab, or not in
       the tracker's layout), the PHASE START DATE window is used and
       dualAuth.why says that it is the wider one.
    R3 For each role, only the NEWEST 'Advancement review' filing for the
       trainee in the window counts: it is that role's key only if its DECISION
-      is 'Approved' or 'Released' AND its PHASE AT DECISION is 'Phase 4'.
-      Anything else ('Reviewed : No Action', a Phase 3 stamp, a blank stamp)
-      means that role has no key.
+      is 'Approved' or 'Released' AND its PHASE AT DECISION is 'Phase 4' AND
+      its FILED BY is not blank. Anything else ('Reviewed : No Action', a
+      Phase 3 stamp, a blank stamp, a blank FILED BY) means that role has no
+      key. On equal timestamps the row lower on the sheet is the newer.
    R4 One person cannot turn both keys: when the two FILED BY values are the
       same, the Medical Director key does not count.
-   Where the vectors are silent the portal fails closed and says why: an open
-   review whose Raised time cannot be read counts nothing, and a newest filing
-   with no FILED BY is not a key, because nobody can show it was a second
-   person. */
+   An open review whose Raised time cannot be read counts nothing (R2). Every
+   refusal says why. */
 var DUAL_RELEASE_LEVELS_V1        = ['Paramedic'];            // owner decision D-2
 var DUAL_RELEASE_ONE_KEY_LEVELS_V1 = ['EMT', 'Advanced EMT'];  // released on the Division key alone
 var DUAL_RELEASE_PHASE_V1         = 'Phase 4';
+var DUAL_RELEASE_PHASE_READING_V1 = /^(phase\s*)?4\b/;        // rule B' R1, on the normalised CURRENT PHASE
 var DUAL_RELEASE_QUEUE_KEY_V1     = 'Advancement';            // the tracker's queue key (openQueueRowV19_)
 var DUAL_RELEASE_ROLE_DIVISION_V1 = 'Division Chief of Training';
 var DUAL_RELEASE_ROLE_MEDICAL_V1  = 'Medical Director';
@@ -1823,12 +1839,13 @@ function dualReleaseLevelV1_(level) {
   return !inNormListV1_(level, DUAL_RELEASE_ONE_KEY_LEVELS_V1);
 }
 
-/** Is this CURRENT PHASE Phase 4? 'Phase 4', normalised, or anything the
- *  release screen itself reads as Phase 4 (phaseIndexV1_), so that the two can
- *  never disagree in the one-key direction. */
+/** Does this CURRENT PHASE read as Phase 4 for the two keys? Rule B' R1,
+ *  word for word and as the tracker reads it: the normalised value matches
+ *  /^(phase\s*)?4\b/. Not phaseIndexV1_, which takes the first number it
+ *  finds ('Phase-4', 'Step 4'), so the portal and the tracker cannot disagree
+ *  about whether the Medical Director is needed. */
 function dualReleasePhaseV1_(phase) {
-  return normNameV1_(phase) === normNameV1_(DUAL_RELEASE_PHASE_V1) ||
-    phaseIndexV1_(phase) === PORTAL_PHASES_V1.indexOf(DUAL_RELEASE_PHASE_V1);
+  return DUAL_RELEASE_PHASE_READING_V1.test(normNameV1_(phase));
 }
 
 /** R1: does releasing this trainee need both keys? */
@@ -7925,6 +7942,23 @@ function findTraineeOnMasterV1_(name) {
   return null;
 }
 
+/** Interface addition C (stale writes). The page sends the phase or status it
+ *  showed when the screen was drawn; `expected` undefined or null is an older
+ *  page that does not, and changes nothing. When it no longer matches the
+ *  master (normalised), refuse before anything is written: a second press on
+ *  a stale screen must not advance, clear or close somebody twice. Runs under
+ *  the portal lock, after the re-read, so the comparison is against now. */
+function refuseIfStaleV1_(rec, what, current, expected) {
+  if (expected === undefined || expected === null) return;
+  if (normNameV1_(current) === normNameV1_(expected)) return;
+  var now = String(current == null ? '' : current).trim();
+  var shown = String(expected).trim();
+  throw new Error(rec.name + '\'s ' + what + ' on ' + PORTAL.TAB.MASTER + ' changed after this screen ' +
+    'was loaded: it is now ' + (now ? '"' + now + '"' : 'blank') + ' (the screen showed ' +
+    (shown ? '"' + shown + '"' : 'blank') + '), which is not the ' + what + ' you were looking at. ' +
+    'Nothing was written.');
+}
+
 function requireDivisionWritableV1_(what) {
   requireWritableV1_(what);
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
@@ -7935,15 +7969,18 @@ function requireDivisionWritableV1_(what) {
 }
 
 /**
- * Advance one phase. Typed reason required (≥8).
+ * Advance one phase. Typed reason required (≥8). expectedPhase (optional) is
+ * the CURRENT PHASE the page showed; a mismatch refuses (refuseIfStaleV1_).
  * Returns { ok, name, from, to, message }.
  */
 /** advanceTraineePhaseV1, under the portal lock (B-07). */
-function advanceTraineePhaseV1(traineeName, reason) {
-  return withPortalLockV1_(function () { return advanceTraineePhaseUnlockedV1_(traineeName, reason); });
+function advanceTraineePhaseV1(traineeName, reason, expectedPhase) {
+  return withPortalLockV1_(function () {
+    return advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase);
+  });
 }
 
-function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
+function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var viewer = requireDivisionWritableV1_('advance a phase');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -7952,6 +7989,7 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfStaleV1_(rec, 'phase', rec.phase, expectedPhase);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
       '). Bring them onto this tracker before advancing.');
@@ -8021,14 +8059,17 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
 /**
  * Clear a trainee for independent partner duty (successful program completion).
  * Typed reason required. Soft-closes on the master, archives the clearance,
- * cancels open skill requests, refreshes form lists.
+ * cancels open skill requests, refreshes form lists. expectedStatus (optional)
+ * is the status the page showed; a mismatch refuses (refuseIfStaleV1_).
  */
 /** releaseTraineeV1, under the portal lock (B-07). */
-function releaseTraineeV1(traineeName, reason) {
-  return withPortalLockV1_(function () { return releaseTraineeUnlockedV1_(traineeName, reason); });
+function releaseTraineeV1(traineeName, reason, expectedStatus) {
+  return withPortalLockV1_(function () {
+    return releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus);
+  });
 }
 
-function releaseTraineeUnlockedV1_(traineeName, reason) {
+function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('clear a trainee for independent duty');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -8037,6 +8078,7 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
@@ -8115,13 +8157,17 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
 /**
  * End training without truck clearance. Sets Closed / Released so they leave
  * Active digests and form Trainee lists. Typed reason required. No Phase 4 gate.
+ * expectedStatus (optional) is the status the page showed; a mismatch refuses
+ * (refuseIfStaleV1_).
  */
 /** closeTraineeV1, under the portal lock (B-07). */
-function closeTraineeV1(traineeName, reason) {
-  return withPortalLockV1_(function () { return closeTraineeUnlockedV1_(traineeName, reason); });
+function closeTraineeV1(traineeName, reason, expectedStatus) {
+  return withPortalLockV1_(function () {
+    return closeTraineeUnlockedV1_(traineeName, reason, expectedStatus);
+  });
 }
 
-function closeTraineeUnlockedV1_(traineeName, reason) {
+function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('close a trainee out of training');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -8130,6 +8176,7 @@ function closeTraineeUnlockedV1_(traineeName, reason) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
@@ -8424,8 +8471,8 @@ function ackHistoryForV1_(norm) {
  *
  *   "The data you entered in cell E10 violates the data validation rules"
  *
- * That single stale list is what stopped Harley Simms being written, and what
- * would have stopped Chyna Gray. It is also, indirectly, how a whole sentence
+ * That single stale list is what stopped Hollis Laterby being written, and what
+ * would have stopped Quinn Mockridge. It is also, indirectly, how a whole sentence
  * of the dropdown's own help text ended up in a trainee's cell.
  *
  * So this rebuilds the list from the roster before writing anything into it.
@@ -8531,7 +8578,7 @@ function fixFtoDropdown() {
   }
   L.push('');
   L.push('This list was a fixed one, typed in at some point, that did not follow');
-  L.push('the roster. That is what refused Harley Simms. Every roster change in');
+  L.push('the roster. That is what refused a renamed officer. Every roster change in');
   L.push('this portal rebuilds it now, so it cannot go stale again.');
   return noteV1_(L.join('\n'));
 }
@@ -8540,7 +8587,7 @@ function fixFtoDropdown() {
  *  Assigning a trainee to an officer
  * ---------------------------------------------------------------- */
 
-/** "Latavia Cole -> Chyna Gray", semicolons between several. */
+/** "Linnea Fakeham -> Quinn Mockridge", semicolons between several. */
 function assignRequestsV1_() {
   var raw = String(PropertiesService.getScriptProperties()
     .getProperty(PORTAL_ASSIGN_PROPERTY) || '');
@@ -8563,7 +8610,7 @@ function assignPlanV1_() {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_ASSIGN_PROPERTY + '.\n\n' +
       'The trainee, an arrow, and their training officer:\n' +
-      '  Latavia Cole -> Chyna Gray\n\n' +
+      '  Linnea Fakeham -> Quinn Mockridge\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -9238,7 +9285,7 @@ var PORTAL_DIRECTORY_PROPERTY = 'PORTAL_DIRECTORY_EMAILS';
  *  report. Anything on the line that is not the address is taken as the name.
  *
  *  A name is worth far more than an address on its own: matching Ada Robins
- *  to her row is a fact, and matching ali.robinson248@ to her by its shape is
+ *  to her row is a fact, and matching ada.robins248@ to her by its shape is
  *  a guess that happens to be right. */
 function directoryEntriesV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -9278,7 +9325,7 @@ function directoryNameMatchV1_(name, entryName) {
   if (a === b) return true;
   var bp = b.split(' ');
   if (bp.length >= 2) {
-    if (bp.slice(1).join(' ') + ' ' + bp[0] === a) return true;   // "Robinson Ali"
+    if (bp.slice(1).join(' ') + ' ' + bp[0] === a) return true;   // "Robins Ada"
     if (bp[bp.length - 1] + ' ' + bp.slice(0, -1).join(' ') === a) return true;
   }
   return false;
@@ -9286,7 +9333,7 @@ function directoryNameMatchV1_(name, entryName) {
 
 /** How much an address LOOKS like it belongs to a name, and why.
  *
- *  This is shape, not evidence. jhead@ looks like Justin Hale and probably is,
+ *  This is shape, not evidence. jhale@ looks like Juniper Hale and probably is,
  *  but it looks exactly as much like Jane Hale. The score exists so the report
  *  can separate what it is confident about from what it is guessing at, and
  *  the "why" exists so a person can judge it rather than trust it. */
@@ -9950,7 +9997,7 @@ function undoRosterEmails() {
 var PORTAL_RENAME_PROPERTY = 'PORTAL_RENAME';
 var PORTAL_RENAME_LOG = 'PORTAL RENAME LOG';
 
-/** The renames asked for. "Harley Pack -> Harley Simms", and if there is more
+/** The renames asked for. "Hollis Formerby -> Hollis Laterby", and if there is more
  *  than one, a semicolon between them. The arrow may be -> or to. */
 function renamePairsV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -9988,7 +10035,7 @@ function renamePlanV1_() {
   if (!plan.pairs.length) {
     plan.problem = 'Nothing is in ' + PORTAL_RENAME_PROPERTY + '.\n\n' +
       'Put the old name, an arrow, and the new one:\n' +
-      '  Harley Pack -> Harley Simms\n\n' +
+      '  Hollis Formerby -> Hollis Laterby\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -10324,7 +10371,7 @@ var PORTAL_RETIRE_LOG = 'PORTAL RETIRE LOG';
 
 /** Who to retire. One name per entry; a semicolon between them.
  *
- *  A reason can follow a colon - "Alex White : resigned 2026-08-16" - and it
+ *  A reason can follow a colon - "Remy Testwell : resigned 2026-08-16" - and it
  *  is recorded, never guessed at. The property editor is a single-line field
  *  that eats pasted line breaks, so semicolons are the reliable separator and
  *  line breaks are accepted as well. */
@@ -10382,9 +10429,9 @@ function retirePlanV1_() {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_RETIRE_PROPERTY + '.\n\n' +
       'Put the name exactly as it stands on the roster:\n' +
-      '  Alex White\n\n' +
+      '  Remy Testwell\n\n' +
       'A reason after a colon is recorded:\n' +
-      '  Alex White : resigned 2026-08-16\n\n' +
+      '  Remy Testwell : resigned 2026-08-16\n\n' +
       'More than one? Put a semicolon between them.';
     return plan;
   }
@@ -10410,8 +10457,8 @@ function retirePlanV1_() {
   plan.requests.forEach(function (req) {
     var k = normNameV1_(req.name);
 
-    // Whole name, never a fragment. This roster has an Alex White and a
-    // Julieann White on it, and "White" matching both is exactly the kind of
+    // Whole name, never a fragment. This roster has a Remy Testwell and a
+    // Marigold Testwell on it, and "Testwell" matching both is exactly the kind of
     // convenience that ends a career by accident.
     var matches = [];
     t.rows.forEach(function (r, i) {
@@ -10715,8 +10762,8 @@ function UNDO_SOMEBODY_LEFT() { requireOwnerRunV1_('UNDO_SOMEBODY_LEFT'); return
  * Somebody joined.
  *
  * This is the half that was missing. retireFto takes a training officer off
- * the roster and nothing ever put one on, which made "assign Chyna Gray to
- * Latavia" look like a one-cell edit when it is not one:
+ * the roster and nothing ever put one on, which made "assign Quinn Mockridge to
+ * Linnea" look like a one-cell edit when it is not one:
  *
  *   the ASSIGNED FTO column is a dropdown fed by the roster, so a name the
  *   roster has never heard of is rejected by the sheet outright
@@ -10814,7 +10861,7 @@ function addFtoPlanV1_(requests) {
   if (!plan.requests.length) {
     plan.problem = 'Nothing is in ' + PORTAL_ADD_FTO_PROPERTY + '.\n\n' +
       'The name, then whatever else you have, in any order:\n' +
-      '  Chyna Gray, cgray@example.org, C, Advanced EMT\n\n' +
+      '  Quinn Mockridge, qmockridge@example.org, C, Advanced EMT\n\n' +
       'The name on its own is enough to put them on the roster. Without an\n' +
       'address they cannot sign in, and it can be added later.\n\n' +
       'More than one? Put a semicolon between them.';
@@ -15015,7 +15062,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'e524df99';
+var PORTAL_BUILD = '79ea1126';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

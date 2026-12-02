@@ -328,7 +328,7 @@ function rosterRetiredPeopleV1_(includeOtherBooks) {
 /** Does this look like a person's name, or like something that fell into the
  *  cell by accident?
  *
- *  Latavia Cole's ASSIGNED FTO ended up holding the sentence "Now on the tab
+ *  Linnea Fakeham's ASSIGNED FTO ended up holding the sentence "Now on the tab
  *  called 22 FTO ROSTER. Add or retire an FTO there, then run Refresh form
  *  dropdowns." - the dropdown's own help text, pasted in. Nothing noticed,
  *  because to every name-matching lookup in this system that is simply an

@@ -301,6 +301,35 @@ as('md@example.invalid');
 r = refreshV1();
 ok(r.data.decisionsTotal === 0 && r.data.warnings.some(w => /layout/.test(w)), 'an unknown layout is said out loud, not guessed at');
 
+section('B-09  The list closes a row by the tracker\'s exact rule: DECISION filled, or STATUS reads CLOSED (review3 5c)');
+// The tracker's decisionQueueRowClosedV20_8_: a row is closed when DECISION
+// is filled or STATUS, trimmed, is exactly CLOSED (any case). Since round 3
+// the portal uses the same test (it used a prefix match, /^CLOSED/i).
+// Production STATUS is a formula giving OPEN, BREACHED or CLOSED.
+clinicalWorld(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE].g.push(
+  [hoursFromNow(-50), 'Ben Early', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(22), '', '', '', 'CLOSED'],
+  [hoursFromNow(-60), 'Ada Emt', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(12), '', '', '', ' closed ']);
+as('md@example.invalid');
+r = refreshV1();
+ok(r.data.decisionsTotal === 2 && !/Ben Early|Ada Emt/.test(JSON.stringify(r.data.decisions)),
+   'a clinical row with a blank DECISION and STATUS CLOSED (any case, spaced) is not routed (got ' + r.data.decisionsTotal + ')');
+ok(!recordV1('Ben Early').sections.some(s => s.key === 'EVAL'), 'and does not widen her record scope');
+clinicalWorld(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE].g.push(
+  [hoursFromNow(-80), 'Ben Early', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(-8), '', '', '', 'BREACHED']);
+as('md@example.invalid');
+r = refreshV1();
+ok(r.data.decisionsTotal === 3 && r.data.decisions.some(x => x.trainee === 'Ben Early' && x.overdue === true),
+   'a BREACHED row with a blank DECISION is still open and routed');
+clinicalWorld(PORTAL.MODE_PRODUCTION);
+BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE].g.push(
+  [hoursFromNow(-80), 'Ben Early', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(-8), '', '', '', 'CLOSED - see notes']);
+as('md@example.invalid');
+r = refreshV1();
+ok(r.data.decisionsTotal === 3 && r.data.decisions.some(x => x.trainee === 'Ben Early'),
+   'STATUS that only starts with CLOSED does not close a row with a blank DECISION, as in the tracker (not a prefix match)');
+
 /* ================================================================== */
 section('D8  An open urgent concern with no trainee named still reaches her');
 /* ================================================================== */

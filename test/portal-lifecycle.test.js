@@ -306,6 +306,72 @@ section('Close training (no truck clearance)');
      'second close refuses');
 }
 
+section('Stale screens: the page sends what it showed (interface addition C)');
+{
+  const STALE_PHASE = /is not the phase you were looking at\. Nothing was written\./;
+  const STALE_STATUS = /is not the status you were looking at\. Nothing was written\./;
+  const audits = what => SHEETS['PORTAL AUDIT'].g.filter(r => r[1] === what).length;
+  const grid = n => JSON.stringify(SHEETS[n] ? SHEETS[n].g : null);
+  const WHY = 'Phase requirements met and FTO handover accepted.';
+
+  // A double advance from a stale screen advances once.
+  seed();
+  const first = advanceTraineePhaseV1('Jamie Rivers', WHY, 'Phase 2');
+  ok(first.ok && first.to === 'Phase 3', 'the screen showed Phase 2 and the master says Phase 2: advanced to Phase 3');
+  const masterAfterFirst = grid('01 TRAINEE MASTER');
+  const err = threw(() => advanceTraineePhaseV1('Jamie Rivers', WHY, 'Phase 2'));
+  ok(STALE_PHASE.test(err), 'pressing Advance again on the same stale screen is refused (' + err.slice(0, 120) + ')');
+  ok(/Phase 3/.test(err) && /Phase 2/.test(err), 'and the refusal says what the master holds now and what the screen showed');
+  ok(grid('01 TRAINEE MASTER') === masterAfterFirst, 'nothing was written: Jamie is still in Phase 3, PHASE START DATE unchanged');
+  ok(traineesV1_().filter(t => t.name === 'Jamie Rivers')[0].phase === 'Phase 3', 'advanced once, not twice');
+  ok(audits('PHASE ADVANCED') === 1, 'one PHASE ADVANCED audit row, not two');
+
+  // The expected phase is compared normalised, like every name in the portal.
+  seed();
+  ok(advanceTraineePhaseV1('Jamie Rivers', WHY, '  phase   2 ').to === 'Phase 3', 'case and spacing in the expected phase do not matter');
+
+  // An older page sends nothing: behaviour is unchanged.
+  seed();
+  ok(advanceTraineePhaseV1('Jamie Rivers', WHY).to === 'Phase 3' &&
+     advanceTraineePhaseV1('Jamie Rivers', WHY).to === 'Phase 4', 'without the expected phase, two advances still advance twice');
+  seed();
+  ok(advanceTraineePhaseV1('Jamie Rivers', WHY, null).to === 'Phase 3', 'null is treated as not sent');
+
+  // Release: the status changed after the screen was loaded.
+  seed();
+  const sk = SHEETS[PORTAL.TAB.SKILLS];
+  const sRow = sk.g.find(r => r[0] === 'Priya Okafor' && r[1] === 'Airway');
+  sRow[6] = 'SIGNED OFF'; sRow[7] = 'SIGNED OFF';
+  SHEETS[PORTAL.TAB.QUEUE].g.forEach(r => { if (r[1] === 'Priya Okafor') r[11] = 'RECORDED'; });
+  const pm = SHEETS['01 TRAINEE MASTER'].g.find(r => r[0] === 'Priya Okafor');
+  pm[7] = 'On hold';
+  forgetTabsV1_(); PEOPLE_CACHE_V1 = null;
+  const masterBefore = grid('01 TRAINEE MASTER');
+  const relErr = threw(() => releaseTraineeV1('Priya Okafor', 'Program complete. Cleared for independent duty.', 'Active'));
+  ok(STALE_STATUS.test(relErr), 'a release from a screen that showed Active, when the master now says On hold, is refused (' +
+     relErr.slice(0, 120) + ')');
+  ok(/On hold/.test(relErr) && /Active/.test(relErr), 'and the refusal says what the master holds now and what the screen showed');
+  ok(grid('01 TRAINEE MASTER') === masterBefore && !SHEETS['PORTAL RELEASE LOG'] && !SHEETS['17 TRAINEE ARCHIVE'] &&
+     audits('TRAINEE CLEARED') === 0, 'nothing was written: no status change, no archive row, no audit row');
+  const relOk = releaseTraineeV1('Priya Okafor', 'Program complete. Cleared for independent duty.', 'On hold');
+  ok(relOk.ok, 'with the status the master holds, the same release goes through');
+
+  // Close: a double close from a stale screen.
+  seed();
+  const c1 = closeTraineeV1('Jamie Rivers', 'Left the program, stop Monday cards.', 'Active');
+  ok(c1.ok, 'the screen showed Active and the master says Active: closed');
+  const masterAfterClose = grid('01 TRAINEE MASTER'), logAfterClose = grid('PORTAL RELEASE LOG');
+  const c2 = threw(() => closeTraineeV1('Jamie Rivers', 'Left the program, stop Monday cards.', 'Active'));
+  ok(STALE_STATUS.test(c2) && /Closed \/ Released/.test(c2), 'closing again from the same stale screen is refused as stale (' +
+     c2.slice(0, 120) + ')');
+  ok(grid('01 TRAINEE MASTER') === masterAfterClose && grid('PORTAL RELEASE LOG') === logAfterClose &&
+     audits('TRAINEE CLOSED') === 1, 'nothing was written the second time');
+  seed();
+  ok(closeTraineeV1('Jamie Rivers', 'Left the program, stop Monday cards.').ok &&
+     /already cleared|already closed/i.test(threw(() => closeTraineeV1('Jamie Rivers', 'Left the program again.'))),
+     'without the expected status, close behaves as before');
+}
+
 section('Gates');
 {
   seed();

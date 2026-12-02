@@ -57,6 +57,23 @@ function findTraineeOnMasterV1_(name) {
   return null;
 }
 
+/** Interface addition C (stale writes). The page sends the phase or status it
+ *  showed when the screen was drawn; `expected` undefined or null is an older
+ *  page that does not, and changes nothing. When it no longer matches the
+ *  master (normalised), refuse before anything is written: a second press on
+ *  a stale screen must not advance, clear or close somebody twice. Runs under
+ *  the portal lock, after the re-read, so the comparison is against now. */
+function refuseIfStaleV1_(rec, what, current, expected) {
+  if (expected === undefined || expected === null) return;
+  if (normNameV1_(current) === normNameV1_(expected)) return;
+  var now = String(current == null ? '' : current).trim();
+  var shown = String(expected).trim();
+  throw new Error(rec.name + '\'s ' + what + ' on ' + PORTAL.TAB.MASTER + ' changed after this screen ' +
+    'was loaded: it is now ' + (now ? '"' + now + '"' : 'blank') + ' (the screen showed ' +
+    (shown ? '"' + shown + '"' : 'blank') + '), which is not the ' + what + ' you were looking at. ' +
+    'Nothing was written.');
+}
+
 function requireDivisionWritableV1_(what) {
   requireWritableV1_(what);
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
@@ -67,15 +84,18 @@ function requireDivisionWritableV1_(what) {
 }
 
 /**
- * Advance one phase. Typed reason required (≥8).
+ * Advance one phase. Typed reason required (≥8). expectedPhase (optional) is
+ * the CURRENT PHASE the page showed; a mismatch refuses (refuseIfStaleV1_).
  * Returns { ok, name, from, to, message }.
  */
 /** advanceTraineePhaseV1, under the portal lock (B-07). */
-function advanceTraineePhaseV1(traineeName, reason) {
-  return withPortalLockV1_(function () { return advanceTraineePhaseUnlockedV1_(traineeName, reason); });
+function advanceTraineePhaseV1(traineeName, reason, expectedPhase) {
+  return withPortalLockV1_(function () {
+    return advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase);
+  });
 }
 
-function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
+function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var viewer = requireDivisionWritableV1_('advance a phase');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -84,6 +104,7 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfStaleV1_(rec, 'phase', rec.phase, expectedPhase);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
       '). Bring them onto this tracker before advancing.');
@@ -153,14 +174,17 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason) {
 /**
  * Clear a trainee for independent partner duty (successful program completion).
  * Typed reason required. Soft-closes on the master, archives the clearance,
- * cancels open skill requests, refreshes form lists.
+ * cancels open skill requests, refreshes form lists. expectedStatus (optional)
+ * is the status the page showed; a mismatch refuses (refuseIfStaleV1_).
  */
 /** releaseTraineeV1, under the portal lock (B-07). */
-function releaseTraineeV1(traineeName, reason) {
-  return withPortalLockV1_(function () { return releaseTraineeUnlockedV1_(traineeName, reason); });
+function releaseTraineeV1(traineeName, reason, expectedStatus) {
+  return withPortalLockV1_(function () {
+    return releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus);
+  });
 }
 
-function releaseTraineeUnlockedV1_(traineeName, reason) {
+function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('clear a trainee for independent duty');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -169,6 +193,7 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
@@ -247,13 +272,17 @@ function releaseTraineeUnlockedV1_(traineeName, reason) {
 /**
  * End training without truck clearance. Sets Closed / Released so they leave
  * Active digests and form Trainee lists. Typed reason required. No Phase 4 gate.
+ * expectedStatus (optional) is the status the page showed; a mismatch refuses
+ * (refuseIfStaleV1_).
  */
 /** closeTraineeV1, under the portal lock (B-07). */
-function closeTraineeV1(traineeName, reason) {
-  return withPortalLockV1_(function () { return closeTraineeUnlockedV1_(traineeName, reason); });
+function closeTraineeV1(traineeName, reason, expectedStatus) {
+  return withPortalLockV1_(function () {
+    return closeTraineeUnlockedV1_(traineeName, reason, expectedStatus);
+  });
 }
 
-function closeTraineeUnlockedV1_(traineeName, reason) {
+function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('close a trainee out of training');
   var why = String(reason || '').trim();
   if (why.length < 8) {
@@ -262,6 +291,7 @@ function closeTraineeUnlockedV1_(traineeName, reason) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
