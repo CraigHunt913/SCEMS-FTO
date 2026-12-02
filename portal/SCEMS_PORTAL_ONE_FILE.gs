@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 6c8a7b0f
+ * Build 30262873
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1826,7 +1826,8 @@ function dayInPhaseV1_(t) {
       same, the Medical Director key does not count.
    R6 A date is readable only as a valid Date, or as ISO text yyyy-mm-dd,
       yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss naming a real local date and
-      time (releaseDateV1_). Other text ('11/10', '10/01/2026'), a plain
+      time (releaseDateV1_). Other text ('11/10', '10/01/2026'), ISO text
+      with any character before or after it (' 2026-10-01'), a plain
       number and an impossible date ('2026-13-01') are unreadable. That
       applies to the queue Raised time, PHASE START DATE and the 16 TIMESTAMP;
       a filing with an unreadable TIMESTAMP is ignored.
@@ -1906,16 +1907,24 @@ function dualReleaseRequiredV1_(trainee) {
  *  and so would ask for no Medical Director key. Rather than guess which
  *  reading is meant, the release waits until CURRENT PHASE is corrected.
  *  Returns the reason, for the release screen and the refusal alike, or ''
- *  when the two readings agree. Any level: the problem is the phase. */
+ *  when the two readings agree. Any level is refused: the problem is the
+ *  phase. The reason is worded by level: a one-key level (EMT, Advanced EMT,
+ *  AEMT) never needs a Medical Director authorisation, so for it the reason
+ *  says only that the two readings differ; for a two-key level (Paramedic,
+ *  or a level that is blank or not recognised, fail closed) that key is in
+ *  doubt and the reason says so. */
 function releasePhaseProblemV1_(trainee) {
   if (!trainee) return '';
   if (phaseIndexV1_(trainee.phase) !== PORTAL_PHASES_V1.length - 1) return '';
   if (dualReleasePhaseV1_(trainee.phase)) return '';
   var shown = String(trainee.phase == null ? '' : trainee.phase).trim();
+  var why = dualReleaseLevelV1_(trainee.level)
+    ? '. The release screen takes that as ' + DUAL_RELEASE_PHASE_V1 + ', but the two-key release rule does ' +
+      'not, so the portal cannot tell whether a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ' authorisation is needed. '
+    : '. The release screen and the release rule read the phase differently: the release screen takes that ' +
+      'as ' + DUAL_RELEASE_PHASE_V1 + ', the release rule does not. ';
   return 'CURRENT PHASE on ' + PORTAL.TAB.MASTER + ' reads "' + shown + '"' +
-    (/[^\x20-\x7E]/.test(shown) ? ', which holds a character that may not show on screen' : '') +
-    '. The release screen takes that as ' + DUAL_RELEASE_PHASE_V1 + ', but the two-key release rule does ' +
-    'not, so the portal cannot tell whether a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ' authorisation is needed. ' +
+    (/[^\x20-\x7E]/.test(shown) ? ', which holds a character that may not show on screen' : '') + why +
     'Correct CURRENT PHASE on ' + PORTAL.TAB.MASTER + ' to "' + DUAL_RELEASE_PHASE_V1 + '" before clearing';
 }
 
@@ -1931,13 +1940,16 @@ function releaseDecisionQualifiesV1_(v) {
  *  'yyyy-mm-ddThh:mm:ss' (local time) naming a real date and time. Anything
  *  else is unreadable: other text ('11/10', '10/01/2026'), a plain number
  *  (a sheet serial read as milliseconds is 1970, which would count every
- *  key ever filed), and an impossible date ('2026-13-01', '2026-10-00').
+ *  key ever filed), an impossible date ('2026-13-01', '2026-10-00'), and
+ *  ISO text with anything before or after it (' 2026-10-01', a leading tab
+ *  or U+FEFF, a trailing U+00A0). The text is matched as it is, never
+ *  trimmed, exactly as the tracker's readableDateV20_8_ reads it.
  *  A blank cell is null, never 1970. Stricter than asDateV1_, which the
  *  displays keep. */
 function releaseDateV1_(cell) {
   if (cell instanceof Date) return isNaN(cell.getTime()) ? null : cell;
   if (typeof cell !== 'string') return null;
-  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(cell.trim());
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(cell);
   if (!m) return null;
   return localDateTimeV1_(m[1], m[2], m[3], m[4] || 0, m[5] || 0, m[6] || 0);
 }
@@ -1975,10 +1987,14 @@ function dualReleaseWindowV1_(trainee, want) {
   var start = read ? new Date(read.getTime()) : null;
   if (!start) {
     var given = cell instanceof Date || String(cell == null ? '' : cell).trim() !== '';
+    // Text that only reads as a date once trimmed is shown trimmed, so say
+    // what is around it (R6: nothing may be).
+    var around = cell instanceof Date || String(cell) === String(cell).trim() ? ''
+      : ', with a space or a hidden character before or after it';
     out.why = 'there is no open ' + DUAL_RELEASE_ITEM_V1 + ' on ' + PORTAL.TAB.DECISION_QUEUE +
       (readable ? '' : ' the portal can read') + ' and ' +
       (given ? 'the PHASE START DATE on ' + PORTAL.TAB.MASTER + ' (' +
-        (cell instanceof Date ? 'an invalid date' : '"' + String(cell).trim() + '"') +
+        (cell instanceof Date ? 'an invalid date' : '"' + String(cell).trim() + '"' + around) +
         ') is not a date the portal can read (a date, or text written like 2026-10-01)'
         : 'the Phase 4 start date is blank on ' + PORTAL.TAB.MASTER) +
       ', so the portal cannot tell which authorisations were filed in Phase 4';
@@ -15450,7 +15466,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '6c8a7b0f';
+var PORTAL_BUILD = '30262873';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
