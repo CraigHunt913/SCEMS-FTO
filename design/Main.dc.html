@@ -190,19 +190,19 @@ class Component extends DCLogic {
 
   queue(){
     return [
-      { skill:'12-lead acquisition', trainee:'Justin Carrasquillo', fto:'Macie Morse',
+      { skill:'12-lead acquisition', trainee:'Morgan Example', fto:'Cameron Sample',
         level:'EMT', phase:'Phase 3', hours:19,
         says:'Three clean acquisitions on real patients, no prompting on lead placement. He is ready.',
         ev:[[2,2,'successful reps'],[2,2,'done independently'],[3,2,'separate dates'],[2,2,'different FTOs']] },
-      { skill:'Advanced patient assessment', trainee:'Anicia Scipp', fto:'Stephen Porter',
+      { skill:'Advanced patient assessment', trainee:'Riley Example', fto:'Drew Sample',
         level:'Advanced EMT', phase:'Phase 4', hours:41,
         says:'She led the assessment on a difficult abdominal pain call and found what I would have missed.',
         ev:[[4,2,'successful reps'],[3,2,'done independently'],[4,2,'separate dates'],[2,2,'different FTOs']] },
-      { skill:'CPAP application', trainee:'Colton Blackwell', fto:'Courtney Dean',
+      { skill:'CPAP application', trainee:'Taylor Example', fto:'Emerson Sample',
         level:'EMT', phase:'Phase 3', hours:7,
         says:'Set it up unprompted on a CHF patient and talked her through it while it went on.',
         ev:[[2,2,'successful reps'],[2,2,'done independently'],[2,2,'separate dates'],[2,2,'different FTOs']] },
-      { skill:'Supraglottic airway', trainee:'Kaylie Vaughn', fto:'Michael Hooks',
+      { skill:'Supraglottic airway', trainee:'Quinn Example', fto:'Finley Sample',
         level:'EMT', phase:'Phase 4', hours:58,
         says:'First pass, correct size, confirmed placement without being asked to.',
         ev:[[3,2,'successful reps'],[2,2,'done independently'],[2,2,'separate dates'],[3,2,'different FTOs']] }
@@ -241,7 +241,7 @@ class Component extends DCLogic {
       dash: (C * frac).toFixed(1) + ' ' + C.toFixed(1),
       bars: bars,
       recId:   'SO-' + (4821 + i) + '   21 Aug 2026 19:42',
-      recWho:  'decided by  C. Hunt, FTO Program Director',
+      recWho:  'decided by  R. Placeholder, FTO Program Director',
       recWhy:  'rationale   thresholds met, FTO recommendation accepted',
       recEvid: 'evidence    ' + q.ev.map(function (e) { return e[0]; }).join(' / ') + '   attested ' + q.fto
     };
