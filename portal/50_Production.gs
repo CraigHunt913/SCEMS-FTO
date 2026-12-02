@@ -107,10 +107,15 @@ function goLive() {
     throw new Error('This portal is not pointed at anything yet. Run START. ' +
       'Nothing was changed.');
   }
-  if (mode === PORTAL.MODE_STAGING) {
+  if (mode === PORTAL.MODE_STAGING || targetIsStagingBookV1_()) {
     throw new Error('This portal is pointed at the practice spreadsheet, not ' +
       'your tracker. Writes already work here. Run pointAtProductionReadOnly() ' +
       'first, look at what it can see, then run goLive(). Nothing was changed.');
+  }
+  if (!modeIsSetV1_()) {
+    throw new Error('PORTAL_MODE is not set, so this portal is read only by default. ' +
+      'Run pointAtProductionReadOnly() first, look at what it can see, then run ' +
+      'goLive(). Nothing was changed.');
   }
   if (mode === PORTAL.MODE_LIVE) {
     return noteV1_('Already live.\n\nSpreadsheet : ' + safeTargetNameV1_() +

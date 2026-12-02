@@ -1,0 +1,254 @@
+const SCEMS_REPO_ROOT_ = require('path').resolve(__dirname, '..');
+// SCEMS Portal - portal-2.12.0 safety fixes. Synthetic data only.
+//
+//   B-11  an unset PORTAL_MODE is read only; STAGING writes only to the sandbox
+//   D1    STAGING never rewrites the production forms' dropdowns
+//   B-03  an unopenable / trashed / unconfigured tracker is an error, not zeros
+//   B-02  dual-release levels need both keys on 16 DECISIONS RAW to be cleared
+//   6.x   a failed required write is never reported as success
+//
+//   node test/portal-safety.test.js
+
+const fs = require('fs');
+const path = require('path');
+let PASS = 0, FAIL = 0;
+function ok(c, w) { if (c) { PASS++; console.log('  PASS  ' + w); } else { FAIL++; console.log('  FAIL  ' + w); } }
+function section(t) { console.log('\n' + t); }
+function threw(fn) { try { fn(); return ''; } catch (e) { return String(e.message || e); } }
+
+let PROPS = {}, BOOKS = {}, ACTIVE = '', EFFECTIVE = 'owner@example.invalid';
+let OPEN_THROWS = '', TRASHED = {}, FORM_OPENS = 0, FAIL_WRITES_ON = {}, LOCKS = [];
+
+function FakeSheet(name, grid) { this.name = name; this.g = grid; }
+FakeSheet.prototype.getName = function () { return this.name; };
+FakeSheet.prototype.getLastRow = function () {
+  for (let i = this.g.length - 1; i >= 0; i--) if ((this.g[i] || []).some(v => v !== '' && v != null)) return i + 1;
+  return 0;
+};
+FakeSheet.prototype.getLastColumn = function () { return this.g.reduce((w, r) => Math.max(w, (r || []).length), 1); };
+FakeSheet.prototype.getMaxRows = function () { return Math.max(this.g.length, 1000); };
+FakeSheet.prototype.appendRow = function (r) {
+  if (FAIL_WRITES_ON[this.name]) throw new Error('Service error: Spreadsheets (synthetic failure on ' + this.name + ')');
+  this.g[this.getLastRow()] = r.slice(); return this;
+};
+['setFrozenRows', 'setColumnWidth', 'hideSheet', 'showSheet'].forEach(m => FakeSheet.prototype[m] = function () { return this; });
+FakeSheet.prototype.getRange = function (r, c, nr, nc) {
+  const sh = this, R = r, C = c, NR = nr || 1, NC = nc || 1;
+  function guard() { if (FAIL_WRITES_ON[sh.name]) throw new Error('Service error: Spreadsheets (synthetic failure on ' + sh.name + ')'); }
+  const api = {
+    getValues: () => { const o = []; for (let i = 0; i < NR; i++) { const row = sh.g[R - 1 + i] || [], s = [];
+      for (let j = 0; j < NC; j++) s.push(row[C - 1 + j] === undefined ? '' : row[C - 1 + j]); o.push(s); } return o; },
+    getDisplayValues: () => api.getValues().map(x => x.map(String)),
+    getValue: () => { const v = (sh.g[R - 1] || [])[C - 1]; return v === undefined ? '' : v; },
+    setValue: v => { guard(); (sh.g[R - 1] = sh.g[R - 1] || [])[C - 1] = v; return api; },
+    setValues: vs => { guard(); vs.forEach((row, i) => { sh.g[R - 1 + i] = sh.g[R - 1 + i] || [];
+      row.forEach((v, j) => { sh.g[R - 1 + i][C - 1 + j] = v; }); }); return api; },
+    getDataValidation: () => null
+  };
+  ['setFontWeight', 'setFontColor', 'setBackground', 'setWrap', 'setNumberFormat', 'setDataValidation',
+   'clearDataValidations', 'setHorizontalAlignment'].forEach(m => api[m] = () => api);
+  return api;
+};
+function Book(id, name) { this.id = id; this.name = name; this.sheets = {}; }
+Book.prototype.getSheetByName = function (n) { return this.sheets[n] || null; };
+Book.prototype.getId = function () { return this.id; };
+Book.prototype.getName = function () { return this.name; };
+Book.prototype.getUrl = function () { return 'https://example.invalid/' + this.id; };
+Book.prototype.getSheets = function () { return Object.keys(this.sheets).map(n => this.sheets[n]); };
+Book.prototype.insertSheet = function (n) { return (this.sheets[n] = new FakeSheet(n, [])); };
+
+global.SpreadsheetApp = {
+  openById: id => {
+    if (OPEN_THROWS) throw new Error(OPEN_THROWS);
+    if (!BOOKS[id]) throw new Error('No item with the given ID could be found: ' + id);
+    return BOOKS[id];
+  },
+  getUi: () => { throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); },
+  newDataValidation: () => ({ requireValueInList: () => ({ setAllowInvalid: () => ({ setHelpText: () => ({ build: () => ({}) }) }) }) })
+};
+global.DriveApp = {
+  getFileById: id => ({ isTrashed: () => !!TRASHED[id], getName: () => (BOOKS[id] ? BOOKS[id].name : id) })
+};
+global.Session = {
+  getActiveUser: () => ({ getEmail: () => ACTIVE }),
+  getEffectiveUser: () => ({ getEmail: () => EFFECTIVE }),
+  getScriptTimeZone: () => 'America/New_York'
+};
+global.PropertiesService = { getScriptProperties: () => ({
+  getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]),
+  setProperty: (k, v) => { PROPS[k] = String(v); },
+  deleteProperty: k => { delete PROPS[k]; } }) };
+global.LockService = { getScriptLock: () => ({
+  tryLock: () => { LOCKS.push('try'); return true; },
+  waitLock: () => { LOCKS.push('wait'); },
+  releaseLock: () => { LOCKS.push('release'); },
+  hasLock: () => true }) };
+global.Utilities = { formatDate: () => '2026-12-02 12:00:00' };
+global.Logger = { log: () => {} };
+global.ScriptApp = { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/DEPLOYMENT/exec' }) };
+global.HtmlService = {
+  createTemplate: () => { const t = {}; t.evaluate = () => ({ t, setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }); return t; },
+  createTemplateFromFile: () => { const t = {}; t.evaluate = () => ({ t, setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }); return t; },
+  XFrameOptionsMode: { DEFAULT: 'DEFAULT' }
+};
+let FORMS = {};
+function FakeItem(title, choices) { this.title = title; this.choices = choices; }
+FakeItem.prototype.getTitle = function () { return this.title; };
+FakeItem.prototype.getType = function () { return 'LIST'; };
+FakeItem.prototype.asListItem = function () { const it = this; return {
+  getChoices: () => it.choices.map(c => ({ getValue: () => c })),
+  setChoiceValues: function (v) { it.choices = v.slice(); return this; } }; };
+global.FormApp = {
+  ItemType: { LIST: 'LIST' },
+  openById: id => { FORM_OPENS++; if (!FORMS[id]) throw new Error('no form ' + id); return FORMS[id]; }
+};
+
+const PORTAL_DIR = path.join(SCEMS_REPO_ROOT_, 'portal');
+eval(fs.readdirSync(PORTAL_DIR).filter(f => /^\d\d_.*\.gs$/.test(f)).sort()
+  .map(f => fs.readFileSync(path.join(PORTAL_DIR, f), 'utf8')).join('\n'));
+
+const HR = PORTAL.HEADER_ROW;
+function tab(book, name, headers, rows) {
+  const g = []; for (let i = 0; i < HR - 1; i++) g.push([]); g.push(headers.slice()); rows.forEach(r => g.push(r.slice()));
+  book.sheets[name] = new FakeSheet(name, g); return book.sheets[name];
+}
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(12, 0, 0, 0); return d; };
+function reset() { PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; }
+function as(email) { ACTIVE = email; EFFECTIVE = 'owner@example.invalid'; reset(); }
+function asOwner() { ACTIVE = EFFECTIVE = 'owner@example.invalid'; reset(); }
+function rowsOf(bookId, name) { const sh = BOOKS[bookId].sheets[name]; return sh ? sh.g.slice(HR).filter(r => r && r.some(v => v !== '' && v != null)) : []; }
+
+/** A production-shaped book (live header spellings) and a sandbox, both synthetic. */
+function world(mode, opts) {
+  opts = opts || {};
+  PROPS = {}; BOOKS = {}; OPEN_THROWS = ''; TRASHED = {}; FORM_OPENS = 0; FAIL_WRITES_ON = {}; LOCKS = []; reset();
+  const P = BOOKS['PROD-BOOK'] = new Book('PROD-BOOK', 'Prod-shaped (synthetic)');
+  const S = BOOKS['STG-BOOK'] = new Book('STG-BOOK', 'Sandbox (synthetic)');
+  PROPS[PORTAL.PROPERTY_TARGET] = opts.target || 'PROD-BOOK';
+  if (mode) PROPS[PORTAL.PROPERTY_MODE] = mode;
+  PROPS['PORTAL_PRODUCTION_SPREADSHEET_ID'] = 'PROD-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';
+  PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.invalid';
+  PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid';
+  PROPS['PORTAL_FORM_LINKS'] = 'OFF';
+  [P, S].forEach(B => {
+    tab(B, PORTAL.TAB.MASTER, ['Trainee', 'Employee ID', 'Level', 'How they came in', 'Training officer', 'Started',
+      'Current Phase', 'Program status', 'Email address', 'Phase started', 'SHIFT'],
+      [['Pat Medic', 'E1', 'Paramedic', 'A', 'Dana Fto', daysAgo(200), 'Phase 4', 'Active', 'pat@example.invalid', daysAgo(30), 'A'],
+       ['Ada Emt', 'E2', 'EMT', 'A', 'Dana Fto', daysAgo(90), 'Phase 4', 'Active', 'ada@example.invalid', daysAgo(20), 'A'],
+       ['Ann Aemt', 'E3', 'Advanced EMT', 'A', 'Dana Fto', daysAgo(120), 'Phase 4', 'Active', 'ann@example.invalid', daysAgo(25), 'A'],
+       ['Ben Early', 'E4', 'EMT', 'A', 'Dana Fto', daysAgo(30), 'Phase 2', 'Active', 'ben@example.invalid', daysAgo(10), 'A']]);
+    tab(B, PORTAL.TAB.ROSTER, ['FTO NAME', 'SHIFT', 'EMAIL', 'ACTIVE'], [['Dana Fto', 'A', 'dana@example.invalid', 'Y']]);
+    tab(B, PORTAL.TAB.SKILLS, ['TRAINEE', 'SKILL', 'STAGE', 'LAST DATE', 'LAST FTO', 'LEVEL', 'Where this skill stands',
+      'Signed off?', 'DOMAIN', 'SKILL ID', 'Successful', 'Independent', 'Separate days', 'Different FTOs'],
+      [['Pat Medic', 'Skill A', 'I', daysAgo(3), 'Dana Fto', 'Paramedic', 'SIGNED OFF', 'SIGNED OFF', 'D', 'SK-1', 3, 2, 2, 2],
+       ['Ada Emt', 'Skill A', 'I', daysAgo(3), 'Dana Fto', 'EMT', 'SIGNED OFF', 'SIGNED OFF', 'D', 'SK-1', 3, 2, 2, 2],
+       ['Ann Aemt', 'Skill A', 'I', daysAgo(3), 'Dana Fto', 'Advanced EMT', 'SIGNED OFF', 'SIGNED OFF', 'D', 'SK-1', 3, 2, 2, 2],
+       ['Ben Early', 'Skill B', 'I', daysAgo(3), 'Dana Fto', 'EMT', 'READY FOR VALIDATION', '', 'D', 'SK-2', 3, 2, 2, 2]]);
+    tab(B, PORTAL.TAB.QUEUE, ['Ready since', 'TRAINEE', 'SKILL ID', 'DOMAIN', 'SKILL', 'Evidence so far', 'DECISION', 'DECIDED BY',
+      'DECISION DATE', 'EXPIRATION', 'Reason for the decision', 'RECORD STATUS', 'Last evidence', 'REVIEW', 'REQUEST ID', 'RECORD'],
+      [[daysAgo(1), 'Ben Early', 'SK-2', 'D', 'Skill B', '3 / 2 / 2 / 2', '', '', '', '', '', 'OPEN', daysAgo(3), '', 'QR-1', false]]);
+    tab(B, PORTAL.TAB.SIGNOFF, ['DECISION ID', 'TIMESTAMP', 'TRAINEE', 'SKILL ID', 'SKILL', 'DECISION', 'DECIDED BY',
+      'DECISION DATE', 'EXPIRATION', 'Reason given', 'SOURCE QUEUE ROW', 'Standard used', 'REQUEST ID', 'SUPERSEDES',
+      'DECIDED BY PERSON ID', 'WRITER VERSION'], []);
+    tab(B, PORTAL.TAB.EVAL, ['Timestamp', 'FTO name', 'Trainee', 'Shift date'],
+      [[daysAgo(2), 'Dana Fto', 'Pat Medic', daysAgo(2)], [daysAgo(2), 'Dana Fto', 'Ada Emt', daysAgo(2)],
+       [daysAgo(2), 'Dana Fto', 'Ben Early', daysAgo(2)]]);
+    tab(B, PORTAL.TAB.REFLECT, ['Timestamp', 'Trainee', 'What went well', 'What was hard', 'What I want to work on'], []);
+    tab(B, PORTAL.TAB.URGENT, ['Timestamp', 'TRAINING OFFICER CONTACTED', 'Reporter', 'Role', 'Trainee', 'Date', 'Shift',
+      'Category', 'What Happened', 'Action Taken', 'RESOLUTION (TCO)', 'DATE CLOSED', 'STATUS', 'OWNER'], []);
+    tab(B, PORTAL.TAB.EVIDENCE, ['EVENT ID', 'TRAINEE', 'SKILL ID', 'SKILL', 'Accepted?'], []);
+    tab(B, PORTAL.TAB.COACHING, ['DATE', 'TRAINEE', 'FROM', 'NOTE', 'ACKNOWLEDGED'], []);
+    tab(B, PORTAL.TAB.AUDIT, ['WHEN', 'WHAT', 'WHO', 'DETAIL', 'VERSION'], []);
+    tab(B, PORTAL.TAB.ACKS, ['WHEN', 'TRAINEE', 'FINDING', 'WHO', 'NOTE', 'HOLDS UNTIL'], []);
+    tab(B, '92 ASSIGNMENT HISTORY', ['ASSIGNMENT ID', 'PERSON ID', 'TRAINEE', 'LEVEL', 'ENTRY PROFILE', 'FTO', 'FTO PERSON ID',
+      'PHASE', 'PHASE START', 'STATUS', 'OPENED', 'CLOSED', 'SOURCE', 'NOTES'], []);
+    tab(B, '16 DECISIONS RAW', ['TIMESTAMP', 'FILED BY', 'ROLE', 'TRAINEE', 'ITEM TYPE', 'DECISION', 'RATIONALE',
+      'EFFECTIVE DATE', 'PHASE AT DECISION'], []);
+  });
+  FORMS = {};
+  PORTAL_FORMS.filter(f => !f.retired).forEach(f => {
+    FORMS[f.id] = { getItems: () => [new FakeItem('Trainee', ['Pat Medic']), new FakeItem('FTO name', ['Dana Fto'])] };
+    const items = FORMS[f.id].getItems();
+    FORMS[f.id].getItems = () => items;
+  });
+  return P;
+}
+
+/* ================================================================== */
+section('B-11  An unset PORTAL_MODE is read only, whatever the target');
+/* ================================================================== */
+world(null);
+ok(modeV1_() === PORTAL.MODE_PRODUCTION, 'modeV1_() answers PRODUCTION when the property is unset');
+ok(!mayWriteV1_() && !isPracticeV1_(), 'so nothing may write and nothing is practice');
+asOwner();
+ok(/STAGING|practice/i.test(threw(() => switchRoleForTestingV1('DIVISION'))),
+   'switchRoleForTestingV1 is refused against the tracker even for the owner');
+ok(!PROPS['PORTAL_DIVISION_EMAILS'] || PROPS['PORTAL_DIVISION_EMAILS'] === 'chief@example.invalid',
+   'and the role lists are untouched');
+as('ada@example.invalid');
+ok(/read only/i.test(threw(() => ackCoachingV1(5))), 'an everyday web write refuses as read only');
+asOwner();
+ok(/not set|pointAtProductionReadOnly/i.test(threw(() => goLive())), 'goLive refuses until the mode was set deliberately');
+ok(!PROPS[PORTAL.PROPERTY_MODE], 'and leaves the mode unset');
+
+world(PORTAL.MODE_STAGING, { target: 'PROD-BOOK' });
+ok(!isPracticeV1_() && !mayWriteV1_(), 'STAGING pointed at a book that is not the remembered sandbox is read only');
+asOwner();
+const tmBefore = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g);
+ok(/remembered sandbox|practice/i.test(threw(() => switchRoleForTestingV1('TRAINEE'))),
+   'role switching is refused there');
+ok(JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g) === tmBefore, 'and no email cell was overwritten');
+as('ben@example.invalid');
+ok(/read only/i.test(threw(() => submitReflectionV1({ wentWell: 'synthetic' }))) ||
+   /practice/i.test(threw(() => submitReflectionV1({ wentWell: 'synthetic' }))), 'a reflection is refused there too');
+
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+ok(isPracticeV1_() && mayWriteV1_(), 'STAGING pointed at the remembered sandbox still practises');
+asOwner();
+ok(/viewing as DIVISION/.test(switchRoleForTestingV1('DIVISION')), 'and role switching works there');
+
+world(PORTAL.MODE_LIVE, { target: 'STG-BOOK' });
+asOwner();
+ok(/practice spreadsheet/i.test(threw(() => { PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_PRODUCTION; goLive(); })),
+   'goLive refuses to switch the sandbox to LIVE');
+
+/* ================================================================== */
+section('D1  STAGING never opens the production forms');
+/* ================================================================== */
+world(PORTAL.MODE_STAGING, { target: 'STG-BOOK' });
+as('chief@example.invalid');
+FORM_OPENS = 0;
+const addT = addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT', fto: 'Dana Fto', shift: 'A' });
+ok(addT && addT.ok, 'addTraineeV1 works in the sandbox');
+const addF = addFtoV1({ name: 'Robin Ashe', email: 'robin@example.invalid', level: 'EMT', shift: 'A' });
+ok(addF && addF.ok, 'addFtoV1 works in the sandbox');
+const closed = closeTraineeV1('Ben Early', 'synthetic: closing in the sandbox');
+ok(closed && closed.ok, 'closeTraineeV1 works in the sandbox');
+const rel = releaseTraineeV1('Ada Emt', 'synthetic: completed program in the sandbox');
+ok(rel && rel.ok, 'releaseTraineeV1 (EMT) works in the sandbox');
+ok(FORM_OPENS === 0, 'and FormApp.openById was called ' + FORM_OPENS + ' times (must be 0)');
+ok(!/on the existing forms/.test(addT.message) && !/on the existing forms/.test(addF.message),
+   'D2: neither message claims the person is on the existing forms');
+ok(/not refreshed|NOT refreshed/i.test(addT.message), 'D2: the trainee message says the form dropdowns were not refreshed');
+
+world(PORTAL.MODE_LIVE, { target: 'PROD-BOOK' });
+as('chief@example.invalid');
+FORM_OPENS = 0;
+const liveAdd = addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT', fto: 'Dana Fto', shift: 'A' });
+ok(FORM_OPENS > 0, 'in LIVE the registered forms are refreshed');
+ok(/on the existing forms/.test(liveAdd.message), 'and then (only then) the message says so');
+
+world(PORTAL.MODE_LIVE, { target: 'PROD-BOOK' });
+as('chief@example.invalid');
+global.FormApp = { ItemType: { LIST: 'LIST' }, openById: () => { FORM_OPENS++; throw new Error('Forms scope not granted'); } };
+const liveFail = addTraineeV1({ name: 'Casey Holt', email: 'casey@example.invalid', level: 'EMT', fto: 'Dana Fto', shift: 'A' });
+const liveFtoFail = addFtoV1({ name: 'Robin Ashe', email: 'robin@example.invalid', level: 'EMT', shift: 'A' });
+ok(!/on the existing forms/.test(liveFail.message) && !/on the existing forms/.test(liveFtoFail.message),
+   'D2: when every form is unreadable, neither add claims the forms were updated');
+ok(/refreshDropdowns/.test(liveFail.message) && /refreshDropdowns/.test(liveFtoFail.message),
+   'D2: and both say what to run instead');
+global.FormApp = { ItemType: { LIST: 'LIST' }, openById: id => { FORM_OPENS++; if (!FORMS[id]) throw new Error('no form ' + id); return FORMS[id]; } };
+
+console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
+process.exitCode = FAIL ? 1 : 0;

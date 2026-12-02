@@ -493,6 +493,7 @@ combined.rows.forEach((r, i) => {
 section('Nothing writes to a row it only borrowed');
 // ---------------------------------------------------------------- //
 world(PORTAL.MODE_STAGING);
+PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'PROD-BOOK';   // STAGING writes only to the remembered sandbox
 tabIn('PROD-BOOK', PORTAL.TAB.QUEUE,
   ['READY DATE','TRAINEE','SKILL','EVIDENCE SUMMARY','DECISION','DECIDED BY',
    'DECISION DATE','RATIONALE','RECORD STATUS'],

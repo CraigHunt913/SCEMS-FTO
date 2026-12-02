@@ -254,6 +254,7 @@ function seed() {
   });
 
   PROPS[PORTAL.PROPERTY_TARGET] = 'STG-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';   // the remembered sandbox (setUpStaging sets this)
   PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_STAGING;
   PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.org';
   PROPS['PORTAL_FORM_LINKS'] = 'OFF';
@@ -301,9 +302,29 @@ section('Plan refuses bad inputs');
   ok(p4.incomplete.length === 1, 'refuses a row with no email');
 }
 
-section('Add writes the master and refreshes existing forms');
+section('In STAGING, Add writes the sandbox master and never opens the production forms (D1)');
 {
   seed();
+  PROPS[PORTAL_ADD_TRAINEE_PROPERTY] =
+    'Casey Holt, casey.holt@example.org, EMT, Phase 1, Dana Whitlock, A';
+  const before = SHEETS['01 TRAINEE MASTER'].g.length;
+  const formsBefore = JSON.stringify(FORMS);
+  FORM_READS = 0;
+  const msg = String(addTrainee());
+  ok(SHEETS['01 TRAINEE MASTER'].g.length === before + 1, 'one new sandbox master row');
+  ok(FORM_READS === 0, 'no registered (production) form was opened');
+  ok(JSON.stringify(FORMS) === formsBefore, 'and no form dropdown changed');
+  ok(!/EXISTING FORMS UPDATED/.test(msg), 'and the report does not claim the forms were updated');
+}
+
+section('In LIVE, Add writes the master and refreshes existing forms');
+{
+  seed();
+  // LIVE against the real tracker. The book here is not the remembered sandbox.
+  // (This section ran in STAGING before portal-2.12.0; STAGING rewriting the
+  // production forms was defect D1, so it now runs where that write belongs.)
+  PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;
+  delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
   PROPS[PORTAL_ADD_TRAINEE_PROPERTY] =
     'Casey Holt, casey.holt@example.org, EMT, Phase 1, Dana Whitlock, A';
   const before = SHEETS['01 TRAINEE MASTER'].g.length;

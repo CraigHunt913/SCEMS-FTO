@@ -190,6 +190,7 @@ function world(mode, evidenceHeaders) {
   PROPS = {}; SHEETS = {}; LOGS = []; PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
   OPENABLE = { 'STG-BOOK': 'STG_Sandbox', 'PROD-BOOK': 'SCEMS FTPD Tracker' };
   PROPS[PORTAL.PROPERTY_TARGET] = 'STG-BOOK';
+  PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'STG-BOOK';   // the remembered sandbox (setUpStaging sets this)
   PROPS[PORTAL.PROPERTY_MODE] = mode || PORTAL.MODE_STAGING;
   PROPS['PORTAL_DIVISION_EMAILS'] = 'chief@example.org';
   FORMS = {}; FORM_FAILS = {};

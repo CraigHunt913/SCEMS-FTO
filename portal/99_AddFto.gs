@@ -369,12 +369,15 @@ function addFtoV1(payload) {
   }
   if (!plan.add.length) throw new Error('Nothing to add.');
 
+  LAST_FORM_SYNC_V1 = null;
   applyAddFtoPlanV1_(plan);
+  var sync = LAST_FORM_SYNC_V1;
   auditV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email);
   return {
     ok: true,
     name: req.name,
-    message: req.name + ' is on the FTO roster and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is on the FTO roster. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 

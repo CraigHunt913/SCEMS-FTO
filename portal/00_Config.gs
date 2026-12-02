@@ -104,9 +104,39 @@ function targetIdV1_() {
 
 function targetBookV1_() { return SpreadsheetApp.openById(targetIdV1_()); }
 
+/** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
+ *
+ *  It used to fall back to STAGING, which is the mode that writes. A deleted
+ *  or never-set property therefore unlocked writes and the staging-only tools
+ *  (role switching, which writes email cells) against whatever spreadsheet the
+ *  portal happened to be pointed at - including the live tracker. A missing
+ *  setting must fail closed, so it now means look-but-do-not-touch. */
 function modeV1_() {
-  return String(PropertiesService.getScriptProperties()
-    .getProperty(PORTAL.PROPERTY_MODE) || PORTAL.MODE_STAGING).toUpperCase();
+  var raw = String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim().toUpperCase();
+  return raw || PORTAL.MODE_PRODUCTION;
+}
+
+/** Was the mode actually chosen, or is modeV1_() answering a blank property? */
+function modeIsSetV1_() {
+  return !!String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim();
+}
+
+/** The sandbox setUpStaging() built and remembered, or ''. */
+function stagingBookIdV1_() {
+  return spreadsheetIdFromV1_(PropertiesService.getScriptProperties()
+    .getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
+}
+
+/** Is the portal pointed at that remembered sandbox? False when no target is
+ *  set, when no sandbox is remembered, or when they differ. */
+function targetIsStagingBookV1_() {
+  var staging = stagingBookIdV1_();
+  if (!staging) return false;
+  var target = '';
+  try { target = targetIdV1_(); } catch (e) { return false; }
+  return target === staging;
 }
 
 /* ---------------------------------------------------------------- *
@@ -138,14 +168,19 @@ function modeV1_() {
  *  never be pointed at real records.
  * ---------------------------------------------------------------- */
 
-/** May the portal's everyday actions write? True in STAGING and LIVE. */
+/** May the portal's everyday actions write? True in LIVE, and in STAGING
+ *  only while it is pointed at the remembered sandbox. */
 function mayWriteV1_() {
-  var m = modeV1_();
-  return m === PORTAL.MODE_STAGING || m === PORTAL.MODE_LIVE;
+  return isPracticeV1_() || isLiveV1_();
 }
 
-/** Is this made-up data? True only in STAGING. */
-function isPracticeV1_() { return modeV1_() === PORTAL.MODE_STAGING; }
+/** Is this made-up data? True only in STAGING mode AND only when the target
+ *  is the sandbox setUpStaging() built. The mode alone is a property anyone
+ *  with the editor can type; it is not evidence that the spreadsheet behind
+ *  it is a sandbox. STAGING pointed at anything else is treated as read only. */
+function isPracticeV1_() {
+  return modeV1_() === PORTAL.MODE_STAGING && targetIsStagingBookV1_();
+}
 
 /** Is this the real tracker with its everyday actions switched on? */
 function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
@@ -153,6 +188,11 @@ function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
 /** Refuses, loudly, when an everyday action is attempted in a read-only mode. */
 function requireWritableV1_(what) {
   if (mayWriteV1_()) return;
+  if (modeV1_() === PORTAL.MODE_STAGING) {
+    throw new Error('Refusing to ' + what + '. This portal is in STAGING mode but ' +
+      'is not pointed at the remembered staging sandbox, so it is treated as read ' +
+      'only. Run pointAtStaging() or setUpStaging() to practise.');
+  }
   throw new Error('Refusing to ' + what + '. This portal is in ' + modeV1_() +
     ' mode, which is read only. Run goLive() to switch the real tracker on, ' +
     'or pointAtStaging() to practise first.');
@@ -193,6 +233,7 @@ function requireOwnerRunV1_(what) {
 function requireStagingV1_(what) {
   if (isPracticeV1_()) return;
   throw new Error('Refusing to ' + what + '. That only ever runs against the ' +
-    'practice spreadsheet, and this portal is pointed at ' + modeV1_() +
+    'practice spreadsheet, and this portal is in ' + modeV1_() + ' mode' +
+    (modeV1_() === PORTAL.MODE_STAGING ? ' pointed at something other than the remembered sandbox' : '') +
     '. Run pointAtStaging() first.');
 }

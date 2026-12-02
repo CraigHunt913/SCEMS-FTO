@@ -178,7 +178,8 @@ function releaseTraineeV1(traineeName, reason) {
 
   var msg = rec.name + ' is cleared for independent partner duty. Captured with your reason.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
     name: rec.name,
@@ -235,7 +236,8 @@ function closeTraineeV1(traineeName, reason) {
   var msg = rec.name + ' is closed out of training (Closed / Released). ' +
     'They will not get Monday status cards. Your reason is on the record.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
     name: rec.name,

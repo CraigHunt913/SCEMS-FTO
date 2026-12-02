@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.11.0
- * Build d0f0efe9
+ * Build fbf98112
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -125,9 +125,39 @@ function targetIdV1_() {
 
 function targetBookV1_() { return SpreadsheetApp.openById(targetIdV1_()); }
 
+/** The mode. An unset PORTAL_MODE is PRODUCTION: read only.
+ *
+ *  It used to fall back to STAGING, which is the mode that writes. A deleted
+ *  or never-set property therefore unlocked writes and the staging-only tools
+ *  (role switching, which writes email cells) against whatever spreadsheet the
+ *  portal happened to be pointed at - including the live tracker. A missing
+ *  setting must fail closed, so it now means look-but-do-not-touch. */
 function modeV1_() {
-  return String(PropertiesService.getScriptProperties()
-    .getProperty(PORTAL.PROPERTY_MODE) || PORTAL.MODE_STAGING).toUpperCase();
+  var raw = String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim().toUpperCase();
+  return raw || PORTAL.MODE_PRODUCTION;
+}
+
+/** Was the mode actually chosen, or is modeV1_() answering a blank property? */
+function modeIsSetV1_() {
+  return !!String(PropertiesService.getScriptProperties()
+    .getProperty(PORTAL.PROPERTY_MODE) || '').trim();
+}
+
+/** The sandbox setUpStaging() built and remembered, or ''. */
+function stagingBookIdV1_() {
+  return spreadsheetIdFromV1_(PropertiesService.getScriptProperties()
+    .getProperty('PORTAL_STAGING_SPREADSHEET_ID'));
+}
+
+/** Is the portal pointed at that remembered sandbox? False when no target is
+ *  set, when no sandbox is remembered, or when they differ. */
+function targetIsStagingBookV1_() {
+  var staging = stagingBookIdV1_();
+  if (!staging) return false;
+  var target = '';
+  try { target = targetIdV1_(); } catch (e) { return false; }
+  return target === staging;
 }
 
 /* ---------------------------------------------------------------- *
@@ -159,14 +189,19 @@ function modeV1_() {
  *  never be pointed at real records.
  * ---------------------------------------------------------------- */
 
-/** May the portal's everyday actions write? True in STAGING and LIVE. */
+/** May the portal's everyday actions write? True in LIVE, and in STAGING
+ *  only while it is pointed at the remembered sandbox. */
 function mayWriteV1_() {
-  var m = modeV1_();
-  return m === PORTAL.MODE_STAGING || m === PORTAL.MODE_LIVE;
+  return isPracticeV1_() || isLiveV1_();
 }
 
-/** Is this made-up data? True only in STAGING. */
-function isPracticeV1_() { return modeV1_() === PORTAL.MODE_STAGING; }
+/** Is this made-up data? True only in STAGING mode AND only when the target
+ *  is the sandbox setUpStaging() built. The mode alone is a property anyone
+ *  with the editor can type; it is not evidence that the spreadsheet behind
+ *  it is a sandbox. STAGING pointed at anything else is treated as read only. */
+function isPracticeV1_() {
+  return modeV1_() === PORTAL.MODE_STAGING && targetIsStagingBookV1_();
+}
 
 /** Is this the real tracker with its everyday actions switched on? */
 function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
@@ -174,6 +209,11 @@ function isLiveV1_() { return modeV1_() === PORTAL.MODE_LIVE; }
 /** Refuses, loudly, when an everyday action is attempted in a read-only mode. */
 function requireWritableV1_(what) {
   if (mayWriteV1_()) return;
+  if (modeV1_() === PORTAL.MODE_STAGING) {
+    throw new Error('Refusing to ' + what + '. This portal is in STAGING mode but ' +
+      'is not pointed at the remembered staging sandbox, so it is treated as read ' +
+      'only. Run pointAtStaging() or setUpStaging() to practise.');
+  }
   throw new Error('Refusing to ' + what + '. This portal is in ' + modeV1_() +
     ' mode, which is read only. Run goLive() to switch the real tracker on, ' +
     'or pointAtStaging() to practise first.');
@@ -214,7 +254,8 @@ function requireOwnerRunV1_(what) {
 function requireStagingV1_(what) {
   if (isPracticeV1_()) return;
   throw new Error('Refusing to ' + what + '. That only ever runs against the ' +
-    'practice spreadsheet, and this portal is pointed at ' + modeV1_() +
+    'practice spreadsheet, and this portal is in ' + modeV1_() + ' mode' +
+    (modeV1_() === PORTAL.MODE_STAGING ? ' pointed at something other than the remembered sandbox' : '') +
     '. Run pointAtStaging() first.');
 }
 
@@ -2545,15 +2586,19 @@ function addTraineeV1(payload) {
     throw new Error('Name, email, and level are required.');
   }
 
-  var note = applyAddTraineePlanV1_(plan);
-  var msg = typeof note === 'string' ? note : String(note || '');
+  LAST_FORM_SYNC_V1 = null;
+  applyAddTraineePlanV1_(plan);
+  var sync = LAST_FORM_SYNC_V1;
   auditV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email);
-  // Short message for the phone; full note is in Executions / Logger.
+  // Short message for the phone; full note is in Executions / Logger. It says
+  // what happened to the forms, because "on the existing forms" after a refresh
+  // that was skipped or failed sends people to a dropdown without the name.
   return {
     ok: true,
     name: req.name,
     level: req.level,
-    message: req.name + ' is in Field Training and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is in Field Training. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 
@@ -2906,8 +2951,21 @@ function retiredFormsV1_() {
  * Only touches LIST items whose titles match the names the tracker already
  * syncs. Never adds questions, never changes destinations, never submits.
  */
+var LAST_FORM_SYNC_V1 = null;
+
 function syncRegisteredFormChoicesV1_() {
-  var out = { ok: false, forms: 0, notes: [], why: '' };
+  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
+  LAST_FORM_SYNC_V1 = out;
+  // The registered forms are the PRODUCTION forms. Only LIVE, pointed at
+  // something other than the practice sandbox, may rewrite their dropdowns:
+  // a STAGING add or release used to open all eight and replace their
+  // Trainee / FTO lists with the sandbox's invented names.
+  if (!isLiveV1_() || targetIsStagingBookV1_()) {
+    out.skipped = true;
+    out.why = 'the registered forms are the production forms, and only LIVE mode ' +
+      'refreshes them (this portal is in ' + modeV1_() + ' mode)';
+    return out;
+  }
   var active;
   try {
     active = traineesV1_().filter(function (t) { return !t.closed; });
@@ -2996,6 +3054,19 @@ function syncRegisteredFormChoicesV1_() {
     out.ok = false;
   }
   return out;
+}
+
+/** One sentence for a screen about what happened to the form dropdowns on
+ *  the last sync, so a person is never told someone is "on the forms" when
+ *  the refresh was skipped or failed. */
+function formSyncSentenceV1_(sync, who) {
+  if (sync && sync.ok && sync.forms > 0) {
+    return (who || 'They') + ' now appear on the existing forms (' + sync.forms +
+      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
+  }
+  var why = sync && sync.why ? sync.why : 'the refresh did not run';
+  return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
+    'tracker\'s script so the forms offer the change.';
 }
 
 /* ---------------- one-click operator functions ---------------- */
@@ -3163,10 +3234,15 @@ function goLive() {
     throw new Error('This portal is not pointed at anything yet. Run START. ' +
       'Nothing was changed.');
   }
-  if (mode === PORTAL.MODE_STAGING) {
+  if (mode === PORTAL.MODE_STAGING || targetIsStagingBookV1_()) {
     throw new Error('This portal is pointed at the practice spreadsheet, not ' +
       'your tracker. Writes already work here. Run pointAtProductionReadOnly() ' +
       'first, look at what it can see, then run goLive(). Nothing was changed.');
+  }
+  if (!modeIsSetV1_()) {
+    throw new Error('PORTAL_MODE is not set, so this portal is read only by default. ' +
+      'Run pointAtProductionReadOnly() first, look at what it can see, then run ' +
+      'goLive(). Nothing was changed.');
   }
   if (mode === PORTAL.MODE_LIVE) {
     return noteV1_('Already live.\n\nSpreadsheet : ' + safeTargetNameV1_() +
@@ -6984,7 +7060,8 @@ function releaseTraineeV1(traineeName, reason) {
 
   var msg = rec.name + ' is cleared for independent partner duty. Captured with your reason.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
     name: rec.name,
@@ -7041,7 +7118,8 @@ function closeTraineeV1(traineeName, reason) {
   var msg = rec.name + ' is closed out of training (Closed / Released). ' +
     'They will not get Monday status cards. Your reason is on the record.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
     name: rec.name,
@@ -9942,12 +10020,15 @@ function addFtoV1(payload) {
   }
   if (!plan.add.length) throw new Error('Nothing to add.');
 
+  LAST_FORM_SYNC_V1 = null;
   applyAddFtoPlanV1_(plan);
+  var sync = LAST_FORM_SYNC_V1;
   auditV1_('FTO ADDED', viewer.email, req.name + ' | ' + (req.level || '') + ' | ' + req.email);
   return {
     ok: true,
     name: req.name,
-    message: req.name + ' is on the FTO roster and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is on the FTO roster. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 
@@ -13244,7 +13325,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'd0f0efe9';
+var PORTAL_BUILD = 'fbf98112';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

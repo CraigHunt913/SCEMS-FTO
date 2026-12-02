@@ -328,8 +328,21 @@ function retiredFormsV1_() {
  * Only touches LIST items whose titles match the names the tracker already
  * syncs. Never adds questions, never changes destinations, never submits.
  */
+var LAST_FORM_SYNC_V1 = null;
+
 function syncRegisteredFormChoicesV1_() {
-  var out = { ok: false, forms: 0, notes: [], why: '' };
+  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
+  LAST_FORM_SYNC_V1 = out;
+  // The registered forms are the PRODUCTION forms. Only LIVE, pointed at
+  // something other than the practice sandbox, may rewrite their dropdowns:
+  // a STAGING add or release used to open all eight and replace their
+  // Trainee / FTO lists with the sandbox's invented names.
+  if (!isLiveV1_() || targetIsStagingBookV1_()) {
+    out.skipped = true;
+    out.why = 'the registered forms are the production forms, and only LIVE mode ' +
+      'refreshes them (this portal is in ' + modeV1_() + ' mode)';
+    return out;
+  }
   var active;
   try {
     active = traineesV1_().filter(function (t) { return !t.closed; });
@@ -418,6 +431,19 @@ function syncRegisteredFormChoicesV1_() {
     out.ok = false;
   }
   return out;
+}
+
+/** One sentence for a screen about what happened to the form dropdowns on
+ *  the last sync, so a person is never told someone is "on the forms" when
+ *  the refresh was skipped or failed. */
+function formSyncSentenceV1_(sync, who) {
+  if (sync && sync.ok && sync.forms > 0) {
+    return (who || 'They') + ' now appear on the existing forms (' + sync.forms +
+      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
+  }
+  var why = sync && sync.why ? sync.why : 'the refresh did not run';
+  return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
+    'tracker\'s script so the forms offer the change.';
 }
 
 /* ---------------- one-click operator functions ---------------- */

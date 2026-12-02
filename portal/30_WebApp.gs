@@ -349,15 +349,19 @@ function addTraineeV1(payload) {
     throw new Error('Name, email, and level are required.');
   }
 
-  var note = applyAddTraineePlanV1_(plan);
-  var msg = typeof note === 'string' ? note : String(note || '');
+  LAST_FORM_SYNC_V1 = null;
+  applyAddTraineePlanV1_(plan);
+  var sync = LAST_FORM_SYNC_V1;
   auditV1_('TRAINEE ADDED', viewer.email, req.name + ' | ' + req.level + ' | ' + req.email);
-  // Short message for the phone; full note is in Executions / Logger.
+  // Short message for the phone; full note is in Executions / Logger. It says
+  // what happened to the forms, because "on the existing forms" after a refresh
+  // that was skipped or failed sends people to a dropdown without the name.
   return {
     ok: true,
     name: req.name,
     level: req.level,
-    message: req.name + ' is in Field Training and on the existing forms.'
+    formsRefreshed: !!(sync && sync.ok && sync.forms > 0),
+    message: req.name + ' is in Field Training. ' + formSyncSentenceV1_(sync, req.name)
   };
 }
 

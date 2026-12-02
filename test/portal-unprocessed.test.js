@@ -518,6 +518,7 @@ ok(inLog.trainee === 'Annika Skye' && inLog.inLog === true,
 world();
 as('chief@example.org');
 PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_STAGING;
+PROPS['PORTAL_STAGING_SPREADSHEET_ID'] = 'PROD-BOOK';   // STAGING writes only to the remembered sandbox
 const wait2 = waitingFormResponsesV1_();
 const w0 = wait2.waitingList[0];
 const cleared = reviewFormResponseV1(w0.tab, w0.row,
