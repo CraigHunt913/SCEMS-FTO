@@ -576,6 +576,34 @@ w7 = oneKeyParamedic('Phase-4', 'Advanced EMT');
 let r7a = refusedUnchanged(w7);
 ok(/CURRENT PHASE/.test(r7a.msg) && /Nothing was written/.test(r7a.msg) && r7a.unchanged,
    'an Advanced EMT whose CURRENT PHASE reads "Phase-4" is refused too, and nothing is written');
+// The reason is accurate per level (review5 PORTAL-SERVER 2). A one-key
+// level never needs a Medical Director authorisation, whatever the phase, so
+// its caution and refusal say only that the release screen and the release
+// rule read the phase differently and CURRENT PHASE must be corrected.
+['EMT', 'Advanced EMT', 'AEMT'].forEach(level => {
+  ['Phase-4', 'Ph. 4'].forEach(ph => {
+    const w = oneKeyParamedic(ph, level);
+    const c = clearanceAssessmentV1_(traineeOf(w));
+    const why = c.warnings.filter(x => /CURRENT PHASE/.test(x))[0] || '';
+    const label = level + ' with CURRENT PHASE ' + show(ph);
+    ok(!!why && !/Medical Director/.test(why) && /read the phase differently/.test(why) &&
+       /01 TRAINEE MASTER/.test(why) && /correct/i.test(why) && /"Phase 4"/.test(why),
+       label + ': the caution says the two readings differ and CURRENT PHASE must read "Phase 4", ' +
+       'with no Medical Director authorisation (' + why.slice(0, 140) + ')');
+    const r = refusedUnchanged(w);
+    ok(/CURRENT PHASE/.test(r.msg) && !/Medical Director/.test(r.msg) && /read the phase differently/.test(r.msg) &&
+       /"Phase 4"/.test(r.msg) && /Nothing was written/.test(r.msg) && r.unchanged && r.msg.indexOf(why) >= 0,
+       label + ': releaseTraineeV1 refuses with the same reason and writes nothing');
+  });
+});
+// A Paramedic, an unrecognised level and a blank level need two keys in
+// Phase 4 (fail closed), so for them the Medical Director key is in doubt.
+['Paramedic', 'EMT-P', ''].forEach(level => {
+  const w = oneKeyParamedic('Phase-4', level);
+  const why = clearanceAssessmentV1_(traineeOf(w)).warnings.filter(x => /CURRENT PHASE/.test(x))[0] || '';
+  ok(/cannot tell whether a Medical Director authorisation is needed/.test(why) && /"Phase 4"/.test(why),
+     'level ' + show(level) + ' with CURRENT PHASE "Phase-4": the caution says the Medical Director key is in doubt');
+});
 // Once CURRENT PHASE is corrected, the usual rules apply.
 w7 = oneKeyParamedic('Phase 4', 'Advanced EMT');
 r7a = null; msg = threw(() => { r7a = releaseTraineeV1(w7.trainee, REASON); });

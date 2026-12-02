@@ -403,16 +403,24 @@ function dualReleaseRequiredV1_(trainee) {
  *  and so would ask for no Medical Director key. Rather than guess which
  *  reading is meant, the release waits until CURRENT PHASE is corrected.
  *  Returns the reason, for the release screen and the refusal alike, or ''
- *  when the two readings agree. Any level: the problem is the phase. */
+ *  when the two readings agree. Any level is refused: the problem is the
+ *  phase. The reason is worded by level: a one-key level (EMT, Advanced EMT,
+ *  AEMT) never needs a Medical Director authorisation, so for it the reason
+ *  says only that the two readings differ; for a two-key level (Paramedic,
+ *  or a level that is blank or not recognised, fail closed) that key is in
+ *  doubt and the reason says so. */
 function releasePhaseProblemV1_(trainee) {
   if (!trainee) return '';
   if (phaseIndexV1_(trainee.phase) !== PORTAL_PHASES_V1.length - 1) return '';
   if (dualReleasePhaseV1_(trainee.phase)) return '';
   var shown = String(trainee.phase == null ? '' : trainee.phase).trim();
+  var why = dualReleaseLevelV1_(trainee.level)
+    ? '. The release screen takes that as ' + DUAL_RELEASE_PHASE_V1 + ', but the two-key release rule does ' +
+      'not, so the portal cannot tell whether a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ' authorisation is needed. '
+    : '. The release screen and the release rule read the phase differently: the release screen takes that ' +
+      'as ' + DUAL_RELEASE_PHASE_V1 + ', the release rule does not. ';
   return 'CURRENT PHASE on ' + PORTAL.TAB.MASTER + ' reads "' + shown + '"' +
-    (/[^\x20-\x7E]/.test(shown) ? ', which holds a character that may not show on screen' : '') +
-    '. The release screen takes that as ' + DUAL_RELEASE_PHASE_V1 + ', but the two-key release rule does ' +
-    'not, so the portal cannot tell whether a ' + DUAL_RELEASE_ROLE_MEDICAL_V1 + ' authorisation is needed. ' +
+    (/[^\x20-\x7E]/.test(shown) ? ', which holds a character that may not show on screen' : '') + why +
     'Correct CURRENT PHASE on ' + PORTAL.TAB.MASTER + ' to "' + DUAL_RELEASE_PHASE_V1 + '" before clearing';
 }
 
