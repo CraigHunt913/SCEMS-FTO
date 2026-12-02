@@ -93,6 +93,16 @@ ok(/Medical Director/.test(r.why) && /Reviewed : No Action/.test(r.why) && /not 
 build(byId('V06'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(/Division Chief of Training/.test(r.why) && /Phase 3/.test(r.why), 'V06: the Phase 3 stamp is given as the reason');
+// review4:TRACKER finding 3: a phase-stamp mismatch says exactly what to correct.
+ok(/is stamped PHASE AT DECISION "Phase 3" \(16 DECISIONS RAW row 5\), which does not read as Phase 4/.test(r.why) &&
+   /To correct it: make sure CURRENT PHASE for Syn Medic on 01 TRAINEE MASTER reads Phase 4 \(for example "Phase 4"\), then the Division Chief of Training must file the Advancement review again/.test(r.why) &&
+   /stays on 16 DECISIONS RAW as the record/.test(r.why),
+   'V06: the reason names the row and the stamp, and says what to correct: CURRENT PHASE on the master, then a new Division filing');
+build(byId('V07'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(/has a blank PHASE AT DECISION \(16 DECISIONS RAW row 5\)/.test(r.why) && /DECISION PHASE NOT STAMPED/.test(r.why) &&
+   /To correct it: make sure the TRAINEE name on the filing matches 01 TRAINEE MASTER and CURRENT PHASE there reads Phase 4, then the Division Chief of Training must file the Advancement review again/.test(r.why),
+   'V07: a blank stamp says why it can be blank and what to correct before the Division Chief files again');
 build(byId('V05'));
 r = releaseKeysV20_8_('Syn Medic');
 ok(/same person/i.test(r.why), 'V05: one person supplying both keys is given as the reason');
@@ -388,6 +398,29 @@ ok(allTest() && noAemtText(), 'V36: every mail went to the TEST inbox, and no te
      /after it is corrected, either role \(the Division Chief of Training or the Medical Director\) must file the Advancement review again/.test(last.body),
      'V41: an unreadable PHASE START DATE with no open row: no release, and the Division Chief is told what to correct and to file again');
   ok(allTest(), 'V41: every mail went to the TEST inbox');
+}
+
+{
+  // review4:TRACKER finding 3, through the form path: the phase-stamp correction reaches the operator
+  build(byId('V06'));
+  const md = byId('V06').filings[1];
+  decisionAlerts_([at(md.ts), md.filedBy, md.role, md.trainee, md.itemType, md.decision, 'synthetic rationale', at(md.ts)]);
+  const m = S.SENT[S.SENT.length - 1];
+  ok(/Still needed: Division Chief of Training\./.test(m.body) && /To correct it: make sure CURRENT PHASE for Syn Medic on 01 TRAINEE MASTER reads Phase 4/.test(m.body) &&
+     intended(m).indexOf(TCO) >= 0,
+     'V06: the mail to the Division Chief carries the correction');
+  // a filing for a name the master does not hold: nothing could be stamped on it
+  build(byId('V01'), []);
+  const row = [at('2026-11-12T10:00:00'), 'Staging Division Chief', 'Division Chief of Training', 'Syn Nobody', 'Advancement review',
+    'Approved', 'synthetic rationale', at('2026-11-12T10:00:00')];
+  S.SHEETS[DEC].g.push(row.concat(['']));
+  decisionAlerts_(row.slice());
+  const n = S.SENT[S.SENT.length - 1];
+  ok(/This filing is NOT A RELEASE KEY: no phase could be stamped on it \(PHASE AT DECISION is blank\): "Syn Nobody" matches no trainee on 01 TRAINEE MASTER/.test(n.body) &&
+     /To correct it: make sure the name on the filing is the trainee's name as it is on 01 TRAINEE MASTER, then the Division Chief of Training must file the Advancement review again/.test(n.body) &&
+     !/an unknown phase/.test(n.body),
+     'a filing whose trainee is not on the master: the not-a-key reason says what to correct, not "an unknown phase"');
+  ok(S.SYSLOG.some(l => /NOT A RELEASE KEY/.test(l.kind) && /no phase could be stamped/.test(l.detail)), 'and the log says the same');
 }
 
 F.done();

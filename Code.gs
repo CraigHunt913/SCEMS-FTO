@@ -3661,7 +3661,14 @@ function decisionAlerts_(v) {
     } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
     } else if (!dualSignoffPhaseV20_8_(phaseNow)) {          // the R1 reading (rule B' R3)
-      notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
+      // v20.8 (review4 finding 3): say what to correct. It read 'it was made at
+      // an unknown phase, not Phase 4'.
+      notKeyWhy = phaseNow
+        ? 'it was stamped PHASE AT DECISION "' + phaseNow + '" from CURRENT PHASE on ' + TAB.MASTER +
+          ', which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + '. ' + phaseStampFixV20_8_(trainee, roleOf, false)
+        : 'no phase could be stamped on it (PHASE AT DECISION is blank): "' + trainee + '" matches no trainee on ' +
+          TAB.MASTER + '. To correct it: make sure the name on the filing is the trainee\'s name as it is on ' +
+          TAB.MASTER + ', then the ' + roleOf + ' must file the Advancement review again';
     } else if (!cleanNameV20_1_(filedBy)) {
       notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
     }
@@ -9308,6 +9315,21 @@ function decisionPhaseColumnV20_8_(col) {
   return col['PHASE AT DECISION'] !== undefined ? col['PHASE AT DECISION'] : col['PHASE'];
 }
 
+/** v20.8 (review4 finding 3). What to correct when the newest filing of a role
+ *  is not a key because its PHASE AT DECISION does not read as Phase 4 (R3).
+ *  decisionAlerts_ stamps that cell from CURRENT PHASE on 01 TRAINEE MASTER
+ *  when the filing arrives, so the fix is never the old row: it is the master,
+ *  then a new filing by that role (which is stamped afresh). The text used to
+ *  stop at 'not Phase 4' and did not say what to change. */
+function phaseStampFixV20_8_(trainee, role, blank) {
+  var phase = DUAL_SIGNOFF_PHASE_V19;
+  return 'To correct it: make sure ' +
+    (blank ? 'the TRAINEE name on the filing matches ' + TAB.MASTER + ' and CURRENT PHASE there reads ' + phase
+           : 'CURRENT PHASE for ' + trainee + ' on ' + TAB.MASTER + ' reads ' + phase + ' (for example "' + phase + '")') +
+    ', then the ' + role + ' must file the Advancement review again. The new filing is stamped from the master, ' +
+    'and the old row stays on ' + TAB.DECISIONS + ' as the record';
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
@@ -9384,10 +9406,11 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     var prev = out.newest[role];
     if (!prev || f.ts >= prev.ts) out.newest[role] = f;        // a tie goes to the later row
   });
+  var who = cleanNameV20_1_(trainee);
   [TR, MDR].forEach(function (role) {
     var f = out.newest[role];
     if (!f) return;
-    var no = [];
+    var no = [], fix = '';
     if (!releaseKeyDecisionV20_8_('Advancement review', f.decision)) {
       no.push('reads ' + (f.decision ? '"' + f.decision + '"' : 'blank (no decision)') +
         ', which is not a release key: only Approved or Released counts');
@@ -9395,14 +9418,19 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     // v20.8 (rule B' R3): the R1 reading, so a stamp copied as '4' or 'P4' counts
     if (!dualSignoffPhaseV20_8_(f.phaseAtDecision)) {
       no.push(f.phaseAtDecision
-        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '", not ' + DUAL_SIGNOFF_PHASE_V19
-        : 'has a blank PHASE AT DECISION, so it cannot be shown to be a ' + DUAL_SIGNOFF_PHASE_V19 + ' decision');
+        ? 'is stamped PHASE AT DECISION "' + f.phaseAtDecision + '" (' + TAB.DECISIONS + ' row ' + f.row +
+          '), which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + ' (the stamp is CURRENT PHASE as it stood on ' +
+          TAB.MASTER + ' when the filing arrived)'
+        : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
+          DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
+          'row on ' + TAB.MASTER + ' or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+      fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {
       no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
     }
     f.key = !no.length;
-    f.whyNot = no.join(', and ');
+    f.whyNot = no.join(', and ') + (fix ? '. ' + fix : '');
     if (f.key) out.keys[role] = f;
   });
   if (out.keys[TR] && out.keys[MDR] && out.keys[TR].byNorm === out.keys[MDR].byNorm) {

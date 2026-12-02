@@ -138,7 +138,14 @@ function decisionAlerts_(v) {
     } else if (!releaseKeyDecisionV20_8_(itemType, decision)) {
       notKeyWhy = 'its decision "' + decision + '" is not a release key: only Approved or Released on an Advancement review counts';
     } else if (!dualSignoffPhaseV20_8_(phaseNow)) {          // the R1 reading (rule B' R3)
-      notKeyWhy = 'it was made at ' + (phaseNow ? phaseNow : 'an unknown phase') + ', not ' + DUAL_SIGNOFF_PHASE_V19;
+      // v20.8 (review4 finding 3): say what to correct. It read 'it was made at
+      // an unknown phase, not Phase 4'.
+      notKeyWhy = phaseNow
+        ? 'it was stamped PHASE AT DECISION "' + phaseNow + '" from CURRENT PHASE on ' + TAB.MASTER +
+          ', which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + '. ' + phaseStampFixV20_8_(trainee, roleOf, false)
+        : 'no phase could be stamped on it (PHASE AT DECISION is blank): "' + trainee + '" matches no trainee on ' +
+          TAB.MASTER + '. To correct it: make sure the name on the filing is the trainee\'s name as it is on ' +
+          TAB.MASTER + ', then the ' + roleOf + ' must file the Advancement review again';
     } else if (!cleanNameV20_1_(filedBy)) {
       notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
     }
