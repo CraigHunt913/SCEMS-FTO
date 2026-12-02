@@ -1022,12 +1022,22 @@ async function main() {
         const t = await viewText(page);
         check('page-read-only-off-the-sandbox', off.canWrite === false && /Read only/.test(t) &&
               (await F(page).getByRole('button', { name: /^Decide$/ }).count()) === 0, JSON.stringify(off));
+        // Review2 UI 1: off the sandbox the footer and chip claim no invented people.
+        const footOff = await F(page).locator('#foot').innerText();
+        const chipOff = await F(page).locator('#mode').innerText();
+        check('footer-off-the-sandbox-claims-no-invented-people',
+              !/invented|synthetic|not a personnel record/i.test(footOff) && /not pointed at the staging sandbox/i.test(footOff) &&
+              /read only/i.test(footOff), footOff.slice(0, 160));
+        check('chip-off-the-sandbox-says-read-only', /staging/i.test(chipOff) && /read only/i.test(chipOff), chipOff);
+        check('off-the-sandbox-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'staging-not-on-sandbox', true);
         await api(ctx, '/__staging/sandbox', { remembered: true });
         await as(ctx, page, 'division');
         const back = await pageWrite();
         check('page-can-write-again-on-the-sandbox', back.canWrite === true &&
               (await F(page).getByRole('button', { name: /^Decide$/ }).count()) > 0, JSON.stringify(back));
+        const footOn = await F(page).locator('#foot').innerText();
+        check('footer-on-the-sandbox-says-invented-people', /Staging sandbox\. Invented people\./.test(footOn), footOn.slice(0, 160));
       });
     }
 
