@@ -309,7 +309,15 @@ function recordScopeV1_(viewer, name) {
       return normNameV1_(t.fto) === normNameV1_(viewer.name) && t.norm === norm; });
     return mine.length ? all : null;
   }
-  if (viewer.role === PORTAL.ROLE.MEDICAL) return ['URGENT'];
+  if (viewer.role === PORTAL.ROLE.MEDICAL) {
+    // Urgent concerns always. The shift evaluations too, but only for a
+    // trainee with an item open on 12 DECISION QUEUE that is routed to the
+    // Medical Director - she has to see the evaluation that raised it to
+    // decide it, and nothing more of routine training detail than that.
+    var scope = ['URGENT'];
+    if (medicalOpenItemTraineesV1_()[norm]) scope.push('EVAL');
+    return scope;
+  }
 
   // A supervisor gets situational awareness on their shift, not a training
   // record. That was the rule before this file existed and it does not change

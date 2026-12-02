@@ -991,14 +991,230 @@ var URGENT_STATUS_HEADERS_V1   = ['STATUS', 'RECORD STATUS'];
 var URGENT_CLOSED_HEADERS_V1   = ['DATE CLOSED', 'CLOSED'];
 
 function medicalPayloadV1_() {
-  var open = openUrgentConcernsV1_(false);
+  // Every open concern, including one filed with the Trainee field blank: it
+  // used to be dropped without a count or a word (C's D8). It is shown, under
+  // "(nobody is named on this row)", and marked named:false so the page does
+  // not offer a record for nobody.
+  var open = openUrgentConcernsV1_(true);
   var cases = open.cases.map(function (c) {
-    return { row: c.row, book: c.book, trainee: c.trainee, from: c.from,
+    return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
              category: c.category, when: c.when, at: c.at, what: c.what };
   });
+  var dq = medicalDecisionsV1_();
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
-  return { cases: cases.slice(0, 20), total: cases.length, warnings: open.warnings };
+  return {
+    cases: cases.slice(0, 20),
+    total: cases.length,
+    warnings: open.warnings.concat(dq.warnings),
+    decisions: dq.decisions.slice(0, 20),
+    decisionsTotal: dq.decisions.length
+  };
+}
+
+/* ---------------- the Medical Director's review path (B-09) ---------------- */
+/* The tracker routes clinical-disagreement items, and the second key of an
+   Advanced EMT / Paramedic release, to the Medical Director through 12
+   DECISION QUEUE, with a 72-hour clock. This screen never read that tab, so
+   she could not see what was waiting on her. Read only: the decision itself
+   is still the Training Decision Record form -> 16 DECISIONS RAW -> the
+   tracker closing the queue row. Nothing here writes. */
+
+/* 12 DECISION QUEUE as the tracker writes it (queueAdd, decisionAlerts,
+   dailyChecks): A raised | B trainee | C item | D owner | E due (=A+3) |
+   F decision | G decided by | H decided on | I status. The live header row
+   sits one column to the right from E on (A-D04), so the header cannot be
+   trusted to name these; the positions are what the tracker itself uses. */
+var DQ_POS_V1 = { raised: 0, trainee: 1, item: 2, owner: 3, due: 4,
+                  decision: 5, decidedBy: 6, decidedOn: 7, status: 8 };
+
+/** Open 12 DECISION QUEUE items: { ok, items, warnings }. Open is the
+ *  tracker's own rule: a trainee, no DECISION, and STATUS not CLOSED. */
+function decisionQueueOpenV1_() {
+  var out = { ok: false, items: [], warnings: [] };
+  var t = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
+  if (!t.ok) {
+    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, so items ' +
+      'routed to the Medical Director for review cannot be shown.');
+    return out;
+  }
+  var h = t.headers.map(function (x) { return normNameV1_(x); });
+  if (!/^trainee/.test(h[DQ_POS_V1.trainee] || '') ||
+      !/^(what it is|item)/.test(h[DQ_POS_V1.item] || '')) {
+    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' does not have the layout the tracker ' +
+      'writes (Raised | TRAINEE | What it is | ...), so its items cannot be read safely. ' +
+      'Nothing is being guessed at.');
+    return out;
+  }
+  out.ok = true;
+  var now = new Date();
+  t.rows.forEach(function (r, i) {
+    var trainee = String(r[DQ_POS_V1.trainee] == null ? '' : r[DQ_POS_V1.trainee]).trim();
+    if (!trainee) return;
+    if (String(r[DQ_POS_V1.decision] == null ? '' : r[DQ_POS_V1.decision]).trim()) return;
+    var status = String(r[DQ_POS_V1.status] == null ? '' : r[DQ_POS_V1.status]).trim();
+    if (/^CLOSED/i.test(status)) return;
+    var raised = r[DQ_POS_V1.raised] instanceof Date && !isNaN(r[DQ_POS_V1.raised].getTime())
+      ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
+    var dueCell = r[DQ_POS_V1.due];
+    // The tracker's own formula is =A+3; when the cell has no date, that.
+    var due = dueCell instanceof Date && !isNaN(dueCell.getTime()) ? dueCell
+            : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
+    var ms = due ? due.getTime() - now.getTime() : null;
+    out.items.push({
+      row: realRowV1_(t, i),
+      trainee: trainee,
+      norm: normNameV1_(trainee),
+      item: String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]).trim(),
+      owner: String(r[DQ_POS_V1.owner] == null ? '' : r[DQ_POS_V1.owner]).trim(),
+      decidedBy: String(r[DQ_POS_V1.decidedBy] == null ? '' : r[DQ_POS_V1.decidedBy]).trim(),
+      status: status,
+      raisedAt: raised,
+      dueAt: due,
+      hoursLeft: ms === null ? null : Math.floor(ms / 3600000),
+      overdue: ms !== null && ms < 0
+    });
+  });
+  return out;
+}
+
+/** Is this open item one the Medical Director must act on? Items whose type
+ *  names her or a clinical matter, and Advancement reviews of a dual-release
+ *  level that the tracker has marked AWAITING MEDICAL DIRECTOR. */
+function routedToMedicalDirectorV1_(item, byNorm) {
+  if (/medical director|clinical/i.test(item.item)) return true;
+  if (!/advancement/i.test(item.item)) return false;
+  if (!/AWAITING MEDICAL DIRECTOR/i.test(item.decidedBy + ' ' + item.status)) return false;
+  var rec = byNorm[item.norm];
+  return !rec || dualReleaseRequiredV1_(rec);
+}
+
+/** The open items routed to the Medical Director, oldest deadline first. */
+function medicalRoutedItemsV1_() {
+  var q = decisionQueueOpenV1_();
+  var byNorm = {};
+  traineesV1_().forEach(function (t) { if (!byNorm[t.norm]) byNorm[t.norm] = t; });
+  var items = q.items.filter(function (it) { return routedToMedicalDirectorV1_(it, byNorm); });
+  items.sort(function (a, b) {
+    var da = a.dueAt ? a.dueAt.getTime() : Infinity, db = b.dueAt ? b.dueAt.getTime() : Infinity;
+    return da - db;
+  });
+  return { items: items, warnings: q.warnings };
+}
+
+/** Trainees with an open item routed to the Medical Director, by name. */
+function medicalOpenItemTraineesV1_() {
+  var out = {};
+  medicalRoutedItemsV1_().items.forEach(function (it) { out[it.norm] = true; });
+  return out;
+}
+
+var EVAL_FLAG_HEADERS_V1 = {
+  clinical: ['CLINICAL DISAGREEMENT'],
+  advancement: ['ADVANCEMENT REVIEW']
+};
+
+/** The record(s) that raised an item. For a clinical disagreement or an
+ *  advancement request: the shift evaluation that ticked that box, at or
+ *  before the item was raised. For an advancement awaiting the Medical
+ *  Director: the Division Chief's decision record filed since. Nothing is
+ *  guessed at: when no row fits, the list is empty. */
+function decisionEvidenceV1_(item) {
+  var out = [];
+  var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
+           : (/advancement/i.test(item.item) ? 'advancement' : '');
+  var limit = item.raisedAt ? item.raisedAt.getTime() + 24 * 3600000 : Infinity;
+
+  if (kind) {
+    var t = readTabAllV1_(PORTAL.TAB.EVAL);
+    if (t.ok) {
+      var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
+      var iTs = headerIndexV1_(t, ['TIMESTAMP', 'SHIFT DATE', 'DATE']);
+      var iShift = headerIndexV1_(t, ['SHIFT DATE', 'DATE', 'TIMESTAMP']);
+      var iFlag = headerIndexV1_(t, EVAL_FLAG_HEADERS_V1[kind]);
+      var iFto = headerIndexV1_(t, ['FTO', 'FTO NAME', 'EVALUATOR', 'TRAINING OFFICER']);
+      var iStr = headerIndexV1_(t, ['STRENGTH']);
+      var iImp = headerIndexV1_(t, ['IMPROVE']);
+      if (iWho >= 0 && iFlag >= 0) {
+        var hits = [];
+        t.rows.forEach(function (r) {
+          if (normNameV1_(r[iWho]) !== item.norm) return;
+          if (!/^y/i.test(atV1_(r, iFlag))) return;
+          var ts = iTs >= 0 ? asDateV1_(r[iTs]) : null;
+          if (ts && ts.getTime() > limit) return;
+          hits.push({ r: r, ts: ts });
+        });
+        hits.sort(function (a, b) { return (b.ts ? b.ts.getTime() : 0) - (a.ts ? a.ts.getTime() : 0); });
+        hits.slice(0, 1).forEach(function (h) {
+          var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
+          var parts = [(kind === 'clinical' ? 'Clinical disagreement' : 'Advancement review') + ' marked Yes.'];
+          if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
+          if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          out.push({
+            label: 'Shift evaluation' + (atV1_(h.r, iFto) ? ' by ' + atV1_(h.r, iFto) : ''),
+            when: shift ? shift.toDateString() : (h.ts ? h.ts.toDateString() : 'no date on the row'),
+            summary: parts.join(' ')
+          });
+        });
+      }
+    }
+  }
+
+  if (kind === 'advancement') {
+    var d = readTabV1_(PORTAL.TAB.DECISIONS);
+    if (d.ok) {
+      var dWhen = headerIndexV1_(d, DECISIONS_WHEN_HEADERS_V1);
+      var dBy = headerIndexV1_(d, DECISIONS_BY_HEADERS_V1);
+      var dRole = headerIndexV1_(d, DECISIONS_ROLE_HEADERS_V1);
+      var dWho = headerIndexV1_(d, DECISIONS_WHO_HEADERS_V1);
+      var dItem = headerIndexV1_(d, DECISIONS_ITEM_HEADERS_V1);
+      var dWhat = headerIndexV1_(d, DECISIONS_WHAT_HEADERS_V1);
+      var dWhy = headerIndexV1_(d, ['RATIONALE']);
+      if (dWho >= 0 && dItem >= 0) {
+        d.rows.forEach(function (r) {
+          if (normNameV1_(r[dWho]) !== item.norm) return;
+          if (normNameV1_(r[dItem]) !== normNameV1_(DUAL_RELEASE_ITEM_V1)) return;
+          var ts = dWhen >= 0 ? asDateV1_(r[dWhen]) : null;
+          if (item.raisedAt && (!ts || ts < item.raisedAt)) return;
+          out.push({
+            label: 'Training Decision Record' + (atV1_(r, dRole) ? ' (' + atV1_(r, dRole) + ')' : '') +
+              (atV1_(r, dBy) ? ' filed by ' + atV1_(r, dBy) : ''),
+            when: ts ? ts.toDateString() : 'no date on the row',
+            summary: 'Decision: ' + (atV1_(r, dWhat) || '(blank)') +
+              (atV1_(r, dWhy) ? '. Rationale: ' + atV1_(r, dWhy).slice(0, 240) : '')
+          });
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** The Medical Director's queue, shaped for the page: display strings only. */
+function medicalDecisionsV1_() {
+  var routed = medicalRoutedItemsV1_();
+  var entry = formByKeyV1_('DECISION_RECORD');
+  var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  var decisions = routed.items.map(function (it) {
+    var url = '';
+    if (links && entry) {
+      try { url = prefilledUrlV1_(entry, { trainee: it.trainee }) || ''; } catch (e) { url = ''; }
+    }
+    var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+    return {
+      trainee: it.trainee,
+      item: it.item,
+      raised: it.raisedAt ? it.raisedAt.toDateString() : '',
+      due: it.dueAt ? it.dueAt.toDateString() : '',
+      hoursLeft: it.hoursLeft,
+      overdue: !!it.overdue,
+      status: awaiting || it.status || 'OPEN',
+      owner: it.owner,
+      evidence: decisionEvidenceV1_(it),
+      decisionFormUrl: url
+    };
+  });
+  return { decisions: decisions, warnings: routed.warnings };
 }
 
 /* ---------------- forms, defensively ---------------- */
