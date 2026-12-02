@@ -31,6 +31,9 @@
 //      (still on "Saving...") back on while the write's own refresh was out,
 //      and a press sent the same thing again. It now stays off until that
 //      refresh has answered.
+//   3  After a write was held on a form the person has since left, the
+//      general note said "Nothing you have typed is lost", though what was
+//      typed on that form was not kept. It now says so.
 //
 //   node test/portal-ui-write-answers.test.js
 
@@ -813,6 +816,73 @@ guard(function () {
   p.last('refreshV1').fail({ message: 'Service unavailable' });
   ok(p.api.S.screen === 'refreshFailed' && !p.api.run('readingDesk_()'),
      'its refresh answering (here, failing) ends the read, so nothing is held for it any more');
+});
+
+// ---------------------------------------------------------------- //
+section('review6 UI 3  After leaving the form a write was held on, the note does not say nothing typed is lost');
+// ---------------------------------------------------------------- //
+/* The reviewer's r6c: after a write was held on the Advance form and the
+   person went Back, the general note said "Nothing you have typed is lost",
+   but the reason typed on that form was not kept. */
+function notKeptNote(n) { return /what you typed on the form you left was not kept/i.test(n); }
+function staleOnAdvance(p) {
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  r1.fail({ message: 'Service unavailable' });
+  p.api.run('openAdvance()');
+  p.nodes['adv-why'].value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+}
+guard(function () {
+  const p = boot(divBoot());
+  staleOnAdvance(p);
+  ok(p.count('advanceTraineePhaseV1') === 0 && /still here/i.test(noteText(p)) && !notKeptNote(noteText(p)),
+     'r6c: held on the Advance form, the note says what was typed is still here');
+  p.api.run(onclickFor(p.html(), /Back/));
+  ok(p.api.S.screen === 'person' && !/Nothing you have typed is lost/i.test(noteText(p)),
+     'r6c: Back on the person sheet, the note no longer says nothing typed is lost');
+  ok(notKeptNote(noteText(p)) && /changes are paused/i.test(noteText(p)) && !heldNote(noteText(p)) &&
+     noteButton(p).text === 'Read the desk again',
+     'r6c: it says plainly that what was typed on the form that was left was not kept');
+  p.api.run("S.screen='main';render()");
+  ok(!/Nothing you have typed is lost/i.test(noteText(p)) && notKeptNote(noteText(p)), 'r6c: and so on the desk');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  ok(p.nodes['adv-why'].value === '' && !/Nothing you have typed is lost/i.test(noteText(p)) && notKeptNote(noteText(p)),
+     'r6c: and on the Advance form opened again, whose box is empty');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(p.notice() === '' || !notKeptNote(noteText(p)), 'r6c: a successful read forgets the held write and says no more of it');
+});
+guard(function () {
+  // Out of date with nothing held: the general note still says nothing typed is lost (the screen is never repainted).
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  r1.fail({ message: 'Service unavailable' });
+  ok(/Nothing you have typed is lost/i.test(noteText(p)) && !notKeptNote(noteText(p)),
+     'nothing held: the general note is as before');
+});
+guard(function () {
+  // A coaching note held on the trainee's sheet is kept as the trainee's draft, so leaving that sheet loses nothing.
+  const p = boot(ftoBoot());
+  p.api.run('reload()');
+  const r1 = p.last('refreshV1');
+  p.api.run('openTrainee(0)');
+  r1.fail({ message: 'Service unavailable' });
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  ok(p.count('createCoachingV1') === 0 && /still here/i.test(noteText(p)), 'a coaching note held on its sheet is said there');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  ok(/Nothing you have typed is lost/i.test(noteText(p)) && !notKeptNote(noteText(p)),
+     'Back on Tonight, the note does not say it was not kept');
+  p.api.run('openTrainee(0)');
+  ok(textareaIn(p.html(), 'coach-note') === 'Lead the radio report with the vitals, then the story.',
+     'because it was: the sheet opened again still has the note');
 });
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

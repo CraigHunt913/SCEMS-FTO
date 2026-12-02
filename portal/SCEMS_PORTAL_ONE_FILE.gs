@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build eac52f47
+ * Build a7fd1620
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12465,6 +12465,12 @@ var PORTAL_PAGE_HTML = [
   "  return true;\n",
   "}\n",
   "function heldHere_(){ return !!S.blockedTry && !movedOn_(S.blockedTry); }\n",
+  "/* Whether leaving a screen keeps what was typed on it: the desk and a person\n",
+  "   sheet hold nothing typed for a write, and a coaching note on a trainee's\n",
+  "   sheet is kept as their draft (coachDraft). Every other screen a write is\n",
+  "   sent from is a form whose boxes are painted empty when it is opened again. */\n",
+  "function keepsTyping_(screen){ return screen === 'main' || screen === 'person' || screen =",
+  "== 'trainee'; }\n",
   "\n",
   "window.onerror = function (msg, src, line) {\n",
   "  try {\n",
@@ -12638,12 +12644,16 @@ var PORTAL_PAGE_HTML = [
   "     pressed and did not work either, as just now. Once a write has been\n",
   "     held (writeBlocked_) the note says it was not sent and that what was\n",
   "     typed is still there, while the screen it was held on is up\n",
-  "     (heldHere_, review5 UI 4). The note names the button it offers, as\n",
-  "     that button is labelled (review4 UI 5). */\n",
+  "     (heldHere_, review5 UI 4). Once that form has been left, what was typed\n",
+  "     on it is gone - only a coaching note is kept, as the trainee's draft -\n",
+  "     so the note says so instead of that nothing typed is lost (review6 UI 3).\n",
+  "     The note names the button it offers, as that button is labelled\n",
+  "     (review4 UI 5). */\n",
   "  var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\\s]+$/, ''))+')' : '';\n",
   "  var failed = S.staleNow ? 'Reading the desk again did not work'+why\n",
   "                          : 'Earlier, the desk could not be read again'+why;\n",
   "  var reading = readingDesk_(), held = heldHere_();\n",
+  "  var left = !held && !!S.blockedTry && !keepsTyping_(S.blockedTry.screen);\n",
   "  var act = reading ? 'Reading the desk again now…'\n",
   "    : S.busy ? 'A change is still being sent; the desk is read again when it is answered.'",
   "\n",
@@ -12656,7 +12666,8 @@ var PORTAL_PAGE_HTML = [
   "        ', so this screen may be out of date. '\n",
   "      : failed+'. What is on screen may be out of date, so changes are paused until the de",
   "sk has been '+\n",
-  "        'read. Nothing you have typed is lost. ')+act+\n",
+  "        'read. '+(left ? 'What you typed on the form you left was not kept. ' : 'Nothing y",
+  "ou have typed is lost. '))+act+\n",
   "    '<button type=\"button\" class=\"more\" id=\"read-again\" style=\"margin:10px 0 0\" onclick=\"r",
   "eadDeskAgain()\"'+\n",
   "    (reading ? ' disabled>Reading the desk…' : (S.busy ? ' disabled' : '')+'>Read the desk",
@@ -15545,7 +15556,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'eac52f47';
+var PORTAL_BUILD = 'a7fd1620';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

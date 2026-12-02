@@ -470,6 +470,11 @@ function writeBlocked_(){
   return true;
 }
 function heldHere_(){ return !!S.blockedTry && !movedOn_(S.blockedTry); }
+/* Whether leaving a screen keeps what was typed on it: the desk and a person
+   sheet hold nothing typed for a write, and a coaching note on a trainee's
+   sheet is kept as their draft (coachDraft). Every other screen a write is
+   sent from is a form whose boxes are painted empty when it is opened again. */
+function keepsTyping_(screen){ return screen === 'main' || screen === 'person' || screen === 'trainee'; }
 
 window.onerror = function (msg, src, line) {
   try {
@@ -633,12 +638,16 @@ function noticeHtml_(){
      pressed and did not work either, as just now. Once a write has been
      held (writeBlocked_) the note says it was not sent and that what was
      typed is still there, while the screen it was held on is up
-     (heldHere_, review5 UI 4). The note names the button it offers, as
-     that button is labelled (review4 UI 5). */
+     (heldHere_, review5 UI 4). Once that form has been left, what was typed
+     on it is gone - only a coaching note is kept, as the trainee's draft -
+     so the note says so instead of that nothing typed is lost (review6 UI 3).
+     The note names the button it offers, as that button is labelled
+     (review4 UI 5). */
   var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\s]+$/, ''))+')' : '';
   var failed = S.staleNow ? 'Reading the desk again did not work'+why
                           : 'Earlier, the desk could not be read again'+why;
   var reading = readingDesk_(), held = heldHere_();
+  var left = !held && !!S.blockedTry && !keepsTyping_(S.blockedTry.screen);
   var act = reading ? 'Reading the desk again now…'
     : S.busy ? 'A change is still being sent; the desk is read again when it is answered.'
     : 'Press Read the desk again'+(held ? ', then send it again if it is still needed.' : '.');
@@ -647,7 +656,7 @@ function noticeHtml_(){
       ? 'What you just asked for was not sent, and what you typed is still here. '+failed+
         ', so this screen may be out of date. '
       : failed+'. What is on screen may be out of date, so changes are paused until the desk has been '+
-        'read. Nothing you have typed is lost. ')+act+
+        'read. '+(left ? 'What you typed on the form you left was not kept. ' : 'Nothing you have typed is lost. '))+act+
     '<button type="button" class="more" id="read-again" style="margin:10px 0 0" onclick="readDeskAgain()"'+
     (reading ? ' disabled>Reading the desk…' : (S.busy ? ' disabled' : '')+'>Read the desk again')+'</button></div>';
 }
