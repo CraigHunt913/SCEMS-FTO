@@ -549,7 +549,7 @@ function noticeHtml_(){
     if (S.updatedOn && S.updatedOn === S.screen)
       return '<div class="note n-info"><b>Desk updated</b>The desk was read again while this screen was open, '+
         'so what is on it may be from before.'+
-        '<button type="button" class="more" style="margin:10px 0 0" onclick="S.screen=\'main\';render()">'+
+        '<button type="button" class="more" style="margin:10px 0 0" onclick="S.updatedOn=\'\';S.screen=\'main\';render()">'+
         'Show the desk as it is now</button></div>';
     S.updatedOn = '';
     return '';
@@ -2875,6 +2875,7 @@ function takeRefresh_(r){
   BOOT.errorCode = r.errorCode || '';
   BOOT.deferred = false;
   S.stale = false;
+  S.updatedOn = '';   // the screen about to be painted is read as it is now
 }
 
 function reload(opt){

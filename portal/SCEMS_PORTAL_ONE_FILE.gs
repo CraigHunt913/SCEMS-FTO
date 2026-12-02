@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 15a7803a
+ * Build 61f78ba6
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -12398,8 +12398,8 @@ var PORTAL_PAGE_HTML = [
   "      return '<div class=\"note n-info\"><b>Desk updated</b>The desk was read again while th",
   "is screen was open, '+\n",
   "        'so what is on it may be from before.'+\n",
-  "        '<button type=\"button\" class=\"more\" style=\"margin:10px 0 0\" onclick=\"S.screen=\\'ma",
-  "in\\';render()\">'+\n",
+  "        '<button type=\"button\" class=\"more\" style=\"margin:10px 0 0\" onclick=\"S.updatedOn=\\",
+  "'\\';S.screen=\\'main\\';render()\">'+\n",
   "        'Show the desk as it is now</button></div>';\n",
   "    S.updatedOn = '';\n",
   "    return '';\n",
@@ -15013,6 +15013,7 @@ var PORTAL_PAGE_HTML = [
   "  BOOT.errorCode = r.errorCode || '';\n",
   "  BOOT.deferred = false;\n",
   "  S.stale = false;\n",
+  "  S.updatedOn = '';   // the screen about to be painted is read as it is now\n",
   "}\n",
   "\n",
   "function reload(opt){\n",
@@ -15161,7 +15162,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '15a7803a';
+var PORTAL_BUILD = '61f78ba6';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

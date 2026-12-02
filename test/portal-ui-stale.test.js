@@ -522,6 +522,39 @@ section('review3 UI 4  A refresh that succeeds does not take the screen from a p
   ok(!/Desk updated/i.test(p.notice()), 'and gone once they move to another screen');
 }
 
+{
+  // Said on the desk itself (a write was running from it), the notice goes once the desk is read afresh.
+  const b = traineeBoot();
+  b.data.nextMoves = [
+    { title: 'Coaching from Dana Whitlock', blurb: 'Lead the radio report with the vitals.', urgency: 'soon', action: 'ack', row: 7 },
+    { title: 'Coaching from Dana Whitlock', blurb: 'Call for the second set of hands earlier.', urgency: 'soon', action: 'ack', row: 8 }];
+  const p = boot(b);
+  p.api.run('ack(7, this)', fakeButton('Got it'));
+  p.last('ackCoachingV1').ok({ ok: true });
+  const first = p.last('refreshV1');
+  p.api.run('ack(8, this)', fakeButton('Got it'));
+  first.ok({ viewer: b.viewer, data: b.data, mode: 'STAGING', mayWrite: true, error: '', errorCode: '' });
+  ok(p.api.S.screen === 'main' && /Desk updated/i.test(p.notice()), 'a refresh answering while a Got it runs leaves the desk and says so');
+  p.last('ackCoachingV1').ok({ ok: true });
+  p.last('refreshV1').ok({ viewer: b.viewer, data: b.data, mode: 'STAGING', mayWrite: true, error: '', errorCode: '' });
+  ok(p.api.S.screen === 'main' && !/Desk updated/i.test(p.notice()),
+     'and the notice goes when the second Got it\'s own refresh repaints the desk');
+}
+{
+  // The notice's own button repaints the desk and takes the notice away, on the desk too.
+  const p = boot(divBoot());
+  p.api.run("setDivTab('menu')");
+  const r1 = menuRow('READY skills missing from OPEN'), r2 = menuRow('Logged skills stuck IN PROGRESS');
+  p.api.run('refreshQueue(this)', r1);
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const pending = p.last('refreshV1');
+  p.api.run('syncMatrixEvidence(this)', r2);
+  pending.ok(refreshed(divBoot()));
+  ok(/Desk updated/i.test(p.notice()), 'shown on the desk while a tool runs');
+  p.api.run(onclickFor(p.notice(), /Show the desk as it is now/));
+  ok(p.api.S.screen === 'main' && !/Desk updated/i.test(p.notice()), 'and gone once the desk is shown as it is');
+}
+
 // ---------------------------------------------------------------- //
 section('Interface addition C  Advance, release and close send what the screen showed');
 // ---------------------------------------------------------------- //
