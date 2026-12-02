@@ -88,7 +88,11 @@ var HUB_ASSETS_FOLDER_V19 = 'SCEMS Hub Assets';
 var PORTAL_FILE_V19 = 'portal';
 
 /* ---- ported constant ---- */
-var DUAL_SIGNOFF_LEVELS_V19 = ['Advanced EMT', 'Paramedic'];
+/** v20.8 (owner decision D-2, 2026-12-02, "Just paramedics"): the two-key
+ *  release (Division Chief of Training + Medical Director) applies to
+ *  Paramedic only. Advanced EMT is released on the Training Division key
+ *  alone. It read ['Advanced EMT', 'Paramedic'] before the decision. */
+var DUAL_SIGNOFF_LEVELS_V19 = ['Paramedic'];
 
 /* ---- ported constant ---- */
 var DUAL_SIGNOFF_LEVEL_V19 = 'Paramedic';
