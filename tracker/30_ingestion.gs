@@ -333,6 +333,15 @@ function hubLockBusyV20_8_(e, key, err) {
   }
   var detail = 'LOCK BUSY : not processed. Nothing was mirrored and no routing ran. ' +
     'Response is on ' + where + '. Reprocess with backfillHubTabV20_1("' + sheetName + '").';
+  // KNOWN RACE, accepted: this append is NOT under the script lock (that is
+  // exactly what we could not get). The lock holder may be inside
+  // appendRowsHeaderMappedV20_1_ on this same ledger, which reads getLastRow()
+  // and then writes with setValues; if this appendRow lands between the two,
+  // one of the two rows can overwrite the other. Losing this FAILED row loses
+  // nothing that matters: the ERROR below, the mail to the TCO and, above all,
+  // the response-tab scan in reconcileIngestionV20_1 (hubFormGapsV20_8_) still
+  // record the loss, and that scan is the race-free record (it compares what
+  // the form wrote with what the RAW tab holds). This row is a convenience.
   try {
     if (!existing) {
       var t = readTableV20_1_(TAB.LEDGER, 4);
@@ -361,7 +370,8 @@ function hubLockBusyV20_8_(e, key, err) {
       'Response    : ' + where + '\n' +
       'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
       'Nothing was copied to its RAW tab and no follow-up ran.' +
-      (kind === 'urgent' ? ' The urgent-concern alert itself HAS been sent.' : '') + '\n\n' +
+      (kind === 'urgent' ? ' The urgent-concern alert itself HAS been sent. Reprocessing this row ' +
+        'later with backfillHubTabV20_1 will send that alert AGAIN; the repeat is expected.' : '') + '\n\n' +
       'To reprocess it, run from the script editor:\n   backfillHubTabV20_1("' + sheetName + '")\n' +
       'It processes only rows not already on the RAW tab.');
   } catch (e7) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e7)); }
@@ -487,32 +497,26 @@ function handoverWasLoggedV20_8_(resp, times) {
 }
 
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.
- *  Two sources, both counted:
- *    1. ledger rows for hub kinds left in FAILED / RECEIVED (for example
- *       the LOCK BUSY rows onHubFormSubmit now writes);
- *    2. rows on every hub-classified response tab that have no matching row
+ *  Two sources, and each lost response is counted ONCE:
+ *    1. rows on every hub-classified response tab that have no matching row
  *       on the RAW tab, matched exactly the way backfillHubTabV20_1 matches
  *       (minute-tolerant timestamp + the first two answer columns), so the
- *       count is precisely what a backfill of that tab would process.
+ *       count is precisely what a backfill of that tab would process. This
+ *       scan is the race-free record: it reads what the form wrote and what
+ *       the RAW tab holds, and no concurrent write can hide a loss from it;
+ *    2. ledger rows for hub kinds left in FAILED / RECEIVED (for example the
+ *       LOCK BUSY rows onHubFormSubmit writes). A ledger row that names a
+ *       scanned response-tab row (by its LOCK BUSY detail, or by the sheet id
+ *       and timestamp in its ledger key) is the SAME response as that row: it
+ *       is listed but not counted again, and when the scan finds that response
+ *       already on the RAW tab it is not lost at all (mark it RECONCILED).
+ *       Only a ledger row the scan cannot place is counted on its own.
  *  Returns { total, lines }. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
-  if (ledger && ledger.ok) {
-    var stuck = [];
-    ledger.rows.forEach(function (r, i) {
-      var kind = String(r[ledger.col['KIND']] || '');
-      var st = String(r[ledger.col['STATE']] || '');
-      if (!HUB[kind] || (st !== 'FAILED' && st !== 'RECEIVED')) return;
-      stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
-        String(r[ledger.col['DETAIL']] || '').slice(0, 140));
-    });
-    if (stuck.length) {
-      lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished');
-      stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
-      total += stuck.length;
-    }
-  }
+  var scanned = {};     // 'tab|row' and 'SHEET-<id>-<ts digits>' -> { tab, row, mirror, missing }
+  var tabLines = [];
   var seenByMirror = {};
   ss().getSheets().forEach(function (sh) {
     var name = sh.getName();
@@ -536,18 +540,54 @@ function hubFormGapsV20_8_(ledger) {
     var last = sh.getLastRow();
     if (last < 2) return;
     var miss = [];
+    var shown = [], sid = '';
+    try { shown = sh.getRange(2, 1, last - 1, 1).getDisplayValues(); } catch (eD) {}
+    try { sid = String(sh.getSheetId()); } catch (eI) {}
     sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r, i) {
       var ts = parseDateSafeV20_1_(r[0]);
       if (!ts) return;
       var keys = backfillRowKeysV20_1_(ts, r[1], r[2]);
-      if (!(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]])) miss.push(2 + i);
+      var missing = !(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]]);
+      if (missing) miss.push(2 + i);
+      var at = { tab: name, row: 2 + i, mirror: mirrorTab, missing: missing };
+      scanned[name + '|' + (2 + i)] = at;
+      // the prefix of ledgerKeyForSheetEventV20_1_ for this row
+      var shownTs = shown[i] ? String(shown[i][0]) : '';
+      if (sid && shownTs) scanned['SHEET-' + sid + '-' + shownTs.replace(/[^0-9]/g, '').slice(0, 14)] = at;
     });
     if (!miss.length) return;
     total += miss.length;
-    lines.push('  ' + name + ' (' + kind + ') : ' + miss.length + ' response(s) NOT ON ' + mirrorTab +
+    tabLines.push('  ' + name + ' (' + kind + ') : ' + miss.length + ' response(s) NOT ON ' + mirrorTab +
       ' (rows ' + miss.slice(0, 8).join(', ') + (miss.length > 8 ? ', ...' : '') + ')');
-    lines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
+    tabLines.push('      → review, then backfillHubTabV20_1("' + name + '")  (processes only those rows)');
   });
+
+  if (ledger && ledger.ok) {
+    var stuck = [], own = 0;
+    ledger.rows.forEach(function (r, i) {
+      var kind = String(r[ledger.col['KIND']] || '');
+      var st = String(r[ledger.col['STATE']] || '');
+      if (!HUB[kind] || (st !== 'FAILED' && st !== 'RECEIVED')) return;
+      var detail = String(r[ledger.col['DETAIL']] || '');
+      var key = String(r[ledger.col['LEDGER KEY']] || '');
+      var m = detail.match(/Response is on "([^"]+)" row (\d+)/);
+      var at = (m && scanned[m[1] + '|' + m[2]]) || scanned[key.split('-').slice(0, 3).join('-')] || null;
+      var note = !at ? ''
+        : at.missing ? '  [same response as "' + at.tab + '" row ' + at.row + ' below; counted once]'
+        : '  [its response IS on ' + at.mirror + ' ("' + at.tab + '" row ' + at.row +
+          '): not lost; mark this ledger row RECONCILED]';
+      if (!at) own++;
+      stuck.push('      ledger row ' + (ledger.firstDataRow + i) + ' : ' + kind + ' ' + st + ' : ' +
+        detail.slice(0, 140) + note);
+    });
+    if (stuck.length) {
+      lines.push('  Hub forms : ' + stuck.length + ' ledger row(s) FAILED or never finished' +
+        (own < stuck.length ? ' (' + (stuck.length - own) + ' of them matched to a response-tab row; each response counted once)' : ''));
+      stuck.slice(0, 10).forEach(function (x) { lines.push(x); });
+      total += own;
+    }
+  }
+  tabLines.forEach(function (x) { lines.push(x); });
   return { total: total, lines: lines };
 }
 
