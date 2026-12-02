@@ -1,0 +1,88 @@
+// SCEMS v20.8 — no hub-form submission is lost without a trace (B-04),
+// and a delivered handover card is not offered for re-sending (B-16).
+// Production-shaped headers; synthetic people; mail captured, never sent.
+//   node test/tracker-ingestion.test.js
+const F = require('./tracker-fakes.js');
+const { S, ok, section, tab, prodTab, daysAgo } = F;
+F.install();
+eval(F.code());
+systemLog_ = function (lvl, kind, detail) { S.SYSLOG.push({ lvl, kind, detail: String(detail) }); };
+const intended = m => (String(m.to) + ' ' + (String(m.body).match(/^Would have gone to: (.*)$/m) || ['', ''])[1]).toLowerCase();
+
+const FR28_H = ['Timestamp', 'Have you called or texted the Division Chief of Training?', 'Your name', 'Your role', 'Trainee involved',
+  'Date', 'Shift', 'Category', 'What happened', 'Immediate action taken'];
+function urgentWorld() {
+  F.reset();
+  prodTab(TAB.LEDGER, []);
+  prodTab(TAB.URGENT, []);
+  const resp = tab('Form Responses 28', FR28_H, [], 1);
+  return resp;
+}
+function submitUrgent(resp, when) {
+  const ts = when || new Date();
+  const vals = [ts, 'Yes', 'Synthetic Reporter', 'FTO', 'Syn Trainee', ts, 'A', 'Conduct', 'synthetic', 'synthetic'];
+  resp.g.push(vals.slice());
+  const row = resp.g.length;
+  return { range: resp.getRange(row, 1, 1, vals.length), values: resp.getRange(row, 1, 1, vals.length).getDisplayValues()[0] };
+}
+const ledgerRows = () => S.SHEETS[TAB.LEDGER].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+const ledgerCol = h => F.PROD_HEADERS[TAB.LEDGER].indexOf(h);
+
+// ---------------------------------------------------------------- //
+section('B-04  an Urgent Concern that cannot get the script lock');
+// ---------------------------------------------------------------- //
+let resp = urgentWorld();
+S.LOCK_FREE = false;
+const ev = submitUrgent(resp, daysAgo(0));
+let threw = '';
+try { onHubFormSubmit(ev); } catch (e) { threw = e.message; }
+ok(/Could not obtain the script lock/.test(threw), 'the handler still reports the failure (the execution is marked failed)');
+let lr = ledgerRows();
+ok(lr.length === 1 && lr[0][ledgerCol('STATE')] === 'FAILED', 'a FAILED ledger row records the submission');
+ok(lr.length === 1 && /LOCK BUSY/.test(lr[0][ledgerCol('DETAIL')]) && /"Form Responses 28" row 2/.test(lr[0][ledgerCol('DETAIL')]),
+   'naming the response tab and row, and how to reprocess it');
+ok(lr.length === 1 && lr[0][ledgerCol('KIND')] === 'urgent', 'with its kind');
+ok(S.SYSLOG.some(l => l.lvl === 'ERROR' && /LOCK BUSY/.test(l.kind)), '18 SYSTEM LOG gets an ERROR');
+ok(S.SENT.some(m => /^\[TEST MODE\] URGENT : Field Training Concern/.test(m.subject) || /^URGENT : Field Training Concern/.test(m.subject)),
+   'the urgent-concern alert itself still goes out');
+ok(S.SENT.some(m => /Form Submission Not Processed/.test(m.subject) && intended(m).indexOf(String(CONFIG.TCO_EMAIL).toLowerCase()) >= 0
+   && /backfillHubTabV20_1\("Form Responses 28"\)/.test(m.body)),
+   'and the Division Chief of Training is told exactly how to reprocess it');
+ok(S.SHEETS[TAB.URGENT].getLastRow() <= 4, 'nothing was half-written to 04 URGENT CONCERNS RAW');
+
+S.LOCK_FREE = true;
+let rec = reconcileIngestionV20_1();
+ok(!/No missing downstream responses detected/.test(rec), 'reconcileIngestionV20_1 now reports the lost hub response');
+ok(/ledger row 5 : urgent FAILED/.test(rec), 'from the FAILED ledger row');
+ok(/Form Responses 28 \(urgent\) : 1 response\(s\) NOT ON 04 URGENT CONCERNS RAW/.test(rec), 'and from the response tab itself');
+
+// a loss from BEFORE this fix (no ledger row at all) is still found
+resp = urgentWorld();
+submitUrgent(resp, daysAgo(3));
+rec = reconcileIngestionV20_1();
+ok(/Form Responses 28 \(urgent\) : 1 response\(s\) NOT ON 04 URGENT CONCERNS RAW/.test(rec),
+   'a hub response that left no ledger row (pre-fix loss) is listed from the response tab');
+
+// replaying it the documented way processes it once, and reconcile is then clean
+const out = backfillHubTabV20_1('Form Responses 28');
+ok(/Processed : 1/.test(out) && S.SHEETS[TAB.URGENT].getLastRow() === 5, 'backfillHubTabV20_1 reprocesses exactly that row');
+rec = reconcileIngestionV20_1();
+ok(/No missing downstream responses detected/.test(rec), 'after which reconcile is clean');
+
+// ---------------------------------------------------------------- //
+section('B-04  normal processing is unchanged; a repeat delivery is not an alarm');
+// ---------------------------------------------------------------- //
+resp = urgentWorld();
+const ev2 = submitUrgent(resp, daysAgo(0));
+onHubFormSubmit(ev2);
+lr = ledgerRows();
+ok(lr.length === 1 && lr[0][ledgerCol('STATE')] === 'PROCESSED' && S.SHEETS[TAB.URGENT].getLastRow() === 5,
+   'with the lock free: mirrored once, ledger PROCESSED');
+S.SENT = []; S.LOCK_FREE = false;
+try { onHubFormSubmit(ev2); } catch (e) {}
+ok(ledgerRows().length === 1 && !S.SENT.some(m => /Not Processed/.test(m.subject)),
+   'a repeat delivery of an already-processed response under a busy lock adds no row and raises no alarm');
+S.LOCK_FREE = true;
+ok(/No missing downstream responses detected/.test(reconcileIngestionV20_1()), 'and reconcile stays clean');
+
+F.done();

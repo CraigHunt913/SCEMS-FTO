@@ -14,6 +14,13 @@ const S = {
   UI: true, LOCK_FREE: true, FORMS: {}, TZ: 'America/New_York'
 };
 
+/** What Sheets shows for a value (dates as M/d/yyyy H:mm:ss, like a form timestamp). */
+function displayV(v) {
+  if (v instanceof Date) return (v.getMonth() + 1) + '/' + v.getDate() + '/' + v.getFullYear() + ' ' +
+    v.getHours() + ':' + String(v.getMinutes()).padStart(2, '0') + ':' + String(v.getSeconds()).padStart(2, '0');
+  return String(v == null ? '' : v);
+}
+
 function FakeSheet(name, grid) { this.name = name; this.g = grid; this.maxRows = Math.max(grid.length, 50); this.hidden = false; }
 FakeSheet.prototype.getName = function () { return this.name; };
 FakeSheet.prototype.getSheetId = function () { return 777; };
@@ -42,7 +49,7 @@ FakeSheet.prototype.getRange = function (r, c, nr, nc) {
     getRow: () => R, getColumn: () => C, getNumRows: () => NR, getNumColumns: () => NC, getSheet: () => sh,
     getValues: () => { const o = []; for (let i = 0; i < NR; i++) { const row = sh.g[R - 1 + i] || [], s = [];
       for (let j = 0; j < NC; j++) s.push(row[C - 1 + j] === undefined ? '' : row[C - 1 + j]); o.push(s); } return o; },
-    getDisplayValues: () => api.getValues().map(x => x.map(v => (v instanceof Date ? v.toDateString() : String(v == null ? '' : v)))),
+    getDisplayValues: () => api.getValues().map(x => x.map(displayV)),
     getValue: () => { const v = (sh.g[R - 1] || [])[C - 1]; return v === undefined ? '' : v; },
     getDisplayValue: () => String(api.getValue()),
     setValue: v => { (sh.g[R - 1] = sh.g[R - 1] || [])[C - 1] = v; return api; },
