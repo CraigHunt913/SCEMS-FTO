@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 4afc6180
+ * Build 761e7eb5
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7429,6 +7429,11 @@ function masterStatusLikeLabelV1_(h) {
   // the end, so a label of any length is read in one pass. They do what
   // s.replace(/[^A-Za-z0-9)\]]+$/, '') and then
   // .replace(/([^\s(\[])\s*[(\[][^()\[\]]*[)\]]$/, '$1') did.
+  // JI26 (review JI22-LEADING-MARK-BEFORE-WHOLE-BRACKET): and only when what
+  // comes before it holds a letter or a digit, so a quote, '*', '-', '#', a
+  // bullet or an invisible character before the bracket ('"(Status)"',
+  // U+200B then '(Status)') leaves it a status. Nothing that was a status
+  // stops being one.
   var end = s.length;
   while (end > 0 && !/[A-Za-z0-9)\]]/.test(s.charAt(end - 1))) end--;
   s = s.slice(0, end);
@@ -7438,7 +7443,7 @@ function masterStatusLikeLabelV1_(h) {
     if (k >= 0 && (s.charAt(k) === '(' || s.charAt(k) === '[')) {
       var j = k - 1;
       while (j >= 0 && /\s/.test(s.charAt(j))) j--;
-      if (j >= 0 && s.charAt(j) !== '(' && s.charAt(j) !== '[') s = s.slice(0, j + 1);
+      if (j >= 0 && s.charAt(j) !== '(' && s.charAt(j) !== '[' && /[A-Za-z0-9]/.test(s.slice(0, j + 1))) s = s.slice(0, j + 1);
     }
   }
   var b = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -19525,7 +19530,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '4afc6180';
+var PORTAL_BUILD = '761e7eb5';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

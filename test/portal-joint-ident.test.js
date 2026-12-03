@@ -115,6 +115,10 @@
 //   JI25  with no trainee column on 04 but no urgent concern open at all, it
 //         is known that none is open: the Division reads the list as empty
 //         ("Nothing waiting"), the same 0 as the Medical Director's total.
+//   JI26  a quote, '*', '-', '#', a bullet or an invisible character before a
+//         bracket that is the whole label does not make it a qualifier:
+//         '"(Status)"' is a status, so the real statuses under it beside an
+//         empty 'Program status' leave the master out.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1901,6 +1905,43 @@ section('JI25  no trainee column on 04 and nothing open: known to be none, so "N
        'control, one open row: "Not known", with the Division\'s reason; the Medical Director\'s total is 1 (' +
        J({ read: v.u.read, headline: v.headline, mdTotal: v.md.total }) + ')');
   }
+}
+
+/** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order), as world22 and world23. */
+function masterWorldFilled(o, fills) {
+  const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+  const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+  Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+  return w;
+}
+
+/* ================================================================== */
+section('JI26  a mark or an invisible character before a whole-label bracket does not make it a qualifier: \'"(Status)"\' is still a status');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const rtL = masterWorld({ here: 'pretty' }).rt;
+  const like = l => { const r = rtL.editorRun(PR.OWNER, 'masterStatusLikeLabelV1_', [l]);
+    if (r.error) throw new Error('masterStatusLikeLabelV1_: ' + (r.error.message || r.error)); return r.result; };
+  // The reviewer's ji22w.js labels: a quote, '*', '-', '#', a bullet or an invisible character before the bracket.
+  const MARKED = ['"(Status)"', '\'(Status)\'', '*(Status)', '- [Status]', '• (Status)', '#(Status)', '​(Status)', '­(Status)', '⁠[Status]'];
+  const got = MARKED.map(l => [l, like(l)]);
+  ok(got.every(x => x[1] === true), 'each label whose letters before the bracket are none is a status (' + J(got.filter(x => x[1] !== true)) + ')');
+  // Unchanged (JI22, JI20): '()' is not a status; these four are; a letter or digit before the bracket still makes it a qualifier.
+  const same = [['()', false], ['(Status)', true], ['[Status]', true], ['( Status )', true], ['(Status) (current)', true],
+                ['x (Status)', false], ['1(Status)', false], ['Program status date', false], ['STATUS (old)', true]].map(([l, want]) => [l, like(l), want]);
+  ok(same.every(x => x[1] === x[2]), 'unchanged: \'()\', \'(Status)\', \'[Status]\', \'( Status )\', \'(Status) (current)\', \'x (Status)\', \'1(Status)\' (' +
+     J(same.filter(x => x[1] !== x[2])) + ')');
+  // The reviewer's world A: the real statuses under the label, an empty 'Program status' beside it that lines up.
+  ['"(Status)"', '​(Status)'].forEach(label => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: h => h === 'SET STATUS' ? label : pretty(h) }, { 'Program status': ['', ''] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has a status column "' + label + '"') >= 0 && /left out\./.test(w) &&
+       w.indexOf('to "Program status"') < 0 && w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w) && sup.indexOf('Morgan Tally') < 0,
+       'the real statuses under ' + J(label) + ' beside an empty \'Program status\': left out, and said, as at fc00ba5 (' +
+       J({ people: v.people, warn: v.warn.length }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
