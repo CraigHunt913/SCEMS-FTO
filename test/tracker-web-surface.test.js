@@ -281,6 +281,11 @@ const realArm13 = armLivenessStartV20_8_, realHome13 = homeStatusLineV20_8_;
 let ARMED = [], HOMED = 0;
 armLivenessStartV20_8_ = src => { ARMED.push(src); return false; };
 homeStatusLineV20_8_ = () => { HOMED++; return ''; };
+// Round 6 TR38 (declared, setup only): before that HOME refresh the refusal path also asks
+// triggersRunAnotherBuildV20_8_ (it reads 18 SYSTEM LOG); recorded the same way and checked below.
+const realGuard38 = triggersRunAnotherBuildV20_8_;
+let GUARDED38 = 0;
+triggersRunAnotherBuildV20_8_ = () => { GUARDED38++; return false; };
 const armLeaks = [];
 const trig = (uid, handler) => ({ getUniqueId: () => uid, getHandlerFunction: () => handler });
 const forged = { triggerUid: '7001', authMode: 'FULL', range: { getSheet: 'x' }, response: { getId: 'x' }, values: ['x'] };
@@ -311,7 +316,21 @@ CLOCK.forEach(fn => {
 });
 ok(clockRuns.length === 0, 'fired by its own time-driven trigger (verified triggerUid, no user, no UI) each clock job runs; ' +
    'a trigger id that belongs to a different job is refused' + (clockRuns.length ? ' — ' + clockRuns.join('; ') : ''));
+{
+  const guardLeaks38 = [];
+  CLOCK.forEach(fn => {
+    [undefined, {}, forged].forEach((evt, k) => {
+      ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7002', fn)]; ARMED = []; HOMED = 0; GUARDED38 = 0;
+      callAs(fn, [evt]);
+      const logged = SYSLOG.some(e => e.k === 'CLOCK JOB CALL REFUSED');
+      if (GUARDED38 !== (logged ? 1 : 0) || HOMED !== GUARDED38) guardLeaks38.push(fn + ' (event ' + k + ') asked ' + GUARDED38 + ', HOME ' + HOMED);
+    });
+  });
+  ok(guardLeaks38.length === 0, 'TR38: a refused clock call asks whether the triggers run another build only when it wrote its refusal row, ' +
+     'right before the HOME refresh' + (guardLeaks38.length ? ' — ' + guardLeaks38.join('; ') : ''));
+}
 armLivenessStartV20_8_ = realArm13; homeStatusLineV20_8_ = realHome13;
+triggersRunAnotherBuildV20_8_ = realGuard38;
 ctx(OWNER, OWNER, false); PROJECT_TRIGGERS = [];
 ok(!/REFUSED/.test(String(callAs('dailyChecks', [])).slice(0, 7)) && !SYSLOG.some(e => e.k === 'EDITOR-ONLY ACTION REFUSED'),
    'and the owner can still run a clock job by hand from the script editor');

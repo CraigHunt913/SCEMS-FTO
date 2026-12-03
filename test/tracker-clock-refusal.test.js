@@ -85,6 +85,11 @@ function world() {
   asClock();
 }
 const genuine = job => eval(job)({ triggerUid: uidOf(job), authMode: 'FULL' });
+// Round 6 TR38 (setup only): onOpen arms liveness and refreshes HOME only when the spreadsheet UI is there. Every
+// onOpen({}) in this file is someone opening the spreadsheet, which has the UI, except a web visitor's call through
+// google.script.run (asVisitor, as pinned28 does), which has none. The UI flag is restored afterwards.
+const onOpenAsCalled38 = onOpen;
+onOpen = function (e) { const ui = S.UI; if (S.ACTIVE !== VISITOR) S.UI = true; try { return onOpenAsCalled38(e); } finally { S.UI = ui; } };
 const h3 = () => String((S.SHEETS.HOME.g[2] || [])[7] || '');
 const setH3 = v => { (S.SHEETS.HOME.g[2] = S.SHEETS.HOME.g[2] || [])[7] = v; };
 const health = () => { const who = [S.ACTIVE, S.EFFECTIVE, S.UI]; asOwner(); const t = healthCheckV20_2(); [S.ACTIVE, S.EFFECTIVE, S.UI] = who; return t; };
@@ -371,14 +376,15 @@ ok(/^DELIVERY : TEST MODE.*LAST FORM RECEIVED : 12\/01 9:00 AM$/.test(h3()),
    'the next refusal after it does, keeping the last form time: ' + h3());
 onOpen({}); setH3('MARK2'); onOpen({});
 ok(h3() === 'MARK2', 'a second open within 10 minutes does not rewrite HOME');
-// onOpen is public, so a web visitor can call it: it writes the start row (once per build) and HOME H3, nothing else.
+// onOpen is public, so a web visitor can call it. Round 6 TR38 (declared change): with no spreadsheet UI it now writes
+// nothing at all (it wrote this build's start row, the HOME line and the liveness property).
 world();
 const snapOthers = () => JSON.stringify(Object.keys(S.SHEETS).filter(n => n !== TAB.LOG && n !== 'HOME').sort().map(n => [n, S.SHEETS[n].g]));
-const others0 = snapOthers();
+const others0 = snapOthers(), home0 = JSON.stringify(S.SHEETS.HOME.g);
 asVisitor(); onOpen({});
-ok(snapOthers() === others0 && LOG().length === 1 && curStarts().length === 1 && /^DELIVERY : TEST MODE/.test(h3()) &&
-   JSON.stringify(Object.keys(S.PROPS)) === '["SCEMS_LIVENESS_STARTED_BUILD"]' && S.SENT.length === 0,
-   'onOpen from a web visitor: only this build\'s start row, the HOME line and the liveness property change');
+ok(snapOthers() === others0 && LOG().length === 0 && curStarts().length === 0 && JSON.stringify(S.SHEETS.HOME.g) === home0 &&
+   JSON.stringify(Object.keys(S.PROPS)) === '[]' && S.SENT.length === 0,
+   'onOpen from a web visitor (no spreadsheet UI): nothing changes, no start row, no HOME line, no property (TR38)');
 ok(S.SENT.length === 0, 'none of this sends mail');
 
 // ---------------------------------------------------------------- //
@@ -585,8 +591,10 @@ const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0]
     if (h === 29) at29 = health();
     if (h === 31) { at31 = health(); homeStatusLineV20_8_(); }
   }
-  ok(otherStarts28().length >= 1 && curStarts().length === 1,
-     'pinned other build, ' + what + ': it writes its start row(s) (' + otherStarts28().length + '), and this build writes no new one (its window is not restarted)');
+  // Round 6 TR38 (declared change): a pinned build's onOpen through google.script.run has no UI and writes no start row.
+  ok((/onOpen/.test(what) ? otherStarts28().length === 0 : otherStarts28().length >= 1) && curStarts().length === 1,
+     'pinned other build, ' + what + ': it writes ' + (/onOpen/.test(what) ? 'no start row (TR38: no UI)' : 'its start row(s)') +
+     ' (' + otherStarts28().length + '), and this build writes no new one (its window is not restarted)');
   ok(!healthBlocker(at29, 'dailyChecks') && healthBlocker(at31, 'dailyChecks') && homeBlocker(),
      'pinned other build, ' + what + ': dailyChecks dead is reported at its window end (not at 29 h, at 31 h; health check and HOME)');
 });
@@ -714,6 +722,56 @@ ok(JSON.stringify(S.SHEETS.HOME.g.map((r, i) => (r || []).map((v, k) => (i === 2
    'nothing else on HOME changed, and 18 SYSTEM LOG has only the one start row more');
 ok(/The HOME status line was rewritten from it \(that line only\)\. No trigger was changed\.$/.test(msg30),
    'its message says the HOME status line was rewritten, and still ends "No trigger was changed."');
+
+section('TR38 a web app left on another v20.8 version does not rewrite the HOME status line');
+// ---------------------------------------------------------------- //
+// Round 6 (RV3BTR5-LIVE-2), probe-homehide's shapes. Build Y ran 30 days by its triggers; this build is pasted on a
+// Wednesday at 14:00 and its dailyChecks never fires; the web app is left on Y (RELEASE step 4 not done), and a visitor
+// calls it every morning at 08:55, a few minutes before staff open the spreadsheet at 09:00 (one 10-minute window: the
+// HOME refresh key is shared). Before TR38, from the Monday (Y saw this build's Monday runs, took it as a rollback and
+// started a fresh window of its own) Y's onOpen, or a refused call to Y's dailyChecks, wrote HOME clean, and the 09:00
+// open skipped its refresh: HOME hid this build's dead dailyChecks on Monday and Tuesday.
+const DAYS38 = ['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue'];
+/** Y live 30 days, this build pasted at 14:00 (opened), dailyChecks dead; for 13 days, each 08:55 the visitor `call`s
+ *  Y, then HOME is read (`before`), then staff open this build at 09:00 and HOME is read again (`after`). */
+function homehide38(call) {
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  advance(7 * HOUR); SCEMS_BUILD = THIS_BUILD21; onOpen({});
+  const seen = [];
+  for (let h = 1; h <= 13 * 24; h++) {
+    advance(HOUR);
+    const hod = (14 + h) % 24, day = DAYS38[Math.floor((14 + h) / 24) % 7];
+    if (day === 'Mon' && hod >= 5 && hod <= 8) genuine(['systemHeartbeat', 'weeklyRollup', 'weeklyRollup', 'traineeStatusCards'][hod - 5]);
+    if (hod === 9) {
+      pinned28(call);
+      const before = /^BLOCKER/.test(h3());
+      onOpen({});
+      seen.push(day + (before ? ' B' : ' -') + (/^BLOCKER/.test(h3()) ? 'B' : '-'));
+      if (day === 'Mon') genuine('supervisorDigest');
+    }
+  }
+  return seen;
+}
+[['onOpen', () => onOpen({})], ['a refused dailyChecks call', () => dailyChecks({ triggerUid: 'forged' })]].forEach(([what, call]) => {
+  const seen = homehide38(call);
+  // The window ended Thursday 20:00: from Friday every 09:00 open shows the BLOCKER, and from Saturday HOME is never
+  // clean, not even just before the open (on Friday before the open, nothing had refreshed HOME since Thursday 09:00).
+  ok(seen.length === 13 && seen.slice(1).every(x => /B$/.test(x)) && seen.slice(2).every(x => / BB$/.test(x)),
+     'web app left on Y, the visitor calls Y\'s ' + what + ' at 08:55: HOME shows this build\'s dead dailyChecks at every open from Friday ' +
+     'and is never clean from Saturday (before TR38 Monday and Tuesday were clean): ' + seen.join(', '));
+});
+{ // the guard leaves a fresh paste alone: this build pasted over Y, whose triggers ran; every run of this build refused
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = THIS_BUILD21; advance(7 * HOUR);
+  advance(17 * HOUR); refusedRun('dailyChecks'); advance(24 * HOUR); refusedRun('dailyChecks');
+  const at24 = homeBlocker();
+  advance(24 * HOUR); refusedRun('dailyChecks');
+  ok(!at24 && homeBlocker() && healthBlocker(health(), 'dailyChecks'),
+     'a fresh paste over a build that ran its triggers, every run refused: the refused run at T1 + 48 h still puts the BLOCKER on HOME (as in TR13)');
+}
+SCEMS_BUILD = THIS_BUILD21;
 
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');
