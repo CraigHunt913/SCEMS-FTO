@@ -13,7 +13,7 @@
 // an actor that already holds MEDICAL_DIRECTOR or COMMAND from CONFIG.
 //
 // The leadership addresses are read from CONFIG at run time and never printed.
-// Every other person is synthetic (@staging.invalid). Nothing is sent.
+// Every other person is synthetic (@example.invalid). Nothing is sent.
 //   node test/tracker-access-roles.test.js
 const F = require('./tracker-fakes.js');
 const { S, ok, section, prodTab } = F;
@@ -23,9 +23,9 @@ eval(F.code());
 const ID = {
   tco: String(CONFIG.TCO_EMAIL).toLowerCase(), chief: String(CONFIG.CHIEF_EMAIL).toLowerCase(),
   achief: String(CONFIG.ACHIEF_EMAIL).toLowerCase(), md: String(CONFIG.MD_EMAIL).toLowerCase(),
-  div2: 'second.division@staging.invalid', leader: 'some.leader@staging.invalid',
-  progdir: 'program.title@staging.invalid', exdiv: 'former.division@staging.invalid',
-  fto: 'fto.syn@staging.invalid', stranger: 'stranger@staging.invalid'
+  div2: 'second.division@example.invalid', leader: 'some.leader@example.invalid',
+  progdir: 'program.title@example.invalid', exdiv: 'former.division@example.invalid',
+  fto: 'fto.syn@example.invalid', stranger: 'stranger@example.invalid'
 };
 const reg = (id, type, name, email, role, active) => ({ 'PERSON ID': id, TYPE: type, 'DISPLAY NAME': name,
   'NORMALIZED NAME': name.toLowerCase(), EMAIL: email, ROLE: role, ACTIVE: active || 'Y', SOURCE: 'synthetic' });
