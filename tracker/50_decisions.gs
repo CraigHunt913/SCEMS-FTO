@@ -810,7 +810,7 @@ function previewStrandedDecisionsV20_1() {
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is flagged and held.
   var holdOf = writeHoldLookupV20_8_();
@@ -866,7 +866,7 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   ensureQueueRequestIdsV20_1_();
   var t = queueTableV20_1_();
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is skipped
   // before anything is written (the rationale note included), even when
@@ -1254,7 +1254,7 @@ function workMyQueueV20_1() {
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is not

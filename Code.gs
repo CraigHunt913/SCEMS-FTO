@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build c891508e
+ * Build 4660910f
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1993,7 +1993,7 @@ var INACTIVE_STATUS_RE_V20_8 = /closed|released|cleared|independent|withdraw|arc
  *  trainee row matches the name. It marked a name closed when ANY row was, so
  *  a re-enrolled trainee dropped off the digest, the overdue mails and HOME. */
 function closedTraineeNormsV20_8_() {
-  var closed = {}, open = {}, out = {};
+  var closed = Object.create(null), open = Object.create(null), out = Object.create(null);   // no prototype: a name such as 'constructor' is an ordinary key
   try {
     masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) closed[m.norm] = true; else open[m.norm] = true; });
   } catch (e) {}
@@ -2216,11 +2216,13 @@ function masterStatusWriteHoldV20_8_(name) {
  *  is not closed by that rule (the second row reads active as written), so
  *  without the hold it was treated as re-enrolled and written for. READ-ONLY. */
 function writeHoldLookupV20_8_() {
-  var seen = {};
+  // A map with no prototype, so a name that normalises to '__proto__' or
+  // 'constructor' is an ordinary key (review R5).
+  var seen = Object.create(null);
   return function (name) {
     var norm = normalizeNameV20_1_(name);
     if (!norm) return null;
-    if (!seen.hasOwnProperty(norm)) seen[norm] = masterStatusWriteHoldV20_8_(name);
+    if (!(norm in seen)) seen[norm] = masterStatusWriteHoldV20_8_(name);
     return seen[norm];
   };
 }
@@ -2436,7 +2438,7 @@ function identityIssuesV20_1_() {
   if (q.ok) {
     // v20.8 round 8b (G2): a name is closed only when EVERY master row with it is
     // inactive (closedTraineeNormsV20_8_); a re-enrolled trainee is not.
-    var allClosed = closedTraineeNormsV20_8_(), closedNorms = {};
+    var allClosed = closedTraineeNormsV20_8_(), closedNorms = Object.create(null);
     trainees.forEach(function (t) { if (allClosed[t.norm]) closedNorms[t.norm] = t.name; });
     q.rows.forEach(function (r, k) {
       var tn = normalizeNameV20_1_(r[q.col['TRAINEE']]);
@@ -8763,7 +8765,7 @@ function previewStrandedDecisionsV20_1() {
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is flagged and held.
   var holdOf = writeHoldLookupV20_8_();
@@ -8819,7 +8821,7 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   ensureQueueRequestIdsV20_1_();
   var t = queueTableV20_1_();
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is skipped
   // before anything is written (the rationale note included), even when
@@ -9207,7 +9209,7 @@ function workMyQueueV20_1() {
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is not
@@ -16191,7 +16193,7 @@ function backfillCleanupPlanV20_1_() {
     // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
     // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
     // items were planned, and on apply written, as 'Closed : trainee released'.
-    var closed = closedTraineeNormsV20_8_(), onMaster = {};
+    var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
     masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
     var holdOf = writeHoldLookupV20_8_();
     var width = Math.max(q.getLastColumn(), 9);
@@ -18190,4 +18192,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'c891508e';
+var SCEMS_BUILD = '4660910f';

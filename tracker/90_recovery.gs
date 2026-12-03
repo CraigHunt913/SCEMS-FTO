@@ -531,7 +531,7 @@ function backfillCleanupPlanV20_1_() {
     // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
     // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
     // items were planned, and on apply written, as 'Closed : trainee released'.
-    var closed = closedTraineeNormsV20_8_(), onMaster = {};
+    var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
     masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
     var holdOf = writeHoldLookupV20_8_();
     var width = Math.max(q.getLastColumn(), 9);

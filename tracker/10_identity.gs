@@ -141,7 +141,7 @@ var INACTIVE_STATUS_RE_V20_8 = /closed|released|cleared|independent|withdraw|arc
  *  trainee row matches the name. It marked a name closed when ANY row was, so
  *  a re-enrolled trainee dropped off the digest, the overdue mails and HOME. */
 function closedTraineeNormsV20_8_() {
-  var closed = {}, open = {}, out = {};
+  var closed = Object.create(null), open = Object.create(null), out = Object.create(null);   // no prototype: a name such as 'constructor' is an ordinary key
   try {
     masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) closed[m.norm] = true; else open[m.norm] = true; });
   } catch (e) {}
@@ -364,11 +364,13 @@ function masterStatusWriteHoldV20_8_(name) {
  *  is not closed by that rule (the second row reads active as written), so
  *  without the hold it was treated as re-enrolled and written for. READ-ONLY. */
 function writeHoldLookupV20_8_() {
-  var seen = {};
+  // A map with no prototype, so a name that normalises to '__proto__' or
+  // 'constructor' is an ordinary key (review R5).
+  var seen = Object.create(null);
   return function (name) {
     var norm = normalizeNameV20_1_(name);
     if (!norm) return null;
-    if (!seen.hasOwnProperty(norm)) seen[norm] = masterStatusWriteHoldV20_8_(name);
+    if (!(norm in seen)) seen[norm] = masterStatusWriteHoldV20_8_(name);
     return seen[norm];
   };
 }
@@ -584,7 +586,7 @@ function identityIssuesV20_1_() {
   if (q.ok) {
     // v20.8 round 8b (G2): a name is closed only when EVERY master row with it is
     // inactive (closedTraineeNormsV20_8_); a re-enrolled trainee is not.
-    var allClosed = closedTraineeNormsV20_8_(), closedNorms = {};
+    var allClosed = closedTraineeNormsV20_8_(), closedNorms = Object.create(null);
     trainees.forEach(function (t) { if (allClosed[t.norm]) closedNorms[t.norm] = t.name; });
     q.rows.forEach(function (r, k) {
       var tn = normalizeNameV20_1_(r[q.col['TRAINEE']]);
