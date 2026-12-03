@@ -32,7 +32,11 @@ function traineeReportHtmlV1(traineeName) {
   var leftOut = otherLines.leftOut;
   var skills = [];
   try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
-  var clear = clearanceAssessmentV1_(person);
+  // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
+  // The book opened and its rows are in this report, so it is a note, in the
+  // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.
+  var trackerNote = trashUnconfirmedWarningV1_();
+  var notes = (trackerNote ? [trackerNote] : []).concat(otherLines.notes);
 
   var esc = function (s) {
     return String(s == null ? '' : s)
@@ -50,8 +54,13 @@ function traineeReportHtmlV1(traineeName) {
   var pulled = Utilities.formatDate(new Date(), Session.getScriptTimeZone(),
     "EEEE d MMMM yyyy 'at' h:mm a");
   var statusLabel = person.status || (person.closed ? 'Closed' : 'Active');
-  var signed = Number(clear.signed || 0);
-  var total = Number(clear.total || 0);
+  // U1 (v5, P3-O4): the header counts the rows the Skills matrix table below
+  // shows - this trainee's rows on the matrix, which the tracker builds for
+  // the trainee's level - signed off / all, in every phase and status. It
+  // came from clearanceAssessmentV1_, which counts nothing before Phase 4 or
+  // for a closed trainee, so it read 0 / 0 above a table of signed skills.
+  var total = skills.length;
+  var signed = skills.filter(function (s) { return !!s.signed; }).length;
   var skillPct = total > 0 ? Math.round((signed / total) * 100) : 0;
 
   var bits = [];
@@ -162,7 +171,7 @@ function traineeReportHtmlV1(traineeName) {
   leftOut.forEach(function (w) {
     bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
   });
-  otherLines.notes.forEach(function (w) {
+  notes.forEach(function (w) {
     bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
   bits.push('</div>');
@@ -172,8 +181,10 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<div class="cell"><span class="k">Level</span><span class="v">' + dash(person.level) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Phase</span><span class="v">' + dash(person.phase) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Skills signed</span><span class="v">' +
-    esc(String(signed)) + ' / ' + esc(String(total)) +
-    (total ? ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>' : '') +
+    (total
+      ? esc(String(signed)) + ' / ' + esc(String(total)) +
+        ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>'
+      : 'None on the matrix') +
     '</span></div>');
   bits.push('</div>');
 

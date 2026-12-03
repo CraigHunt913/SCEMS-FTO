@@ -218,6 +218,11 @@ textarea:focus{outline:2.5px solid var(--gold);outline-offset:1px;}
   .tabs button{flex:1 1 0;min-width:0;padding:11px 2px 10px;letter-spacing:.04em;font-size:.7rem;white-space:nowrap;}
   .tabs button .ct{margin-left:3px;min-width:0;}
 }
+/* U3 (v5, P3-O5): on a phone or a tablet (up to 1024 px wide, or any touch
+   screen) every tab is at least a 44 px target. The desktop strip is as it was. */
+@media (max-width:1024px),(pointer:coarse){
+  .tabs button{min-height:44px;}
+}
 .pane{animation:paneIn .22s ease;}
 @keyframes paneIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
 .menu-list{display:flex;flex-direction:column;gap:8px;margin-top:4px;}
@@ -231,7 +236,9 @@ textarea:focus{outline:2.5px solid var(--gold);outline-offset:1px;}
 .menu-list button.menu-row .go{color:var(--ink-3);font-size:1.2rem;flex:none;}
 .back{background:none;border:none;color:var(--ink-3);font-family:"Oswald",sans-serif;
   font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;cursor:pointer;
-  padding:8px 0;margin:4px 0 6px;}
+  padding:8px 0;margin:4px 0 6px;
+  /* U3 (v5): a 44 px target whatever font loads (31 px on the fallback font). */
+  min-height:44px;}
 .back:hover{color:var(--ink);}
 
 /* --- the next-step rail --- */
@@ -1491,6 +1498,10 @@ function paintDivMoves_(flagged, seen, missingBy){
 
 function paintDivPeople_(d, quiet){
   var h = sec('Anyone in training', (d.people||[]).length);
+  // U4 (v5): no "Pick a name" over an empty list.
+  if (!(d.people||[]).length){
+    return h + '<div class="note n-info"><b>Nobody in training</b>No active trainee is on the master.</div>';
+  }
   h += '<p class="sub" style="margin-bottom:9px">'+quiet.length+' of '+(d.people||[]).length+
        ' have nothing outstanding. Pick a name to open their record.</p>';
   h += picker('pick-person', 'Open a trainee\u2026', (d.people||[]).map(function(t,i){
@@ -1529,7 +1540,9 @@ function paintDivInbox_(d, fw, house){
     h += sec('Skills log & forms waiting', fw.waiting);
     h += '<p class="sub" style="margin-bottom:9px">'+
          (fw.skillsWaiting ? fw.skillsWaiting+' look like skills logs · ' : '')+
-         'Open → clear from this desk (with a reason) or leave for tracker ingest.</p>';
+         (canWrite()
+           ? 'Open → clear from this desk (with a reason) or leave for tracker ingest.'
+           : 'Open one to read it. '+readOnlyWhy_('clear it from this desk')+' The tracker ingests it.')+'</p>';
     h += picker('pick-formwait', fw.waiting+' waiting\u2026', (fw.list||[]).map(function(x,i){
       return { value: String(i),
                label: (x.kind==='skills'?'Skills · ':'') + (x.trainee || 'unnamed') +
@@ -1728,7 +1741,9 @@ function housekeeping(d){
   if (subs.length){
     h += '<p class="sub" style="margin-bottom:9px">'+subs.length+' same-day '+
          (subs.length===1?'submission pair':'submission pairs')+
-         ' to settle — both stay on file; open a pair and say how it stands.</p>';
+         ' to settle — both stay on file; '+(canWrite()
+           ? 'open a pair and say how it stands.'
+           : 'open a pair to read it. '+readOnlyWhy_('settle it here'))+'</p>';
     h += picker('pick-sameday', subs.length+' to settle\u2026', subs.map(function(x,i){
       return { value: String(i),
                label: x.trainee + ' \u2014 ' + x.source + (x.group ? ' \u00b7 ' + x.group : '') +
@@ -2755,7 +2770,7 @@ function paintSupervisor(d){
     else if (!noShift) h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
     else h += '<div class="note n-info"><b>Nobody listed on this shift</b>No active trainee with a recorded shift is on this one.</div>';
   } else {
-    h += '<p class="sub">Swipe the strip. Red wants a look tonight. Tap a name for the next move.</p>';
+    h += '<p class="sub">Swipe the strip. Red wants a look tonight. Each name carries its next move.</p>';
     h += '<div class="strip">';
     d.trainees.forEach(function(t){
       h += '<div class="tile '+(t.urgency||'')+'">'+

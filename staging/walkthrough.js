@@ -186,8 +186,21 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-inflight') === '0', null, { timeout: 20000 });
     await page.waitForTimeout(250);
   }
+  /* U3 (v5): the Back control on every screen a screenshot is taken of, by
+     device, so each device can check it is a 44 px target on all of them. */
+  const BACKS = {};
+  async function measureBacks(page) {
+    const fr = appFrame(page);
+    if (!fr) return;
+    const got = await fr.evaluate(() => [...document.querySelectorAll('.back')]
+      .filter(b => b.offsetParent !== null)
+      .map(b => { const r = b.getBoundingClientRect(); return { t: b.innerText.replace(/\s+/g, ' ').trim(), w: Math.round(r.width), h: Math.round(r.height * 10) / 10 }; }))
+      .catch(() => []);
+    got.forEach(b => (BACKS[CUR.device] = BACKS[CUR.device] || []).push(Object.assign({ role: CUR.role, step: CUR.step }, b)));
+  }
   async function shot(page, slug, full) {
     const file = name(slug);
+    try { await measureBacks(page); } catch (e) {}
     if (full) {
       const h = await page.evaluate(() => {
         const d = document.getElementById('stg-app').contentDocument;
@@ -574,6 +587,20 @@ async function main() {
       check('division-tabs-all-visible-without-sideways-scroll', !hidden.length, hidden.length ? 'off-screen: ' + hidden.join(', ') : '');
       const clipped = m.filter(x => !x.fits).map(x => x.t);
       check('division-tab-labels-not-clipped', !clipped.length, clipped.length ? 'clipped: ' + clipped.join(', ') : '');
+      // U3 (v5, P3-O5): each tab is a 44 px target on a phone and a tablet;
+      // on the desktop the strip stays one row of equal tabs.
+      const hs = await F(page).locator('.tabs button').evaluateAll(bs => bs.map(b => {
+        const r = b.getBoundingClientRect();
+        return { t: b.innerText.replace(/\n/g, ' '), h: Math.round(r.height * 10) / 10, w: Math.round(r.width), top: Math.round(r.top) };
+      }));
+      const minH = Math.min.apply(null, hs.map(x => x.h));
+      const sizes = hs.map(x => x.w + 'x' + x.h).join(' ');
+      if (dev === 'desktop') {
+        check('division-tabs-desktop-one-row', hs.length === 5 && new Set(hs.map(x => x.top)).size === 1 &&
+          new Set(hs.map(x => x.h)).size === 1 && minH >= 36, sizes);
+      } else {
+        check('division-tab-targets-at-least-44px', hs.length === 5 && minH >= 44, sizes);
+      }
       await shot(page, 'tabs');
     });
     await step('moves-ack', async () => {
@@ -816,6 +843,13 @@ async function main() {
       await shot(page, 'home-full', true);
       const r = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
       check('supervisor-cannot-open-training-record', !r.ok, JSON.stringify(r).slice(0, 120));
+      // U4 (v5): nothing on the strip or the cards opens (rule R3), so the
+      // screen does not tell the supervisor to tap a name.
+      const opens = await F(page).locator('#view [onclick]').evaluateAll(els => els
+        .filter(e => !/^(setDivTab|retry|reload)/.test(e.getAttribute('onclick') || '')).map(e => e.getAttribute('onclick')));
+      const said = /\b(tap|click|press|pick)\b[^.]*\bname/i.test(t);
+      check('supervisor-screen-promises-no-tap', !said, said ? (t.match(/[^.\n]*\b(tap|click|press|pick)\b[^.\n]*/i) || [''])[0].slice(0, 100) : '');
+      check('supervisor-strip-opens-nothing', !opens.filter(o => /open/i.test(o)).length, opens.slice(0, 3).join(' | '));
     });
 
     /* --------------------------- medical director ------------------------ */
@@ -1766,6 +1800,17 @@ async function main() {
           'PORTAL ACKNOWLEDGEMENTS', 'acknowledgement', null);
       });
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    }
+
+    {
+      // U3 (v5): the Back control, on every screen of this device that was photographed.
+      CUR.role = 'all'; CUR.step = 'back-targets';
+      const all = BACKS[dev] || [];
+      const short = all.filter(b => b.h < 44);
+      const kinds = [...new Set(all.map(b => b.t))];
+      check('back-button-at-least-44px-on-every-screen', all.length >= 10 && !short.length,
+        all.length + ' measured (' + kinds.join(', ') + '), min ' + (all.length ? Math.min.apply(null, all.map(b => b.h)) : '-') +
+        (short.length ? '; under 44: ' + short.slice(0, 3).map(b => b.role + '/' + b.step + ' ' + b.w + 'x' + b.h).join(', ') : ''));
     }
 
     await ctx.close();

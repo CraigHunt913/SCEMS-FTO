@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 9fa73b36
+ * Build 3faa4c24
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7194,7 +7194,11 @@ function traineeReportHtmlV1(traineeName) {
   var leftOut = otherLines.leftOut;
   var skills = [];
   try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
-  var clear = clearanceAssessmentV1_(person);
+  // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
+  // The book opened and its rows are in this report, so it is a note, in the
+  // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.
+  var trackerNote = trashUnconfirmedWarningV1_();
+  var notes = (trackerNote ? [trackerNote] : []).concat(otherLines.notes);
 
   var esc = function (s) {
     return String(s == null ? '' : s)
@@ -7212,8 +7216,13 @@ function traineeReportHtmlV1(traineeName) {
   var pulled = Utilities.formatDate(new Date(), Session.getScriptTimeZone(),
     "EEEE d MMMM yyyy 'at' h:mm a");
   var statusLabel = person.status || (person.closed ? 'Closed' : 'Active');
-  var signed = Number(clear.signed || 0);
-  var total = Number(clear.total || 0);
+  // U1 (v5, P3-O4): the header counts the rows the Skills matrix table below
+  // shows - this trainee's rows on the matrix, which the tracker builds for
+  // the trainee's level - signed off / all, in every phase and status. It
+  // came from clearanceAssessmentV1_, which counts nothing before Phase 4 or
+  // for a closed trainee, so it read 0 / 0 above a table of signed skills.
+  var total = skills.length;
+  var signed = skills.filter(function (s) { return !!s.signed; }).length;
   var skillPct = total > 0 ? Math.round((signed / total) * 100) : 0;
 
   var bits = [];
@@ -7324,7 +7333,7 @@ function traineeReportHtmlV1(traineeName) {
   leftOut.forEach(function (w) {
     bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
   });
-  otherLines.notes.forEach(function (w) {
+  notes.forEach(function (w) {
     bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
   bits.push('</div>');
@@ -7334,8 +7343,10 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<div class="cell"><span class="k">Level</span><span class="v">' + dash(person.level) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Phase</span><span class="v">' + dash(person.phase) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Skills signed</span><span class="v">' +
-    esc(String(signed)) + ' / ' + esc(String(total)) +
-    (total ? ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>' : '') +
+    (total
+      ? esc(String(signed)) + ' / ' + esc(String(total)) +
+        ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>'
+      : 'None on the matrix') +
     '</span></div>');
   bits.push('</div>');
 
@@ -13721,6 +13732,11 @@ var PORTAL_PAGE_HTML = [
   ":.7rem;white-space:nowrap;}\n",
   "  .tabs button .ct{margin-left:3px;min-width:0;}\n",
   "}\n",
+  "/* U3 (v5, P3-O5): on a phone or a tablet (up to 1024 px wide, or any touch\n",
+  "   screen) every tab is at least a 44 px target. The desktop strip is as it was. */\n",
+  "@media (max-width:1024px),(pointer:coarse){\n",
+  "  .tabs button{min-height:44px;}\n",
+  "}\n",
   ".pane{animation:paneIn .22s ease;}\n",
   "@keyframes paneIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}",
   "\n",
@@ -13740,7 +13756,9 @@ var PORTAL_PAGE_HTML = [
   ".back{background:none;border:none;color:var(--ink-3);font-family:\"Oswald\",sans-serif;\n",
   "  font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;cursor:poi",
   "nter;\n",
-  "  padding:8px 0;margin:4px 0 6px;}\n",
+  "  padding:8px 0;margin:4px 0 6px;\n",
+  "  /* U3 (v5): a 44 px target whatever font loads (31 px on the fallback font). */\n",
+  "  min-height:44px;}\n",
   ".back:hover{color:var(--ink);}\n",
   "\n",
   "/* --- the next-step rail --- */\n",
@@ -15183,6 +15201,11 @@ var PORTAL_PAGE_HTML = [
   "\n",
   "function paintDivPeople_(d, quiet){\n",
   "  var h = sec('Anyone in training', (d.people||[]).length);\n",
+  "  // U4 (v5): no \"Pick a name\" over an empty list.\n",
+  "  if (!(d.people||[]).length){\n",
+  "    return h + '<div class=\"note n-info\"><b>Nobody in training</b>No active trainee is on ",
+  "the master.</div>';\n",
+  "  }\n",
   "  h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+quiet.length+' of '+(d.people||[]).leng",
   "th+\n",
   "       ' have nothing outstanding. Pick a name to open their record.</p>';\n",
@@ -15227,7 +15250,10 @@ var PORTAL_PAGE_HTML = [
   "    h += sec('Skills log & forms waiting', fw.waiting);\n",
   "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+\n",
   "         (fw.skillsWaiting ? fw.skillsWaiting+' look like skills logs · ' : '')+\n",
-  "         'Open → clear from this desk (with a reason) or leave for tracker ingest.</p>';\n",
+  "         (canWrite()\n",
+  "           ? 'Open → clear from this desk (with a reason) or leave for tracker ingest.'\n",
+  "           : 'Open one to read it. '+readOnlyWhy_('clear it from this desk')+' The tracker",
+  " ingests it.')+'</p>';\n",
   "    h += picker('pick-formwait', fw.waiting+' waiting\\u2026', (fw.list||[]).map(function(x",
   ",i){\n",
   "      return { value: String(i),\n",
@@ -15466,7 +15492,9 @@ var PORTAL_PAGE_HTML = [
   "  if (subs.length){\n",
   "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+subs.length+' same-day '+\n",
   "         (subs.length===1?'submission pair':'submission pairs')+\n",
-  "         ' to settle — both stay on file; open a pair and say how it stands.</p>';\n",
+  "         ' to settle — both stay on file; '+(canWrite()\n",
+  "           ? 'open a pair and say how it stands.'\n",
+  "           : 'open a pair to read it. '+readOnlyWhy_('settle it here'))+'</p>';\n",
   "    h += picker('pick-sameday', subs.length+' to settle\\u2026', subs.map(function(x,i){\n",
   "      return { value: String(i),\n",
   "               label: x.trainee + ' \\u2014 ' + x.source + (x.group ? ' \\u00b7 ' + x.group ",
@@ -16620,8 +16648,8 @@ var PORTAL_PAGE_HTML = [
   "    else h += '<div class=\"note n-info\"><b>Nobody listed on this shift</b>No active traine",
   "e with a recorded shift is on this one.</div>';\n",
   "  } else {\n",
-  "    h += '<p class=\"sub\">Swipe the strip. Red wants a look tonight. Tap a name for the nex",
-  "t move.</p>';\n",
+  "    h += '<p class=\"sub\">Swipe the strip. Red wants a look tonight. Each name carries its ",
+  "next move.</p>';\n",
   "    h += '<div class=\"strip\">';\n",
   "    d.trainees.forEach(function(t){\n",
   "      h += '<div class=\"tile '+(t.urgency||'')+'\">'+\n",
@@ -17509,7 +17537,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '9fa73b36';
+var PORTAL_BUILD = '3faa4c24';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
