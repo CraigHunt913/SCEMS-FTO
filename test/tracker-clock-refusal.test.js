@@ -803,6 +803,46 @@ const yStarts42 = () => startRows().filter(r => String(r[3]).split(' | ')[0] ===
   const c = byHand42('');
   ok(c.opened && c.after && yStarts42().length === 1, 'control, no run by hand: Y starts no fresh count, and HOME shows the BLOCKER after Y\'s refused call (as TR38)');
 }
+// Round 6b TR43 (RVTR6-LIVE-2, probe-straddle-home's shape): the fresh-paste case above, with a run of Y's dailyChecks
+// still going when this build is pasted. This build's first execution (the reload in RELEASE step 1) writes its start
+// row; Y's run then finishes with Y's code, so its "by its trigger" row lands after that start row. The guard took that
+// row for Y's triggers running after this build, and none of this build's refused runs refreshed HOME.
+function straddle43(straddle) {
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = THIS_BUILD21; advance(7 * HOUR);
+  onOpen({});
+  if (straddle) { advance(60000); SCEMS_BUILD = OTHER28; scheduledJobDoneV20_8_('dailyChecks', { triggerUid: uidOf('dailyChecks'), authMode: 'FULL' }); SCEMS_BUILD = THIS_BUILD21; }
+  const guard = triggersRunAnotherBuildV20_8_(stamp), seen = [];
+  const last = LOG().filter(r => r[2] === 'SCHEDULED JOB COMPLETED' || r[2] === 'SCHEDULED JOB LIVENESS STARTED').slice(-2)
+    .map(r => r[2] + ' ' + String(r[3]).split(' | ')[r[2] === 'SCHEDULED JOB COMPLETED' ? 2 : 0]);
+  advance(17 * HOUR); refusedRun('dailyChecks'); seen.push(homeBlocker());
+  advance(24 * HOUR); refusedRun('dailyChecks'); seen.push(homeBlocker());
+  advance(24 * HOUR); refusedRun('dailyChecks'); seen.push(homeBlocker());
+  return { guard, seen, last };
+}
+{
+  const r = straddle43(true);
+  ok(r.last[0] === 'SCHEDULED JOB LIVENESS STARTED ' + stamp && r.last[1] === 'SCHEDULED JOB COMPLETED build ' + OTHER28,
+     'setup: Y\'s straddling dailyChecks completion row is the newest, after this build\'s start row');
+  ok(r.guard === false, 'TR43: the straddle leaves the guard false for this build (Y has no start row newer than this build\'s)');
+  ok(r.seen[2] && healthBlocker(health(), 'dailyChecks'),
+     'TR43: a fresh paste with a straddling run of Y, every run refused: the refused run at T1 + 48 h still puts the BLOCKER on HOME (before TR43 HOME stayed clean)');
+  const c = straddle43(false);
+  ok(c.guard === false && c.seen[2] && JSON.stringify(c.seen) === JSON.stringify(r.seen), 'control, no straddle: the same HOME at each refused run (' + c.seen.join(', ') + ')');
+}
+{ // TR43: the corner TR42 opened. This build's triggers all refused, the web app on Y, which never re-armed: the owner
+  // runs a job by hand through Y. Y's run-by-hand row is the newest, but Y's only start row is older than this build's.
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = THIS_BUILD21; advance(7 * HOUR);
+  advance(17 * HOUR); refusedRun('dailyChecks');
+  SCEMS_BUILD = OTHER28; asOwner(); systemHeartbeat({}); asClock(); SCEMS_BUILD = THIS_BUILD21;
+  advance(24 * HOUR); refusedRun('dailyChecks'); advance(24 * HOUR); refusedRun('dailyChecks');
+  ok(doneRows().slice(-1)[0][3].indexOf(BYHAND37 + ' | build ' + OTHER28) > 0 && yStarts42().length === 1 &&
+     triggersRunAnotherBuildV20_8_(stamp) === false && homeBlocker(),
+     'TR43: the owner runs a job by hand through the pinned Y after a fresh paste: the guard stays false for this build, and its refused run at T1 + 48 h puts the BLOCKER on HOME');
+}
 SCEMS_BUILD = THIS_BUILD21;
 
 section('TR39 the restart and the refusal de-dup act only on a row that reached 18 SYSTEM LOG');
