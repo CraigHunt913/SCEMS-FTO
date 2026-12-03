@@ -22,6 +22,9 @@
 //        own filing after the trainee is archived
 //   TR7  the comments say rule K2 governs clinical-disagreement items only (the
 //        backfill cleanup's wider predicate is kept and noted); pinned
+//   TR8  reconciliation preview section 5: a Medical Director item's manual
+//        closure is backed only by a K2-valid Medical Director filing, or a
+//        two-key release's DECIDED BY 'Training + Medical Director'
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -436,5 +439,44 @@ file6('Syn Somebody Else', 'Division Chief of Training', 'NRT outcome', 'Extend'
 file6('Syn Somebody Else', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
 ok(qRow6(5)[5] === 'Extend' && qRow6(6)[5] === '',
    'pin: the NRT item closes on its own key\'s filing; the clinical-disagreement item stays open for a filer not on record (K2)');
+
+// ================================================================= //
+section('TR8  section 5: a Medical Director item closed by hand is backed only by the Medical Director\'s own filing');
+// ================================================================= //
+const DEC8_H = F.PROD_HEADERS['16 DECISIONS RAW'].concat(['EMAIL ADDRESS']);
+const MDN = 'Syn Medical Director', MDE = 'syn.md@example.invalid';
+function planWorld8(queueRow, filings) {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  tab(TAB.DECISIONS, DEC8_H, filings.map(f => [new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
+    'Synthetic', '', '', f.email || '']));
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [queueRow]);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MDN, 'EMAIL': MDE, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+}
+const closedQ8 = (item, owner, decision, decidedBy) => [new Date(Date.now() - 86400000), 'Syn Trainee Alpha', item, owner, '', decision, decidedBy, new Date(), '', ''];
+const flagged8 = () => reconciliationPlanV20_8_().unbackedClosures.map(x => x.row).indexOf(5) >= 0;
+const CLIN = closedQ8('Clinical disagreement : Medical Director review', 'Medical Director', 'Reviewed : No Action', 'Medical Director');
+[[[{ by: 'Syn Impostor', role: 'Medical Director', item: 'Clinical disagreement' }], true, 'a filing in the Medical Director role by someone not on record'],
+ [[{ by: MDN, role: 'Division Chief of Training', item: 'Clinical disagreement' }], true, 'a filing by the Medical Director\'s name in another role'],
+ [[{ by: MDN, role: 'Medical Director', item: 'Clinical disagreement', email: 'someone.else@example.invalid' }], true,
+  'a filing naming the Medical Director whose verified email is someone else\'s (the email decides)'],
+ [[], true, 'no filing at all (control)'],
+ [[{ by: 'Dr. ' + MDN, role: 'Medical Director', item: 'Clinical disagreement' }], false, 'the Medical Director on record by FILED BY (one leading "Dr." ignored)'],
+ [[{ by: 'Syn Typed Name', role: 'Medical Director', item: 'Clinical disagreement', email: MDE }], false, 'the Medical Director on record by the verified email on 16']
+].forEach(([filings, want, what]) => {
+  planWorld8(CLIN, filings);
+  ok(flagged8() === want, 'clinical item closed by hand after ' + what + ': ' + (want ? 'flagged as unbacked' : 'backed'));
+});
+// Two-key release: DECIDED BY 'Training + Medical Director' backs it; a hand closure of a Medical Director advancement does not.
+planWorld8(closedQ8('Advancement review', 'Division Chief of Training', 'Approved', 'Training + Medical Director'), []);
+ok(!flagged8(), 'a two-key Advancement review closed by both keys (DECIDED BY "Training + Medical Director") is backed');
+planWorld8(closedQ8('Advancement review', 'Medical Director', 'Approved', 'Division Chief of Training'),
+  [{ by: 'Syn Division Chief', role: 'Division Chief of Training', item: 'Advancement review', decision: 'Approved' }]);
+ok(flagged8(), 'an Advancement review owned by the Medical Director, closed by hand after only a Division filing: flagged');
+// Other items keep the current rule.
+planWorld8(closedQ8('NRT outcome : extend / reassign / release', 'Division Chief of Training', 'Extend', 'Division Chief of Training'),
+  [{ by: 'Syn Anyone', role: 'Division Chief of Training', item: 'NRT outcome', decision: 'Extend' }]);
+ok(!flagged8(), 'control: an item not for the Medical Director is backed by any filing for the trainee and item type, as before');
 
 F.done();

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 0c18e94b
+ * Build 4508a5ed
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -17216,7 +17216,9 @@ function mdQueueTextNamesMdV20_8_(t) {
  *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
  *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
  *  ' ' + STATUS); the round 8b test checks that against the portal file.
- *  The backfill cleanup never closes such an item.
+ *  The backfill cleanup never closes such an item, and the reconciliation
+ *  preview (section 5) counts its closure as backed only by the Medical
+ *  Director's rule (Phase 3b TR8).
  *  Phase 3b TR7 (scope): rule K2 (only the Medical Director on record closes
  *  it) applies to the clinical-disagreement items among them
  *  (clinicalDisagreementItemV20_8_), which are also the only ones CLOSE
@@ -17770,15 +17772,32 @@ function reconciliationPlanV20_8_() {
   })();
 
   // 5. closed decision-queue items with no matching decision record
+  //    Phase 3b TR8: an item queueItemForMedicalDirectorV20_8_ selects is backed
+  //    only by a filing the Medical Director's rule would accept: ROLE Medical
+  //    Director and the filer is the Medical Director on record (rule K2,
+  //    mdOnRecordMismatchV20_8_: the EMAIL ADDRESS on 16 when present, else
+  //    FILED BY without one leading "Dr"), or, for a two-key release (an
+  //    Advancement review), DECIDED BY 'Training + Medical Director', which only
+  //    decisionAlerts_ writes once both keys are on file. Other items keep the
+  //    rule below (any filing for the trainee and item type since it was raised).
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
     var dec = readTableV20_1_(TAB.DECISIONS, 4);
     var decs = [];
+    var mdRec = null;
     if (dec.ok) dec.rows.forEach(function (r) {
       var ts = parseDateSafeV20_1_(cell(r, dec, 'TIMESTAMP'));             // Phase 3b T-N2: by header
-      decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0 });
+      var em = dec.col['EMAIL ADDRESS'] !== undefined ? cell(r, dec, 'EMAIL ADDRESS') : cell(r, dec, 'EMAIL');
+      decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0,
+                  role: String(cell(r, dec, 'ROLE') == null ? '' : cell(r, dec, 'ROLE')).trim(),
+                  by: cell(r, dec, 'FILED BY'), email: normalizeNameV20_1_(em) });
     });
+    var mdFilingOnRecord = function (d) {                                  // Phase 3b TR8
+      if (d.role !== DUAL_ROLE_MEDICAL_V19) return false;
+      if (!mdRec) mdRec = medicalDirectorsOnRecordV20_8_();
+      return mdOnRecordMismatchV20_8_({ by: cleanNameV20_1_(d.by), byKey: releaseFilerKeyV20_8_(d.by), email: d.email }, mdRec) === '';
+    };
     if (sh && sh.getLastRow() >= 5) {
       sh.getRange(5, 1, sh.getLastRow() - 4, 9).getValues().forEach(function (r, i) {
         var who = nm(r[DQ_COL_V20_8.TRAINEE]);
@@ -17788,9 +17807,12 @@ function reconciliationPlanV20_8_() {
         var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
-        var match = decs.some(function (d) {
-          return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since;
-        });
+        var forMd = queueItemForMedicalDirectorV20_8_(r);
+        var match = (forMd && item.indexOf('Advancement review') === 0 &&
+                     String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director') ||
+          decs.some(function (d) {
+            return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since && (!forMd || mdFilingOnRecord(d));
+          });
         if (match) return;
         out.push({ row: 5 + i, item: item.split(':')[0].trim(),
           bySystem: /trainee released/i.test(decision) || String(r[DQ_COL_V20_8.DECIDED_BY] || '').trim() === 'System' });
@@ -17858,6 +17880,8 @@ function reconciliationPreviewV20_8() {
   L.push('5. CLOSED DECISION-QUEUE ITEMS WITH NO MATCHING 16 DECISIONS RAW RECORD : ' + p.unbackedClosures.length +
     (sys ? ' (' + sys + ' closed by the system when the trainee was released)' : ''));
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
+  L.push('      A Medical Director item counts as backed only by a filing in the Medical Director role by the Medical');
+  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director".');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
@@ -19186,4 +19210,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '0c18e94b';
+var SCEMS_BUILD = '4508a5ed';
