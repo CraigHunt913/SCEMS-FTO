@@ -307,7 +307,11 @@ ok(/Form Responses 1/.test(rep) && /3 responses/.test(rep), 'naming each tab and
 ok(/day hint .*Annika Skye/.test(rep),
    'a response with an evidence row on the same day (no response id) is a day hint');
 ok(/WAITING    .*Elena Marchetti/.test(rep), 'and one without is marked WAITING');
-ok(/3 with nothing matching them/.test(rep), 'day hints still count as waiting until response-id match');
+// Phase 3b PR2: the summary agrees with the tags above it. It used to say "3
+// with nothing matching them" beside a row it had just tagged day hint; the
+// day hint is still waiting, and now the summary says which is which.
+ok(/3 waiting: 2 with nothing matching them in 19 SKILL EVIDENCE LOG, 1 with only a day hint/.test(rep),
+   'day hints still count as waiting until response-id match, and the summary says so');
 ok(/These are NOT lost/.test(rep), 'it says outright that the answers are present');
 ok(/strong hint/.test(rep),
    'and does not overclaim - matching on trainee and date is a hint');

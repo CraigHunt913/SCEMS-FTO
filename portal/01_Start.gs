@@ -288,7 +288,9 @@ function START() {
 
   // responses sitting unread
   try {
-    var stray = formResponseTabsV1_().reduce(function (n, t) { return n + t.rows.length; }, 0);
+    // Phase 3b PR2: responses with nothing on the logs, by the tracker's join,
+    // each counted once - not every row of every response tab.
+    var stray = waitingFormResponsesV1_().waiting;
     if (stray) {
       todo.push({ what: stray + ' form response(s) are in this spreadsheet but not in the logs',
         run: 'unprocessedResponses',

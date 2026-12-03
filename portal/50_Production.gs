@@ -428,11 +428,12 @@ function productionReadinessCheck() {
   }
 
   try {
-    var stray = formResponseTabsV1_().reduce(function (n, t) { return n + t.rows.length; }, 0);
-    if (stray) {
-      say('  ' + stray + ' form response(s) are sitting in response tabs in this');
-      say('  spreadsheet, never turned into rows in the logs. Run');
-      say('  unprocessedResponses() to see them.');
+    // Phase 3b PR2: one response once, and only those with nothing on the logs.
+    var fw = waitingFormResponsesV1_();
+    if (fw.waiting) {
+      say('  ' + fw.waiting + ' form response(s) are sitting in response tabs in this');
+      say('  spreadsheet with nothing matching them in the logs (of ' + fw.total + ' response(s)');
+      say('  in ' + fw.rows + ' row(s)). Run unprocessedResponses() to see them.');
     }
   } catch (e) {}
 
