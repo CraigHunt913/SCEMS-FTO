@@ -21,6 +21,16 @@
 //   D  the Medical Director on record (rule K2) is an allow-list (blank, y or
 //      yes), not an 'N' / 'No' reader, and is unchanged: every variant leaves
 //      the synthetic Medical Director off the record, as before.
+//   E  fail closed (review S1, P11+ round 2): a cell is inactive when EITHER
+//      reading says so - the 54f36cc reading (the invisible set removed,
+//      U+00A0 read as a space, trimmed) or the ACTIVE cell rule above. NFKC
+//      alone turned 'Retired' + U+00B9 into 'Retired1' and 'N' + U+0303 into
+//      one letter, so the word test found no boundary and the officer read
+//      active. ROSTER_ONLY holds the reviewers' cases: inactive on 22 FTO
+//      ROSTER (A, B), read by the exact N / No test on 90 PERSON REGISTRY (B).
+//      E then tries every code point up to U+2FFFF before, inside and after
+//      each word: neither reader may read active where the 54f36cc reading
+//      read inactive.
 //   Controls: 'Y', 'Yes' and a blank cell stay active everywhere.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
@@ -80,6 +90,30 @@ const INACTIVE = [
   ['n+U+2063+o', 'n' + U(0x2063) + 'o'], ['N+U+2063+U+034F+U+200E', 'N' + U(0x2063) + U(0x034F) + U(0x200E)]
 ];
 const ACTIVE = [['Y', 'Y'], ['Yes', 'Yes'], ['blank', ''], ['U+2063 only', U(0x2063)]];
+/* Review S1 (P11+ round 2): NFKC turned the character after the word into
+ * letters or digits, or composed a mark into the letter, and the roster read
+ * these as active. The 54f36cc reading reads each as inactive. 90 PERSON
+ * REGISTRY reads only an exact N / No, on either reading, so none of these
+ * is an N / No there (B checks the registry against that rule). */
+const ROSTER_ONLY = [
+  ['Retired+U+00B9', 'Retired' + U(0x00B9)], ['Left+U+00B2', 'Left' + U(0x00B2)], ['No+U+2122', 'No' + U(0x2122)],
+  ['Inactive+U+00B9', 'Inactive' + U(0x00B9)], ['N+U+0303', 'N' + U(0x0303)], ['N+U+00AA', 'N' + U(0x00AA)],
+  ['No+U+FF11', 'No' + U(0xFF11)], ['Retired+U+2460', 'Retired' + U(0x2460)], ['Retired+U+2122', 'Retired' + U(0x2122)],
+  ['X+U+00B2', 'X' + U(0x00B2)], ['Left+U+2153', 'Left' + U(0x2153)], ['N+U+0301', 'N' + U(0x0301)],
+  ['X+U+0308', 'X' + U(0x0308)], ['Left+U+0308', 'Left' + U(0x0308)], ['No+U+00BA', 'No' + U(0x00BA)]
+];
+/** The 54f36cc readings, written out here as the reference: E checks the
+ *  build never reads active where these read inactive. */
+function baseRosterActive(v) {
+  const s = String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ').trim().toLowerCase();
+  if (!s) return true;
+  return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
+}
+function baseRegistryActive(v) {
+  return !/^(n|no)$/i.test(String(v == null ? '' : v).replace(/[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ').trim());
+}
 
 /* ---------------- the staging book ---------------- */
 function fresh() {
@@ -163,7 +197,7 @@ ok(REF.unchanged, 'the plain N (reference): nothing written');
 ok(REF.execs.filter(x => WRITE_FNS.indexOf(x.fn) >= 0).every(x => x.kind === 'rpc' && x.user === FTO && x.ok === false && x.error && x.wrote === false),
    'the plain N (reference): each refusal is in the executions log as a refused call that wrote nothing');
 
-INACTIVE.forEach(function (v) {
+INACTIVE.concat(ROSTER_ONLY).forEach(function (v) {
   const label = v[0];
   let got;
   try { got = runAs(v[1]); } catch (e) { ok(false, label + ': threw ' + String(e && e.message).slice(0, 160)); return; }
@@ -200,6 +234,12 @@ section('B  rosterActiveV1_ and registryRowActiveV1_ on each variant');
   ACTIVE.forEach(function (v) {
     ok(call('rosterActiveV1_', v[1]) === true, 'control ' + v[0] + ': rosterActiveV1_ reads active');
     ok(call('registryRowActiveV1_', v[1]) === true, 'control ' + v[0] + ': registryRowActiveV1_ reads active');
+  });
+  ROSTER_ONLY.forEach(function (v) {
+    ok(call('rosterActiveV1_', v[1]) === false, v[0] + ': rosterActiveV1_ reads inactive (as on 54f36cc)');
+    const want = baseRegistryActive(v[1]) && !/^(n|no)$/i.test(v[1].normalize('NFKC').replace(/[\p{Cf}\p{Mn}]/gu, '').trim());
+    ok(call('registryRowActiveV1_', v[1]) === want, v[0] + ': registryRowActiveV1_ reads ' + (want ? 'active' : 'inactive') +
+       ' (the exact N / No test on either reading)');
   });
   // The roster's wider list of words for gone is unchanged; only the reading of the cell is.
   [['Retired', false], ['Left 2026', false], ['Part-time', true], [U(0xFF32) + 'etired', false]].forEach(function (c) {
@@ -241,8 +281,55 @@ section('D  rule K2 (blank / y / yes allow-list), unchanged: every variant leave
     const r = rt.editorRun(OWNER, 'medicalDirectorsOnRecordV1_', []);
     return r.error ? 'ERR ' + r.error.message : (r.result.rows || []).filter(x => x.email === MD).length;
   }
-  INACTIVE.forEach(function (v) { ok(mdCount(v[1]) === 0, v[0] + ': not on record'); });
+  INACTIVE.concat(ROSTER_ONLY).forEach(function (v) { ok(mdCount(v[1]) === 0, v[0] + ': not on record'); });
   [['Y', 'Y'], ['Yes', 'Yes'], ['blank', '']].forEach(function (v) { ok(mdCount(v[1]) === 1, 'control ' + v[0] + ': on record'); });
+}
+
+/* ---------------- E: fail closed against the 54f36cc reading ---------------- */
+section('E  every code point up to U+2FFFF before, inside and after each word: never active where 54f36cc read inactive');
+{
+  // The two readers and what they call, taken from this build's own source,
+  // so the whole sweep runs in one context.
+  const code = SOURCES.map(x => x.code).join('\n');
+  function grab(name) {
+    const i = code.indexOf('function ' + name + '(');
+    if (i < 0) throw new Error('no ' + name + ' in the ' + BUILD + ' build');
+    let depth = 0;
+    for (let k = code.indexOf('{', i); k < code.length; k++) {
+      if (code[k] === '{') depth++;
+      else if (code[k] === '}' && --depth === 0) return code.slice(i, k + 1);
+    }
+    throw new Error('unclosed ' + name);
+  }
+  const inv = code.match(/var PORTAL_REASON_INVISIBLE_V1 = [^;]+;/)[0];
+  const H = require('vm').runInNewContext(inv + '\n' + ['activeCellTextV1_', 'rosterActiveV1_', 'registryRowActiveV1_'].map(grab).join('\n') +
+    '\n;({ roster: rosterActiveV1_, registry: registryRowActiveV1_ })', {});
+  const WORDS = ['N', 'No', 'n', 'no', 'NO', 'not', 'non', 'nope', 'false', '0', 'x', 'X', 'inactive', 'Inactive', 'retired', 'resigned',
+    'terminated', 'term', 'left', 'former', 'removed', 'separated', 'quit', 'gone', 'deceased', 'resignation'];
+  const opened = { roster: [], registry: [] };
+  const count = { roster: 0, registry: 0 };
+  let tried = 0;
+  function one(s, tag) {
+    tried++;
+    if (!baseRosterActive(s) && H.roster(s)) { if (count.roster++ < 8) opened.roster.push(tag); }
+    if (!baseRegistryActive(s) && H.registry(s)) { if (count.registry++ < 8) opened.registry.push(tag); }
+  }
+  for (let cp = 0; cp <= 0x2FFFF; cp++) {
+    if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+    const c = String.fromCodePoint(cp), hex = cp.toString(16);
+    WORDS.forEach(function (w) {
+      one(w + c, w + '+U+' + hex);
+      one(c + w, 'U+' + hex + '+' + w);
+      for (let k = 1; k < w.length; k++) one(w.slice(0, k) + c + w.slice(k), w.slice(0, k) + '+U+' + hex + '+' + w.slice(k));
+    });
+  }
+  [false, true, 0, 1, null, undefined, new Date(0)].forEach(function (v) { one(v, 'value ' + String(v)); });
+  ok(count.roster === 0, 'roster: 0 of ' + tried + ' cells read active where 54f36cc read inactive (got ' + count.roster +
+     (opened.roster.length ? ': ' + opened.roster.join(', ') : '') + ')');
+  ok(count.registry === 0, 'registry: 0 of ' + tried + ' cells read active where 54f36cc read inactive (got ' + count.registry +
+     (opened.registry.length ? ': ' + opened.registry.join(', ') : '') + ')');
+  // And the cells the post3b rule closed stay closed.
+  INACTIVE.forEach(function (v) { ok(H.roster(v[1]) === false && H.registry(v[1]) === false, v[0] + ': both readers, inactive, in the sweep context'); });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

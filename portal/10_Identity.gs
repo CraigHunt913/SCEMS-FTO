@@ -308,12 +308,26 @@ function activeCellTextV1_(v) {
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  // The cell is read by the ACTIVE cell rule (activeCellTextV1_) before the
-  // words below are compared, so 'N' + an invisible character, an invisible
-  // character + 'N', or a fullwidth 'N' is 'N' and the row is inactive.
-  var s = activeCellTextV1_(v).toLowerCase();
-  if (!s) return true;
-  return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
+  // Fail closed (review S1): the row is inactive when EITHER reading of the
+  // cell says no. Reading one is the 54f36cc reading: the invisible set
+  // (PORTAL_REASON_INVISIBLE_V1) removed, U+00A0 read as a space, trimmed.
+  // Reading two is the ACTIVE cell rule (activeCellTextV1_). Neither alone is
+  // enough: reading one keeps a fullwidth 'N' (U+FF2E) or 'N' + U+2063 as it
+  // is, and NFKC in reading two turns 'Retired' + U+00B9 into 'Retired1' and
+  // composes 'N' + U+0303 into one letter, where the word test below (ASCII
+  // \b) finds no boundary. A blank cell (on both readings) is active.
+  var raw = String(v == null ? '' : v);
+  var readings = [
+    raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim().toLowerCase(),
+    activeCellTextV1_(v).toLowerCase()
+  ];
+  for (var i = 0; i < readings.length; i++) {
+    if (readings[i] &&
+        /^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(readings[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Everybody on the roster, with the ACTIVE column already read.

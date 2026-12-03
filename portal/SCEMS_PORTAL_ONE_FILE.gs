@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 3ac97f6e
+ * Build 229fd718
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1232,12 +1232,26 @@ function activeCellTextV1_(v) {
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  // The cell is read by the ACTIVE cell rule (activeCellTextV1_) before the
-  // words below are compared, so 'N' + an invisible character, an invisible
-  // character + 'N', or a fullwidth 'N' is 'N' and the row is inactive.
-  var s = activeCellTextV1_(v).toLowerCase();
-  if (!s) return true;
-  return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
+  // Fail closed (review S1): the row is inactive when EITHER reading of the
+  // cell says no. Reading one is the 54f36cc reading: the invisible set
+  // (PORTAL_REASON_INVISIBLE_V1) removed, U+00A0 read as a space, trimmed.
+  // Reading two is the ACTIVE cell rule (activeCellTextV1_). Neither alone is
+  // enough: reading one keeps a fullwidth 'N' (U+FF2E) or 'N' + U+2063 as it
+  // is, and NFKC in reading two turns 'Retired' + U+00B9 into 'Retired1' and
+  // composes 'N' + U+0303 into one letter, where the word test below (ASCII
+  // \b) finds no boundary. A blank cell (on both readings) is active.
+  var raw = String(v == null ? '' : v);
+  var readings = [
+    raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim().toLowerCase(),
+    activeCellTextV1_(v).toLowerCase()
+  ];
+  for (var i = 0; i < readings.length; i++) {
+    if (readings[i] &&
+        /^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(readings[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Everybody on the roster, with the ACTIVE column already read.
@@ -8856,13 +8870,17 @@ function registryPersonIdForEmailV1_(email) {
 }
 
 /** A 90 PERSON REGISTRY ACTIVE cell, read as the tracker's
- *  loadRegistryV20_1_ reads it: 'N' or 'No' (any case) is inactive, anything
- *  else (a blank cell included) is active. The cell is read by the ACTIVE cell
- *  rule first (activeCellTextV1_: NFKC, then every \p{Cf} and \p{Mn}
- *  character and the reason normaliser's set removed, then trimmed), so
- *  'N' + U+2063 or a fullwidth 'N' is 'N'. */
+ *  loadRegistryV20_1_ reads it: 'N' or 'No' (any case, exactly) is inactive,
+ *  anything else (a blank cell included) is active. Fail closed (review S1):
+ *  the row is inactive when EITHER reading is exactly N / No. Reading one is
+ *  the 54f36cc reading (the reason normaliser's set removed, U+00A0 read as a
+ *  space, trimmed); reading two is the ACTIVE cell rule (activeCellTextV1_:
+ *  NFKC, then every \p{Cf} and \p{Mn} character and the reason normaliser's
+ *  set removed, then trimmed), so 'N' + U+2063 or a fullwidth 'N' is 'N'. */
 function registryRowActiveV1_(v) {
-  return !/^(n|no)$/i.test(activeCellTextV1_(v));
+  var raw = String(v == null ? '' : v);
+  return !/^(n|no)$/i.test(raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim()) &&
+    !/^(n|no)$/i.test(activeCellTextV1_(v));
 }
 
 /**
@@ -17553,7 +17571,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '3ac97f6e';
+var PORTAL_BUILD = '229fd718';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

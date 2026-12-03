@@ -1066,13 +1066,17 @@ function registryPersonIdForEmailV1_(email) {
 }
 
 /** A 90 PERSON REGISTRY ACTIVE cell, read as the tracker's
- *  loadRegistryV20_1_ reads it: 'N' or 'No' (any case) is inactive, anything
- *  else (a blank cell included) is active. The cell is read by the ACTIVE cell
- *  rule first (activeCellTextV1_: NFKC, then every \p{Cf} and \p{Mn}
- *  character and the reason normaliser's set removed, then trimmed), so
- *  'N' + U+2063 or a fullwidth 'N' is 'N'. */
+ *  loadRegistryV20_1_ reads it: 'N' or 'No' (any case, exactly) is inactive,
+ *  anything else (a blank cell included) is active. Fail closed (review S1):
+ *  the row is inactive when EITHER reading is exactly N / No. Reading one is
+ *  the 54f36cc reading (the reason normaliser's set removed, U+00A0 read as a
+ *  space, trimmed); reading two is the ACTIVE cell rule (activeCellTextV1_:
+ *  NFKC, then every \p{Cf} and \p{Mn} character and the reason normaliser's
+ *  set removed, then trimmed), so 'N' + U+2063 or a fullwidth 'N' is 'N'. */
 function registryRowActiveV1_(v) {
-  return !/^(n|no)$/i.test(activeCellTextV1_(v));
+  var raw = String(v == null ? '' : v);
+  return !/^(n|no)$/i.test(raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim()) &&
+    !/^(n|no)$/i.test(activeCellTextV1_(v));
 }
 
 /**
