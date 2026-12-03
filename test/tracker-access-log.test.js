@@ -11,6 +11,10 @@
 // checkbox (deciderAuthorityV20_1_) writes one 93 row for each grant and each
 // denial, KIND RECORD SIGN-OFF DECISION. Who may record is unchanged.
 //
+// Phase 3b A2: an allowed editor-only call writes one AUTHORIZED YES row in
+// the refusal's shape, and no scheduled job or trigger path reaches an
+// editor-only entry point, so none writes such a row per run.
+//
 // Synthetic accounts only (@example.invalid). Nothing is sent.
 //   node test/tracker-access-log.test.js
 const F = require('./tracker-fakes.js');
@@ -77,13 +81,151 @@ ok(SYS().some(r => r[2] === 'EDITOR-ONLY ACTION REFUSED'), 'and 18 SYSTEM LOG st
 ok(!S.SHEETS[TAB.ACCESS], 'the access log tab is not created by a refusal');
 
 // ---------------------------------------------------------------- //
-section('Allowed callers write nothing to 93');
+section('A2  an allowed editor-only call writes one AUTHORIZED YES row, in the refusal\'s shape');
 // ---------------------------------------------------------------- //
+// Phase 3b verifier v1: allowed editor-only runs wrote no 93 row (0 of 121). R2 asks for every grant.
+const EO_ROWS = () => ACC().filter(r => cell(r, 'KIND') === 'EDITOR-ONLY ACTION');
 world(true);
 S.ACTIVE = OWNER; S.EFFECTIVE = OWNER; S.UI = false;           // the owner in the script editor
-ok(editorOnlyV20_8_('versionReportV20_1') === '' && ACC().length === 0, 'the owner in the editor: allowed, no 93 row');
-S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = true;               // a menu click in the spreadsheet
-ok(editorOnlyV20_8_('versionReportV20_1') === '' && ACC().length === 0, 'a spreadsheet menu click: allowed, no 93 row');
+let eo = editorOnlyV20_8_('versionReportV20_1');
+acc = ACC();
+ok(eo === '' && acc.length === 1 && cell(acc[0], 'KIND') === 'EDITOR-ONLY ACTION' && cell(acc[0], 'AUTHORIZED') === 'YES' &&
+   cell(acc[0], 'REQUESTED BY') === OWNER && cell(acc[0], 'VERIFIED EMAIL') === OWNER &&
+   /^AC/.test(String(cell(acc[0], 'ACCESS ID'))) && cell(acc[0], 'TIMESTAMP') instanceof Date,
+   'the owner in the editor: allowed, and exactly one 93 row, KIND EDITOR-ONLY ACTION, AUTHORIZED YES (got ' + acc.length + ')');
+ok(acc.length === 1 && String(cell(acc[0], 'DETAIL')) === 'versionReportV20_1 | active ' + OWNER +
+   ' | effective set | allowed: the account the script runs as (the owner in the script editor)',
+   'DETAIL names the function, who was active, and why it was allowed (as a refusal names why not)');
+ok(SYS().length === 0, 'and no 18 SYSTEM LOG row (a grant is a 93 row only; refusals keep their 18 row)');
+world(true);
+S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = true;               // a menu click in the spreadsheet, consumer account
+eo = editorOnlyV20_8_('versionReportV20_1');
+acc = ACC();
+ok(eo === '' && acc.length === 1 && cell(acc[0], 'AUTHORIZED') === 'YES' && cell(acc[0], 'REQUESTED BY') === '(unidentified)' &&
+   cell(acc[0], 'VERIFIED EMAIL') === '(none)' &&
+   String(cell(acc[0], 'DETAIL')) === 'versionReportV20_1 | active (none) | effective set | allowed: spreadsheet menu or dialog',
+   'a spreadsheet menu click (no active user): one YES row, (unidentified) / (none), allowed by the spreadsheet UI');
+world(true);
+S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = false;
+TRIGGER_CONTEXT_V20_8_ = 'onSheetEdit';
+try { eo = editorOnlyV20_8_('versionReportV20_1'); } finally { TRIGGER_CONTEXT_V20_8_ = ''; }
+acc = ACC();
+ok(eo === '' && acc.length === 1 && cell(acc[0], 'AUTHORIZED') === 'YES' && / \| allowed: trigger onSheetEdit$/.test(String(cell(acc[0], 'DETAIL'))),
+   'inside a genuine trigger execution (if a trigger path ever reached one): one YES row saying so');
+world(true);
+S.ACTIVE = OWNER; S.EFFECTIVE = OWNER; S.UI = false;
+out = String(versionReportV20_1());
+acc = ACC();
+ok(!/^REFUSED/.test(out) && acc.length === 1 && EO_ROWS().length === 1 && /^versionReportV20_1 \| /.test(String(cell(acc[0], 'DETAIL'))),
+   'end to end: versionReportV20_1 run by the owner writes exactly one 93 row, naming it');
+world(false);
+S.ACTIVE = OWNER; S.EFFECTIVE = OWNER; S.UI = false;
+threw = '';
+try { eo = editorOnlyV20_8_('versionReportV20_1'); } catch (e) { threw = String(e); }
+ok(!threw && eo === '' && !S.SHEETS[TAB.ACCESS], 'with no access log yet (before migration): still allowed, nothing throws, no tab is created');
+
+// ---------------------------------------------------------------- //
+section('A2  no scheduled job and no trigger path writes an editor-only row per run');
+// ---------------------------------------------------------------- //
+// Static: from every installable-trigger handler, onOpen and doGet, no function that calls editorOnlyV20_8_ is
+// reachable except the two trigger checks (which call it only for an event that is not genuine). The edit trigger
+// calls the private bodies refreshDropdownsV20_8_, tidyForOperationsV20_8_, buildTraineeConsoleV20_8_ and
+// buildTraineeFileV20_8_. String-stripped call graph, as tracker-web-surface.test.js builds it.
+{
+  const SRC = F.code();
+  const stripped = SRC.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/mg, '$1')
+    .replace(/'(?:\\.|[^'\\\n])*'/g, "''").replace(/"(?:\\.|[^"\\\n])*"/g, '""');
+  const bodies = {};
+  { const re = /^function ([A-Za-z0-9_$]+)\s*\(/mg; let m; const pos = [];
+    while ((m = re.exec(stripped))) pos.push([m[1], m.index]);
+    pos.forEach((p, i) => { bodies[p[0]] = stripped.slice(p[1], i + 1 < pos.length ? pos[i + 1][1] : stripped.length).replace(/^function [^(]*/, ''); }); }
+  const names = Object.keys(bodies);
+  const memo = {};
+  const callees = n => memo[n] || (memo[n] = names.filter(k => k !== n && new RegExp('\\b' + k.replace(/\$/g, '\\$') + '\\b').test(bodies[n])));
+  const roots = [...new Set(MANAGED_TRIGGER_HANDLERS.concat(formBoundTriggerPlanV20_2_().map(p => p.handler), ['onOpen', 'doGet']))];
+  const GUARDS = ['clockTriggerOnlyV20_8_', 'eventTriggerOnlyV20_8_'];
+  const reach = new Set(), stack = roots.slice();
+  while (stack.length) { const n = stack.pop(); if (reach.has(n) || GUARDS.indexOf(n) >= 0) continue; reach.add(n); callees(n).forEach(c => stack.push(c)); }
+  const eoReached = [...reach].filter(n => n !== 'editorOnlyV20_8_' && /editorOnlyV20_8_\(/.test(bodies[n]));
+  ok(roots.length === 12 && roots.indexOf('onSheetEdit') >= 0 && roots.indexOf('dailyChecks') >= 0 && roots.indexOf('onHandoverSubmitV19') >= 0,
+     'roots: the ' + (roots.length - 2) + ' installable-trigger handlers, onOpen and doGet');
+  ok(eoReached.length === 0 && !reach.has('editorOnlyV20_8_'),
+     'no editor-only function is reachable from them past their own trigger check (' + reach.size + ' functions reached)' +
+     (eoReached.length ? ' -- reached: ' + eoReached.join(', ') : ''));
+}
+// Dynamic: the edit trigger's ticks that used to run an editor-only entry point.
+function tickWorld() {
+  world(true);
+  S.ACTIVE = String(CONFIG.TCO_EMAIL).trim().toLowerCase(); S.EFFECTIVE = OWNER; S.UI = false;   // an editor, edit trigger
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Medic', 'Level': 'Paramedic', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  F.tab(TAB_CONSOLE_V20_3, CONSOLE_HEADERS_V20_3, [['Syn Medic', 'Paramedic', 'Phase 2']], CONSOLE_FIRST_ROW_V20_3 - 1);
+}
+function consoleTick(col) {
+  const sh = S.SHEETS[TAB_CONSOLE_V20_3];
+  const rg = sh.getRange(CONSOLE_FIRST_ROW_V20_3, col); rg.setValue(true);
+  return onSheetEdit({ range: rg, value: 'TRUE', oldValue: 'FALSE' });
+}
+tickWorld();
+consoleTick(CONSOLE_COL_V20_3.OPEN);
+ok(SYS().some(r => r[2] === 'TRAINEE FILE FAILED') && EO_ROWS().length === 0 && ACC().length === 0,
+   'TRAINEES "open file" tick: the file build runs (it fails here: no DocumentApp in this test) and writes no 93 row');
+tickWorld();
+prodTab(TAB.ARCHIVE, []);
+const realGetUi = SpreadsheetApp.getUi;
+SpreadsheetApp.getUi = () => ({ alert: () => 'YES', prompt: () => ({ getSelectedButton: () => 'OK', getResponseText: () => 'Syn Medic' }),
+  ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK' } });
+try { consoleTick(CONSOLE_COL_V20_3.RELEASE); } finally { SpreadsheetApp.getUi = realGetUi; }
+acc = ACC();
+ok(SYS().some(r => r[2] === 'TRAINEE CLOSED') && EO_ROWS().length === 0 && acc.length === 2 &&
+   acc.every(r => cell(r, 'KIND') === 'CLOSE TRAINEE' && cell(r, 'AUTHORIZED') === 'YES'),
+   'TRAINEES "release" tick: the trainee is closed (forms re-scoped through refreshDropdownsV20_8_); 93 holds exactly the two ' +
+   'CLOSE TRAINEE role-gate grants and no editor-only row (got ' + acc.length + ')');
+tickWorld();
+F.tab('HOME', [], []);
+S.SHEETS.HOME.getRange(26, 2).setValue(true);
+S.PROPS.HOME_NAV = JSON.stringify([['Tidy the tabs', '@TIDY']]);
+onSheetEdit({ range: S.SHEETS.HOME.getRange(26, 2), value: 'TRUE' });
+ok(SYS().some(r => r[2] === 'OPERATIONAL TAB SET') && ACC().length === 0,
+   'HOME "@TIDY" tick: the tabs are tidied and no 93 row is written');
+tickWorld();
+S.SHEETS[TAB.MASTER].getRange(6, 1).setValue('Syn New');
+onSheetEdit({ range: S.SHEETS[TAB.MASTER].getRange(6, 1), value: 'Syn New' });
+ok(S.PROPS.ROSTER_SYNC_AT !== undefined && ACC().length === 0,
+   'a new name on 01 TRAINEE MASTER: the roster sync runs (dropdowns through refreshDropdownsV20_8_) and no 93 row is written');
+// Every scheduled job fired by its own clock trigger, and each form handler given a platform event.
+const realTriggers = ScriptApp.getProjectTriggers;
+const CLOCK_JOBS = MANAGED_TRIGGER_HANDLERS.filter(h => ['onHubFormSubmit', 'onSheetEdit'].indexOf(h) < 0);
+const clockRows = [], byHand = [];
+CLOCK_JOBS.forEach(fn => {
+  world(true);
+  S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = false;
+  ScriptApp.getProjectTriggers = () => [{ getUniqueId: () => 'T-' + fn, getHandlerFunction: () => fn }];
+  let res;
+  try { res = eval(fn)({ triggerUid: 'T-' + fn, authMode: 'FULL' }); } catch (e) { res = 'THREW ' + e.message; }
+  if (/^REFUSED/.test(String(res)) || ACC().length || SYS().some(r => /REFUSED/.test(String(r[2])))) clockRows.push(fn + ' ' + ACC().length);
+  world(true);
+  S.ACTIVE = OWNER; S.EFFECTIVE = OWNER; S.UI = false;              // the owner runs the job by hand in the editor
+  ScriptApp.getProjectTriggers = () => [];
+  try { eval(fn)(); } catch (e) {}
+  const rows = EO_ROWS();
+  if (rows.length !== 1 || cell(rows[0], 'AUTHORIZED') !== 'YES' || String(cell(rows[0], 'DETAIL')).indexOf(fn + ' | ') !== 0) byHand.push(fn + ' ' + rows.length);
+});
+ScriptApp.getProjectTriggers = realTriggers;
+ok(CLOCK_JOBS.length === 6 && clockRows.length === 0,
+   'each of the 6 scheduled jobs fired by its own clock trigger writes no 93 row' + (clockRows.length ? ' -- wrote: ' + clockRows.join(', ') : ''));
+ok(byHand.length === 0, 'and run by hand by the owner, each writes exactly one EDITOR-ONLY ACTION YES row, naming the job' +
+   (byHand.length ? ' -- ' + byHand.join(', ') : ''));
+const formRows = [];
+const fakeResp = { getItemResponses: () => [], getId: () => 'R-SYN', getRespondentEmail: () => '', getTimestamp: () => new Date() };
+[['onHubFormSubmit', () => ({ range: F.tab('Form Responses 1', ['Timestamp'], [[new Date()]], 1).getRange(2, 1), values: ['x'] })],
+ ['onSkillsGridSubmitV20', () => ({ response: fakeResp, source: {} })],
+ ['onHandoverSubmitV19', () => ({ response: fakeResp, source: {} })]].forEach(([fn, evt]) => {
+  world(true);
+  S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = false;
+  try { eval(fn)(evt()); } catch (e) {}
+  if (EO_ROWS().length || SYS().some(r => r[2] === 'EDITOR-ONLY ACTION REFUSED')) formRows.push(fn);
+});
+ok(formRows.length === 0, 'each form handler given a platform event writes no editor-only row' + (formRows.length ? ' -- ' + formRows.join(', ') : ''));
 
 // ---------------------------------------------------------------- //
 section('A1  the RECORD checkbox: every grant and every denial of decision-recording authority is on 93');

@@ -94,13 +94,27 @@ function attestedTiersAllowedV20_8_() {
  *  Allowed: the owner in the script editor (active user non-empty and equal
  *  to the effective user), a menu click inside the spreadsheet, or a
  *  genuine trigger execution. Refused: everything else, which includes any
- *  web-app visitor calling the function through google.script.run. */
+ *  web-app visitor calling the function through google.script.run.
+ *  v20.8 (Phase 3b A2, R2): a grant is one AUTHORIZED YES row on 93 ACCESS
+ *  LOG too, in the refusal's shape (KIND EDITOR-ONLY ACTION, DETAIL naming
+ *  the function and why it was allowed). No scheduled job or trigger path
+ *  calls this per run: a clock or form job fired by its own trigger passes
+ *  clockTriggerOnlyV20_8_ / eventTriggerOnlyV20_8_ before reaching it, and
+ *  the edit trigger calls the private bodies (refreshDropdownsV20_8_,
+ *  tidyForOperationsV20_8_, buildTraineeConsoleV20_8_,
+ *  buildTraineeFileV20_8_), not the guarded entry points. */
 function editorOnlyV20_8_(fnName) {
   var a = '', f = '';
   try { a = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   try { f = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e2) {}
-  if (a && f && a === f) return '';
-  if (TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_()) return '';
+  var basis = (a && f && a === f) ? 'the account the script runs as (the owner in the script editor)'
+    : TRIGGER_CONTEXT_V20_8_ ? 'trigger ' + TRIGGER_CONTEXT_V20_8_
+    : uiContextV20_8_() ? 'spreadsheet menu or dialog' : '';
+  if (basis) {
+    accessLogRowV20_8_('EDITOR-ONLY ACTION', a, true, fnName + ' | active ' + (a || '(none)') +
+      ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') + ' | allowed: ' + basis);
+    return '';
+  }
   var msg = 'REFUSED : ' + fnName + '\n\n' +
     'This is an editor-only action. Run it from the script editor as the\n' +
     'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +

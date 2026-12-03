@@ -119,12 +119,21 @@ function syncLevelFormChoicesV20_1_() {
   return report.join('\n');
 }
 
-/** PUBLIC — name preserved (menu + syncNewTraineeV19_ call sites).
+/** PUBLIC — name preserved (menu; syncNewTraineeV19_ and closeTraineeV20_1
+ *  call its body, refreshDropdownsV20_8_).
  *  Hub-wide forms get full ACTIVE lists; level forms are delegated to the
  *  scoped sync and are excluded from the generic pass. This is the v20.1
  *  fix for the full-roster-clobber defect. */
 function refreshDropdowns() {
   var deny8 = editorOnlyV20_8_('refreshDropdowns'); if (deny8) return deny8;
+  return refreshDropdownsV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of refreshDropdowns without its editor-only
+ *  guard, for the edit trigger's roster sync (syncNewTraineeV19_) and the
+ *  TRAINEES release tick (closeTraineeV20_1). A trigger path does not go
+ *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG. */
+function refreshDropdownsV20_8_() {
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 6a3544db
+ * Build 4c73db1f
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -808,13 +808,27 @@ function attestedTiersAllowedV20_8_() {
  *  Allowed: the owner in the script editor (active user non-empty and equal
  *  to the effective user), a menu click inside the spreadsheet, or a
  *  genuine trigger execution. Refused: everything else, which includes any
- *  web-app visitor calling the function through google.script.run. */
+ *  web-app visitor calling the function through google.script.run.
+ *  v20.8 (Phase 3b A2, R2): a grant is one AUTHORIZED YES row on 93 ACCESS
+ *  LOG too, in the refusal's shape (KIND EDITOR-ONLY ACTION, DETAIL naming
+ *  the function and why it was allowed). No scheduled job or trigger path
+ *  calls this per run: a clock or form job fired by its own trigger passes
+ *  clockTriggerOnlyV20_8_ / eventTriggerOnlyV20_8_ before reaching it, and
+ *  the edit trigger calls the private bodies (refreshDropdownsV20_8_,
+ *  tidyForOperationsV20_8_, buildTraineeConsoleV20_8_,
+ *  buildTraineeFileV20_8_), not the guarded entry points. */
 function editorOnlyV20_8_(fnName) {
   var a = '', f = '';
   try { a = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   try { f = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e2) {}
-  if (a && f && a === f) return '';
-  if (TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_()) return '';
+  var basis = (a && f && a === f) ? 'the account the script runs as (the owner in the script editor)'
+    : TRIGGER_CONTEXT_V20_8_ ? 'trigger ' + TRIGGER_CONTEXT_V20_8_
+    : uiContextV20_8_() ? 'spreadsheet menu or dialog' : '';
+  if (basis) {
+    accessLogRowV20_8_('EDITOR-ONLY ACTION', a, true, fnName + ' | active ' + (a || '(none)') +
+      ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') + ' | allowed: ' + basis);
+    return '';
+  }
   var msg = 'REFUSED : ' + fnName + '\n\n' +
     'This is an editor-only action. Run it from the script editor as the\n' +
     'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
@@ -2791,12 +2805,21 @@ function syncLevelFormChoicesV20_1_() {
   return report.join('\n');
 }
 
-/** PUBLIC — name preserved (menu + syncNewTraineeV19_ call sites).
+/** PUBLIC — name preserved (menu; syncNewTraineeV19_ and closeTraineeV20_1
+ *  call its body, refreshDropdownsV20_8_).
  *  Hub-wide forms get full ACTIVE lists; level forms are delegated to the
  *  scoped sync and are excluded from the generic pass. This is the v20.1
  *  fix for the full-roster-clobber defect. */
 function refreshDropdowns() {
   var deny8 = editorOnlyV20_8_('refreshDropdowns'); if (deny8) return deny8;
+  return refreshDropdownsV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of refreshDropdowns without its editor-only
+ *  guard, for the edit trigger's roster sync (syncNewTraineeV19_) and the
+ *  TRAINEES release tick (closeTraineeV20_1). A trigger path does not go
+ *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG. */
+function refreshDropdownsV20_8_() {
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
@@ -4920,6 +4943,14 @@ function refreshActionPanelV19_() {
 /* ---- ported from zz (effective winner) ---- */
 function tidyForOperationsV19() {
   var deny8 = editorOnlyV20_8_('tidyForOperationsV19'); if (deny8) return deny8;
+  return tidyForOperationsV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of tidyForOperationsV19 without its
+ *  editor-only guard, for the edit trigger's HOME "@TIDY" tick (onSheetEdit).
+ *  A trigger path does not go through editorOnlyV20_8_, whose grant writes a
+ *  row to 93 ACCESS LOG. */
+function tidyForOperationsV20_8_() {
   var S = ss();
   var shown = [], hidden = 0;
   S.getSheets().forEach(function (sh) {
@@ -5083,7 +5114,7 @@ function syncNewTraineeV19_(name) {
     props.setProperty('ROSTER_SYNC_AT', String(new Date().getTime()));
     var notes = [];
 
-    try { refreshDropdowns(); notes.push('form dropdowns refreshed'); }
+    try { refreshDropdownsV20_8_(); notes.push('form dropdowns refreshed'); }
     catch (e) { notes.push('dropdown refresh failed: ' + e); }
 
     try { rebuildSkillMatrixV19_(); notes.push('skill matrix built'); }
@@ -8468,7 +8499,7 @@ function onSheetEdit(e) {
       if (!views[idx]) return;
       e.range.setValue(false);
       var target = views[idx][1];
-      if (target === '@TIDY') { tidyForOperationsV19(); return; }
+      if (target === '@TIDY') { tidyForOperationsV20_8_(); return; }
       var vsh = getSheetOrNullV20_1_(target);
       if (vsh) { vsh.showSheet(); ss().setActiveSheet(vsh); }
       return;
@@ -9016,7 +9047,10 @@ function closeTraineeV20_1() {
         cancelled++;
       });
     }
-    try { refreshDropdowns(); } catch (e3) {
+    // Phase 3b A2: the body, not the editor-only entry point. This runs behind
+    // the CLOSE TRAINEE gate and a spreadsheet prompt, and the TRAINEES
+    // release tick reaches it from the edit trigger.
+    try { refreshDropdownsV20_8_(); } catch (e3) {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
@@ -13619,6 +13653,14 @@ function openTraineeConsoleV20_3() {
  *  than codes. Reads everything, decides nothing, writes no record. */
 function buildTraineeConsoleV20_3() {
   var deny8 = editorOnlyV20_8_('buildTraineeConsoleV20_3'); if (deny8) return deny8;
+  return buildTraineeConsoleV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of buildTraineeConsoleV20_3 without its
+ *  editor-only guard, for the edit trigger's TRAINEES ticks
+ *  (consoleEditV20_3_). A trigger path does not go through editorOnlyV20_8_,
+ *  whose grant writes a row to 93 ACCESS LOG. */
+function buildTraineeConsoleV20_8_() {
   var S = ss();
   var sh = S.getSheetByName(TAB_CONSOLE_V20_3);
   if (!sh) sh = S.insertSheet(TAB_CONSOLE_V20_3, 0);
@@ -13783,6 +13825,14 @@ function applyConsoleLookV20_3_(sh, rows) {
  *  Read-only with respect to the record: it copies, it never changes. */
 function buildTraineeFileV20_3(traineeName) {
   var deny8 = editorOnlyV20_8_('buildTraineeFileV20_3'); if (deny8) return deny8;
+  return buildTraineeFileV20_8_(traineeName);
+}
+
+/** v20.8 (Phase 3b A2). The body of buildTraineeFileV20_3 without its
+ *  editor-only guard, for the edit trigger's TRAINEES ticks
+ *  (consoleEditV20_3_). A trigger path does not go through editorOnlyV20_8_,
+ *  whose grant writes a row to 93 ACCESS LOG. */
+function buildTraineeFileV20_8_(traineeName) {
   var name = cleanNameV20_1_(traineeName);
   if (!name) throw new Error('No trainee name given.');
   var norm = normalizeNameV20_1_(name);
@@ -13998,7 +14048,7 @@ function consoleEditV20_3_(e, sh) {
 
   if (col === CONSOLE_COL_V20_3.OPEN) {
     try {
-      var built = buildTraineeFileV20_3(name);
+      var built = buildTraineeFileV20_8_(name);
       sh.getRange(row, CONSOLE_COL_V20_3.FILE).setValue(built.url);
       if (ui) ui.alert('File ready — ' + name,
         'Everything on record from day one, in full.\n\n' +
@@ -14031,14 +14081,14 @@ function consoleEditV20_3_(e, sh) {
   try { report.push(String(closeTraineeV20_1(name))); }
   catch (err2) { report.push('Close step failed: ' + err2); }
   try {
-    var file = buildTraineeFileV20_3(name);
+    var file = buildTraineeFileV20_8_(name);
     sh.getRange(row, CONSOLE_COL_V20_3.FILE).setValue(file.url);
     report.push('File built: ' + file.url);
   } catch (err3) { report.push('File build failed: ' + err3); }
 
   systemLog_('WARN', 'TRAINEE RELEASED VIA CONSOLE', name + ' | ' + report.join(' | ').slice(0, 300));
   if (ui) ui.alert('Released — ' + name, report.join('\n\n').slice(0, 1400), ui.ButtonSet.OK);
-  try { buildTraineeConsoleV20_3(); } catch (e4) {}
+  try { buildTraineeConsoleV20_8_(); } catch (e4) {}
   return true;
 }
 
@@ -18207,4 +18257,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '6a3544db';
+var SCEMS_BUILD = '4c73db1f';

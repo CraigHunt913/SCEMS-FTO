@@ -861,6 +861,14 @@ function openTraineeConsoleV20_3() {
  *  than codes. Reads everything, decides nothing, writes no record. */
 function buildTraineeConsoleV20_3() {
   var deny8 = editorOnlyV20_8_('buildTraineeConsoleV20_3'); if (deny8) return deny8;
+  return buildTraineeConsoleV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of buildTraineeConsoleV20_3 without its
+ *  editor-only guard, for the edit trigger's TRAINEES ticks
+ *  (consoleEditV20_3_). A trigger path does not go through editorOnlyV20_8_,
+ *  whose grant writes a row to 93 ACCESS LOG. */
+function buildTraineeConsoleV20_8_() {
   var S = ss();
   var sh = S.getSheetByName(TAB_CONSOLE_V20_3);
   if (!sh) sh = S.insertSheet(TAB_CONSOLE_V20_3, 0);
@@ -1025,6 +1033,14 @@ function applyConsoleLookV20_3_(sh, rows) {
  *  Read-only with respect to the record: it copies, it never changes. */
 function buildTraineeFileV20_3(traineeName) {
   var deny8 = editorOnlyV20_8_('buildTraineeFileV20_3'); if (deny8) return deny8;
+  return buildTraineeFileV20_8_(traineeName);
+}
+
+/** v20.8 (Phase 3b A2). The body of buildTraineeFileV20_3 without its
+ *  editor-only guard, for the edit trigger's TRAINEES ticks
+ *  (consoleEditV20_3_). A trigger path does not go through editorOnlyV20_8_,
+ *  whose grant writes a row to 93 ACCESS LOG. */
+function buildTraineeFileV20_8_(traineeName) {
   var name = cleanNameV20_1_(traineeName);
   if (!name) throw new Error('No trainee name given.');
   var norm = normalizeNameV20_1_(name);
@@ -1240,7 +1256,7 @@ function consoleEditV20_3_(e, sh) {
 
   if (col === CONSOLE_COL_V20_3.OPEN) {
     try {
-      var built = buildTraineeFileV20_3(name);
+      var built = buildTraineeFileV20_8_(name);
       sh.getRange(row, CONSOLE_COL_V20_3.FILE).setValue(built.url);
       if (ui) ui.alert('File ready — ' + name,
         'Everything on record from day one, in full.\n\n' +
@@ -1273,14 +1289,14 @@ function consoleEditV20_3_(e, sh) {
   try { report.push(String(closeTraineeV20_1(name))); }
   catch (err2) { report.push('Close step failed: ' + err2); }
   try {
-    var file = buildTraineeFileV20_3(name);
+    var file = buildTraineeFileV20_8_(name);
     sh.getRange(row, CONSOLE_COL_V20_3.FILE).setValue(file.url);
     report.push('File built: ' + file.url);
   } catch (err3) { report.push('File build failed: ' + err3); }
 
   systemLog_('WARN', 'TRAINEE RELEASED VIA CONSOLE', name + ' | ' + report.join(' | ').slice(0, 300));
   if (ui) ui.alert('Released — ' + name, report.join('\n\n').slice(0, 1400), ui.ButtonSet.OK);
-  try { buildTraineeConsoleV20_3(); } catch (e4) {}
+  try { buildTraineeConsoleV20_8_(); } catch (e4) {}
   return true;
 }
 

@@ -513,7 +513,7 @@ function onSheetEdit(e) {
       if (!views[idx]) return;
       e.range.setValue(false);
       var target = views[idx][1];
-      if (target === '@TIDY') { tidyForOperationsV19(); return; }
+      if (target === '@TIDY') { tidyForOperationsV20_8_(); return; }
       var vsh = getSheetOrNullV20_1_(target);
       if (vsh) { vsh.showSheet(); ss().setActiveSheet(vsh); }
       return;
@@ -1061,7 +1061,10 @@ function closeTraineeV20_1() {
         cancelled++;
       });
     }
-    try { refreshDropdowns(); } catch (e3) {
+    // Phase 3b A2: the body, not the editor-only entry point. This runs behind
+    // the CLOSE TRAINEE gate and a spreadsheet prompt, and the TRAINEES
+    // release tick reaches it from the edit trigger.
+    try { refreshDropdownsV20_8_(); } catch (e3) {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}

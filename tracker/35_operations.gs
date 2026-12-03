@@ -799,6 +799,14 @@ function refreshActionPanelV19_() {
 /* ---- ported from zz (effective winner) ---- */
 function tidyForOperationsV19() {
   var deny8 = editorOnlyV20_8_('tidyForOperationsV19'); if (deny8) return deny8;
+  return tidyForOperationsV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of tidyForOperationsV19 without its
+ *  editor-only guard, for the edit trigger's HOME "@TIDY" tick (onSheetEdit).
+ *  A trigger path does not go through editorOnlyV20_8_, whose grant writes a
+ *  row to 93 ACCESS LOG. */
+function tidyForOperationsV20_8_() {
   var S = ss();
   var shown = [], hidden = 0;
   S.getSheets().forEach(function (sh) {
@@ -962,7 +970,7 @@ function syncNewTraineeV19_(name) {
     props.setProperty('ROSTER_SYNC_AT', String(new Date().getTime()));
     var notes = [];
 
-    try { refreshDropdowns(); notes.push('form dropdowns refreshed'); }
+    try { refreshDropdownsV20_8_(); notes.push('form dropdowns refreshed'); }
     catch (e) { notes.push('dropdown refresh failed: ' + e); }
 
     try { rebuildSkillMatrixV19_(); notes.push('skill matrix built'); }
