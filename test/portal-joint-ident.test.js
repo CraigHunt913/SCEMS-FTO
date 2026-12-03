@@ -106,6 +106,10 @@
 //   JI22  a bracket that is the whole label is not a qualifier: '(Status)'
 //         and '[Status]' are a status and nothing more, so the real statuses
 //         under them beside an empty 'Program status' leave the master out.
+//   JI23  when no status column lines up (JI10), "renames ... (do not add a
+//         new column)" only for a known status label that holds values;
+//         otherwise the line names the column and says what to do if it is,
+//         or is not, that book's programme status, filled in for every row.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1583,7 +1587,7 @@ section('JI19  the owner\'s remedy fits the book: add a status column when it ha
   }
   // Unchanged: a status column under a label that does not line up ('Set Status'; JI17's 'Status') is renamed; the JI12
   // shape, where the stray column holds the values, keeps the rename remedy (JI14 asserts it word for word).
-  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }], ['a lone \'Status\'', { here: 'pretty', other: h => h === 'SET STATUS' ? 'Status' : pretty(h) }],
+  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }],
    ['\'Set Status\' holding the values beside an empty \'Program status\'', { here: 'pretty', other: twin, extra: [['Program status']] }]].forEach(([label, o]) => {
     const { w } = lineOf(o);
     ok(w.length === 1 && w[0].endsWith(RENAME), 'unchanged, ' + label + ': rename that book\'s status column (' + J(w.map(x => x.slice(-60))) + ')');
@@ -1776,6 +1780,53 @@ section('JI22  a bracket around the whole label is not a qualifier: \'(Status)\'
     ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('to "Program status"') < 0 && w.indexOf('existing status column') < 0,
        J(label) + ' holding other values beside the lined-up status: left out like \'Status\', never told to take the status label (' +
        J({ people: v.people, tail: v.warn.map(x => x.slice(-90)) }) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI23  with no status column lined up, "renames" only for a known status label that holds values; otherwise the condition is said');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, twin = h => TWIN_M[h] || h;
+  const none = h => h === 'SET STATUS' ? '' : pretty(h);   // that book's own status column has a blank row-4 label
+  const RENAME = 'The owner renames that book\'s existing status column in row 4 to "Program status" (do not add a new column), ' +
+    'or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  const IFIS = l => 'If "' + l + '" is that book\'s programme status, filled in for every row, the owner renames it to "Program status"; ' +
+    'otherwise the owner adds a status column headed "Program status", filled in for every row, or takes the book out of ' +
+    'PORTAL_OTHER_SPREADSHEET_IDS.';
+  /** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order). */
+  function world23(o, fills) {
+    const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+    const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+    Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+    return w;
+  }
+  // The reviewer's rem.js J1-J4: following "renames ... (do not add a new column)" here made a cleared trainee read as active.
+  [['J1, \'Status\' holding employment values', 'Status', ['Full time', 'Full time']],
+   ['J2, an empty \'Program status (mirror)\'', 'Program status (mirror)', ['', '']],
+   ['J3, \'STATUS (old)\' holding values', 'STATUS (old)', ['Active', 'Active']],
+   ['J4, an empty \'Set Status\'', 'Set Status', ['', '']]].forEach(([what, label, vals]) => {
+    const { rt, otherId } = world23({ here: 'pretty', other: none }, { [label]: vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && /has no column that lines up with this spreadsheet's "Program status" column/.test(w) &&
+       w.endsWith(IFIS(label)) && w.indexOf('(do not add a new column)') < 0 && w.indexOf('existing status column') < 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active|Full time/.test(w),
+       what + ': left out; the line names the column and the condition, never "(do not add a new column)" (' + J(w.slice(-150)) + ')');
+  });
+  // JI19's lone 'Status' holding the real values (declared change: JI19 expected the rename text for it).
+  {
+    const { rt } = masterWorld({ here: 'pretty', other: h => h === 'SET STATUS' ? 'Status' : pretty(h) });
+    const w = lookM(rt).warn;
+    ok(w.length === 1 && w[0].endsWith(IFIS('Status')) && w[0].indexOf('(do not add a new column)') < 0,
+       'a lone \'Status\' holding the values: the condition is said, not "renames ... (do not add a new column)" (' + J(w.map(x => x.slice(-120))) + ')');
+  }
+  // Controls, unchanged: a known status label holding values is still renamed (the twin's 'Set Status', as in production;
+  // 'Set-Status'; a canonical 'SET STATUS' beside this book's plain English).
+  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }],
+   ['\'Set-Status\' holding the values', { here: 'pretty', other: h => h === 'SET STATUS' ? 'Set-Status' : pretty(h) }],
+   ['\'SET STATUS\' holding the values', { here: 'pretty', other: h => h === 'SET STATUS' ? 'SET STATUS' : pretty(h) }]].forEach(([what, o]) => {
+    const w = lookM(masterWorld(o).rt).warn;
+    ok(w.length === 1 && w[0].endsWith(RENAME), 'control, ' + what + ': still "renames" (' + J(w.map(x => x.slice(-60))) + ')');
   });
 }
 

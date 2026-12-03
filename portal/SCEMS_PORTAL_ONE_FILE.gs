@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 904ec57e
+ * Build b87a7fe6
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7351,7 +7351,14 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  status (gap.strayKnown false) and that holds values sits beside a status
  *  column that lines up, so the owner is never told to give it this book's
  *  status label: rename it to a label that is not a status if it is not that
- *  book's programme status, or stop listing the book. */
+ *  book's programme status, or stop listing the book.
+ *  JI23 (review JI10-REMEDY-STEERS-STALE-OR-EMPTY-COLUMN): when nothing lines
+ *  up, "renames ... (do not add a new column)" only when that book's first
+ *  status-like column (gap.like) is a known status label that holds values.
+ *  An empty one, or one only JI17's rule calls a status ('Status' holding
+ *  employment values, 'STATUS (old)'), may not be the programme status, so
+ *  the line names it and gives both cases. The label is a header, not a
+ *  cell value. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
@@ -7368,6 +7375,9 @@ function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
       : (!stray && gap && gap.statusLike === false)
         ? 'The owner adds a status column headed "' + statusH + '" to row 4 of that book\'s ' + tabName +
           ', filled in for every row' + out
+      : (!stray && gap && gap.like && !(gap.likeKnown && !gap.likeEmpty))
+        ? 'If "' + gap.like + '" is that book\'s programme status, filled in for every row, the owner renames it to "' +
+          statusH + '"; otherwise the owner adds a status column headed "' + statusH + '", filled in for every row' + out
         : 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
           'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
   var line = stray
@@ -7429,25 +7439,37 @@ function masterStatusLikeLabelV1_(h) {
  *  says whether any of that book's labels reads as a status; with srcRows,
  *  strayEmpty says whether the stray column holds nothing in any row.
  *  JI20: strayKnown says whether the stray's label is one the portal knows
- *  (masterStatusLabelV1_), not only JI17's rule. */
+ *  (masterStatusLabelV1_), not only JI17's rule.
+ *  JI23: when nothing lines up, like is that book's first status-like label,
+ *  likeKnown whether the portal knows it, and likeEmpty (with srcRows)
+ *  whether its column holds nothing in any row. */
 function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
+  var like = '', likeAt = -1, likeKnown = false;
+  function emptyAt(ci) {
+    return !!srcRows && (srcRows || []).every(function (r) {
+      var v = r ? r[ci] : '';
+      return String(v == null ? '' : v).trim() === '';
+    });
+  }
   (srcHeaders || []).forEach(function (h, ci) {
     if (!h) return;
     var target = '';
     try { target = matchHeaderV1_(h, hereHeaders); } catch (e) { target = ''; }
-    if (masterStatusLabelV1_(h) || masterStatusLikeLabelV1_(h)) statusLike = true;
+    if (masterStatusLabelV1_(h) || masterStatusLikeLabelV1_(h)) {
+      statusLike = true;
+      if (!like) { like = String(h).trim(); likeAt = ci; likeKnown = masterStatusLabelV1_(h); }
+    }
     if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
     else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) {
       stray = String(h).trim(); strayAt = ci; strayKnown = masterStatusLabelV1_(h);
     }
   });
-  if (!lined) return { stray: '', statusLike: statusLike };
+  if (!lined) {
+    return { stray: '', statusLike: statusLike, like: like, likeKnown: likeKnown, likeEmpty: likeAt >= 0 && emptyAt(likeAt) };
+  }
   if (!stray) return null;
-  var strayEmpty = !!srcRows && (srcRows || []).every(function (r) {
-    var v = r ? r[strayAt] : '';
-    return String(v == null ? '' : v).trim() === '';
-  });
+  var strayEmpty = emptyAt(strayAt);
   return { stray: stray, strayEmpty: strayEmpty, strayKnown: strayKnown };
 }
 
@@ -19484,7 +19506,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '904ec57e';
+var PORTAL_BUILD = 'b87a7fe6';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
