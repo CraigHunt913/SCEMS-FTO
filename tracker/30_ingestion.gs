@@ -452,13 +452,20 @@ function rawRowWithinHeaderV20_8_(sh, tabName, vals) {
  *  reflectAlerts_ and urgentAlerts_ read. Used only for a response the width
  *  guard refused, to read its answers by question title (a form that gained a
  *  question may have moved its other answers). Titles as the production forms
- *  have them; the RAW tab's own row-4 header name is accepted as well. */
+ *  have them; the RAW tab's own row-4 header name is accepted as well.
+ *  v20.8 round 8b (G3): an entry may list several titles. The production
+ *  shift-evaluation form's question 25 is 'Skill Quick Log reminder (legacy
+ *  field - leave blank)' with an em dash, which the production export reads
+ *  as the three characters U+00E2 U+20AC U+201D; all three spellings are
+ *  accepted, so no production question falls back to its position. */
 var HUB_FORM_TITLES_V20_8 = {
   eval: ['Timestamp', 'FTO name', 'Trainee', 'Certification level', 'Entry profile', 'Current phase', 'Shift date',
     'Shift', 'Unit / station', 'Calls run this shift', 'Trainee role on calls', 'Focus area this shift', 'Assessment',
     'Treatment', 'Communication', 'Documentation', 'Scene Leadership', 'Professionalism', 'Any domain scored 1 or 5?',
     'Documented Situation narrative', 'Call number(s)', 'One clear strength', 'One thing to improve', 'Next shift focus',
-    'Skill Quick Log reminder', 'Red flag this shift?', 'Red flag detail', 'Controlled-substance issue?',
+    ['Skill Quick Log reminder', 'Skill Quick Log reminder (legacy field \u2014 leave blank)',
+      'Skill Quick Log reminder (legacy field \u00e2\u20ac\u201d leave blank)'],
+    'Red flag this shift?', 'Red flag detail', 'Controlled-substance issue?',
     'Documentation issue?', 'Not Responding to Training?', 'Prior coaching and remediation provided',
     'What is still not improving', 'Request advancement review?', 'Division Chief of Training review needed?',
     'Clinical disagreement to the Medical Director?'],
@@ -474,7 +481,11 @@ var HUB_FORM_TITLES_V20_8 = {
  *  question title or the RAW header name (normalised). A column whose title is
  *  not found is read at its own position, as the normal path reads every
  *  column, unless that position holds another known question. Returns
- *  { values, byPosition: [RAW header], missing: [RAW header] }. */
+ *  { values, byPosition: [RAW header], missing: [RAW header] }.
+ *  v20.8 round 8b (G3): only the form's own questions are read. RAW columns
+ *  past them (on 04 URGENT CONCERNS RAW the Division-only RESOLUTION (TCO),
+ *  DATE CLOSED, STATUS and OWNER) are left blank and listed nowhere: an
+ *  answer appended to the form never lands in them. */
 function refusedResponseValuesV20_8_(e, kind, rawTab) {
   var vals = (e && e.values) || [];
   var respH = [], rawH = [];
@@ -487,7 +498,7 @@ function refusedResponseValuesV20_8_(e, kind, rawTab) {
     if (raw) rawH = raw.getRange(4, 1, 1, Math.max(raw.getLastColumn(), 1)).getValues()[0];
   } catch (eR) {}
   var titles = HUB_FORM_TITLES_V20_8[kind] || [];
-  var n = Math.max(titles.length, rawH.length);
+  var n = titles.length || rawH.length;          // the form's questions only (G3)
   var at = {};
   respH.forEach(function (h, j) {
     var k = normalizeNameV20_1_(h);
@@ -497,7 +508,7 @@ function refusedResponseValuesV20_8_(e, kind, rawTab) {
   var found = [], claimed = {};
   for (var i = 0; i < n; i++) {
     var cols = [];
-    [titles[i], rawH[i]].forEach(function (name) {
+    [].concat(titles[i] === undefined ? [] : titles[i], rawH[i] === undefined ? [] : [rawH[i]]).forEach(function (name) {
       (at[normalizeNameV20_1_(name)] || []).forEach(function (j) { if (cols.indexOf(j) < 0) cols.push(j); });
     });
     // one title on two columns: the first that holds an answer
@@ -509,11 +520,12 @@ function refusedResponseValuesV20_8_(e, kind, rawTab) {
   }
   var out = { values: [], byPosition: [], missing: [] };
   for (var c = 0; c < n; c++) {
-    var label = String(rawH[c] || titles[c] || ('column ' + (c + 1))).trim();
+    var label = String(rawH[c] || [].concat(titles[c] || [])[0] || ('column ' + (c + 1))).trim();
     if (found[c] >= 0) { out.values.push(cell(found[c])); continue; }
     if (c < vals.length && !claimed[c]) { out.values.push(cell(c)); out.byPosition.push(label); continue; }
     out.values.push(''); out.missing.push(label);
   }
+  while (out.values.length < rawH.length) out.values.push('');   // RAW columns no question fills
   return out;
 }
 
@@ -946,7 +958,8 @@ function skillsEvidenceGapsV20_8_() {
       return;
     }
     var hits = evRows.filter(function (e) {
-      if (e.who !== rec.who || e.fto !== rec.fto) return false;
+      // G5: a trainee or FTO name that cleans to '' matches nothing, not a blank name
+      if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
       if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
       return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
     });

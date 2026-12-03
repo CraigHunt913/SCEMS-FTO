@@ -33,6 +33,7 @@ function handoverCardBodyV19_(traineeName) {
   // both sides. A caller may pass the cleaned master name, which has lost a
   // zero-width character the engine, view and matrix rows still hold.
   var key = normalizeNameV20_1_(name);
+  if (!key) return null;                 // G5: a blank name matches no row
 
   var L = [];
   L.push('TRAINEE HANDOVER CARD');
@@ -147,7 +148,9 @@ function traineeStatusCards(e) {
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
   var sentN = 0, unsent = [];
   view.forEach(function (r) {
-    var email = r[0] ? emailByTrainee[normalizeNameV20_1_(r[0])] : '';
+    // v20.8 round 8b (G5): a name that cleans to '' matches no row (blank, spaces, invisible characters).
+    var vNorm = normalizeNameV20_1_(r[0]);
+    var email = vNorm ? emailByTrainee[vNorm] : '';
     if (!r[0] || !email || String(r[0]).indexOf('EXAMPLE') === 0) return;
     if (!mailBudgetOkV20_2_('Trainee status cards', sentN + 1)) { unsent.push(String(r[0])); return; }
     var due = r[10] instanceof Date ? Utilities.formatDate(r[10], 'America/New_York', 'yyyy-MM-dd') : 'none scheduled';
@@ -285,7 +288,7 @@ function supervisorDigest(e) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
     var norm = normalizeNameV20_1_(name);
-    if (!activeNames[norm]) return; // Cleared / Closed stay off the Monday digest
+    if (!norm || !activeNames[norm]) return; // Cleared / Closed stay off the Monday digest; G5: a blank name is nobody
     var s8 = shiftOf(norm, r[3]);
     var key = shiftKeyV20_8_(s8.shift);
     if (key && !shiftLabel[key]) shiftLabel[key] = supByShift[key] ? (supByShift[key].label || s8.shift) : s8.shift;
@@ -480,17 +483,12 @@ function monthlySnapshot(e) {
  *  master is kept: a FLAG is never hidden for want of a match.
  *  v20.8 round 8b (F2, the shared rule K1 idea): when two master rows share a
  *  name, one cleared and one active, the active row decides. A row is dropped
- *  only when its name is closed AND no master row of that name is active. */
+ *  only when its name is closed AND no master row of that name is active,
+ *  which is closedTraineeNormsV20_8_ since G2 (one definition everywhere). */
 function activeAuditRowsV20_8_(au) {
   if (!au) return [];
-  var closed = {}, open = {};
-  try {
-    masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) closed[m.norm] = true; else open[m.norm] = true; });
-  } catch (e) {}
-  return viewRowsV20_8_(au, 7).filter(function (r) {
-    var norm = normalizeNameV20_1_(r[0]);
-    return !closed[norm] || !!open[norm];
-  });
+  var closed = closedTraineeNormsV20_8_();
+  return viewRowsV20_8_(au, 7).filter(function (r) { return !closed[normalizeNameV20_1_(r[0])]; });
 }
 
 /* ---- ported round 2 : HOME panel, rollup, trainee-skills views, consts ---- */
@@ -734,7 +732,8 @@ function snapshotFactsV19_(name) {
   // v20.8 (review6 finding 1): weeklyRollup passes the cleaned master name; the
   // engine row holds the raw text, so both sides are normalised.
   var key = normalizeNameV20_1_(name);
-  for (var i = 0; i < rows.length; i++) {
+  // v20.8 round 8b (G5): a name that cleans to '' matches no row, not even a blank engine row.
+  for (var i = 0; key && i < rows.length; i++) {
     if (normalizeNameV20_1_(rows[i][0]) === key) { e = rows[i]; break; }
   }
   var days = e && e[8] !== '' && e[8] !== null ? Number(e[8]) : null;
@@ -1183,6 +1182,7 @@ function latestFocusV19_(traineeName) {
     if (!v9) return '';
     var rows = viewRowsV20_8_(v9, 9);             // v20.8 (C5): every row, not 40
     var key = normalizeNameV20_1_(traineeName);   // v20.8 (review6 finding 1): both sides normalised
+    if (!key) return '';                          // G5: a blank name matches no row
     for (var i = 0; i < rows.length; i++) {
       if (normalizeNameV20_1_(rows[i][0]) === key) {
         return String(rows[i][8] || '').trim();
@@ -1197,6 +1197,7 @@ function latestStrengthV19_(traineeName) {
   if (!ev || ev.getLastRow() < 5) return '';
   var rows = ev.getRange(5, 1, ev.getLastRow() - 4, 24).getValues();
   var key = normalizeNameV20_1_(traineeName);     // v20.8 (review6 finding 1): both sides normalised
+  if (!key) return '';                            // G5: a blank name matches no row
   for (var i = rows.length - 1; i >= 0; i--) {
     if (normalizeNameV20_1_(rows[i][2]) !== key) continue;
     var s = String(rows[i][21] || '').trim();
@@ -1218,7 +1219,7 @@ function shiftProgressV19_(name) {
   var evals = 0, phaseProgress = '';
   var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
   var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
-  for (var i = 0; i < rows.length; i++) {
+  for (var i = 0; key && i < rows.length; i++) {   // G5: a blank name matches no row
     if (normalizeNameV20_1_(rows[i][0]) === key) {
       evals = Number(rows[i][6]) || 0;
       phaseProgress = String(rows[i][19] || '').trim();
@@ -1242,6 +1243,7 @@ function traineeEventsV19_(name) {
   var ev = ss().getSheetByName(TAB.SKILL_EVIDENCE);
   if (!ev || ev.getLastRow() < 5) return out;
   var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
+  if (!key) return out;                  // G5: a blank name matches no row
   ev.getRange(5, 1, ev.getLastRow() - 4, 20).getValues().forEach(function (r) {
     if (normalizeNameV20_1_(r[3]) !== key) return;
     out.push({
@@ -1259,6 +1261,7 @@ function traineeSkillsV19_(name) {
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
   var want = normalizeNameV20_1_(name);       // v20.8 (A-R09): the same key on both sides
+  if (!want) return out;                       // G5: a blank name matches no row
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
     if (normalizeNameV20_1_(r[0]) !== want) return;
     var item = {
@@ -1384,7 +1387,14 @@ function computeAnalyticsV20_1_() {
       var name = cleanNameV20_1_(nCol !== undefined ? r[nCol] : '');
       if (!name) return;
       var s = String(r[sCol] || '');
-      var master = trainees.filter(function (t) { return t.norm === normalizeNameV20_1_(name); })[0];
+      // v20.8 round 8b (G2): the master row of that name that is active, as
+      // everywhere else; a name is Closed / Released by the master only when
+      // none of its rows is active. It took the first row, which could be an
+      // old cleared one, and counted a re-enrolled trainee as released.
+      var norm = normalizeNameV20_1_(name);
+      var same = trainees.filter(function (t) { return t.norm === norm; });
+      var act = same.filter(function (t) { return !t.closed; });
+      var master = act.length ? act[0] : same[0];
       if ((master && master.closed) || !engineRowIsActiveV20_8_([name, '', '', '', '',
           eng.col['HUMAN-SET STATUS'] !== undefined ? r[eng.col['HUMAN-SET STATUS']] : ''], {})) {
         statusCounts['Closed / Released']++; return;
@@ -1412,17 +1422,38 @@ function computeAnalyticsV20_1_() {
  *  Otherwise it is OPEN, whatever STATUS or DATE CLOSED say. HOME counted a
  *  closed STATUS or a close date as resolved, and the 7-day sweep counted a
  *  cell holding only a no-break space as resolved: three answers to one
- *  question. When STATUS reads a closing word or DATE CLOSED is filled but
- *  no resolution is recorded, the row stays OPEN and the lists that show it
- *  carry URGENT_MARKED_CLOSED_NOTE_V20_8.
+ *  question. When STATUS reads as closed (urgentStatusReadsClosedV20_8_) or
+ *  DATE CLOSED is filled but no resolution is recorded, the row stays OPEN
+ *  and the lists that show it carry URGENT_MARKED_CLOSED_NOTE_V20_8.
  * ---------------------------------------------------------------- */
 var URGENT_MARKED_CLOSED_NOTE_V20_8 = 'Marked closed, but no resolution is recorded';
-/** STATUS words that read as "closed". They only add the note; they never close a row. */
-var URGENT_CLOSING_WORD_RE_V20_8 = /\b(closed?|resolved|complete|completed|no action|done)\b/i;
-/** v20.8 round 8b (F7). A STATUS that negates closing ('Not closed', 'Open',
- *  'Reopened', 'Not resolved') does not read as "closed", so it gets no note.
- *  ('No action' is a closing word, so 'no' alone is not a negation.) */
-var URGENT_NOT_CLOSED_RE_V20_8 = /\b(not|never|open|opened|re-?open(ed)?|pending)\b|n't\b/i;
+/** v20.8 round 8b (G1): the lead's rule U note wording, one list for tracker
+ *  and portal. The note is informational only: it never closes a row. It is
+ *  shown when no resolution is recorded AND (DATE CLOSED is non-blank after
+ *  Normalise, OR STATUS - Normalise, lower case, spaces collapsed - BEGINS
+ *  WITH one of these, ending at a word boundary, AND holds none of the
+ *  negations below). 'close' is not on the list: 'Close out' gets no note. */
+var URGENT_CLOSED_STARTS_V20_8 = ['closed', 'resolved', 'complete', 'completed', 'done', 'case closed', 'no action'];
+/** Negations, matched as WHOLE words; any word ending in n't (straight or
+ *  curly apostrophe) is one too. 'cannot', 'noted', 'notified' and 'opening'
+ *  are not negations. A hyphenated word is also read part by part, so
+ *  'Closed (re-opened)' and 'Closed (re-open)' get no note. */
+var URGENT_NEGATIONS_V20_8 = ['not', 'never', 'open', 'opened', 'reopen', 'reopened', 're-opened', 'pending'];
+
+/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.) */
+function urgentStatusReadsClosedV20_8_(status) {
+  var s = normaliseUrgentTextV20_8_(status).toLowerCase().replace(/\s+/g, ' ');
+  var begins = URGENT_CLOSED_STARTS_V20_8.some(function (w) {
+    return s.indexOf(w) === 0 && !/[a-z0-9]/.test(s.charAt(w.length));
+  });
+  if (!begins) return false;
+  return !s.split(/[^a-z0-9'\u2019-]+/).some(function (word) {
+    var w = word.replace(/^['\u2019-]+|['\u2019-]+$/g, '');
+    if (!w) return false;
+    if (/n['\u2019]t$/.test(w)) return true;
+    return [w].concat(w.split('-')).some(function (part) { return URGENT_NEGATIONS_V20_8.indexOf(part) >= 0; });
+  });
+}
 
 /** Normalise (rule U). */
 function normaliseUrgentTextV20_8_(v) {
@@ -1450,8 +1481,7 @@ function urgentColsV20_8_(t) {
 /** Rule U for one row: { open, note }. */
 function urgentConcernStateV20_8_(r, cols) {
   var open = urgentConcernOpenV20_8_(cols.resolution === undefined ? '' : r[cols.resolution]);
-  var st = cols.status === undefined ? '' : normaliseUrgentTextV20_8_(r[cols.status]);
-  var marked = (URGENT_CLOSING_WORD_RE_V20_8.test(st) && !URGENT_NOT_CLOSED_RE_V20_8.test(st)) ||
+  var marked = (cols.status !== undefined && urgentStatusReadsClosedV20_8_(r[cols.status])) ||
     (cols.dateClosed !== undefined && normaliseUrgentTextV20_8_(r[cols.dateClosed]) !== '');
   return { open: open, note: open && marked ? URGENT_MARKED_CLOSED_NOTE_V20_8 : '' };
 }
@@ -1635,9 +1665,9 @@ function ftoScoreboardV20_1() {
   // --- engine facts per trainee ---
   var facts = {};
   engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
-    var name = String(r[0] || '').trim();
-    if (!name) return;
-    facts[normalizeNameV20_1_(name)] = {
+    var name = normalizeNameV20_1_(r[0]);
+    if (!name) return;                    // G5: an invisible-only name is no one's facts
+    facts[name] = {
       evals: Number(r[6]) || 0,
       daysSince: (r[8] === '' || r[8] === null) ? null : Number(r[8]),
       dayInPhase: Number(r[20]) || 0
@@ -1668,8 +1698,8 @@ function ftoScoreboardV20_1() {
       var d = parseDateSafeV20_1_(r[0]);
       var fto = String(r[1] || '').trim();
       var tr = normalizeNameV20_1_(String(r[2] || ''));
-      if (!fto || !tr) return;
       var fn = normalizeNameV20_1_(fto);
+      if (!fn || !tr) return;             // G5: a blank name on either side matches nothing
       filedBy[fn] = (filedBy[fn] || 0) + 1;
       if (!filedByDisplay[fn]) filedByDisplay[fn] = fto;
       if (d && (!lastEvalFor[tr] || d.getTime() > lastEvalFor[tr].getTime())) lastEvalFor[tr] = d;

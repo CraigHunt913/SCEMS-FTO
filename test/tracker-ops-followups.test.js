@@ -9,7 +9,8 @@
 //   F4  skills-matrix drift is log-only: one 18 SYSTEM LOG row per dailyChecks run,
 //       a line in the health check, no mail.
 //   F5  digest shifts group without regard to case or spaces; the heading is escaped.
-//   F6  the rebuild preview says holds / sign-offs on duplicate rows are not covered.
+//   F6  the rebuild preview says holds / sign-offs on duplicate rows are not covered,
+//       in its headline too (re-review G4: never 'ALL KEPT.' while one is there).
 //   F7  the rule U note is not shown for a STATUS such as 'Not closed' or 'Open'.
 //
 //   node test/tracker-ops-followups.test.js
@@ -351,7 +352,7 @@ ok(supC.length === 1 && /&lt;C&gt; SHIFT/i.test(supC[0].htmlBody) && !/<c> SHIFT
 MailApp.getRemainingDailyQuota = QUOTA0;
 
 // ================================================================= //
-section('F6. Holds and sign-offs on duplicate matrix rows are not covered by "ALL KEPT"');
+section('F6 / G4. Holds and sign-offs on duplicate matrix rows: the headline says how many are not covered');
 // ================================================================= //
 mx = matrixBook();
 const dupSrc = mx.g[findRow(mx, 'Syn Trainee Alpha', 'SYN-01')].slice();
@@ -363,12 +364,17 @@ const d6 = skillMatrixDiffV20_8_();
 ok(d6.duplicateNow === 2, 'two duplicate rows are counted');
 const pv6 = previewSkillMatrixRebuildV20_8();
 ok(/2 duplicate row\(s\)/.test(pv6), 'the preview counts them');
-ok(/ALL KEPT/.test(pv6) && /not covered by "ALL KEPT"/.test(pv6) && /1 sign-off\(s\)/.test(pv6) &&
+const head6 = pv6.split('\n').find(l => /^2\. HOLDS AND SIGN-OFFS/.test(l)) || '';
+ok(!/ALL KEPT\./.test(head6) && /: KEPT ON SINGLE ROWS; 1 DUPLICATE ROW\(S\) WITH A HOLD OR SIGN-OFF NOT COVERED/.test(head6),
+  'G4: the headline does not read "ALL KEPT." and says 1 duplicate row with a hold or sign-off is not covered (' + head6.slice(0, 110) + ')');
+ok(/not covered by the counts above/.test(pv6) && /1 sign-off\(s\)/.test(pv6) &&
   new RegExp('row ' + dupRow + ' SYN-01 \\(SIGNED OFF\\)').test(pv6),
-  'and says the sign-off on a duplicate row is not covered by "ALL KEPT", by tab row and SKILL ID');
+  'and the line below lists the sign-off on the duplicate row by tab row and SKILL ID');
 mx = matrixBook();
 mx.g.push(mx.g[findRow(mx, 'Syn Trainee Bravo', 'SYN-01')].slice());
-ok(!/not covered by/.test(previewSkillMatrixRebuildV20_8()), 'no such caveat when no duplicate row holds a hold or a sign-off');
+const pv6b = previewSkillMatrixRebuildV20_8();
+ok(!/not covered by/.test(pv6b) && /^2\. HOLDS AND SIGN-OFFS : ALL KEPT\. /m.test(pv6b),
+  'no such caveat when no duplicate row holds a hold or a sign-off, and the headline reads "ALL KEPT." as before');
 
 // ================================================================= //
 section('F7. The "marked closed" note is not shown for a negated STATUS');

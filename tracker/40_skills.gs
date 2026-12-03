@@ -36,6 +36,7 @@ function compactEvidenceV19_(trainee, skillId) {
   if (!m || m.getLastRow() < 5) return '';
   var data = m.getRange(5, 1, m.getLastRow() - 4, 20).getValues();
   var want = normalizeNameV20_1_(trainee);     // v20.8 (A-R09): the same key on both sides
+  if (!want) return '';                        // G5: a blank name matches no row
   for (var i = 0; i < data.length; i++) {
     if (normalizeNameV20_1_(data[i][0]) !== want) continue;
     if (String(data[i][9]).trim() !== String(skillId).trim()) continue;
@@ -92,10 +93,12 @@ function computeSkillMatrixV20_8_() {
   evRows.forEach(function (r, i) {
     var pid = evPersonIds[i] || '';
     var who = (pid && normByPid[pid]) || normalizeNameV20_1_(r[3]);
+    if (!who) return;                     // G5: evidence with no trainee name is no one's
     var key = who + '||' + String(r[7]).trim();
     (eventsByKey[key] = eventsByKey[key] || []).push(r);
   });
   soRows.forEach(function (r) {
+    if (!normalizeNameV20_1_(r[2])) return;   // G5: a sign-off with no trainee name is no one's
     var key = normalizeNameV20_1_(r[2]) + '||' + String(r[3]).trim();
     (decisionsByKey[key] = decisionsByKey[key] || []).push(r);
   });
@@ -433,7 +436,13 @@ function previewSkillMatrixRebuildV20_8() {
   L.push('      Readiness changes: ' + list(d.transitions) + '.');
   L.push('');
   var allKept = d.holdsKept === d.holdsNow && d.signoffsKept === d.signoffsNow;
-  L.push('2. HOLDS AND SIGN-OFFS : ' + (allKept ? 'ALL KEPT. ' : 'NOT ALL KEPT. ') +
+  // v20.8 round 8b (G4): a hold or sign-off on a duplicate row is not in the
+  // counts, so the headline never reads 'ALL KEPT.' while any sits there; it
+  // says how many are not covered.
+  var headline = !d.duplicateHeld.length ? (allKept ? 'ALL KEPT. ' : 'NOT ALL KEPT. ')
+    : (allKept ? 'KEPT ON SINGLE ROWS; ' : 'NOT ALL KEPT; ') + d.duplicateHeld.length +
+      ' DUPLICATE ROW(S) WITH A HOLD OR SIGN-OFF NOT COVERED (listed below). ';
+  L.push('2. HOLDS AND SIGN-OFFS : ' + headline +
     d.holdsKept + ' of ' + d.holdsNow + ' hold(s) and ' + d.signoffsKept + ' of ' + d.signoffsNow +
     ' sign-off(s) on the matrix now would read the same after a rebuild (readiness and sign-off unchanged; signed by,' +
     ' signed date and expiration unchanged or, where blank now, filled in from ' + TAB.SKILL_SIGNOFF + ': ' + d.detailsFilled + ' row(s)).');
@@ -444,7 +453,7 @@ function previewSkillMatrixRebuildV20_8() {
   if (d.duplicateHeld.length) {
     L.push('      ' + d.duplicateHolds + ' hold(s) and ' + d.duplicateSignoffs + ' sign-off(s) sit on ' + d.duplicateHeld.length +
       ' duplicate row(s) (a second row for the same trainee and SKILL ID; a rebuild writes one row for each) and are ' +
-      (allKept ? 'not covered by "ALL KEPT" above' : 'not in the counts above') + '. Review each against ' +
+      'not covered by the counts above. Review each against ' +
       TAB.SKILL_SIGNOFF + ' before any rebuild: ' + d.duplicateHeld.slice(0, 25).join('; ') +
       (d.duplicateHeld.length > 25 ? '; ... (' + d.duplicateHeld.length + ' in all)' : '') + '.');
   }
@@ -875,6 +884,7 @@ function parseRepsV20_1_(text, offeredSkills) {
     var m = s.match(/^(.*?)[\s:x]+(\d{1,3})$/);
     if (!m) { out.unparsed.push(s); return; }
     var namePart = normalizeNameV20_1_(m[1]);
+    if (!namePart) { out.unparsed.push(s); return; }   // G5: a blank name matches no skill
     var count = Number(m[2]);
     var hits = offeredSkills.filter(function (sk) {
       return normalizeNameV20_1_(sk) === namePart;
