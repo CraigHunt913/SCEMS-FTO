@@ -2044,9 +2044,9 @@ function decisionDeadlineV1_(it) {
 /** PR3 (check 7): the Training Division's "Decisions due". Every open 12
  *  DECISION QUEUE item, by the tracker's one closure rule, so the count is
  *  the tracker's open decisions (openWorkTotalsV20_1_, HOME H7). An item
- *  routed to the Medical Director is hers to decide: it is listed with
- *  waitingOn and no link. A row that names nobody is counted, not listed.
- *  Read only: the decision is the Training Decision Record form. */
+ *  routed to the Medical Director is for the Medical Director to decide: it
+ *  is listed with waitingOn and no link. A row that names nobody is counted,
+ *  not listed. Read only: the decision is the Training Decision Record form. */
 function divisionDecisionsV1_() {
   var q = decisionQueueRoutedV1_();
   var entry = formByKeyV1_('DECISION_RECORD');

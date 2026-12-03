@@ -18,8 +18,8 @@
 //       deadline - due (inside the window), overdue (past the due time today)
 //       or breached (due before today: the tracker's daily check mails it as a
 //       missed window). HOME's DUE list reads BREACHED for both of the last two.
-//   D4  The evaluation that raised it: the Medical Director's evidence for her
-//       items (the same function), and the NRT evaluation for an NRT outcome.
+//   D4  The evaluation that raised it: the Medical Director's evidence for the
+//       Medical Director's items (the same function), and the NRT evaluation for an NRT outcome.
 //   D5  The Training Decision Record link, as on the Medical Director's
 //       screen (prefilled TRAINEE; FILED BY is not guessed) for the Division's
 //       own items; none for an item routed to the Medical Director.
@@ -239,8 +239,8 @@ section('D4  The evaluation that raised it');
      'the NRT outcome names the evaluation that ticked NRT, at or before it was raised (' + show(e) + ')');
   const jamie = find(d, 'Jamie Rivers'), mdJamie = (m.decisions || []).find(x => x.trainee === 'Jamie Rivers');
   ok(!!jamie && !!mdJamie && JSON.stringify(jamie.evidence) === JSON.stringify(mdJamie.evidence) && jamie.evidence.length === 1,
-     'an item routed to the Medical Director carries the evidence her own screen shows');
-  ok(!(m.decisions || []).some(x => /NRT/.test(x.item)), 'the Medical Director\'s list is unchanged: no NRT outcome is routed to her');
+     'an item routed to the Medical Director carries the evidence the Medical Director\'s own screen shows');
+  ok(!(m.decisions || []).some(x => /NRT/.test(x.item)), 'the Medical Director\'s list is unchanged: no NRT outcome is routed to the Medical Director');
 }
 
 /* ================================================================== */
@@ -264,9 +264,9 @@ section('D5  The Training Decision Record link, as on the Medical Director\'s sc
      'the three items routed to the Medical Director are marked so and carry no link (' + show(md.map(x => x.trainee)) + ')');
   const m = mdData(rt);
   ok((m.decisions || []).length === 3 && m.decisions.every(x => /entry\.111=/.test(x.decisionFormUrl)),
-     'on her own screen those three still carry her link');
+     'on the Medical Director\'s own screen those three still carry the Medical Director\'s link');
   ok(JSON.stringify(md.map(keyOf).sort()) === JSON.stringify((m.decisions || []).map(keyOf).sort()),
-     'the items the Division sees as waiting on her are exactly her list');
+     'the items the Division sees as waiting on the Medical Director are exactly the Medical Director\'s list');
 }
 
 /* ================================================================== */
@@ -328,7 +328,7 @@ function cardOf(sec, who, what) {
     ok(/Waiting on the Medical Director/.test(c) && /read only here/i.test(unhtml(c)) && !/<a /.test(c),
        ['Jamie', 'Alex', 'Theo'][i] + ': labelled waiting on the Medical Director, read only, no link');
   });
-  ok(!/Waiting on the Medical Director/.test(sam), 'the Division\'s own item is not labelled as hers');
+  ok(!/Waiting on the Medical Director/.test(sam), 'the Division\'s own item is not labelled as the Medical Director\'s');
   ok(/What raised it/.test(jamie) && /Shift evaluation by Dana Whitlock/.test(jamie) && /Clinical disagreement marked Yes/.test(jamie),
      'the evaluation that raised it is on the card');
   ok(!/<a /.test(sam) && /form links are switched off/i.test(unhtml(sam)) && !/ask the Training Division/i.test(unhtml(sam)),
@@ -357,7 +357,7 @@ function cardOf(sec, who, what) {
   rt.setScriptProperty('PORTAL_FORM_FIELDS_DECISION_RECORD', JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null } }));
   const h = pageAs(rt, MED).html();
   ok((h.match(/>Record your decision<\/a>/g) || []).length === 3 && !/Waiting on the Medical Director/.test(h) &&
-     !/Record the decision/.test(h), 'the Medical Director\'s screen: her three buttons, no "waiting on" label');
+     !/Record the decision/.test(h), 'the Medical Director\'s screen: the three "Record your decision" buttons, no "waiting on" label');
 }
 {
   const rt = fresh(['md-decisions']);

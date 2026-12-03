@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build dc78c5a2
+ * Build 4eac591c
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3620,9 +3620,9 @@ function decisionDeadlineV1_(it) {
 /** PR3 (check 7): the Training Division's "Decisions due". Every open 12
  *  DECISION QUEUE item, by the tracker's one closure rule, so the count is
  *  the tracker's open decisions (openWorkTotalsV20_1_, HOME H7). An item
- *  routed to the Medical Director is hers to decide: it is listed with
- *  waitingOn and no link. A row that names nobody is counted, not listed.
- *  Read only: the decision is the Training Decision Record form. */
+ *  routed to the Medical Director is for the Medical Director to decide: it
+ *  is listed with waitingOn and no link. A row that names nobody is counted,
+ *  not listed. Read only: the decision is the Training Decision Record form. */
 function divisionDecisionsV1_() {
   var q = decisionQueueRoutedV1_();
   var entry = formByKeyV1_('DECISION_RECORD');
@@ -17766,7 +17766,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'dc78c5a2';
+var PORTAL_BUILD = '4eac591c';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
