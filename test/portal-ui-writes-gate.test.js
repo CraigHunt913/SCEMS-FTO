@@ -153,12 +153,15 @@ guard(function () {
     const q = c[0];
     const p = boot(divBoot([q]));
     const t = textOf(p.html());
-    ok(!/Ready for your sign-off/.test(t) && /Not marked ready for validation/.test(t) && c[1].test(t) &&
+    // Cleanup P6c: a skill whose SIGN-OFF is already filled in is said to be
+    // signed off, not "not marked ready" (this used to expect the latter).
+    const label = q === SIGNED_CELL ? /Already signed off on the matrix/ : /Not marked ready for validation/;
+    ok(!/Ready for your sign-off/.test(t) && label.test(t) && c[1].test(t) &&
        /information only/.test(t) && t.indexOf(MARK) >= 0,
-       q.skill + ': the lead card says the tracker has not marked it ready, the counts are information only, approval only as an override');
+       q.skill + ': the lead card says why the gate holds it, the counts are information only, approval only as an override');
     const p2 = boot(divBoot([READY, q]));
     const t2 = textOf(p2.html());
-    ok(/Not marked ready for validation/.test(t2) && /approval only as an override/.test(t2),
+    ok(label.test(t2) && /approval only as an override/.test(t2),
        q.skill + ': the same on a card behind the lead');
   });
 });
@@ -183,7 +186,8 @@ guard(function () {
     openDecide(p);
     const t = textOf(p.html());
     ok(p.api.S.screen === 'signoff' && p.nodes.ap.textContent === 'Approve as override' &&
-       !/Approve sign-off/.test(t) && /Not marked ready for validation/.test(t) && t.indexOf(MARK) >= 0 &&
+       !/Approve sign-off/.test(t) &&
+       (q === SIGNED_CELL ? /Already signed off on the matrix/ : /Not marked ready for validation/).test(t) && t.indexOf(MARK) >= 0 &&
        /information only/.test(t),
        q.skill + ': no plain "Approve sign-off"; the screen says why, and offers "Approve as override" stamped ' + MARK);
     p.nodes.why.value = REASON; p.api.run('syncDecideBtns()');

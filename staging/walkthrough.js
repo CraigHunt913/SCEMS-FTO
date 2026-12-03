@@ -15,7 +15,19 @@
  * ARCHIVE list (archive), a listed other spreadsheet in the trash /
  * unopenable / unconfirmed (other-book, POST /__staging/otherbook) on every
  * role's screen, and mayWrite false for no named role or an error (LIVE and
- * STAGING, every book state). Checks that depend on the server side
+ * STAGING, every book state). The cleanup round adds (fixture gate-override):
+ * rule G on a desk card, the decision screen and the person screen for a skill
+ * the matrix does not call READY FOR VALIDATION (approval only as an
+ * override, stamped [THRESHOLD OVERRIDE]; a marker-only or invisible-only
+ * reason refused), rule V after Staging controls > Move queue rows changes
+ * the queue under the page, and rule W "Already saved" for a reflection, a
+ * coaching note and an acknowledgement sent again from a second tab. The
+ * review fixes add (fixtures gate-not-ready-now, signoff-expired): a plain
+ * approval prepared on a READY card whose words mention "threshold override",
+ * refused as changed when the matrix stops calling the skill READY (nothing
+ * written, the desk read again); an override's words kept verbatim after the
+ * one marker; and a READY skill whose SIGN-OFF reads EXPIRED offered and
+ * recorded as a plain approval (a revalidation). Checks that depend on the server side
  * of CONTRACT.md fail against a server that predates it; the report says
  * what the screen showed.
  *
@@ -1509,6 +1521,252 @@ async function main() {
       const t = await viewText(page);
       check('book-restored-try-again-brings-desk-back', /Division desk/i.test(t) && !/Drive trash/i.test(t), t.slice(0, 80).replace(/\n/g, ' '));
     });
+
+    /* ---- Cleanup P5: rule G overrides, rule V under the page, rule W repeats ----
+       Fixture gate-override: an OPEN request for Jamie Rivers' 12-lead
+       acquisition, IN PROGRESS on the matrix with counts that meet the bars,
+       behind the seed's READY requests (Tourniquet, Intubation). */
+    {
+      const MARK = '[THRESHOLD OVERRIDE]';
+      // A tab the portal makes on its first write (PORTAL ACKNOWLEDGEMENTS) reads as empty until then.
+      const rowsIn = async name => tabRows(await serverState(ctx), name) || { headers: [], rows: [], col: () => -1 };
+      const said = from => report.dialogs.slice(from).map(x => x.message);
+      const cardText = async (pg, skill) => {
+        const c = F(pg).locator('#view button.card.act', { hasText: skill });
+        return (await c.count()) ? (await c.first().innerText()).replace(/\s+/g, ' ') : '';
+      };
+      CUR.role = 'division';
+      await step('gate-desk-card', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        const t12 = await cardText(page, '12-lead acquisition');
+        check('gate-desk-card-not-marked-ready', /Not marked ready for validation/.test(t12) && /IN PROGRESS/.test(t12) &&
+              /approval only as an override/.test(t12), t12.slice(0, 160));
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-desk-ready-card-plain', /Intubation/.test(tIn) && !/Not marked ready|override/.test(tIn), tIn.slice(0, 120));
+        check('gate-desk-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'gate-desk', true);
+      });
+      await step('gate-person-screen', async () => {
+        if (!(await openPersonByName(page, 'Jamie Rivers'))) { check('gate-person-opened', false, 'no Jamie Rivers in the picker'); return; }
+        const rows = await appFrame(page).evaluate(() => Array.from(document.querySelectorAll('#view .card')).map(c => ({
+          text: c.innerText.replace(/\s+/g, ' '),
+          buttons: Array.from(c.querySelectorAll('button')).map(b => b.innerText.trim()) })));
+        const r12 = rows.find(r => /^12-lead acquisition/.test(r.text));
+        const rIn = rows.find(r => /^Intubation/.test(r.text));
+        check('gate-person-row-not-marked-ready', !!r12 && /has not marked this skill ready for validation/.test(r12.text) &&
+              /information only/.test(r12.text) && r12.buttons.length === 1 && /^Approve as override/.test(r12.buttons[0]),
+              JSON.stringify(r12 || null).slice(0, 200));
+        check('gate-person-ready-row-accept', !!rIn && rIn.buttons.includes('Accept on tracker') && !/override/.test(rIn.buttons.join(' ')),
+              JSON.stringify(rIn || null).slice(0, 160));
+        await shot(page, 'gate-person', true);
+        await appFrame(page).evaluate(() => {
+          const b = Array.from(document.querySelectorAll('#view button')).find(x =>
+            /12-lead acquisition/.test(x.getAttribute('onclick') || '') && /Approve as override/.test(x.innerText));
+          if (b) b.click();
+        });
+        await page.waitForTimeout(250);
+        const t = await viewText(page);
+        const go = (await F(page).locator('#acceptGo').count()) ? await F(page).locator('#acceptGo').innerText() : '';
+        check('gate-person-override-screen', go === 'Approve as override' && /Not marked ready for validation/i.test(t) &&
+              t.indexOf(MARK) >= 0 && !/Accept on tracker/.test(t), go + ' | ' + t.slice(0, 120).replace(/\n/g, ' '));
+        check('gate-person-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'gate-person-override');
+      });
+      await step('gate-decision-override', async () => {
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: '12-lead acquisition' }).first().click();
+        await page.waitForTimeout(250);
+        const t = await viewText(page);
+        const ap = await F(page).locator('#ap').innerText();
+        check('gate-decision-only-override', ap === 'Approve as override' && !/Approve sign-off/.test(t) &&
+              /Not marked ready for validation/i.test(t) && t.indexOf(MARK) >= 0, ap + ' | ' + t.slice(0, 120).replace(/\n/g, ' '));
+        // What Approve as override sends (review F1): the reason with the one
+        // marker in front (withOverride_) and expect.gate 'override'.
+        const c = await appFrame(page).evaluate(() => ({ row: S.ctx.row, requestId: S.ctx.requestId, expect: signoffExpect_('override') }));
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        const BAD = [['marker-only', MARK], ['lookalike-marker-only', '[threshold  override]'], ['marker-and-dots', MARK + ' ........'],
+                     ['invisible-only', '​'.repeat(12)], ['soft-hyphens-only', '­'.repeat(12)],
+                     ['fullwidth-marker-only', '\uFF3B\uFF34\uFF28\uFF32\uFF25\uFF33\uFF28\uFF2F\uFF2C\uFF24\u3000\uFF2F\uFF36\uFF25\uFF32\uFF32\uFF29\uFF24\uFF25\uFF3D'],
+                     ['circled-digits', '\u2460\u2461\u2462\u2463\u2464\u2465\u2466\u2467']];
+        for (const [label, v] of BAD) {
+          await F(page).locator('#why').fill(v);
+          await page.waitForTimeout(80);
+          const held = await F(page).locator('#ap').isDisabled();
+          const sent = await appFrame(page).evaluate(w => withOverride_(w.trim()), v);
+          const r = await rpcIn(page, 'approveSignoffV1', [c.row, sent, c.requestId, c.expect]);
+          check('gate-reason-' + label + '-refused', held && !r.ok && /Nothing was written/.test(r.m || ''),
+                'button ' + (held ? 'held' : 'USABLE') + '; server: ' + (r.ok ? 'WROTE' : String(r.m || '').slice(0, 90)));
+        }
+        check('gate-refused-reasons-wrote-nothing', (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length === n0, '');
+        check('gate-decision-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'gate-decision-held');
+        await F(page).locator('#why').fill('Staging test: observed directly on two separate shifts; approved as an override.');
+        const nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        const last = log.rows[log.rows.length - 1] || [];
+        const rat = String(last[log.col('RATIONALE')] || '');
+        check('gate-override-recorded-and-stamped', log.rows.length === n0 + 1 && last[log.col('SKILL')] === '12-lead acquisition' &&
+              rat.indexOf(MARK + ' Staging test') === 0 && said(nd).some(m => /Accepted on the tracker/.test(m)),
+              rat.slice(0, 90) + ' | ' + JSON.stringify(said(nd)).slice(0, 120));
+        await shot(page, 'gate-after-override');
+      });
+      await step('gate-rule-v-rows-moved', async () => {
+        await as(ctx, page, 'division');
+        await F(page).getByRole('button', { name: /^Decide$/ }).first().click();
+        await page.waitForTimeout(250);
+        const skill = await appFrame(page).evaluate(() => S.ctx && S.ctx.skill);
+        await F(page).locator('#why').fill('Staging test: evidence meets the catalog bar on separate days.');
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        // Staging controls > Move queue rows: the queue changes under the open page (not reloaded).
+        await page.evaluate(() => { document.getElementById('stg-more').open = true; });
+        await page.locator('#stg-queue').click();
+        await page.waitForTimeout(400);
+        await page.evaluate(() => { document.getElementById('stg-more').open = false; });
+        const still = await F(page).locator('#ap').count();
+        const nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d = said(nd);
+        check('gate-rule-v-refused', still === 1 && d.some(m => m.indexOf('This request has changed since you opened it. Nothing was written.') >= 0),
+              (skill || '') + ' | ' + JSON.stringify(d).slice(0, 200));
+        check('gate-rule-v-wrote-nothing', (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length === n0, '');
+        const t = await viewText(page);
+        const apLeft = await F(page).locator('#ap').count();
+        check('gate-rule-v-desk-read-again', apLeft === 0 && /Division desk/i.test(t) && !!skill && t.indexOf(skill) >= 0,
+              'Approve left on screen: ' + apLeft + ' | ' + t.slice(0, 100).replace(/\n/g, ' '));
+        await shot(page, 'gate-rule-v-refused');
+      });
+      /* Review F1 (the review's browser repro): a plain approval prepared on
+         the READY Intubation card, its words mentioning "threshold override";
+         then the matrix stops calling it READY under the open page. The
+         click is refused as changed, nothing is written (no override stamp),
+         and the desk is read again, now offering only the override. */
+      const CHANGED = 'This request has changed since you opened it. Nothing was written.';
+      await step('gate-phrase-not-ready-now', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: 'Intubation' }).first().click();
+        await page.waitForTimeout(250);
+        const ap = await F(page).locator('#ap').innerText();
+        const why = 'Staging test: bars met on two shifts, no threshold override needed.';
+        await F(page).locator('#why').fill(why);
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override', 'gate-not-ready-now'] });
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        const nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d = said(nd);
+        check('gate-phrase-plain-label-was', ap === 'Approve sign-off', ap);
+        check('gate-phrase-refused-as-changed', d.some(m => m.indexOf(CHANGED) === 0 && /IN PROGRESS/.test(m)),
+              JSON.stringify(d).slice(0, 200));
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        check('gate-phrase-wrote-nothing', log.rows.length === n0,
+              n0 + ' -> ' + log.rows.length + (log.rows.length > n0 ? ' | stored ' + String(log.rows[log.rows.length - 1][log.col('RATIONALE')]).slice(0, 90) : ''));
+        const t = await viewText(page);
+        const apLeft = await F(page).locator('#ap').count();
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-phrase-desk-read-again', apLeft === 0 && /Division desk/i.test(t) &&
+              /Not marked ready for validation/.test(tIn) && /approval only as an override/.test(tIn), tIn.slice(0, 140));
+        check('gate-phrase-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'gate-phrase-refused', true);
+      });
+      /* Review F1: an override keeps the person's words; the marker goes in front once. */
+      await step('gate-override-words-kept', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: '12-lead acquisition' }).first().click();
+        await page.waitForTimeout(250);
+        const why = 'Staging test: not a threshold override in the usual sense; watched it myself twice.';
+        await F(page).locator('#why').fill(why);
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        const rat = String((log.rows[log.rows.length - 1] || [])[log.col('RATIONALE')] || '');
+        check('gate-override-words-kept', log.rows.length === n0 + 1 && rat === MARK + ' ' + why, rat.slice(0, 120));
+      });
+      /* Review F3: READY FOR VALIDATION with SIGN-OFF EXPIRED is a revalidation, not signed off. */
+      await step('gate-expired-revalidation', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['signoff-expired'] });
+        await as(ctx, page, 'division');
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-expired-card-plain', /Intubation/.test(tIn) && !/Already signed off/.test(tIn) && !/override/.test(tIn),
+              tIn.slice(0, 140));
+        await F(page).locator('#view button.card.act', { hasText: 'Intubation' }).first().click();
+        await page.waitForTimeout(250);
+        const skill = await appFrame(page).evaluate(() => S.ctx && S.ctx.skill);
+        const ap = await F(page).locator('#ap').innerText();
+        check('gate-expired-plain-approve', skill === 'Intubation' && ap === 'Approve sign-off', skill + ' | ' + ap);
+        const why = 'Staging test: revalidated on two separate shifts.';
+        await F(page).locator('#why').fill(why);
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        const rat = String((log.rows[log.rows.length - 1] || [])[log.col('RATIONALE')] || '');
+        check('gate-expired-recorded-plain', log.rows.length === n0 + 1 && rat === why, rat.slice(0, 100));
+        await shot(page, 'gate-expired-revalidated', true);
+      });
+      /* Rule W: the same write from a second tab says "Already saved" and writes nothing. */
+      const twoTabs = async (who, open, fill, send, tab, label, okRe) => {
+        const p2 = await ctx.newPage();
+        wire(p2);
+        await as(ctx, page, who);
+        await p2.goto(BASE + '/');
+        await settle(p2);
+        await open(page); await open(p2);
+        await fill(page); await fill(p2);
+        const n0 = (await rowsIn(tab)).rows.length;
+        const nd = report.dialogs.length;
+        await send(page); await idle(page); await idle(page);
+        const first = said(nd);
+        const nd2 = report.dialogs.length;
+        await send(p2); await idle(p2); await idle(p2);
+        const second = said(nd2);
+        const n1 = (await rowsIn(tab)).rows.length;
+        check('rule-w-' + label + '-first-saved', n1 === n0 + 1 && (!okRe || first.some(m => okRe.test(m)) || okRe.test(await viewText(page))),
+              n0 + ' -> ' + n1 + ' | ' + JSON.stringify(first).slice(0, 120));
+        check('rule-w-' + label + '-repeat-already-saved', second.some(m => /^Already saved\./.test(m)) && n1 === n0 + 1,
+              JSON.stringify(second).slice(0, 160));
+        await shot(p2, 'rule-w-' + label);
+        await p2.close();
+      };
+      CUR.role = 'trainee';
+      await step('rule-w-reflection', async () => {
+        await twoTabs('trainee',
+          async pg => { await F(pg).locator('button.go-btn', { hasText: 'File it' }).first().click(); await pg.waitForTimeout(200); },
+          async pg => { await F(pg).locator('#q1').fill('Staging test: rule W, the same reflection from two tabs.'); },
+          async pg => { await F(pg).locator('#send').click(); },
+          '03 SELF-REFLECTION RAW', 'reflection', /Submitted/);
+      });
+      CUR.role = 'fto';
+      await step('rule-w-coaching', async () => {
+        await twoTabs('fto',
+          async pg => { await F(pg).locator('#view button.card.act', { hasText: 'Jamie Rivers' }).first().click(); await idle(pg); },
+          async pg => { await F(pg).locator('#coach-note').fill('Staging test: rule W, the same coaching note from two tabs.'); },
+          async pg => { await F(pg).locator('#coach-go').click(); },
+          'PORTAL COACHING', 'coaching', /Coaching filed/);
+      });
+      CUR.role = 'division';
+      await step('rule-w-acknowledgement', async () => {
+        await twoTabs('division',
+          async pg => {
+            await F(pg).getByRole('tab', { name: /Moves/ }).click();
+            await pg.waitForTimeout(250);
+            await F(pg).locator('.pane button.card.act').first().click();
+            await idle(pg);
+            await F(pg).getByRole('button', { name: /I have seen this/ }).first().click();
+            await pg.waitForTimeout(200);
+          },
+          async pg => { await F(pg).locator('#ackwhy').fill('Staging test: rule W, the same acknowledgement from two tabs.'); },
+          async pg => { await F(pg).locator('#ackgo').click(); },
+          'PORTAL ACKNOWLEDGEMENTS', 'acknowledgement', null);
+      });
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    }
 
     await ctx.close();
   }

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 423d5ed5
+ * Build 4fb98e47
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1215,7 +1215,12 @@ var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  var s = String(v == null ? '' : v).trim().toLowerCase();
+  // Invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
+  // removed first and U+00A0 reads as a space, so 'N' + U+200B, or U+200B +
+  // 'N', is 'N' and the row is inactive (CONTRACT "Registry ACTIVE for roles":
+  // fail closed).
+  var s = String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ').trim().toLowerCase();
   if (!s) return true;
   return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
 }
@@ -1761,8 +1766,15 @@ function skillsForV1_(norm) {
         { label: 'FTOs', have: ftos, need: need.FTOs }
       ]
     };
-    row.gateReady = portalSkillGateReadyV1_(row);
     out.push(row);
+  });
+  // The gate's view of each row, read against every row of this trainee: two
+  // rows with one SKILL ID are signed off if either is (P6d).
+  out.forEach(function (row) {
+    var signedRow = portalGateSignedRowV1_(row, out);
+    row.gateSigned = !!signedRow;
+    row.gateSignedWhy = signedRow ? portalSignedWhyV1_(signedRow, row) : '';
+    row.gateReady = portalSkillGateReadyV1_(row, out);
   });
   return out;
 }
@@ -2855,6 +2867,8 @@ function divisionPayloadV1_() {
         clockPct: Math.max(0, Math.min(100, Math.round((left / clock) * 100))),
         readiness: gate.readiness, signoff: gate.signoff, matrixRow: gate.matrixRow,
         gateReady: gate.gateReady,
+        // Signed off for the gate (P6d), so the card can say so (P6c).
+        gateSigned: gate.gateSigned, gateSignedWhy: gate.gateSignedWhy,
         requestId: q.requestId, row: q.row, from: q.from
       };
     }); })({}),
@@ -3192,12 +3206,27 @@ function urgentCellV1_(v) {
 
 /** Rule U note wording (lead, round 8b; the tracker uses the same list). The
  *  normalised STATUS (Normalise, collapse spaces, lower case) BEGINS WITH one
- *  of these, as a whole word ... */
-var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![a-z0-9])/;
+ *  of these, as a whole word: the listed word is not followed by a letter
+ *  (\p{L}) or a digit (\p{N}) in any script, so 'closed\u00E9' and
+ *  'resolved\u00DF' do not begin with a listed word (the tracker's
+ *  urgentStatusReadsClosedV20_8_; this read only ASCII a-z and 0-9) ... */
+var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![\p{L}\p{N}])/u;
 /** ... and holds none of these whole words, nor a word ending in n't (with a
  *  straight or a curly apostrophe). 'cannot', 'noted', 'notified' and
- *  'opening' are not negations. */
-var URGENT_NOT_CLOSED_RE_V1 = /\b(not|never|open|opened|reopen|reopened|re-opened|pending)\b|n['\u2019]t\b/;
+ *  'opening' are not negations. What a WORD is (lead, round 8b, the same in
+ *  the tracker): a maximal run of letters (Unicode L), digits (Unicode N) and
+ *  apostrophes (' or \u2019). Every other character - space, hyphen,
+ *  underscore, slash, brackets, punctuation - separates words, so
+ *  'Closed (re-open)', 'closed_not' and 'closed/open' hold a negation, while
+ *  "closed'not" is one word and holds none. */
+var URGENT_NEGATIONS_V1 = ['not', 'never', 'open', 'opened', 'reopen', 'reopened', 're-opened', 'pending'];
+var URGENT_WORD_RE_V1 = /[\p{L}\p{N}'\u2019]+/gu;
+/** Does the normalised STATUS hold a negation word (rule U note)? */
+function urgentStatusNegatedV1_(st) {
+  return (String(st == null ? '' : st).match(URGENT_WORD_RE_V1) || []).some(function (w) {
+    return URGENT_NEGATIONS_V1.indexOf(w) >= 0 || /n['\u2019]t$/.test(w);
+  });
+}
 
 /** STATUS as the note rule reads it: Normalise, collapse spaces, lower case. */
 function urgentStatusTextV1_(v) {
@@ -3219,7 +3248,7 @@ function urgentRowStateV1_(r, iRes, iStat, iShut) {
   if (iRes >= 0 && urgentCellV1_(r[iRes]) !== '') return { open: false, note: '' };
   var st = urgentStatusTextV1_(iStat < 0 ? '' : r[iStat]);
   var marked = (iShut >= 0 && urgentCellV1_(r[iShut]) !== '') ||
-    (URGENT_CLOSING_START_RE_V1.test(st) && !URGENT_NOT_CLOSED_RE_V1.test(st));
+    (URGENT_CLOSING_START_RE_V1.test(st) && !urgentStatusNegatedV1_(st));
   return { open: true, note: marked ? URGENT_MARKED_CLOSED_NOTE_V1 : '' };
 }
 
@@ -6457,6 +6486,24 @@ function otherBookWarningsV1_() {
   return out;
 }
 
+/** The same lines, split for the printable report (cleanup P7b): leftOut
+ *  holds what is really missing from it (a book in the trash or that cannot
+ *  be opened, a tab that could not be read); notes holds the cautions about
+ *  a book that DID open and whose rows ARE in it (Drive would not confirm it
+ *  is not in the trash). */
+function otherBookReportLinesV1_() {
+  var out = { leftOut: [], notes: [] };
+  var ids = [];
+  try { ids = otherBookIdsV1_(); } catch (e) { return out; }
+  ids.forEach(function (id) {
+    var st = otherBookStateV1_(id);
+    if (st.problem) out.leftOut.push(st.problem);
+    if (st.caution) out.notes.push(st.caution);
+    st.readProblems.forEach(function (p) { out.leftOut.push(p); });
+  });
+  return out;
+}
+
 /** What is in a spreadsheet. Read only, and safe against a book this portal
  *  knows nothing about. */
 function surveyBookV1_(id) {
@@ -7122,8 +7169,11 @@ function traineeReportHtmlV1(traineeName) {
   if (!person) throw new Error('No trainee named "' + name + '" on the master.');
 
   var rec = recordForV1_(person.name);
-  // A listed other spreadsheet left out of this report is said on it (no file id).
-  var leftOut = otherBookWarningsV1_();
+  // A listed other spreadsheet left out of this report is said on it (no file
+  // id). A caution about a book whose rows ARE in the report is a note, not
+  // 'Not in this report' (cleanup P7b).
+  var otherLines = otherBookReportLinesV1_();
+  var leftOut = otherLines.leftOut;
   var skills = [];
   try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
   var clear = clearanceAssessmentV1_(person);
@@ -7255,6 +7305,9 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<p class="pulled">Pulled ' + esc(pulled) + ' by ' + esc(viewer.email) + '</p>');
   leftOut.forEach(function (w) {
     bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
+  });
+  otherLines.notes.forEach(function (w) {
+    bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
   bits.push('</div>');
 
@@ -7560,17 +7613,32 @@ function setUpStaging(forceNew) {
      [d('2026-08-16'),'Alex Bramble','Dana Whitlock',
       'Good tourniquet work. Slow the primary survey down.','YES']]);
 
+  // Shaped like the live log where the counts depend on it (cleanup P9,
+  // P10): TIMESTAMP and SHIFT DATE (the tracker's counts read SHIFT DATE),
+  // STAGE in the tracker's letters (O, A, P, I) and VALIDATION RESULT saying
+  // which rows the tracker accepted. Only ACCEPTED rows count, as in the
+  // tracker's matrix rebuild; Theo Marsh's three rows below (a LEGACY IMPORT
+  // row, a REJECTED row and a row with no result) count toward nothing.
+  var ev = function (day, trainee, fto, skill, id, stage, outcome, note, rid, result) {
+    return [d(day), d(day), trainee, fto, skill, id, stage, outcome, note, rid, result];
+  };
   tab(PORTAL.TAB.EVIDENCE,
-    ['EVENT DATE','TRAINEE','FTO','SKILL','SKILL ID','STAGE','OUTCOME','NOTE','SOURCE RESPONSE ID'],
+    ['TIMESTAMP','SHIFT DATE','TRAINEE','FTO','SKILL','SKILL ID','STAGE','OUTCOME','NOTE','SOURCE RESPONSE ID','VALIDATION RESULT'],
     [
-      [d('2026-08-17'),'Jamie Rivers','Dana Whitlock','Intubation','SK-2','Independent','Successful',
-       'First-pass success on a difficult airway. Called for the bougie himself.','STG-R-104'],
-      [d('2026-08-12'),'Jamie Rivers','Marcus Vane','Intubation','SK-2','Assisted','Successful',
-       'Second attempt after a failed first pass. Recognised the problem and corrected the angle.','STG-R-098'],
-      [d('2026-08-18'),'Jamie Rivers','Dana Whitlock','IV access','SK-1','Independent','Successful',
-       'Two attempts, both patent, on a dehydrated patient with poor veins.','STG-R-106'],
-      [d('2026-08-16'),'Alex Bramble','Dana Whitlock','Tourniquet','SK-6','Independent','Successful',
-       'Applied high and tight without prompting. Time to control under a minute.','STG-R-101']
+      ev('2026-08-17','Jamie Rivers','Dana Whitlock','Intubation','SK-2','I','Successful',
+         'First-pass success on a difficult airway. Called for the bougie himself.','STG-R-104','ACCEPTED'),
+      ev('2026-08-12','Jamie Rivers','Marcus Vane','Intubation','SK-2','A','Successful',
+         'Second attempt after a failed first pass. Recognised the problem and corrected the angle.','STG-R-098','ACCEPTED'),
+      ev('2026-08-18','Jamie Rivers','Dana Whitlock','IV access','SK-1','I','Successful',
+         'Two attempts, both patent, on a dehydrated patient with poor veins.','STG-R-106','ACCEPTED'),
+      ev('2026-08-16','Alex Bramble','Dana Whitlock','Tourniquet','SK-6','I','Successful',
+         'Applied high and tight without prompting. Time to control under a minute.','STG-R-101','ACCEPTED'),
+      ev('2026-02-20','Theo Marsh','Dana Whitlock','Intubation','SK-2','I','Successful',
+         'Carried over from the paper skills sheet.','STG-R-020','LEGACY IMPORT : paper skills sheet'),
+      ev('2026-07-30','Theo Marsh','Dana Whitlock','Intubation','SK-2','P','Successful',
+         'Logged by an officer not on the roster that day.','STG-R-077','REJECTED : FTO not on roster'),
+      ev('2026-08-02','Theo Marsh','Marcus Vane','Intubation','SK-2','P','Successful',
+         'Logged before the tracker checked it.','STG-R-081','')
     ]);
 
   tab(PORTAL.TAB.SIGNOFF,
@@ -7744,20 +7812,84 @@ function returnSignoffV1(row, reason, requestId, expect) {
 
 /* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
  * decider's own words). The minimum is counted on the person's own words
- * only: the [THRESHOLD OVERRIDE] marker, invisible characters (U+200B-U+200D,
- * U+2060, U+FEFF, U+00C2, the soft hyphen U+00AD) and all whitespace are
- * removed before counting, and what is left must have a letter or a digit in
- * it. The minimum itself is unchanged (8). The page checks the same way, but
+ * only (review F2): every bracketed override marker (as recognised below) is
+ * taken out, the rest is put in Unicode NFC (so a decomposed 'e' + U+0301 is
+ * the one letter it shows), the invisible characters (U+200B-U+200D, U+2060,
+ * U+FEFF, U+00C2, the soft hyphen U+00AD) and all whitespace are removed,
+ * and then only letters (\p{L}) and decimal digits (\p{Nd}) are counted, in
+ * any script (the V8 runtime this project declares in appsscript.json reads
+ * \p{...} with the u flag). Combining marks, punctuation, symbols, emoji and
+ * other numerals (circled digits, superscripts, Roman numerals) do not count,
+ * and a combining mark does not stop the letter it sits on from counting.
+ * The minimum itself is unchanged (8). The page checks the same way, but
  * this is the check that decides. */
 var PORTAL_REASON_MIN_V1 = 8;
 var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
-/* A letter or a digit (Latin, Greek, Cyrillic, kana, CJK, Hangul). Written as
- * ranges, not \p{L}, so the parser of any Apps Script runtime accepts it. */
-var PORTAL_REASON_WORD_V1 = /[0-9A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
-/** The reason with the marker, invisible characters and whitespace removed. */
+var PORTAL_REASON_LETTERS_V1 = /[\p{L}\p{Nd}]/gu;
+/* The override marker (review F1): '[', THRESHOLD, OVERRIDE, ']'. The
+ * brackets are required: the words alone are the person's own words, never
+ * the marker. Matched character by character on the Unicode NFKC form,
+ * lower-cased, with the invisible characters above read as nothing, so any
+ * case, any whitespace or none (space, NBSP, U+3000), full-width brackets
+ * (U+FF3B, U+FF3D) and full-width letters all read as the marker. Each match
+ * is a span of the reason as typed, so only the marker itself is ever taken
+ * out of the person's text. */
+var PORTAL_OVERRIDE_FOLDED_V1 = '\\[\\s*threshold\\s*override\\s*\\]';
+var PORTAL_REASON_INVISIBLE_ONE_V1 = /^[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]$/;
+/** [start, end) of each override marker typed in s, in s's own positions. */
+function overrideMarkerSpansV1_(s) {
+  s = String(s == null ? '' : s);
+  var folded = '', from = [], to = [];
+  for (var i = 0; i < s.length;) {
+    var c = s.charCodeAt(i);
+    var n = c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF ? 2 : 1;
+    var ch = s.substr(i, n);
+    var f = PORTAL_REASON_INVISIBLE_ONE_V1.test(ch) ? '' : ch.normalize('NFKC').toLowerCase();
+    for (var k = 0; k < f.length; k++) { folded += f.charAt(k); from.push(i); to.push(i + n); }
+    i += n;
+  }
+  var re = new RegExp(PORTAL_OVERRIDE_FOLDED_V1, 'g'), m, spans = [];
+  while ((m = re.exec(folded))) spans.push([from[m.index], to[m.index + m[0].length - 1]]);
+  return spans;
+}
+/** Does this reason carry the override marker (bracketed, in any form)? */
+function overrideMarkedV1_(why) {
+  return overrideMarkerSpansV1_(why).length > 0;
+}
+/** The reason with every override marker taken out, with the spaces or tabs
+ *  that directly follow each one; nothing else is touched. Repeated until no
+ *  marker is left (a marker typed around another one is a marker too). */
+function overrideStrippedV1_(why) {
+  var s = String(why == null ? '' : why);
+  for (;;) {
+    var spans = overrideMarkerSpansV1_(s);
+    if (!spans.length) return s;
+    var out = '', at = 0;
+    for (var j = 0; j < spans.length; j++) {
+      out += s.slice(at, spans[j][0]);
+      at = spans[j][1];
+      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === '\u00A0')) at++;
+    }
+    s = out + s.slice(at);
+  }
+}
+/** An override reason as it is stored: exactly one canonical
+ *  '[THRESHOLD OVERRIDE] ' at the front, as the tracker's own writer leads
+ *  an override with the marker (recordDecisionForRowV20_1_), then the
+ *  person's text as typed with only the markers they typed taken out
+ *  (review F1: their words, invisible characters and line breaks stay). */
+function overrideCanonicalV1_(why) {
+  return PORTAL_OVERRIDE_MARKER + ' ' + overrideStrippedV1_(why).trim();
+}
+/** The reason as it is counted: markers out, NFC, then every invisible
+ *  character and all whitespace removed. */
 function reasonOwnWordsV1_(why) {
-  return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '')
-    .split(PORTAL_OVERRIDE_MARKER).join('').replace(/\s+/g, '');
+  return overrideStrippedV1_(why).normalize('NFC').replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\s+/g, '');
+}
+/** How many letters and decimal digits (any script) the person's own words hold. */
+function reasonLetterCountV1_(why) {
+  return (reasonOwnWordsV1_(why).match(PORTAL_REASON_LETTERS_V1) || []).length;
 }
 /** '' when the reason is the decider's own words, at least the minimum long;
  *  otherwise the refusal. typeWhy is the action's own 'Type why ...' line. */
@@ -7765,7 +7897,8 @@ function signoffReasonProblemV1_(why, typeWhy) {
   var raw = String(why == null ? '' : why);
   var visible = raw.replace(PORTAL_REASON_INVISIBLE_V1, '');
   var own = reasonOwnWordsV1_(raw);
-  if (!own && visible.indexOf(PORTAL_OVERRIDE_MARKER) >= 0) {
+  var letters = reasonLetterCountV1_(raw);
+  if (!own && overrideMarkedV1_(raw)) {
     return 'Your reason is only the ' + PORTAL_OVERRIDE_MARKER + ' marker. Type why, in your own ' +
       'words, next to it. It goes on the permanent record in your name. Nothing was written.';
   }
@@ -7774,13 +7907,14 @@ function signoffReasonProblemV1_(why, typeWhy) {
     return 'Your reason has no words in it, only spaces or invisible characters. Type why, in your ' +
       'own words. It goes on the permanent record in your name. Nothing was written.';
   }
-  if (!PORTAL_REASON_WORD_V1.test(own)) {
-    return 'Your reason has no words in it, only punctuation or invisible characters. Type why, in ' +
-      'your own words. It goes on the permanent record in your name. Nothing was written.';
+  if (!letters) {
+    return 'Your reason has no words in it, only punctuation, symbols or invisible characters. Type ' +
+      'why, in your own words. It goes on the permanent record in your name. Nothing was written.';
   }
-  if (own.length < PORTAL_REASON_MIN_V1) {
-    return typeWhy + ' At least ' + PORTAL_REASON_MIN_V1 + ' characters of your own words: the ' +
-      PORTAL_OVERRIDE_MARKER + ' marker, spaces and invisible characters do not count. Nothing was written.';
+  if (letters < PORTAL_REASON_MIN_V1) {
+    return typeWhy + ' At least ' + PORTAL_REASON_MIN_V1 + ' letters or digits of your own words: the ' +
+      PORTAL_OVERRIDE_MARKER + ' marker, punctuation, symbols, spaces and invisible characters do not ' +
+      'count. Nothing was written.';
   }
   return '';
 }
@@ -7795,6 +7929,30 @@ function signoffReasonProblemV1_(why, typeWhy) {
  * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
 var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+
+/* Review F1 (explicit intent). The page says which kind of approval it is
+ * sending, in expect.gate: 'ready' for a plain Approve / Accept, which it
+ * offers only where the gate opened with no override, and 'override' for
+ * Approve as override, whose reason the page sends with the canonical marker
+ * in front (the person does not type it). With 'ready', the approval is never
+ * an override, whatever the reason holds: if the gate no longer opens, the
+ * request has changed since the page read it (the rule V refusal, so the page
+ * reads the desk again). With 'override', it is an override and the marker is
+ * stored in canonical form. A call without expect.gate (an older page) is an
+ * override exactly when its reason carries the bracketed marker. */
+function signoffGateIntentV1_(expect) {
+  if (!expect || typeof expect !== 'object' || expect.gate == null || expect.gate === '') return '';
+  var g = String(expect.gate).trim().toLowerCase();
+  if (g === 'ready' || g === 'override') return g;
+  throw new Error('This screen sent an approval of a kind the portal does not know. ' + PORTAL_SIGNOFF_RELOAD_V1);
+}
+/** Whether an approval with this intent ('ready', 'override' or '') and
+ *  reason is an override. */
+function signoffIsOverrideV1_(intent, why) {
+  if (intent === 'override') return true;
+  if (intent === 'ready') return false;
+  return overrideMarkedV1_(why);
+}
 
 /** Trim, NBSP to space, the invisible characters a paste or a mis-decoded
  *  export leaves (U+200B-U+200D, U+FEFF, U+00C2) removed, runs of space
@@ -7861,6 +8019,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   if (!signoffExpectGivenV1_(expect)) {
     throw new Error('This screen did not say which request it was showing. ' + PORTAL_SIGNOFF_RELOAD_V1);
   }
+  // Review F1: what kind of approval the page sent (expect.gate), and so
+  // whether this is an override. An override is stored with one canonical
+  // marker in front (P6a); a plain approval is stored as typed.
+  var intent = decision === 'Approve sign-off' ? signoffGateIntentV1_(expect) : '';
+  if (decision === 'Approve sign-off' && signoffIsOverrideV1_(intent, why)) why = overrideCanonicalV1_(why);
 
   var t = readTabV1_(PORTAL.TAB.QUEUE);
   if (!t.ok) throw new Error('No queue.');
@@ -7921,9 +8084,9 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   var skill = String(live[t.col['SKILL']] || '').trim();
   var skillId = t.col['SKILL ID'] !== undefined
     ? String(live[t.col['SKILL ID']] || '').trim() : '';
-  if (!trainee) throw new Error('That queue row has no trainee. Nothing was written.');
+  if (!normNameV1_(trainee)) throw new Error('That queue row has no trainee. Nothing was written.');
 
-  var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why);
+  var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
 
   if (!ensureSignoffLogV1_()) {
@@ -8008,12 +8171,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  * Ensures an OPEN queue row on the live tracker, then records Approve sign-off
  * (sign-off log + queue RECORDED + matrix SIGNED OFF).
  */
-/** acceptSkillV1, under the portal lock (B-07). */
-function acceptSkillV1(traineeName, skillId, skillName, reason) {
-  return withPortalWriteLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
+/** acceptSkillV1, under the portal lock (B-07). expect (review F1): the page
+ *  sends { gate: 'ready' } for Accept on tracker and { gate: 'override' } for
+ *  Approve as override; an older page sends nothing (signoffGateIntentV1_). */
+function acceptSkillV1(traineeName, skillId, skillName, reason, expect) {
+  return withPortalWriteLockV1_(function () {
+    return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect);
+  });
 }
 
-function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
+function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect) {
   requireWritableV1_('accept a skill sign-off');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -8023,11 +8190,14 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   var skill = String(skillName || '').trim();
   var sid = String(skillId || '').trim();
   var why = String(reason || '').trim();
-  if (!trainee) throw new Error('Missing trainee.');
-  if (!skill && !sid) throw new Error('Missing skill.');
+  // A name that cleans to '' (blank, spaces, invisible characters only) is no
+  // trainee: it would match every nameless row (P1).
+  if (!normNameV1_(trainee)) throw new Error('Missing trainee.');
+  if (!normNameV1_(skill) && !sid) throw new Error('Missing skill.');
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are accepting this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
+  var intent = signoffGateIntentV1_(expect);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
@@ -8039,14 +8209,16 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   if (!skill && hit) skill = hit.skill;
   if (!sid && hit) sid = hit.skillId || '';
 
-  var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why);
+  var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
-  // (or appended) above is checked against them like any desk decision.
-  return recordSignoffDecisionV1_(ensured.row, why, ensured.requestId, 'Approve sign-off',
-    { trainee: trainee, skill: skill, skillId: sid, requestId: ensured.requestId, requested: '' });
+  // (or appended) above is checked against them like any desk decision. The
+  // page's intent goes with it (review F1).
+  var named = { trainee: trainee, skill: skill, skillId: sid, requestId: ensured.requestId, requested: '' };
+  if (intent) named.gate = intent;
+  return recordSignoffDecisionV1_(ensured.row, why, ensured.requestId, 'Approve sign-off', named);
 }
 
 /** Find or append an OPEN validation-queue row for this trainee + skill. */
@@ -8062,11 +8234,14 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
   var tn = normNameV1_(trainee);
   var sk = normNameV1_(skill);
   var sid = String(skillId || '').trim();
+  // No name joins nothing (P1): a '' key would find, or append beside, the
+  // queue's nameless rows.
+  if (!tn) throw new Error('Missing trainee. Nothing was written.');
   var found = null;
   queue.rows.forEach(function (r, i) {
     if (found) return;
     if (String(r[queue.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
-    if (normNameV1_(r[queue.col['TRAINEE']]) !== tn) return;
+    if (!sameNameV1_(r[queue.col['TRAINEE']], trainee)) return;
     var idHit = sid && queue.col['SKILL ID'] !== undefined &&
       String(r[queue.col['SKILL ID']] || '').trim() === sid;
     var nameHit = sk && normNameV1_(r[queue.col['SKILL']]) === sk;
@@ -8092,7 +8267,7 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
     if (matrix.ok && matrix.col['DOMAIN'] !== undefined) {
       matrix.rows.forEach(function (r) {
         if (domain) return;
-        if (normNameV1_(r[matrix.col['TRAINEE']]) !== tn) return;
+        if (!sameNameV1_(r[matrix.col['TRAINEE']], trainee)) return;
         var idHit = sid && matrix.col['SKILL ID'] !== undefined &&
           String(r[matrix.col['SKILL ID']] || '').trim() === sid;
         var nameHit = sk && normNameV1_(r[matrix.col['SKILL']]) === sk;
@@ -8122,37 +8297,54 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 }
 
 /**
- * Approve without READY FOR VALIDATION needs an explicit override in the
- * reason (R8, SPEC-v20.2 #2; shared rule G). The gate opens only when the
- * skill's matrix READINESS reads READY FOR VALIDATION, normalised, or when the
- * approver typed PORTAL_OVERRIDE_MARKER. Evidence counts never open it: they
- * used to, for a NOT STARTED / IN PROGRESS / blank row whose counts met the
- * catalog minimums, and on the production matrix 36 such rows had counts left
- * over from before the tracker's rebuild with no accepted evidence behind
- * them (Phase 3 D3). The tracker's own gate (evidenceGateProblemV20_2_) has
- * always been READINESS alone, and the two now agree. A tracker hold (NEEDS
- * REVIEW, MORE EVIDENCE REQUIRED, ...) keeps its own message.
+ * Approve without READY FOR VALIDATION needs an explicit override (R8,
+ * SPEC-v20.2 #2; shared rule G). The gate opens only when the skill's matrix
+ * READINESS reads READY FOR VALIDATION, normalised, or for an override: the
+ * page sent intent 'override', or (an older page, no intent) the reason
+ * carries the bracketed PORTAL_OVERRIDE_MARKER (review F1). Evidence counts
+ * never open it: they used to, for a NOT STARTED / IN PROGRESS / blank row
+ * whose counts met the catalog minimums, and on the production matrix 36 such
+ * rows had counts left over from before the tracker's rebuild with no
+ * accepted evidence behind them (Phase 3 D3). The tracker's own gate
+ * (evidenceGateProblemV20_2_) has always been READINESS alone, and the two
+ * now agree. A tracker hold (NEEDS REVIEW, MORE EVIDENCE REQUIRED, ...) keeps
+ * its own message. With intent 'ready' (a plain approval the page offered
+ * because the gate was open when it read the desk) a closed gate is the
+ * rule V refusal instead, saying what the matrix reads now, and no marker in
+ * the reason opens it.
  */
-function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
+function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale, intent) {
   if (decision !== 'Approve sign-off') return '';
-  if (String(rationale).indexOf(PORTAL_OVERRIDE_MARKER) >= 0) return '';
-  var hit = portalGateSkillRowV1_(skillsForV1_(normNameV1_(trainee)), skill, skillId);
+  var kind = intent === 'ready' || intent === 'override' ? intent : '';
+  if (kind === 'override') return '';
+  if (!kind && overrideMarkedV1_(rationale)) return '';
+  var rows = skillsForV1_(normNameV1_(trainee));
+  var hit = portalGateSkillRowV1_(rows, skill, skillId);
+  var ready = kind === 'ready';
+  var changed = function (now) { return PORTAL_SIGNOFF_CHANGED_V1 + ' ' + now; };
   if (!hit) {
     // No matrix row is not a pass, and the evidence log does not stand in for
     // one: nothing calls the skill READY FOR VALIDATION.
+    if (ready) return changed('There is no row for this skill on ' + PORTAL.TAB.SKILLS + ' now.');
     return 'There is no row for this skill on ' + PORTAL.TAB.SKILLS + ', so nothing calls it ' +
       'READY FOR VALIDATION. Rebuild the matrix in the tracker first, or type ' +
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
   }
   var readiness = String(hit.readiness || '').trim();
   if (portalReadinessReadyV1_(readiness)) {
-    if (!portalSignoffCellSignedV1_(hit)) return '';
-    // READY, but the SIGN-OFF cell already reads SIGNED OFF: approving is a
-    // second permanent sign-off, treated as plain SIGNED OFF is (override).
-    return 'The matrix already shows this skill SIGNED OFF (its SIGN-OFF column reads "' +
-      String(hit.signoff || 'SIGNED OFF').trim() + '"), so approving it again would be a ' +
-      'second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER + ' in your reason if you are ' +
-      'overruling it. Nothing was written.';
+    var signedRow = portalGateSignedRowV1_(hit, rows);
+    if (!signedRow) return '';
+    // READY, but a SIGN-OFF cell is filled in (this row's, or another row of
+    // this trainee with the same SKILL ID): approving is a second permanent
+    // sign-off, treated as plain SIGNED OFF is (override).
+    if (ready) return changed('The matrix now shows this skill SIGNED OFF (' + portalSignedWhyV1_(signedRow, hit) + ').');
+    return 'The matrix already shows this skill SIGNED OFF (' + portalSignedWhyV1_(signedRow, hit) +
+      '), so approving it again would be a second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER +
+      ' in your reason if you are overruling it. Nothing was written.';
+  }
+  if (ready) {
+    return changed('The matrix does not call this READY FOR VALIDATION now: it reads "' +
+      (readiness || 'blank') + '".');
   }
   if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
@@ -8194,19 +8386,67 @@ function portalGateSkillRowV1_(skills, skill, skillId) {
   return null;
 }
 
-/** The SIGN-OFF cell of a matrix row already reads SIGNED OFF (normalised). */
+/** The SIGN-OFF cell of a matrix row is filled in. Any non-blank value
+ *  (normalised: invisible characters and spaces alone are blank) counts as
+ *  signed off for the gate - SIGNED OFF, SIGNED-OFF, YES, 'Signed Off
+ *  2026-01-02' alike - so an unusual spelling fails closed and needs the
+ *  override, never a second plain approval (P6d). The one exception (review
+ *  F3) is EXPIRED, exactly (trimmed, any case): the tracker's rebuild writes
+ *  it, with READINESS READY FOR VALIDATION, to ask for a revalidation, and
+ *  the tracker's gate (evidenceGateProblemV20_2_) takes a plain approval for
+ *  it. So does the portal's. */
 function portalSignoffCellSignedV1_(row) {
   if (!row) return false;
-  if (row.signoff !== undefined) return signoffMatchNormV1_(row.signoff) === 'signed off';
+  if (row.signoff !== undefined) {
+    return signoffMatchNormV1_(row.signoff) !== '' && !portalSignoffExpiredV1_(row.signoff);
+  }
   return !!row.signed;
+}
+/** SIGN-OFF reads EXPIRED (trimmed, any case): the tracker's revalidation state. */
+function portalSignoffExpiredV1_(v) {
+  return String(v == null ? '' : v).trim().toUpperCase() === 'EXPIRED';
+}
+/** A matrix row the gate treats as signed off: its SIGN-OFF cell is filled
+ *  in, or its READINESS reads SIGNED OFF. */
+function portalGateRowSignedV1_(row) {
+  return !!row && (portalSignoffCellSignedV1_(row) || signoffMatchNormV1_(row.readiness) === 'signed off');
+}
+/** The row that makes this skill signed off for the gate, or null: the row
+ *  itself when its SIGN-OFF cell is filled in, else another row of the same
+ *  trainee (rows: their skillsForV1_ rows) with the same SKILL ID that is
+ *  signed off. Two rows of one trainee and one SKILL ID count as signed off
+ *  if either is (P6d). */
+function portalGateSignedRowV1_(row, rows) {
+  if (!row) return null;
+  if (portalSignoffCellSignedV1_(row)) return row;
+  var sid = String(row.skillId == null ? '' : row.skillId).trim();
+  if (!sid) return null;
+  var list = rows || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] === row) continue;
+    if (String(list[i].skillId == null ? '' : list[i].skillId).trim() !== sid) continue;
+    if (portalGateRowSignedV1_(list[i])) return list[i];
+  }
+  return null;
+}
+/** Words for why the gate reads a skill as signed off. */
+function portalSignedWhyV1_(signedRow, row) {
+  if (signedRow === row || !row) {
+    return 'its SIGN-OFF column reads "' + String(signedRow.signoff == null ? '' : signedRow.signoff).trim() + '"';
+  }
+  var cell = String(signedRow.signoff == null ? '' : signedRow.signoff).trim();
+  return 'another row for SKILL ID ' + String(row.skillId).trim() + ' reads ' +
+    (portalSignoffCellSignedV1_(signedRow) ? 'SIGN-OFF "' + cell + '"'
+                                           : 'READINESS "' + String(signedRow.readiness || '').trim() + '"');
 }
 
 /** Whether the approval gate opens for this matrix row with no override:
- *  READINESS reads READY FOR VALIDATION and the SIGN-OFF cell does not already
- *  read SIGNED OFF. The page offers Accept / 'Ready to accept' / a plain
- *  Approve only when this is true, so it never offers what the server refuses. */
-function portalSkillGateReadyV1_(row) {
-  return !!row && portalReadinessReadyV1_(row.readiness) && !portalSignoffCellSignedV1_(row);
+ *  READINESS reads READY FOR VALIDATION and no SIGN-OFF cell is filled in
+ *  (this row's, or another row of the same SKILL ID: rows, when given). The
+ *  page offers Accept / 'Ready to accept' / a plain Approve only when this is
+ *  true, so it never offers what the server refuses. */
+function portalSkillGateReadyV1_(row, rows) {
+  return !!row && portalReadinessReadyV1_(row.readiness) && !portalGateSignedRowV1_(row, rows);
 }
 
 /** The gate's view of one desk card's skill, for the page: the matrix row it
@@ -8221,11 +8461,15 @@ function portalGateStateV1_(trainee, skill, skillId, memo) {
     if (memo) memo[norm] = rows;
   }
   var hit = rows ? portalGateSkillRowV1_(rows, skill, skillId) : null;
+  var signedRow = hit ? portalGateSignedRowV1_(hit, rows) : null;
   return {
     matrixRow: !!hit,
     readiness: hit ? String(hit.readiness == null ? '' : hit.readiness).trim() : '',
     signoff: hit ? String(hit.signoff == null ? '' : hit.signoff).trim() : '',
-    gateReady: portalSkillGateReadyV1_(hit)
+    // The gate reads this skill as signed off (P6d), and in which words.
+    gateSigned: !!signedRow,
+    gateSignedWhy: signedRow ? portalSignedWhyV1_(signedRow, hit) : '',
+    gateReady: portalSkillGateReadyV1_(hit, rows)
   };
 }
 
@@ -8283,63 +8527,142 @@ function evidenceEventDateV1_(ev, r) {
   return null;
 }
 
+/* ---------------------------------------------------------------- *
+ *  Evidence counts: the tracker's own (cleanup P9, P10)
+ *
+ *  "Sync matrix from evidence" writes what the tracker's matrix rebuild
+ *  (computeSkillMatrixV20_8_, tracker/40_skills.gs) would write, read the
+ *  way it reads 19 SKILL EVIDENCE LOG:
+ *   - a row belongs to the trainee whose cleaned name it carries, or, when
+ *     the log has a PERSON ID column and the row a PERSON ID that 90 PERSON
+ *     REGISTRY gives a TRAINEE name for, to that name; and to the skill whose
+ *     SKILL ID it carries (trimmed). No skill-name match: the tracker has none.
+ *   - it counts only when VALIDATION RESULT is exactly 'ACCEPTED'. A blank
+ *     result, 'LEGACY IMPORT ...', 'REJECTED : ...' and anything else do not.
+ *   - successful: OUTCOME exactly 'Successful' and STAGE exactly 'P' or 'I';
+ *     independent: STAGE 'I'. A blank OUTCOME or STAGE does not count.
+ *   - distinct dates: SHIFT DATE days (America/New_York) of the successful
+ *     rows; distinct FTOs: their FTO cells, trimmed, as written.
+ *   - STAGE: the highest stage (O < A < P < I) on an accepted 'Successful'
+ *     row; only when there is none, the highest on a LEGACY IMPORT row.
+ *   - LAST DATE: the SHIFT DATE of the latest accepted row (any outcome),
+ *     else of the latest LEGACY IMPORT row.
+ *  It used to count every row when VALIDATION RESULT was missing, blank and
+ *  LEGACY IMPORT rows, a blank OUTCOME (as Successful) or STAGE (as P), rows
+ *  matched by skill name, and dates from EVENT DATE or TIMESTAMP.
+ * ---------------------------------------------------------------- */
+/** The columns the count reads. Without any one of them nothing can be
+ *  counted the tracker's way: the counts are unknown (null), never zero. */
+var EVIDENCE_COUNT_COLUMNS_V1 = ['TRAINEE', 'SKILL ID', 'SHIFT DATE', 'FTO', 'STAGE', 'OUTCOME', 'VALIDATION RESULT'];
+function evidenceCountMissingV1_(ev) {
+  return EVIDENCE_COUNT_COLUMNS_V1.filter(function (h) { return ev.col[h] === undefined; });
+}
+function evidenceCellV1_(r, ev, h) {
+  var v = ev.col[h] === undefined ? '' : r[ev.col[h]];
+  return v == null ? '' : v;
+}
+/** VALIDATION RESULT is exactly 'ACCEPTED' (the tracker compares the cell as
+ *  written: String(r[18]) === 'ACCEPTED'). */
 function evidenceAcceptedV1_(r, ev) {
-  if (ev.col['VALIDATION RESULT'] === undefined) return true;
-  var v = String(r[ev.col['VALIDATION RESULT']] || '').trim();
-  if (!v) return true;
-  return v === 'ACCEPTED' || v.indexOf('LEGACY IMPORT') === 0;
+  if (ev.col['VALIDATION RESULT'] === undefined) return false;
+  return String(evidenceCellV1_(r, ev, 'VALIDATION RESULT')) === 'ACCEPTED';
+}
+/** A 'LEGACY IMPORT ...' row: never counted; it gives STAGE and LAST DATE
+ *  only when no accepted row does. */
+function evidenceLegacyV1_(r, ev) {
+  return String(evidenceCellV1_(r, ev, 'VALIDATION RESULT')).indexOf('LEGACY IMPORT') === 0;
+}
+/** The tracker's stage order (stageRankV19_): '' < O < A < P < I, any case. */
+function evidenceStageRankV1_(stage) {
+  return { '': 0, O: 1, A: 2, P: 3, I: 4 }[String(stage || '').toUpperCase()] || 0;
+}
+/** The tracker's day key for a SHIFT DATE (dateKeyV19_): '' when not a date. */
+function evidenceDayKeyV1_(v) {
+  if (!(v instanceof Date) || isNaN(v.getTime())) return '';
+  try { return Utilities.formatDate(v, 'America/New_York', 'yyyy-MM-dd'); }
+  catch (e) { return v.getFullYear() + '-' + (v.getMonth() + 1) + '-' + v.getDate(); }
+}
+/** The tracker's latest row by one column (latestByTimestampV19_, a stable
+ *  sort by dateMsV19_, latest first): the first row, in log order, holding
+ *  the latest date, a cell that is not a date reading as 0; null when there
+ *  are none. It starts from "no row yet", not from a date, so a date before
+ *  1970 (negative milliseconds), or a time of day that Sheets reads back as
+ *  1899-12-30, is picked as the tracker picks it (review F4). */
+function evidenceLatestV1_(rows, ev, h) {
+  var best = null, bestMs = 0;
+  rows.forEach(function (r) {
+    var v = evidenceCellV1_(r, ev, h);
+    var ms = v instanceof Date && !isNaN(v.getTime()) ? v.getTime() : 0;
+    if (best === null || ms > bestMs) { best = r; bestMs = ms; }
+  });
+  return best;
+}
+/** PERSON ID -> cleaned TRAINEE name from 90 PERSON REGISTRY, as the tracker
+ *  builds it for the rebuild (TYPE exactly 'TRAINEE'; NORMALIZED NAME, else
+ *  DISPLAY NAME). {} when the registry cannot be read. */
+function evidenceTraineeByPersonIdV1_() {
+  var out = {};
+  try {
+    var t = readTabV1_(PERSON_REGISTRY_TAB_V1);
+    if (!t.ok || t.col['PERSON ID'] === undefined) return out;
+    t.rows.forEach(function (r) {
+      var id = String(r[t.col['PERSON ID']] || '').trim();
+      if (!id) return;
+      if ((t.col['TYPE'] === undefined ? '' : String(r[t.col['TYPE']] || '').trim()) !== 'TRAINEE') return;
+      var norm = (t.col['NORMALIZED NAME'] === undefined ? '' : String(r[t.col['NORMALIZED NAME']] || '').trim()) ||
+        (t.col['DISPLAY NAME'] === undefined ? '' : normNameV1_(r[t.col['DISPLAY NAME']]));
+      if (norm) out[id] = normNameV1_(norm);
+    });
+  } catch (e) {}
+  return out;
 }
 
 /**
- * Aggregate successful evidence for one trainee + skill from the log.
- * Mirrors the tracker's matrix counters enough for desk sync / gates.
+ * The tracker's counts for one trainee + SKILL ID (above), or null when they
+ * cannot be told: no log, a column the count reads is missing, a name that
+ * cleans to '' (P1), or no SKILL ID. A caller treats null as "could not
+ * count", never as zero. `skill` is not used to match rows (P10).
  */
 function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
-  if (!ev.ok || ev.col['TRAINEE'] === undefined) return null;
-  var tn = normNameV1_(trainee);
-  var sk = normNameV1_(skill);
-  var sid = String(skillId || '').trim();
-  var successful = [];
+  if (!ev.ok || evidenceCountMissingV1_(ev).length) return null;
+  var want = normNameV1_(trainee);
+  var sid = String(skillId == null ? '' : skillId).trim();
+  // No name counts nobody's evidence, not the nameless rows (P1); no SKILL ID
+  // is no key the tracker would count under.
+  if (!want || !sid) return null;
+  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : {};
+  var accepted = [], legacy = [];
   ev.rows.forEach(function (r) {
-    if (normNameV1_(r[ev.col['TRAINEE']]) !== tn) return;
-    if (!evidenceAcceptedV1_(r, ev)) return;
-    var idHit = sid && ev.col['SKILL ID'] !== undefined &&
-      String(r[ev.col['SKILL ID']] || '').trim() === sid;
-    var nameHit = ev.col['SKILL'] !== undefined &&
-      normNameV1_(r[ev.col['SKILL']]) === sk;
-    if (!idHit && !nameHit) return;
-    var outcome = ev.col['OUTCOME'] !== undefined
-      ? String(r[ev.col['OUTCOME']] || '').trim() : 'Successful';
-    if (outcome && outcome !== 'Successful') return;
-    var stage = ev.col['STAGE'] !== undefined
-      ? String(r[ev.col['STAGE']] || '').trim().toUpperCase() : 'P';
-    if (stage && stage !== 'P' && stage !== 'I') return;
-    successful.push({
-      stage: stage || 'P',
-      when: evidenceEventDateV1_(ev, r),
-      fto: ev.col['FTO'] !== undefined ? String(r[ev.col['FTO']] || '').trim() : ''
-    });
+    var pid = ev.col['PERSON ID'] !== undefined ? String(r[ev.col['PERSON ID']] || '').trim() : '';
+    var who = (pid && byPid[pid]) || normNameV1_(r[ev.col['TRAINEE']]);
+    if (!who || who !== want) return;
+    if (String(evidenceCellV1_(r, ev, 'SKILL ID')).trim() !== sid) return;
+    if (evidenceAcceptedV1_(r, ev)) accepted.push(r);
+    else if (evidenceLegacyV1_(r, ev)) legacy.push(r);
   });
-  if (!successful.length) return { successful: 0, independent: 0, distinctDates: 0, distinctFtos: 0, lastDate: null, stage: '' };
-  var dates = {}, ftos = {}, indep = 0, stage = '', last = null;
-  successful.forEach(function (e) {
-    if (e.stage === 'I') indep++;
-    if (e.stage === 'I' || e.stage === 'P') {
-      if (!stage || (e.stage === 'I' && stage !== 'I')) stage = e.stage;
-    }
-    if (e.when) {
-      dates[e.when.toDateString()] = true;
-      if (!last || e.when > last) last = e.when;
-    }
-    if (e.fto) ftos[normNameV1_(e.fto)] = true;
+  var stageOf = function (r) { return String(evidenceCellV1_(r, ev, 'STAGE')); };
+  var progress = accepted.filter(function (r) { return String(evidenceCellV1_(r, ev, 'OUTCOME')) === 'Successful'; });
+  var successful = progress.filter(function (r) { return stageOf(r) === 'P' || stageOf(r) === 'I'; });
+  var stage = '';
+  progress.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
+  if (!stage) {
+    legacy.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
+  }
+  var last = evidenceLatestV1_(accepted.length ? accepted : legacy, ev, 'SHIFT DATE');
+  var days = {}, ftos = {};
+  successful.forEach(function (r) {
+    var k = evidenceDayKeyV1_(evidenceCellV1_(r, ev, 'SHIFT DATE'));
+    if (k) days[k] = true;
+    var f = String(evidenceCellV1_(r, ev, 'FTO') || '').trim();
+    if (f) ftos[f] = true;
   });
   return {
     successful: successful.length,
-    independent: indep,
-    distinctDates: Object.keys(dates).length,
+    independent: successful.filter(function (r) { return stageOf(r) === 'I'; }).length,
+    distinctDates: Object.keys(days).length,
     distinctFtos: Object.keys(ftos).length,
-    lastDate: last,
+    lastDate: last ? evidenceCellV1_(last, ev, 'SHIFT DATE') || null : null,
     stage: stage
   };
 }
@@ -8412,11 +8735,17 @@ function appendSignoffLogV1_(f) {
   t.sheet.appendRow(row);
 }
 
-/** The 90 PERSON REGISTRY PERSON ID of a signed-in account, or ''.
- *  Exactly one active row (ACTIVE not 'N', as the tracker's
- *  loadRegistryV20_1_ reads it) whose EMAIL is this address, case-insensitive.
- *  No registry, no match, or more than one active row with the address (one
- *  production address is on a LEADER row and an FTO row): '' - a decision is
+/** The 90 PERSON REGISTRY PERSON ID of a signed-in account, or '' (the
+ *  CONTRACT 'DECIDED BY PERSON ID' note, cleanup P3 / P8b): exactly one
+ *  ACTIVE row has this EMAIL (trimmed, any case) - rows are counted, not
+ *  distinct ids - and that row's PERSON ID is non-blank. ACTIVE is the
+ *  identity rule of the tracker's loadRegistryV20_1_: 'N' or 'No' (any case,
+ *  trimmed, invisible characters removed) is inactive; a blank cell, or no
+ *  ACTIVE column, is active. (The Medical Director rule K2 reads ACTIVE
+ *  differently - blank / y / yes only - and is not this function.) No
+ *  registry, no such row, more than one (one production address is on a
+ *  LEADER row and an FTO row, even when they share a PERSON ID), or a blank
+ *  PERSON ID: '' - the caller writes the email instead, and a decision is
  *  never credited to a guessed person. Read only. */
 var PORTAL_REGISTRY_TAB_V1 = '90 PERSON REGISTRY';
 function registryPersonIdForEmailV1_(email) {
@@ -8425,16 +8754,20 @@ function registryPersonIdForEmailV1_(email) {
   var t;
   try { t = readTabV1_(PORTAL_REGISTRY_TAB_V1); } catch (eR) { return ''; }
   if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
-  var ids = [];
-  t.rows.forEach(function (r) {
-    if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return;
-    if (t.col['ACTIVE'] !== undefined &&
-        String(r[t.col['ACTIVE']] == null || r[t.col['ACTIVE']] === '' ? 'Y' : r[t.col['ACTIVE']])
-          .trim().toUpperCase() === 'N') return;
-    var id = String(r[t.col['PERSON ID']] == null ? '' : r[t.col['PERSON ID']]).trim();
-    if (id && ids.indexOf(id) < 0) ids.push(id);
+  var hits = t.rows.filter(function (r) {
+    if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
+    return t.col['ACTIVE'] === undefined || registryRowActiveV1_(r[t.col['ACTIVE']]);
   });
-  return ids.length === 1 ? ids[0] : '';
+  return hits.length === 1
+    ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
+}
+
+/** A 90 PERSON REGISTRY ACTIVE cell, read as the tracker's
+ *  loadRegistryV20_1_ reads it: 'N' or 'No' is inactive, anything else
+ *  (a blank cell included) is active. */
+function registryRowActiveV1_(v) {
+  return !/^(n|no)$/i.test(String(v == null ? '' : v).replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .replace(/\u00A0/g, ' ').trim());
 }
 
 /**
@@ -8447,15 +8780,16 @@ function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy
   if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return 0;
   var norm = normNameV1_(trainee);
   var skillNorm = normNameV1_(skill);
+  if (!norm) return 0;                       // no name touches no row (P1)
   var by = String(decidedBy || '').trim();
   var when = decisionDate instanceof Date ? decisionDate : new Date();
   var note = String(rationale || '').trim().slice(0, 240);
   var touched = 0;
   t.rows.forEach(function (r, i) {
-    if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
+    if (!sameNameV1_(r[t.col['TRAINEE']], trainee)) return;
     var idHit = skillId && t.col['SKILL ID'] !== undefined &&
       String(r[t.col['SKILL ID']] || '').trim() === skillId;
-    var nameHit = normNameV1_(r[t.col['SKILL']]) === skillNorm;
+    var nameHit = !!skillNorm && normNameV1_(r[t.col['SKILL']]) === skillNorm;
     if (!idHit && !nameHit) return;
     var row = t.firstDataRow + i;
     function setCol(name, value) {
@@ -8515,7 +8849,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   }
   var who = String(traineeName || '').trim();
   var text = String(note || '').trim();
-  if (!who) throw new Error('Pick a trainee.');
+  if (!normNameV1_(who)) throw new Error('Pick a trainee.');   // a name that cleans to '' is none (P1)
   if (text.length < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
@@ -8523,13 +8857,15 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   var rec = null;
   try {
     traineesV1_().forEach(function (t) {
-      if (!rec && normNameV1_(t.name) === normNameV1_(who) && !t.closed) rec = t;
+      if (!rec && sameNameV1_(t.name, who) && !t.closed) rec = t;
     });
   } catch (e) {}
   if (!rec) throw new Error('No active trainee named "' + who + '".');
 
   if (viewer.role === PORTAL.ROLE.FTO) {
-    if (normNameV1_(rec.fto) !== normNameV1_(viewer.name)) {
+    // sameNameV1_: a trainee with no FTO is nobody's line, not the line of an
+    // officer whose name also cleans to '' (P1).
+    if (!sameNameV1_(rec.fto, viewer.name)) {
       throw new Error(rec.name + ' is not on your line. Only their assigned FTO or Division can file coaching.');
     }
   }
@@ -8680,7 +9016,7 @@ function assignFtoUnlockedV1_(traineeName, ftoName) {
 function seedSkillMatrixForTraineeV1_(traineeName, level) {
   var out = { ok: false, added: 0, why: '' };
   var name = String(traineeName || '').trim();
-  if (!name) { out.why = 'no name'; return out; }
+  if (!normNameV1_(name)) { out.why = 'no name'; return out; }   // cleans to '': no trainee (P1)
 
   var matrix = readTabV1_(PORTAL.TAB.SKILLS);
   if (!matrix.ok) { out.why = 'no skills matrix'; return out; }
@@ -8694,12 +9030,12 @@ function seedSkillMatrixForTraineeV1_(traineeName, level) {
 
   var have = {};
   matrix.rows.forEach(function (r) {
-    if (normNameV1_(r[matrix.col['TRAINEE']]) !== normNameV1_(name)) return;
+    if (!sameNameV1_(r[matrix.col['TRAINEE']], name)) return;
     var sid = matrix.col['SKILL ID'] !== undefined
       ? String(r[matrix.col['SKILL ID']] || '').trim() : '';
-    var sk = String(r[matrix.col['SKILL']] || '').trim();
+    var sk = normNameV1_(r[matrix.col['SKILL']]);
     if (sid) have['id:' + sid] = true;
-    if (sk) have['sk:' + normNameV1_(sk)] = true;
+    if (sk) have['sk:' + sk] = true;
   });
 
   var lvl = String(level || '').toLowerCase();
@@ -8825,6 +9161,7 @@ function refreshValidationQueueUnlockedV1_() {
   queue.rows.forEach(function (r) {
     if (String(r[queue.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
     var tn = normNameV1_(r[queue.col['TRAINEE']]);
+    if (!tn) return;                         // a nameless OPEN row is nobody's request (P1)
     var sid = queue.col['SKILL ID'] !== undefined
       ? String(r[queue.col['SKILL ID']] || '').trim() : '';
     var sk = normNameV1_(r[queue.col['SKILL']]);
@@ -8843,15 +9180,16 @@ function refreshValidationQueueUnlockedV1_() {
     var readiness = String(r[matrix.col['READINESS']] || '').trim();
     if (!QUALIFY[readiness]) return;
     var trainee = String(r[matrix.col['TRAINEE']] || '').trim();
-    if (!trainee) return;
+    var tn = normNameV1_(trainee);
+    if (!tn) return;                         // cleans to '': no trainee, no request (P1)
     var skill = matrix.col['SKILL'] !== undefined
       ? String(r[matrix.col['SKILL']] || '').trim() : '';
     var skillId = matrix.col['SKILL ID'] !== undefined
       ? String(r[matrix.col['SKILL ID']] || '').trim() : '';
-    if (!skill && !skillId) return;
-    var tn = normNameV1_(trainee);
+    var skn = normNameV1_(skill);
+    if (!skn && !skillId) return;
     var idKey = skillId ? tn + '||' + skillId : '';
-    var nameKey = skill ? tn + '||' + normNameV1_(skill) : '';
+    var nameKey = skn ? tn + '||' + skn : '';
     if ((idKey && open[idKey]) || (nameKey && open[nameKey])) return;
 
     var lastDate = matrix.col['LAST DATE'] !== undefined
@@ -8924,11 +9262,26 @@ function syncMatrixFromEvidenceUnlockedV1_() {
   if (matrix.col['TRAINEE'] === undefined) {
     throw new Error('The matrix is missing TRAINEE. Nothing was written.');
   }
+  // P9, P10: the counts are the tracker's (evidenceCountsForSkillV1_). Without
+  // a column the count reads (TRAINEE, SKILL ID, SHIFT DATE, FTO, STAGE,
+  // OUTCOME, VALIDATION RESULT) no skill can be counted, so nothing is
+  // written: no counts, no queue rows. Not zero, and not "nothing needed".
+  var missing = evidenceCountMissingV1_(ev);
+  if (missing.length) {
+    throw new Error(PORTAL.TAB.EVIDENCE + ' has no ' + missing.join(', ') + ' column' +
+      (missing.length === 1 ? '' : 's') + ', so the portal cannot count the evidence the way the tracker ' +
+      'does (' + (missing.indexOf('VALIDATION RESULT') >= 0 ? 'which evidence the tracker accepted cannot be told'
+        : 'the tracker reads ' + (missing.length === 1 ? 'it' : 'them')) + ') and could not count any skill. ' +
+      'Nothing was written: no counts, no queue rows. Put the header' + (missing.length === 1 ? '' : 's') +
+      ' back on row ' + PORTAL.HEADER_ROW + ' of ' + PORTAL.TAB.EVIDENCE + ', then try again.');
+  }
 
   var updated = 0;
+  var unknown = 0;          // P9: rows whose counts could not be read (null): nothing written to them
+  var unsupported = 0;      // P9: rows showing counts that no ACCEPTED row supports: left for the rebuild
   matrix.rows.forEach(function (r, i) {
     var trainee = String(r[matrix.col['TRAINEE']] || '').trim();
-    if (!trainee) return;
+    if (!normNameV1_(trainee)) return;       // cleans to '': no trainee to recount (P1)
     var readiness = matrix.col['READINESS'] !== undefined
       ? String(r[matrix.col['READINESS']] || '').trim() : '';
     var signoff = matrix.col['SIGN-OFF'] !== undefined
@@ -8941,8 +9294,18 @@ function syncMatrixFromEvidenceUnlockedV1_() {
       ? String(r[matrix.col['SKILL ID']] || '').trim() : '';
     if (!skill && !skillId) return;
 
+    // No SKILL ID: the tracker keys evidence on it, so this row cannot be
+    // counted (null below) and is reported, not matched by skill name (P10).
     var counts = evidenceCountsForSkillV1_(trainee, skill, skillId);
-    if (!counts || !counts.successful) return;
+    if (!counts) { unknown++; return; }     // could not count: write nothing, say so below
+    if (!counts.successful) {
+      // No ACCEPTED successful row. Left as it is (as before), but said: a
+      // count here rested on rows the tracker does not count.
+      if (['SUCCESSFUL REPS', 'INDEPENDENT REPS', 'DISTINCT DATES', 'DISTINCT FTOS'].some(function (h) {
+        return matrix.col[h] !== undefined && Number(r[matrix.col[h]]) > 0;
+      })) unsupported++;
+      return;
+    }
 
     var row = matrix.firstDataRow + i;
     var wrote = false;
@@ -8981,8 +9344,20 @@ function syncMatrixFromEvidenceUnlockedV1_() {
     queueMsg = 'Queue refresh skipped: ' + String(eQ.message || eQ);
   }
 
+  var notes = '';
+  if (unknown) {
+    notes += unknown + ' matrix row' + (unknown === 1 ? '' : 's') + ' could not be counted from the ' +
+      'evidence log, so nothing was written to ' + (unknown === 1 ? 'it' : 'them') + '. ';
+  }
+  if (unsupported) {
+    notes += unsupported + ' matrix row' + (unsupported === 1 ? ' shows' : 's show') + ' counts that no ACCEPTED ' +
+      'row on the evidence log supports; ' + (unsupported === 1 ? 'it was' : 'they were') + ' left as ' +
+      (unsupported === 1 ? 'it is' : 'they are') + ' for the tracker\'s matrix rebuild. ';
+  }
+
   auditRequiredV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
-    updated + ' row(s) recounted, readiness untouched, queue +' + added,
+    updated + ' row(s) recounted, readiness untouched, queue +' + added +
+    (unknown ? ', ' + unknown + ' not countable' : '') + (unsupported ? ', ' + unsupported + ' unsupported left' : ''),
     updated + ' matrix row(s) were recounted from the evidence log.');
 
   return {
@@ -8990,10 +9365,13 @@ function syncMatrixFromEvidenceUnlockedV1_() {
     updated: updated,
     markedReady: 0,
     queueAdded: added,
+    notCounted: unknown,
+    unsupported: unsupported,
     message: (updated
       ? ('Recounted ' + updated + ' matrix row' + (updated === 1 ? '' : 's') +
-         ' from the evidence log. ')
-      : 'No matrix rows needed a recount from the evidence log. ') +
+         ' from the evidence log (ACCEPTED rows only). ')
+      : (unknown || unsupported ? 'No matrix row was recounted. '
+                                : 'No matrix rows needed a recount from the evidence log. ')) + notes +
       'Readiness is left to the tracker\'s matrix rebuild. ' + queueMsg
   };
 }
@@ -9075,6 +9453,73 @@ function findTraineeOnMasterV1_(name) {
   return hits.length ? hits[0] : null;
 }
 
+/** Cleanup P8a (CONTRACT "Master STATUS", lead, revised): a WRITE GUARD.
+ *  Rule K1 and every release-key computation keep reading PROGRAM STATUS as
+ *  the cell reads (traineeRowsV1_ `closed`, releaseRowActiveV1_; vectors
+ *  V60, V84, V86 unchanged). Advance, release and close also refuse, writing
+ *  nothing, when the row they would write, or another 01 TRAINEE MASTER row
+ *  of this book with the same cleaned name (releaseNormV1_), has a STATUS
+ *  that reads active as the cell reads but closed once the invisible
+ *  characters U+200B-U+200D, U+2060, U+FEFF, U+00C2 and U+00AD are removed
+ *  (U+00A0 read as a space): 'Clo' + U+200B + 'sed'. Such a row beside an
+ *  old 'Closed / Released' row would otherwise be "the one active row" and be
+ *  cleared on the strength of its keys. The words are the tracker's
+ *  (statusHidesInactiveV20_8_ / hiddenStatusReasonV20_8_, tracker/10_identity.gs). */
+var LIFECYCLE_CLOSED_RE_V1 = /closed|released|cleared|independent|withdraw|archiv/i;
+var LIFECYCLE_INVISIBLE_RE_V1 = /[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+function lifecycleStatusHidesClosedV1_(status) {
+  var raw = String(status == null ? '' : status);
+  if (LIFECYCLE_CLOSED_RE_V1.test(raw)) return false;
+  return LIFECYCLE_CLOSED_RE_V1.test(raw.replace(LIFECYCLE_INVISIBLE_RE_V1, '').replace(/\u00A0/g, ' '));
+}
+/** The WRITE HOLD (the tracker's masterStatusWriteHoldV20_8_): null when
+ *  advance, release or close may write, else { rows, single, reason }. rows
+ *  are the 01 TRAINEE MASTER rows of this book with rec's cleaned name
+ *  (releaseNormV1_), rec's own row included, whose STATUS hides a closed
+ *  word; single is true when the name is on one master row only. It applies
+ *  to a name on one row too. READ-ONLY. */
+function lifecycleWriteHoldV1_(rec) {
+  if (!rec) return null;
+  var want = releaseNormV1_(rec.name);
+  var mine = [], rows = [];
+  function see(row, status) {
+    if (!row || mine.indexOf(row) >= 0) return;
+    mine.push(row);
+    if (lifecycleStatusHidesClosedV1_(status)) rows.push(row);
+  }
+  if (rec.row && !rec.from) see(rec.row, rec.status);
+  if (want) {
+    traineeRowsV1_().forEach(function (t) {
+      if (t.from || releaseNormV1_(t.name) !== want) return;
+      see(t.row, t.status);
+    });
+  }
+  if (!rows.length) return null;
+  rows.sort(function (x, y) { return x - y; });
+  var single = mine.length === 1;
+  return { rows: rows, single: single, reason: lifecycleHiddenStatusReasonV1_(rows, single) };
+}
+/** The tracker's words (hiddenStatusReasonV20_8_), then the portal's
+ *  "Nothing was written." The 'ambiguous: ...' opening only when the name is
+ *  on more than one master row. */
+function lifecycleHiddenStatusReasonV1_(rows, single) {
+  return (single ? '' : 'ambiguous: ' + DUAL_RELEASE_DUP_PHRASE_V1 + ', and ') +
+    'PROGRAM STATUS on ' + PORTAL.TAB.MASTER + ' row ' + rows.join(', ') +
+    ' holds an invisible character inside a word that reads closed or cleared, so it cannot be told whether ' +
+    'that row is active. Retype that cell, then try again. Nothing was written.';
+}
+/** Refuses (throws) when the hold applies, after one audit row naming the
+ *  action and the reason, as the tracker logs RELEASE HELD. If that audit row
+ *  cannot be written the refusal says so; the refusal stands either way. */
+function refuseIfStatusInDoubtV1_(rec, action, viewer) {
+  var hold = lifecycleWriteHoldV1_(rec);
+  if (!hold) return;
+  var fail = auditV1_(action + ' HELD : PROGRAM STATUS IN DOUBT', viewer && viewer.email,
+    rec.name + ' | ' + hold.reason);
+  throw new Error(hold.reason + (fail ? '\n\n(The portal could not write its audit entry for this ' +
+    'refusal: ' + fail + '.)' : ''));
+}
+
 /** Round 8b (hard guard). '' when `dual` (dualAuthForV1_) was read from the
  *  very master row a release would write, else why not. A release clears
  *  exactly the row its two keys were judged on, or nothing. */
@@ -9141,6 +9586,10 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
       '). Bring them onto this tracker before advancing.');
   }
+  // P8a write guard, before the closed check (review F8): a name whose rows
+  // include an old closed row and a hidden-closed one is held with the
+  // tracker's reason and audit row, whichever row the lookup found.
+  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already closed / released.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -9229,6 +9678,10 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
+  // P8a write guard, before the closed check (review F8). A name on more than
+  // one master row says that as well (ambiguous: more than one trainee row
+  // matches this name).
+  refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -9344,6 +9797,7 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
+  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);   // P8a write guard, before the closed check (review F8)
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -14824,8 +15278,8 @@ var PORTAL_PAGE_HTML = [
   "    '<div class=\"body\" style=\"padding-left:12px;flex:1\">'+\n",
   "    '<div style=\"display:flex;gap:12px;align-items:flex-start\">'+\n",
   "    '<div style=\"flex:1;min-width:0\">'+\n",
-  "    '<div class=\"lab\" style=\"margin:0\">'+(ready ? 'Ready for your sign-off' : 'Not marked ",
-  "ready for validation')+'</div>'+\n",
+  "    '<div class=\"lab\" style=\"margin:0\">'+(ready ? 'Ready for your sign-off' : gateLabel_(q",
+  "))+'</div>'+\n",
   "    '<div class=\"h\" style=\"font-size:1.44rem;margin-top:2px\">'+esc(q.skill)+'</div>'+\n",
   "    '<div class=\"m\">'+esc(q.trainee)+' &middot; '+(ready ? 'ready ' : 'queued ')+esc(q.sin",
   "ce)+'</div></div>'+\n",
@@ -14874,9 +15328,11 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "function signoffCard(q){\n",
   "  var gate = gateReady_(q) ? ''\n",
-  "    : '<span class=\"m\" style=\"color:var(--warn)\">Not marked ready for validation'+\n",
-  "      (q.matrixRow === false ? ' (not on the matrix)' : ' (matrix reads &ldquo;'+esc(q.rea",
-  "diness||'blank')+'&rdquo;)')+\n",
+  "    : '<span class=\"m\" style=\"color:var(--warn)\">'+(gateSigned_(q)\n",
+  "        ? 'Already signed off on the matrix ('+esc(gateSignedWords_(q))+')'\n",
+  "        : 'Not marked ready for validation'+\n",
+  "          (q.matrixRow === false ? ' (not on the matrix)' : ' (matrix reads &ldquo;'+esc(q",
+  ".readiness||'blank')+'&rdquo;)'))+\n",
   "      ' &middot; approval only as an override</span>';\n",
   "  if (canWrite() && !q.from){\n",
   "    return '<button class=\"card act\"'+spine('gold')+' onclick=\"openSignoff('+q.row+','+jsS",
@@ -15144,8 +15600,9 @@ var PORTAL_PAGE_HTML = [
   "         building.length+' building</p>';\n",
   "    function skillRow(s, mode){\n",
   "      var tag = s.signed ? 'Signed' :\n",
-  "        (mode === 'accept' ? 'Ready to accept' : (s.readiness || (mode === 'override' ? 'N",
-  "ot marked ready' : 'Building')));\n",
+  "        (mode === 'accept' ? 'Ready to accept' : (mode === 'override' && gateSigned_(s) ? ",
+  "'Already signed off' :\n",
+  "          (s.readiness || (mode === 'override' ? 'Not marked ready' : 'Building'))));\n",
   "      var tagCls = s.signed ? 'c-ok' : (mode === 'accept' ? 'c-warn' : 'c-mute');\n",
   "      var row = '<div class=\"card\"><div class=\"hd\"><span class=\"h\">'+esc(s.skill)+'</span>",
   "'+\n",
@@ -15163,8 +15620,9 @@ var PORTAL_PAGE_HTML = [
   "          : '<button class=\"btn ghost\" style=\"margin-top:10px\" onclick=\"openAcceptSkill('+",
   "\n",
   "            jsStr(t.name)+','+jsStr(s.skillId||'')+','+jsStr(s.skill)+',true,'+\n",
-  "            jsStr(s.readiness||'')+','+jsStr(s.signoff||'')+')\">Approve as override\\u2026<",
-  "/button>';\n",
+  "            jsStr(s.readiness||'')+','+jsStr(s.signoff||'')+','+\n",
+  "            jsStr(gateSigned_(s) ? gateSignedWords_(s) : '')+')\">Approve as override\\u2026",
+  "</button>';\n",
   "      }\n",
   "      row += '</div>';\n",
   "      return row;\n",
@@ -15513,6 +15971,7 @@ var PORTAL_PAGE_HTML = [
   "    // Rule G as the server's gate read it for this card (gateReady_).\n",
   "    gateReady: q.gateReady === true, readiness: q.readiness || '', signoff: q.signoff || '",
   "',\n",
+  "    gateSigned: q.gateSigned === true, gateSignedWhy: q.gateSignedWhy || '',\n",
   "    matrixRow: q.matrixRow,\n",
   "    bars: q.bars || null, recommend: q.recommend || '', hoursLeft: q.hoursLeft, clockPct: ",
   "q.clockPct\n",
@@ -15523,7 +15982,8 @@ var PORTAL_PAGE_HTML = [
   "/* override: the tracker has not marked the skill READY FOR VALIDATION (rule\n",
   "   G), so this screen approves only as an override, stamped as the tracker's\n",
   "   own menu stamps it. readiness / signoff: what the matrix read. */\n",
-  "function openAcceptSkill(trainee, skillId, skill, override, readiness, signoff){\n",
+  "function openAcceptSkill(trainee, skillId, skill, override, readiness, signoff, signedWhy)",
+  "{\n",
   "  var personBackup = (S.screen === 'person') ? S.ctx : null;\n",
   "  S.ctx = {\n",
   "    acceptTrainee: trainee,\n",
@@ -15532,6 +15992,8 @@ var PORTAL_PAGE_HTML = [
   "    acceptOverride: !!override,\n",
   "    acceptReadiness: readiness || '',\n",
   "    acceptSignoff: signoff || '',\n",
+  "    // Why the gate reads it as signed off, when it does (cleanup P6c / P6d).\n",
+  "    acceptSignedWhy: signedWhy || '',\n",
   "    fromPerson: !!personBackup,\n",
   "    personBackup: personBackup\n",
   "  };\n",
@@ -15549,7 +16011,9 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero(ov ? 'Approve as override' : 'Accept skill', c.acceptSkill || 'Skill',\n",
   "    esc(c.acceptTrainee || ''))+back;\n",
   "  h += ov ? overrideNote_({ readiness: c.acceptReadiness, signoff: c.acceptSignoff, matrix",
-  "Row: true })\n",
+  "Row: true,\n",
+  "                           gateSigned: !!c.acceptSignedWhy, gateSignedWhy: c.acceptSignedW",
+  "hy || '' })\n",
   "          : '<div class=\"note n-info\"><b>Writes the live tracker</b>Queue row, sign-off lo",
   "g, and matrix SIGNED OFF.</div>';\n",
   "  h += '<div class=\"panel\"><div class=\"lab\">Your reason (required)</div>'+\n",
@@ -15597,7 +16061,8 @@ var PORTAL_PAGE_HTML = [
   "      if (b){ b.textContent = acceptGoLabel_(); syncAcceptBtn(); }\n",
   "      alert(msg);\n",
   "    })\n",
-  "    .acceptSkillV1(c.acceptTrainee, c.acceptSkillId || '', c.acceptSkill || '', why);\n",
+  "    .acceptSkillV1(c.acceptTrainee, c.acceptSkillId || '', c.acceptSkill || '', why,\n",
+  "                   { gate: c.acceptOverride ? 'override' : 'ready' });\n",
   "}\n",
   "\n",
   "/* ---------------- bring someone on ---------------- */\n",
@@ -15828,16 +16293,29 @@ var PORTAL_PAGE_HTML = [
   "  // Interface D (shared rule V): the row is no longer the request this screen\n",
   "  // showed, or the call did not say which request it meant.\n",
   "  /This request has changed since you opened it\\. Nothing was written\\./,\n",
-  "  /Reload the page and try again\\. Nothing was written\\./\n",
+  "  /Reload the page and try again\\. Nothing was written\\./,\n",
+  "  // Rule G (cleanup P6e): the evidence gate refused a plain approval because\n",
+  "  // the matrix no longer reads what this screen showed (portal/91_Record.gs\n",
+  "  // portalEvidenceGateV1_). The screen is re-read, so it offers the override.\n",
+  "  /^There is no row for this skill on .+, so nothing calls it READY FOR VALIDATION\\./,\n",
+  "  /^The matrix already shows this skill SIGNED OFF \\(/,\n",
+  "  /^The matrix reads \".*\" for this skill, a tracker state that evidence counts do not clea",
+  "r\\./,\n",
+  "  /^The matrix does not call this READY FOR VALIDATION \\(it reads /\n",
   "];\n",
   "/* Interface D (shared rule V): which request a decision is about, as the desk\n",
   "   showed it. The server re-reads that row under its lock and writes nothing\n",
   "   unless it is still this trainee and skill (and REQUEST ID, where both have\n",
   "   one). */\n",
-  "function signoffExpect_(){\n",
+  "function signoffExpect_(gate){\n",
   "  var c = S.ctx || {};\n",
-  "  return { trainee: c.trainee || '', skill: c.skill || '', skillId: c.skillId || '',\n",
-  "           requestId: c.requestId || '', requested: c.requested || '' };\n",
+  "  var e = { trainee: c.trainee || '', skill: c.skill || '', skillId: c.skillId || '',\n",
+  "            requestId: c.requestId || '', requested: c.requested || '' };\n",
+  "  // Review F1: an approval says which kind it is. 'ready': a plain Approve,\n",
+  "  // offered only where the gate opened; the server refuses it as changed if\n",
+  "  // the gate has closed since. 'override': Approve as override.\n",
+  "  if (gate) e.gate = gate;\n",
+  "  return e;\n",
   "}\n",
   "/* Rule G (R8) on the page. The server's own gate works out whether an\n",
   "   approval opens for a skill with no override, and sends it as gateReady\n",
@@ -15853,44 +16331,118 @@ var PORTAL_PAGE_HTML = [
   ")\n",
   "    .replace(/\\s+/g, ' ').trim().toLowerCase();\n",
   "}\n",
+  "/* The gate reads a skill as signed off (cleanup P6d): any SIGN-OFF cell that\n",
+  "   is filled in, except EXPIRED, or another matrix row with the same SKILL ID\n",
+  "   that is signed off (the server sends gateSigned and its words). */\n",
+  "function gateSigned_(x){\n",
+  "  return !!x && (x.gateSigned === true || (gateWords_(x.signoff) !== '' && !signoffExpired",
+  "_(x.signoff)));\n",
+  "}\n",
+  "/* SIGN-OFF EXPIRED (trimmed, any case) is the tracker's revalidation state,\n",
+  "   not signed off (review F3, portalSignoffExpiredV1_). */\n",
+  "function signoffExpired_(v){ return String(v == null ? '' : v).trim().toUpperCase() === 'E",
+  "XPIRED'; }\n",
+  "function gateSignedWords_(x){\n",
+  "  x = x || {};\n",
+  "  if (x.gateSignedWhy) return String(x.gateSignedWhy);\n",
+  "  return 'its SIGN-OFF column reads \\u201c'+String(x.signoff == null ? '' : x.signoff).tri",
+  "m()+'\\u201d';\n",
+  "}\n",
   "function gateWhy_(x){\n",
   "  x = x || {};\n",
   "  if (x.matrixRow === false) {\n",
   "    return 'There is no row for this skill on the skills matrix, so the tracker has not ma",
   "rked it ready for validation.';\n",
   "  }\n",
-  "  if (gateWords_(x.signoff) === 'signed off') {\n",
-  "    return 'The skills matrix already shows this skill signed off (SIGN-OFF reads \\u201c'+",
-  "String(x.signoff)+\n",
-  "      '\\u201d). Approving it again would be a second permanent sign-off.';\n",
+  "  if (gateSigned_(x)) {\n",
+  "    return 'The skills matrix already shows this skill signed off ('+gateSignedWords_(x)+\n",
+  "      '). Approving it again would be a second permanent sign-off.';\n",
   "  }\n",
   "  return 'The tracker has not marked this skill ready for validation. The skills matrix re",
   "ads \\u201c'+\n",
   "    (String(x.readiness || '').trim() || 'blank')+'\\u201d.';\n",
   "}\n",
+  "/* What a card or screen calls a skill the gate holds: one already signed off\n",
+  "   is said to be signed off, not \"not marked ready\" (cleanup P6c). */\n",
+  "function gateLabel_(x){ return gateSigned_(x) ? 'Already signed off on the matrix' : 'Not ",
+  "marked ready for validation'; }\n",
   "function overrideNote_(x){\n",
-  "  return '<div class=\"note n-warn\"><b>Not marked ready for validation</b>'+esc(gateWhy_(x)",
-  ")+\n",
+  "  return '<div class=\"note n-warn\"><b>'+gateLabel_(x)+'</b>'+esc(gateWhy_(x))+\n",
   "    ' The counts are information only: they do not open an approval. You may still approve",
   ", but only '+\n",
   "    'as an override. The permanent record is stamped '+OVERRIDE_MARKER_+' with your reason",
   ", in your name, '+\n",
   "    'so the exception is visible to anyone who reads it later.</div>';\n",
   "}\n",
-  "function withOverride_(why){\n",
-  "  return why.indexOf(OVERRIDE_MARKER_) >= 0 ? why : OVERRIDE_MARKER_ + ' ' + why;\n",
+  "/* The marker as the server recognises it (overrideMarkerSpansV1_, review\n",
+  "   F1): '[', THRESHOLD, OVERRIDE, ']', brackets required, matched character by\n",
+  "   character on the NFKC form, lower-cased, with the invisible characters read\n",
+  "   as nothing: any case, any spacing, full-width brackets and letters. The\n",
+  "   words alone are the person's own words. Same code as the server's. */\n",
+  "var REASON_INVISIBLE_ = /[\\u200B-\\u200D\\u2060\\uFEFF\\u00C2\\u00AD]/g;\n",
+  "var REASON_INVISIBLE_ONE_ = /^[\\u200B-\\u200D\\u2060\\uFEFF\\u00C2\\u00AD]$/;\n",
+  "var OVERRIDE_FOLDED_ = '\\\\[\\\\s*threshold\\\\s*override\\\\s*\\\\]';\n",
+  "function uniNorm_(s, form){ try { return s.normalize(form); } catch (e) { return s; } }\n",
+  "function overrideMarkerSpans_(s){\n",
+  "  s = String(s == null ? '' : s);\n",
+  "  var folded = '', from = [], to = [];\n",
+  "  for (var i = 0; i < s.length;) {\n",
+  "    var c = s.charCodeAt(i);\n",
+  "    var n = c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length &&\n",
+  "      s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF ? 2 : 1;\n",
+  "    var ch = s.substr(i, n);\n",
+  "    var f = REASON_INVISIBLE_ONE_.test(ch) ? '' : uniNorm_(ch, 'NFKC').toLowerCase();\n",
+  "    for (var k = 0; k < f.length; k++) { folded += f.charAt(k); from.push(i); to.push(i + ",
+  "n); }\n",
+  "    i += n;\n",
+  "  }\n",
+  "  var re = new RegExp(OVERRIDE_FOLDED_, 'g'), m, spans = [];\n",
+  "  while ((m = re.exec(folded))) spans.push([from[m.index], to[m.index + m[0].length - 1]])",
+  ";\n",
+  "  return spans;\n",
   "}\n",
-  "/* The reason counted as the server counts it (signoffReasonProblemV1_): the\n",
-  "   marker, invisible characters and whitespace do not count, and what is left\n",
-  "   needs a letter or a digit. The server decides; this only keeps the button\n",
-  "   from offering what it would refuse. */\n",
+  "/* The reason with every marker typed taken out, with the spaces right after\n",
+  "   it; nothing else is touched (overrideStrippedV1_). */\n",
+  "function overrideStripped_(why){\n",
+  "  var s = String(why == null ? '' : why);\n",
+  "  for (;;) {\n",
+  "    var spans = overrideMarkerSpans_(s);\n",
+  "    if (!spans.length) return s;\n",
+  "    var out = '', at = 0;\n",
+  "    for (var j = 0; j < spans.length; j++) {\n",
+  "      out += s.slice(at, spans[j][0]);\n",
+  "      at = spans[j][1];\n",
+  "      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\\t' || s.charAt(a",
+  "t) === '\\u00A0')) at++;\n",
+  "    }\n",
+  "    s = out + s.slice(at);\n",
+  "  }\n",
+  "}\n",
+  "/* An override reason as the server stores it (overrideCanonicalV1_): one\n",
+  "   canonical marker in front, then the person's text as typed with only the\n",
+  "   markers they typed taken out. The person never has to type it. */\n",
+  "function withOverride_(why){\n",
+  "  return OVERRIDE_MARKER_ + ' ' + overrideStripped_(why).trim();\n",
+  "}\n",
+  "/* Letters (\\p{L}) and decimal digits (\\p{Nd}) in any script (review F2); a\n",
+  "   browser too old for Unicode property escapes counts the common scripts\n",
+  "   instead (the server decides either way). */\n",
+  "var REASON_LETTERS_ = (function(){\n",
+  "  try { return new RegExp('[\\\\p{L}\\\\p{Nd}]', 'gu'); }\n",
+  "  catch (e) {\n",
+  "    return /[0-9A-Za-z\\u00AA\\u00B5\\u00BA\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u05",
+  "2F\\u05D0-\\u05EA\\u0620-\\u064A\\u0660-\\u0669\\u0904-\\u0939\\u0966-\\u096F\\u0E01-\\u0E30\\u0E50-\\u0",
+  "E59\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]/g;\n",
+  "  }\n",
+  "})();\n",
+  "/* The reason counted as the server counts it (signoffReasonProblemV1_):\n",
+  "   markers out, NFC, invisible characters and whitespace removed, then only\n",
+  "   letters and decimal digits count, at least 8. The server decides; this\n",
+  "   only keeps the button from offering what it would refuse. */\n",
   "function reasonOwnOk_(why){\n",
-  "  var own = String(why == null ? '' : why).replace(/[\\u200B-\\u200D\\u2060\\uFEFF\\u00C2\\u00AD",
-  "]/g, '')\n",
-  "    .split(OVERRIDE_MARKER_).join('').replace(/\\s+/g, '');\n",
-  "  return own.length >= 8 &&\n",
-  "    /[0-9A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0370-\\u03FF\\u0400-\\u04FF\\u3040-\\u3",
-  "0FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]/.test(own);\n",
+  "  var own = uniNorm_(overrideStripped_(why), 'NFC').replace(REASON_INVISIBLE_, '').replace",
+  "(/\\s+/g, '');\n",
+  "  return (own.match(REASON_LETTERS_) || []).length >= 8;\n",
   "}\n",
   "function staleRefusal_(msg){\n",
   "  var m = String(msg || '').replace(/^(?:Error|Exception):\\s*/, '');\n",
@@ -15917,7 +16469,9 @@ var PORTAL_PAGE_HTML = [
   "  if (!reasonOwnOk_(why)) { alert('Type why you are approving this, in your own words.'); ",
   "return; }\n",
   "  // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).\n",
-  "  if (!gateReady_(S.ctx)) why = withOverride_(why);\n",
+  "  // Either way the server is told which (expect.gate, review F1).\n",
+  "  var gate = gateReady_(S.ctx) ? 'ready' : 'override';\n",
+  "  if (gate === 'override') why = withOverride_(why);\n",
   "  var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';\n",
   "  if (el('ret')) el('ret').disabled = true;\n",
   "  google.script.run.withSuccessHandler(function(msg){\n",
@@ -15932,7 +16486,7 @@ var PORTAL_PAGE_HTML = [
   "      if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);\n",
   "      b.textContent=approveLabel_(); syncDecideBtns();\n",
   "      alert(msg); })\n",
-  "    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_());\n",
+  "    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_(gate));\n",
   "}\n",
   "function returnSkill(){\n",
   "  if (writeBlocked_()) return;\n",
@@ -16874,7 +17428,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '423d5ed5';
+var PORTAL_BUILD = '4fb98e47';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

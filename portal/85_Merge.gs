@@ -167,6 +167,24 @@ function otherBookWarningsV1_() {
   return out;
 }
 
+/** The same lines, split for the printable report (cleanup P7b): leftOut
+ *  holds what is really missing from it (a book in the trash or that cannot
+ *  be opened, a tab that could not be read); notes holds the cautions about
+ *  a book that DID open and whose rows ARE in it (Drive would not confirm it
+ *  is not in the trash). */
+function otherBookReportLinesV1_() {
+  var out = { leftOut: [], notes: [] };
+  var ids = [];
+  try { ids = otherBookIdsV1_(); } catch (e) { return out; }
+  ids.forEach(function (id) {
+    var st = otherBookStateV1_(id);
+    if (st.problem) out.leftOut.push(st.problem);
+    if (st.caution) out.notes.push(st.caution);
+    st.readProblems.forEach(function (p) { out.leftOut.push(p); });
+  });
+  return out;
+}
+
 /** What is in a spreadsheet. Read only, and safe against a book this portal
  *  knows nothing about. */
 function surveyBookV1_(id) {

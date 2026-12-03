@@ -88,7 +88,8 @@ const transport = `
     setMode: function(m){ return later(function(){ rt.setScriptProperty('PORTAL_MODE', m); }); },
     setClock: function(iso){ return later(function(){ rt.setClock(iso || ''); }); },
     failNext: function(n){ return later(function(){ rt.failNextCall(n); }); },
-    setBook: function(s){ return later(function(){ rt.setBookState(s); }); }
+    setBook: function(s){ return later(function(){ rt.setBookState(s); }); },
+    shiftQueue: function(){ return later(function(){ var q = rt.shiftQueue(); save(KEY + ':state', GasEmulator.encodeState(rt.state())); return q; }); }
   };
   window.__stagingTransport = transport;
   window.__stagingRuntime = rt;

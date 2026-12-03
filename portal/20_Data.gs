@@ -222,8 +222,15 @@ function skillsForV1_(norm) {
         { label: 'FTOs', have: ftos, need: need.FTOs }
       ]
     };
-    row.gateReady = portalSkillGateReadyV1_(row);
     out.push(row);
+  });
+  // The gate's view of each row, read against every row of this trainee: two
+  // rows with one SKILL ID are signed off if either is (P6d).
+  out.forEach(function (row) {
+    var signedRow = portalGateSignedRowV1_(row, out);
+    row.gateSigned = !!signedRow;
+    row.gateSignedWhy = signedRow ? portalSignedWhyV1_(signedRow, row) : '';
+    row.gateReady = portalSkillGateReadyV1_(row, out);
   });
   return out;
 }
@@ -1316,6 +1323,8 @@ function divisionPayloadV1_() {
         clockPct: Math.max(0, Math.min(100, Math.round((left / clock) * 100))),
         readiness: gate.readiness, signoff: gate.signoff, matrixRow: gate.matrixRow,
         gateReady: gate.gateReady,
+        // Signed off for the gate (P6d), so the card can say so (P6c).
+        gateSigned: gate.gateSigned, gateSignedWhy: gate.gateSignedWhy,
         requestId: q.requestId, row: q.row, from: q.from
       };
     }); })({}),
@@ -1653,12 +1662,27 @@ function urgentCellV1_(v) {
 
 /** Rule U note wording (lead, round 8b; the tracker uses the same list). The
  *  normalised STATUS (Normalise, collapse spaces, lower case) BEGINS WITH one
- *  of these, as a whole word ... */
-var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![a-z0-9])/;
+ *  of these, as a whole word: the listed word is not followed by a letter
+ *  (\p{L}) or a digit (\p{N}) in any script, so 'closed\u00E9' and
+ *  'resolved\u00DF' do not begin with a listed word (the tracker's
+ *  urgentStatusReadsClosedV20_8_; this read only ASCII a-z and 0-9) ... */
+var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![\p{L}\p{N}])/u;
 /** ... and holds none of these whole words, nor a word ending in n't (with a
  *  straight or a curly apostrophe). 'cannot', 'noted', 'notified' and
- *  'opening' are not negations. */
-var URGENT_NOT_CLOSED_RE_V1 = /\b(not|never|open|opened|reopen|reopened|re-opened|pending)\b|n['\u2019]t\b/;
+ *  'opening' are not negations. What a WORD is (lead, round 8b, the same in
+ *  the tracker): a maximal run of letters (Unicode L), digits (Unicode N) and
+ *  apostrophes (' or \u2019). Every other character - space, hyphen,
+ *  underscore, slash, brackets, punctuation - separates words, so
+ *  'Closed (re-open)', 'closed_not' and 'closed/open' hold a negation, while
+ *  "closed'not" is one word and holds none. */
+var URGENT_NEGATIONS_V1 = ['not', 'never', 'open', 'opened', 'reopen', 'reopened', 're-opened', 'pending'];
+var URGENT_WORD_RE_V1 = /[\p{L}\p{N}'\u2019]+/gu;
+/** Does the normalised STATUS hold a negation word (rule U note)? */
+function urgentStatusNegatedV1_(st) {
+  return (String(st == null ? '' : st).match(URGENT_WORD_RE_V1) || []).some(function (w) {
+    return URGENT_NEGATIONS_V1.indexOf(w) >= 0 || /n['\u2019]t$/.test(w);
+  });
+}
 
 /** STATUS as the note rule reads it: Normalise, collapse spaces, lower case. */
 function urgentStatusTextV1_(v) {
@@ -1680,7 +1704,7 @@ function urgentRowStateV1_(r, iRes, iStat, iShut) {
   if (iRes >= 0 && urgentCellV1_(r[iRes]) !== '') return { open: false, note: '' };
   var st = urgentStatusTextV1_(iStat < 0 ? '' : r[iStat]);
   var marked = (iShut >= 0 && urgentCellV1_(r[iShut]) !== '') ||
-    (URGENT_CLOSING_START_RE_V1.test(st) && !URGENT_NOT_CLOSED_RE_V1.test(st));
+    (URGENT_CLOSING_START_RE_V1.test(st) && !urgentStatusNegatedV1_(st));
   return { open: true, note: marked ? URGENT_MARKED_CLOSED_NOTE_V1 : '' };
 }
 
