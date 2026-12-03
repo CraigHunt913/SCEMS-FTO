@@ -958,6 +958,69 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
        'PJ34 sort between the re-find and the write: QR-1, found again on row 5, is still OPEN, so the answer says the queue ' +
        'row was not closed and names QR-0 as the request row 6 now holds (' + out.slice(0, 600) + ')');
   }
+
+  // Joint review PJ35 (RVPJ31-4). The SIGN-OFF RECORDED audit detail says what happened on 20: nothing written to it,
+  // written to a row whose read-back shows another REQUEST ID (the reviewer's W1), or closed on the row the request
+  // was found on. It used to read 'row 6 | QR-1 | queue row NOT closed' both when nothing was written and when another
+  // request's row was.
+  section('PJ35  The sign-off audit detail says whether 20 was written, and on which row the request was closed');
+  {
+    const detail = () => String((rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).filter(r => r[1] === 'SIGN-OFF RECORDED').pop() || [])[3]);
+    const realUnc = readTabUncachedV1_;
+    // Nothing written: the request is cancelled after the 21 append.
+    twoRows(true);
+    as('chief@example.invalid');
+    after21(() => { rowOf('Ben Early')[ci('RECORD STATUS')] = 'CANCELLED : CRITERIA CHANGED'; });
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    let d35 = detail();
+    ok(d35 === 'Approve sign-off | ' + sdp() + ' | row 6 | QR-1 | queue row NOT closed: nothing written to ' + QT +
+       ' | identity ACTIVE | ' + WHY,
+       'PJ35 nothing written to 20: the audit detail says so (' + d35 + ')');
+    // Written to row 6, which reads back as QR-0's (the W1 sort between the re-find and the write).
+    twoRows(true);
+    const g35 = G();
+    g35[HR][ci('RECORD STATUS')] = 'RECORDED';
+    as('chief@example.invalid');
+    readTabUncachedV1_ = function (name) {
+      const o = realUnc.apply(this, arguments);
+      if (name === QT && log21().length) { readTabUncachedV1_ = realUnc; const x = g35[HR]; g35[HR] = g35[HR + 1]; g35[HR + 1] = x; }
+      return o;
+    };
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    readTabUncachedV1_ = realUnc;
+    d35 = detail();
+    ok(d35 === 'Approve sign-off | ' + sdp() + ' | row 6 | QR-1 | queue row NOT closed: written to row 6, read back shows ' +
+       'QR-0 there | identity ACTIVE | ' + WHY,
+       'PJ35 written to another request\'s row: the audit detail names the row and the REQUEST ID read back there (' + d35 + ')');
+    // Closed on row 7: written on row 6, then moved down by a new OPEN request sorted in above it (case 5).
+    twoRows(true);
+    as('chief@example.invalid');
+    let moved35 = false;
+    global.SpreadsheetApp.flush = () => {
+      if (moved35) return; moved35 = true;
+      const abe = G()[HR].slice(); abe[1] = 'Abe Synthetic'; abe[ci('REQUEST ID')] = 'QR-3';
+      abe[ci('DECISION')] = ''; abe[ci('DECIDED BY')] = ''; abe[ci('Reason for the decision')] = ''; abe[ci('RECORD STATUS')] = 'OPEN';
+      G().splice(HR + 1, 0, abe);
+    };
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    delete global.SpreadsheetApp.flush;
+    d35 = detail();
+    ok(d35 === 'Approve sign-off | ' + sdp() + ' | row 6 | QR-1 | queue closed on row 7 | identity ACTIVE | ' + WHY,
+       'PJ35 closed after the queue moved: the audit detail names the row the request was closed on (' + d35 + ')');
+    // The normal path, approve and return, with and without a REQUEST ID.
+    for (const [label, call, want] of [
+      ['approve', () => approveSignoffV1(5, WHY, 'QR-1', BEN), 'Approve sign-off | ID | row 5 | QR-1 | queue closed on row 5'],
+      ['return', () => returnSignoffV1(5, WHY, 'QR-1', BEN), 'Return for more evidence | ID | row 5 | QR-1 | queue closed on row 5'],
+      ['no REQUEST ID', () => approveSignoffV1(5, WHY, '', Object.assign({}, BEN, { requestId: '' })), 'Approve sign-off | ID | row 5 | queue closed on row 5']]) {
+      world(PORTAL.MODE_LIVE);
+      if (label === 'no REQUEST ID') G()[HR][ci('REQUEST ID')] = '';
+      as('chief@example.invalid');
+      out = run(call);
+      d35 = detail();
+      ok(d35 === want.replace('ID', sdp()) + ' | identity ACTIVE | ' + WHY,
+         'PJ35 normal path, ' + label + ': the audit detail says the queue was closed and on which row (' + d35 + ')');
+    }
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

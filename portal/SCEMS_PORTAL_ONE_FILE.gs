@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 69a50201
+ * Build ada2fc37
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -9394,11 +9394,18 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // may hold another request by now. The request is found again here, just
   // before the write (signoffQueueRowAgainV1_), its five cells are written on
   // that row, and the request is found again to see them (signoffQueueCloseV1_,
-  // joint review PJ34). When it cannot be found
-  // again, is no longer OPEN with a blank DECISION, or the read-back does not
-  // show it, no other row is written, and the answer says the queue row was
-  // not closed (notClosed).
-  var qRow = r, notClosed = '', wroteRow = 0, wroteHolds = '', decidedMeanwhile = false;
+  // joint review PJ34). When it cannot be found again, or is no longer OPEN
+  // with a blank DECISION, nothing is written to 20.
+  // Joint review PJ35 (RVPJ31-4): this narrows the race with the tracker's
+  // sort to the gap between that one read and the write; it does not remove
+  // it. A sort in that gap puts the cells on another request's row, or splits
+  // them over two rows; the request is then not found with the decision, and
+  // the answer names the row written and the request it holds now. The root
+  // fix is on the tracker side (stop physically sorting 20). Whenever the
+  // request is not closed, the answer says so (notClosed), and the audit
+  // detail says which happened: nothing written to 20, written to row N (with
+  // the REQUEST ID read back there), or closed on row N.
+  var qRow = r, notClosed = '', wroteRow = 0, wroteHolds = '', decidedMeanwhile = false, closedRow = 0;
   var again = signoffQueueRowAgainV1_(rid, r, trainee, skillId, skill);
   if (again.row) qRow = again.row;
   if (again.why) {
@@ -9410,7 +9417,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
         ['DECISION DATE', today], ['RATIONALE', clean_(why)], ['RECORD STATUS', recordStatus]],
         rid, trainee, skillId, skill);
       notClosed = shut.why || '';
-      if (notClosed) { wroteRow = again.row; wroteHolds = shut.there; }
+      if (notClosed) { wroteRow = again.row; wroteHolds = shut.there; } else closedRow = shut.row;
     } catch (eQ) {
       forgetTabsV1_();
       throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
@@ -9454,8 +9461,14 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // The identity tier (R2): the portal acts only for the account Google names
   // (whoIsVisitingV1_, no fallback), which the tracker calls ACTIVE, verified.
   // Neither queue tab has a tier column, so it is said here.
+  // Joint review PJ35 (RVPJ31-4): the detail also says what happened on 20:
+  // closed on row N, nothing written, or written to row N, with the REQUEST ID
+  // read back there (another request's, when the tracker's sort moved the rows).
+  var onQueue = !notClosed ? 'queue closed on row ' + closedRow : 'queue row NOT closed: ' + (wroteRow
+    ? 'written to row ' + wroteRow + ', read back shows ' + (wroteHolds || 'no REQUEST ID') + ' there'
+    : 'nothing written to ' + PORTAL.TAB.QUEUE);
   auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + qRow + (have ? ' | ' + have : '') + (notClosed ? ' | queue row NOT closed' : '') +
+    ' | row ' + qRow + (have ? ' | ' + have : '') + ' | ' + onQueue +
     ' | identity ACTIVE | ' + why.slice(0, 120), msg);
   return msg;
 }
@@ -19669,7 +19682,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '69a50201';
+var PORTAL_BUILD = 'ada2fc37';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
