@@ -97,6 +97,10 @@
 //         date' or 'Set Status By' beside its lined-up status is read as
 //         before JI17; the same rule decides JI19's "adds"; a JI17-only stray
 //         holding values is never told to take this book's status label.
+//   JI20b the label-only worlds the JI20 rule leaves out ('Status', 'Status:',
+//         'STATUS (old)', 'Program status (mirror)') are pinned as left out:
+//         it fails closed, and the advice never gives the column this book's
+//         status label.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1662,6 +1666,36 @@ section('JI20  only a label that is a status and nothing more is a stray status 
     ok(J(v.people) === J([]) && v.warn.length === 1 && v.warn[0].indexOf('has a status column "Status (current)"') >= 0,
        'the values under \'Status (current)\' beside an empty \'Program status\': left out, and said (' + J({ people: v.people, warn: v.warn.length }) + ')');
   }
+}
+
+/* ================================================================== */
+section('JI20b  the label-only limit fails closed: the four worlds stay left out, and are never told to take this book\'s status label');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, canon = h => h;
+  /** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order). */
+  function world20b(o, fills) {
+    const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+    const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+    Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+    return w;
+  }
+  // The reviewer's atk17 worlds (and atk17d's canonical 'STATUS (old)'): the other book's status column lines up and holds
+  // the values, plus one column whose label is a status once trailing punctuation or one bracketed qualifier is dropped.
+  [['\'Status\' holding other values', 'Status', 'Status', { here: 'pretty', other: pretty }, ['Full time', 'Full time'], 'Program status'],
+   ['\'Status:\' (NBSP) holding other values', 'Status: ', 'Status:', { here: 'pretty', other: pretty }, ['Full time', 'Full time'], 'Program status'],
+   ['\'STATUS (old)\' holding values', 'STATUS (old)', 'STATUS (old)', { here: 'pretty', other: pretty }, ['Active', 'Active'], 'Program status'],
+   ['an empty \'Program status (mirror)\'', 'Program status (mirror)', 'Program status (mirror)', { here: 'pretty', other: pretty }, ['', ''], 'Program status'],
+   ['canonical books, \'STATUS (old)\' holding values', 'STATUS (old)', 'STATUS (old)', { here: 'canonical', other: canon }, ['Active', 'Active'], 'SET STATUS']
+  ].forEach(([what, label, shown, o, vals, hereLabel]) => {
+    const { rt, otherId } = world20b(o, { [label]: vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has a status column "' + shown + '"') >= 0 && /left out\./.test(w) &&
+       w.indexOf('to "' + hereLabel + '"') < 0 && w.indexOf('existing status column') < 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active|Full time/.test(w),
+       'pinned, ' + what + ': left out, said, and the advice never gives the column this book\'s status label "' + hereLabel + '" (' +
+       J({ people: v.people, tail: v.warn.map(x => x.slice(-120)) }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
