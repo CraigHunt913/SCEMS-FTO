@@ -694,7 +694,7 @@ function portalSkillGateReadyV1_(row, rows) {
  *  cannot be read is not READY: the card says so and Approve stays an override. */
 function portalGateStateV1_(trainee, skill, skillId, memo) {
   var norm = normNameV1_(trainee);
-  var rows = memo && Object.prototype.hasOwnProperty.call(memo, norm) ? memo[norm] : undefined;
+  var rows = memo && (norm in memo) ? memo[norm] : undefined;   // memo has no prototype (P11)
   if (rows === undefined) {
     try { rows = skillsForV1_(norm); } catch (e) { rows = null; }
     if (memo) memo[norm] = rows;
@@ -840,7 +840,7 @@ function evidenceLatestV1_(rows, ev, h) {
  *  builds it for the rebuild (TYPE exactly 'TRAINEE'; NORMALIZED NAME, else
  *  DISPLAY NAME). {} when the registry cannot be read. */
 function evidenceTraineeByPersonIdV1_() {
-  var out = {};
+  var out = Object.create(null);   // no prototype (P11): a PERSON ID such as '__proto__' is an ordinary key
   try {
     var t = readTabV1_(PERSON_REGISTRY_TAB_V1);
     if (!t.ok || t.col['PERSON ID'] === undefined) return out;
@@ -870,7 +870,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   // No name counts nobody's evidence, not the nameless rows (P1); no SKILL ID
   // is no key the tracker would count under.
   if (!want || !sid) return null;
-  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : {};
+  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : Object.create(null);
   var accepted = [], legacy = [];
   ev.rows.forEach(function (r) {
     var pid = ev.col['PERSON ID'] !== undefined ? String(r[ev.col['PERSON ID']] || '').trim() : '';
@@ -889,7 +889,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
     legacy.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
   }
   var last = evidenceLatestV1_(accepted.length ? accepted : legacy, ev, 'SHIFT DATE');
-  var days = {}, ftos = {};
+  var days = Object.create(null), ftos = Object.create(null);   // no prototype (P11): an FTO named '__proto__' is one more FTO
   successful.forEach(function (r) {
     var k = evidenceDayKeyV1_(evidenceCellV1_(r, ev, 'SHIFT DATE'));
     if (k) days[k] = true;
@@ -1409,11 +1409,12 @@ function refreshValidationQueueUnlockedV1_() {
   });
 
   // Exact readiness only — /READY FOR VALIDATION/ would also match NOT READY.
-  var QUALIFY = {
+  // No prototype (P11): a READINESS such as 'constructor' qualifies nothing.
+  var QUALIFY = Object.assign(Object.create(null), {
     'READY FOR VALIDATION': true,
     'SIGNED OFF - REVIEW REQUIRED': true,
     'LEGACY SIGN-OFF REVIEW REQUIRED': true
-  };
+  });
   var added = 0;
   matrix.rows.forEach(function (r) {
     var readiness = String(r[matrix.col['READINESS']] || '').trim();

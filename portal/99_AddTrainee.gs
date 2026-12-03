@@ -26,13 +26,14 @@
 var PORTAL_ADD_TRAINEE_PROPERTY = 'PORTAL_ADD_TRAINEE';
 var PORTAL_ADD_TRAINEE_LOG = 'PORTAL TRAINEE ADDITIONS';
 
-var ADD_TRAINEE_LEVELS_V1 = {
+// No prototype (P11): a typed level such as 'constructor' is no level.
+var ADD_TRAINEE_LEVELS_V1 = Object.assign(Object.create(null), {
   emt: 'EMT',
   aemt: 'Advanced EMT',
   'advanced emt': 'Advanced EMT',
   paramedic: 'Paramedic',
   pmd: 'Paramedic'
-};
+});
 
 /** Normalize a typed level to the spelling the master and forms expect. */
 function canonicalTraineeLevelV1_(raw) {
@@ -150,7 +151,7 @@ function addTraineePlanV1_(explicit) {
   plan.headers = t.col;
 
   var onMaster = traineesV1_();
-  var officers = {};
+  var officers = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   try {
     rosterActivePeopleV1_().forEach(function (p) {
       officers[p.norm] = p.name;

@@ -1305,7 +1305,7 @@ function firstName(n){ return String(n||'').split(/\s+/)[0] || 'them'; }
 /* Decide first. Tabs hold the rest so the phone is not one long scroll. */
 function paintDivision(d){
   var q = d.queue || [];
-  var missingBy = {};
+  var missingBy = Object.create(null);   // no prototype (P11): a trainee named 'toString' is an ordinary key
   (d.incomplete||[]).forEach(function(t){ missingBy[t.name] = t.missing; });
 
   var flagged = [], seen = [], quiet = [];

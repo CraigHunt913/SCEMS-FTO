@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 4fb98e47
+ * Build b824e1ba
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -491,7 +491,7 @@ function START() {
       // holds nothing for the people left, say so and name them.
       var haveHint = false;
       try {
-        var sub = {};
+        var sub = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
         formResponseTabsV1_().forEach(function (ft) {
           var fi = responseColV1_(ft, [/^(fto|your name)/i]);
           if (fi < 0) return;
@@ -528,12 +528,12 @@ function START() {
   // that drifted, or somebody's name changed in one place and not the others.
   try {
     var roster2 = rosterPeopleV1_(true);
-    var onRosterAt = {}, retiredAt = {};
+    var onRosterAt = Object.create(null), retiredAt = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
     roster2.forEach(function (p) {
       onRosterAt[p.norm] = p.name;
       if (!p.active) retiredAt[p.norm] = p.name;
     });
-    var assigned = {}, asWritten = {}, orphanFto = [], leftBehind = [];
+    var assigned = Object.create(null), asWritten = Object.create(null), orphanFto = [], leftBehind = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
     traineesV1_().forEach(function (t) {
       if (t.closed || !normNameV1_(t.fto)) return;
       var k = normNameV1_(t.fto);
@@ -1264,7 +1264,7 @@ function rosterActivePeopleV1_(includeOtherBooks) {
  *  A stale copy still calling somebody by a name they no longer use must not
  *  put that name back into circulation. */
 function rosterOneEachV1_(list) {
-  var here = {}, out = [];
+  var here = Object.create(null), out = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   list.forEach(function (p) { if (!p.from) here[p.norm] = true; });
   list.forEach(function (p) {
     if (p.from && here[p.norm]) return;
@@ -1343,7 +1343,10 @@ function rosterHasRetiredV1_(name) {
 var PEOPLE_CACHE_V1 = null;
 function portalPeopleV1_() {
   if (PEOPLE_CACHE_V1) return PEOPLE_CACHE_V1;
-  var out = { division: [], medical: [], supervisors: {}, ftos: {}, trainees: {}, names: {} };
+  // The role lookups are keyed by email, the roster's and the master's as
+  // written: maps with no prototype (P11), so no key answers with one of
+  // Object's own members.
+  var out = { division: [], medical: [], supervisors: Object.create(null), ftos: Object.create(null), trainees: Object.create(null), names: Object.create(null) };
 
   var props = PropertiesService.getScriptProperties();
   function list(key) {
@@ -1435,7 +1438,7 @@ function readTabAllV1_(tabName) {
   var idCol = '', noteCol = '';
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
-  var seen = {}, rows = [], froms = [];
+  var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
@@ -1612,7 +1615,7 @@ function traineesV1_() {
  *  So: rows from this book win, by name, every time. A row only survives
  *  from elsewhere if nobody of that name is here at all. */
 function onePersonOneRecordV1_(list) {
-  var here = {}, out = [];
+  var here = Object.create(null), out = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   list.forEach(function (t) { if (!t.from) here[t.norm] = true; });
   list.forEach(function (t) {
     if (t.from && here[t.norm]) return;      // this book already has them
@@ -1700,7 +1703,7 @@ function numOrNullV1_(v) {
 /** { ok, byId: { 'SK-1': { Successful, Independent, Dates, FTOs } } } from
  *  15 SKILL CATALOG; each value a number or null. */
 function catalogMinimumsV1_() {
-  var out = { ok: false, byId: {} };
+  var out = { ok: false, byId: Object.create(null) };   // no prototype (P11): keyed by SKILL ID
   var t = readTabV1_(PORTAL_CATALOG_TAB);
   if (!t.ok) return out;
   var iId = headerIndexV1_(t, ['SKILL ID']);
@@ -2791,7 +2794,7 @@ function divisionPayloadV1_() {
   // A trainee whose officer does not resolve is not "set up", whatever else
   // is filled in. Counting them as complete is how they went missing.
   var stranded = safeFormsV1_(function () { return strandedTraineesV1_(); }) || [];
-  var strandedBy = {};
+  var strandedBy = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   stranded.forEach(function (s) { strandedBy[normNameV1_(s.name)] = true; });
   var incomplete = active.filter(function (t) {
     return !t.setupComplete || strandedBy[t.norm]; });
@@ -2799,7 +2802,7 @@ function divisionPayloadV1_() {
   // Read the acknowledgment log once, not once per person.
   var acks = safeFormsV1_(function () { return ackRowsV1_(); }) || [];
 
-  var seen = {}, dupes = [];
+  var seen = Object.create(null), dupes = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   active.forEach(function (t) {
     if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
   });
@@ -2871,7 +2874,7 @@ function divisionPayloadV1_() {
         gateSigned: gate.gateSigned, gateSignedWhy: gate.gateSignedWhy,
         requestId: q.requestId, row: q.row, from: q.from
       };
-    }); })({}),
+    }); })(Object.create(null)),
     queueCount: open.length,
     staged: staged.map(function (q) {
       return { trainee: q.trainee, skill: q.skill, decision: q.decision,
@@ -2950,9 +2953,9 @@ function archivedTraineesV1_(masterRows) {
   var iLevel = headerIndexV1_(t, ['LEVEL', 'CERT LEVEL']);
   var iFinal = headerIndexV1_(t, ['FINAL STATUS', 'STATUS']);
   var iPhase = headerIndexV1_(t, ['PHASE AT EXIT', 'PHASE']);
-  var onMaster = {};
+  var onMaster = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   (masterRows || []).forEach(function (m) { onMaster[m.norm] = true; });
-  var by = {}, order = [];
+  var by = Object.create(null), order = [];
   t.rows.forEach(function (r) {
     var name = atV1_(r, iName);
     var norm = normNameV1_(name);
@@ -3066,14 +3069,14 @@ function personDetailV1(traineeName) {
 /** The roster SHIFT of each officer, by normalised name. An officer whose
  *  roster rows disagree, or give no shift, maps to '' (unknown): not guessed. */
 function rosterShiftByNameV1_() {
-  var seen = {};
+  var seen = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   rosterPeopleV1_(true).forEach(function (p) {
     if (!p.norm) return;
-    var e = seen[p.norm] || (seen[p.norm] = {});
+    var e = seen[p.norm] || (seen[p.norm] = Object.create(null));
     var sh = String(p.shift || '').trim();
     if (normNameV1_(sh)) e[normNameV1_(sh)] = sh;   // invisible characters only: no shift
   });
-  var out = {};
+  var out = Object.create(null);
   Object.keys(seen).forEach(function (n) {
     var ks = Object.keys(seen[n]);
     out[n] = ks.length === 1 ? seen[n][ks[0]] : '';
@@ -3372,7 +3375,7 @@ function routedToMedicalDirectorV1_(item, byNorm) {
 /** The open items routed to the Medical Director, oldest deadline first. */
 function medicalRoutedItemsV1_() {
   var q = decisionQueueOpenV1_();
-  var byNorm = {};
+  var byNorm = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   traineesV1_().forEach(function (t) { if (!byNorm[t.norm]) byNorm[t.norm] = t; });
   var items = q.items.filter(function (it) { return routedToMedicalDirectorV1_(it, byNorm); });
   items.sort(function (a, b) {
@@ -3384,7 +3387,7 @@ function medicalRoutedItemsV1_() {
 
 /** Trainees with an open item routed to the Medical Director, by name. */
 function medicalOpenItemTraineesV1_() {
-  var out = {};
+  var out = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   medicalRoutedItemsV1_().items.forEach(function (it) { if (it.norm) out[it.norm] = true; });
   return out;
 }
@@ -6601,7 +6604,7 @@ function mergePlanV1_(sourceId, tabName) {
   // arrived by another path entirely. So the target is fingerprinted too, over
   // the columns both books share, and a match on EITHER the id or the content
   // counts as already here. Getting this wrong duplicates the record.
-  var seen = {};
+  var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
     if (v) seen[v] = true;
@@ -8455,7 +8458,7 @@ function portalSkillGateReadyV1_(row, rows) {
  *  cannot be read is not READY: the card says so and Approve stays an override. */
 function portalGateStateV1_(trainee, skill, skillId, memo) {
   var norm = normNameV1_(trainee);
-  var rows = memo && Object.prototype.hasOwnProperty.call(memo, norm) ? memo[norm] : undefined;
+  var rows = memo && (norm in memo) ? memo[norm] : undefined;   // memo has no prototype (P11)
   if (rows === undefined) {
     try { rows = skillsForV1_(norm); } catch (e) { rows = null; }
     if (memo) memo[norm] = rows;
@@ -8601,7 +8604,7 @@ function evidenceLatestV1_(rows, ev, h) {
  *  builds it for the rebuild (TYPE exactly 'TRAINEE'; NORMALIZED NAME, else
  *  DISPLAY NAME). {} when the registry cannot be read. */
 function evidenceTraineeByPersonIdV1_() {
-  var out = {};
+  var out = Object.create(null);   // no prototype (P11): a PERSON ID such as '__proto__' is an ordinary key
   try {
     var t = readTabV1_(PERSON_REGISTRY_TAB_V1);
     if (!t.ok || t.col['PERSON ID'] === undefined) return out;
@@ -8631,7 +8634,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   // No name counts nobody's evidence, not the nameless rows (P1); no SKILL ID
   // is no key the tracker would count under.
   if (!want || !sid) return null;
-  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : {};
+  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : Object.create(null);
   var accepted = [], legacy = [];
   ev.rows.forEach(function (r) {
     var pid = ev.col['PERSON ID'] !== undefined ? String(r[ev.col['PERSON ID']] || '').trim() : '';
@@ -8650,7 +8653,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
     legacy.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
   }
   var last = evidenceLatestV1_(accepted.length ? accepted : legacy, ev, 'SHIFT DATE');
-  var days = {}, ftos = {};
+  var days = Object.create(null), ftos = Object.create(null);   // no prototype (P11): an FTO named '__proto__' is one more FTO
   successful.forEach(function (r) {
     var k = evidenceDayKeyV1_(evidenceCellV1_(r, ev, 'SHIFT DATE'));
     if (k) days[k] = true;
@@ -9170,11 +9173,12 @@ function refreshValidationQueueUnlockedV1_() {
   });
 
   // Exact readiness only — /READY FOR VALIDATION/ would also match NOT READY.
-  var QUALIFY = {
+  // No prototype (P11): a READINESS such as 'constructor' qualifies nothing.
+  var QUALIFY = Object.assign(Object.create(null), {
     'READY FOR VALIDATION': true,
     'SIGNED OFF - REVIEW REQUIRED': true,
     'LEGACY SIGN-OFF REVIEW REQUIRED': true
-  };
+  });
   var added = 0;
   matrix.rows.forEach(function (r) {
     var readiness = String(r[matrix.col['READINESS']] || '').trim();
@@ -10626,7 +10630,7 @@ function unprocessedResponses() {
  */
 function waitingFormResponsesV1_() {
   var tabs = formResponseTabsV1_();
-  var knownDate = {}, knownId = {};
+  var knownDate = Object.create(null), knownId = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
   if (ev.ok) {
     ev.rows.forEach(function (r) {
@@ -11005,11 +11009,11 @@ function nameShapeScoreV1_(name, address) {
  *  Read only. It suggests; it does not write to the roster. */
 function suggestFtoEmails() {
   requireOwnerRunV1_('suggestFtoEmails');
-  var pairs = {};                       // normalised name -> { name, emails{} }
+  var pairs = Object.create(null);      // normalised name -> { name, emails{} }; no prototype (P11)
   function note(name, email) {
     var n = normNameV1_(name), e = String(email || '').trim().toLowerCase();
     if (!n || e.indexOf('@') < 1) return;
-    if (!pairs[n]) pairs[n] = { name: String(name).trim(), emails: {} };
+    if (!pairs[n]) pairs[n] = { name: String(name).trim(), emails: Object.create(null) };
     pairs[n].emails[e] = (pairs[n].emails[e] || 0) + 1;
   }
 
@@ -11277,7 +11281,7 @@ function rosterEmailPlanV1_() {
   }
 
   // two lines naming the same person is a question, not a merge
-  var seenName = {};
+  var seenName = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   lines.forEach(function (l) {
     var k = normNameV1_(l.name);
     (seenName[k] = seenName[k] || []).push(l);
@@ -12898,13 +12902,14 @@ function UNDO_SOMEBODY_JOINING() { requireOwnerRunV1_('UNDO_SOMEBODY_JOINING'); 
 var PORTAL_ADD_TRAINEE_PROPERTY = 'PORTAL_ADD_TRAINEE';
 var PORTAL_ADD_TRAINEE_LOG = 'PORTAL TRAINEE ADDITIONS';
 
-var ADD_TRAINEE_LEVELS_V1 = {
+// No prototype (P11): a typed level such as 'constructor' is no level.
+var ADD_TRAINEE_LEVELS_V1 = Object.assign(Object.create(null), {
   emt: 'EMT',
   aemt: 'Advanced EMT',
   'advanced emt': 'Advanced EMT',
   paramedic: 'Paramedic',
   pmd: 'Paramedic'
-};
+});
 
 /** Normalize a typed level to the spelling the master and forms expect. */
 function canonicalTraineeLevelV1_(raw) {
@@ -13022,7 +13027,7 @@ function addTraineePlanV1_(explicit) {
   plan.headers = t.col;
 
   var onMaster = traineesV1_();
-  var officers = {};
+  var officers = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   try {
     rosterActivePeopleV1_().forEach(function (p) {
       officers[p.norm] = p.name;
@@ -14909,7 +14914,8 @@ var PORTAL_PAGE_HTML = [
   "/* Decide first. Tabs hold the rest so the phone is not one long scroll. */\n",
   "function paintDivision(d){\n",
   "  var q = d.queue || [];\n",
-  "  var missingBy = {};\n",
+  "  var missingBy = Object.create(null);   // no prototype (P11): a trainee named 'toString'",
+  " is an ordinary key\n",
   "  (d.incomplete||[]).forEach(function(t){ missingBy[t.name] = t.missing; });\n",
   "\n",
   "  var flagged = [], seen = [], quiet = [];\n",
@@ -17428,7 +17434,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '4fb98e47';
+var PORTAL_BUILD = 'b824e1ba';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

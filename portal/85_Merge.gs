@@ -282,7 +282,7 @@ function mergePlanV1_(sourceId, tabName) {
   // arrived by another path entirely. So the target is fingerprinted too, over
   // the columns both books share, and a match on EITHER the id or the content
   // counts as already here. Getting this wrong duplicates the record.
-  var seen = {};
+  var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
     if (v) seen[v] = true;

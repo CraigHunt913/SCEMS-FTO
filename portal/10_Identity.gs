@@ -340,7 +340,7 @@ function rosterActivePeopleV1_(includeOtherBooks) {
  *  A stale copy still calling somebody by a name they no longer use must not
  *  put that name back into circulation. */
 function rosterOneEachV1_(list) {
-  var here = {}, out = [];
+  var here = Object.create(null), out = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   list.forEach(function (p) { if (!p.from) here[p.norm] = true; });
   list.forEach(function (p) {
     if (p.from && here[p.norm]) return;
@@ -419,7 +419,10 @@ function rosterHasRetiredV1_(name) {
 var PEOPLE_CACHE_V1 = null;
 function portalPeopleV1_() {
   if (PEOPLE_CACHE_V1) return PEOPLE_CACHE_V1;
-  var out = { division: [], medical: [], supervisors: {}, ftos: {}, trainees: {}, names: {} };
+  // The role lookups are keyed by email, the roster's and the master's as
+  // written: maps with no prototype (P11), so no key answers with one of
+  // Object's own members.
+  var out = { division: [], medical: [], supervisors: Object.create(null), ftos: Object.create(null), trainees: Object.create(null), names: Object.create(null) };
 
   var props = PropertiesService.getScriptProperties();
   function list(key) {
@@ -511,7 +514,7 @@ function readTabAllV1_(tabName) {
   var idCol = '', noteCol = '';
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
-  var seen = {}, rows = [], froms = [];
+  var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
