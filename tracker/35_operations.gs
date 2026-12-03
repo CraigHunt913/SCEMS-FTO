@@ -1769,7 +1769,8 @@ function sortQueueByTraineeV20_(sheet) {
 function runSkillAuditV20() {
   var deny8 = editorOnlyV20_8_('runSkillAuditV20'); if (deny8) return deny8;
   // v20.8 (round 6 TR34): it writes REVIEW on the queue rows it read; under the script lock.
-  return withScriptLockV20_1_('runSkillAuditV20', 30000, function () { return runSkillAuditV20_(); });
+  // Round 6b TR46: its SKILL AUDIT COMPLETE alert is shown after the lock.
+  return withScriptLockAlertsAfterV20_8_('runSkillAuditV20', 30000, function () { return runSkillAuditV20_(); });
 }
 
 /** v20.8 (TRK-SEC): the work itself. runSkillAuditV20() above is the editor/menu
@@ -1813,7 +1814,8 @@ function runSkillAuditV20_() {
   Logger.log(msg);
   systemLog_(flagged ? 'WARN' : 'INFO', 'SKILL AUDIT',
     flagged + ' flagged, ' + clean + ' clean');
-  try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
+  // round 6b TR46: after the lock when the entry asked for that (withScriptLockAlertsAfterV20_8_)
+  alertOrDeferV20_8_(msg);
   return msg;
 }
 

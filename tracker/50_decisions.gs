@@ -307,6 +307,10 @@ function ensureQueueRequestIdsV20_1_() {
   return added;
 }
 
+/** v20.8 (round 6b TR46). What a guided queue loop says when another
+ *  execution holds the script lock as it gives the queue its REQUEST IDs. */
+var QUEUE_SAVING_ELSEWHERE_V20_8 = 'Someone else is saving; nothing was written. Try again in a minute.';
+
 /** v20.8 (round 6 TR34). ensureQueueRequestIdsV20_1_ under the script lock,
  *  for callers that do not hold it: it writes to the rows of the queue it
  *  reads, so no re-sort may run in between. The lock is taken only when a row
@@ -1682,7 +1686,12 @@ function advanceTraineeNow() {
 function workMyQueueV20_1() {
   if (!gateV20_2_('WORK QUEUE')) return;
   var ui = SpreadsheetApp.getUi();
-  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
+  // every item needs a stable ID to re-find its row; round 6b TR46: a busy lock writes nothing and says so
+  try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    if (!/Could not obtain the script lock/.test(String(eI))) throw eI;
+    ui.alert(QUEUE_SAVING_ELSEWHERE_V20_8);
+    return QUEUE_SAVING_ELSEWHERE_V20_8;
+  }
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
@@ -1880,7 +1889,12 @@ function approveTraineeOnViewV20_1() {
   var hold8 = masterStatusWriteHoldV20_8_(rec.name);
   if (hold8) { ui.alert(rec.name + ' : nothing offered. ' + hold8.reason); return; }
 
-  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
+  // every item needs a stable ID to re-find its row; round 6b TR46: a busy lock writes nothing and says so
+  try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    if (!/Could not obtain the script lock/.test(String(eI))) throw eI;
+    ui.alert(QUEUE_SAVING_ELSEWHERE_V20_8);
+    return QUEUE_SAVING_ELSEWHERE_V20_8;
+  }
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
   var items = [], drafts = [];

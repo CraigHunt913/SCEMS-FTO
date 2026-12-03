@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build d14e161d
+ * Build cb155e37
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -345,6 +345,34 @@ function withScriptLockV20_1_(label, timeoutMs, fn) {
     LOCK_HELD_V20_1_.held = false;
     LOCK_HELD_V20_1_.label = '';
     lock.releaseLock();
+  }
+}
+
+/** v20.8 (round 6b TR46). While not null, the alerts that code which can run
+ *  under the script lock asks for (alertOrDeferV20_8_) are kept here, to be
+ *  shown once the lock is let go (withScriptLockAlertsAfterV20_8_). */
+var UI_ALERTS_DEFERRED_V20_8_ = null;
+
+/** v20.8 (round 6b TR46). Shows `text` in an alert, as
+ *  `try { SpreadsheetApp.getUi().alert(text); } catch (e) {}` did; or, inside
+ *  withScriptLockAlertsAfterV20_8_, keeps it to be shown after the lock. */
+function alertOrDeferV20_8_(text) {
+  if (UI_ALERTS_DEFERRED_V20_8_) { UI_ALERTS_DEFERRED_V20_8_.push(String(text)); return; }
+  try { SpreadsheetApp.getUi().alert(text); } catch (e) {}
+}
+
+/** v20.8 (round 6b TR46). withScriptLockV20_1_(label, timeoutMs, fn), but the
+ *  alerts fn asks for through alertOrDeferV20_8_ are shown after the lock is
+ *  let go, in the order asked, whether fn returned or threw: a modal alert
+ *  never waits for the person while this execution holds the lock. */
+function withScriptLockAlertsAfterV20_8_(label, timeoutMs, fn) {
+  var outer = UI_ALERTS_DEFERRED_V20_8_, mine = [];
+  UI_ALERTS_DEFERRED_V20_8_ = mine;
+  try {
+    return withScriptLockV20_1_(label, timeoutMs, fn);
+  } finally {
+    UI_ALERTS_DEFERRED_V20_8_ = outer;
+    mine.forEach(function (m) { alertOrDeferV20_8_(m); });
   }
 }
 
@@ -6965,7 +6993,8 @@ function sortQueueByTraineeV20_(sheet) {
 function runSkillAuditV20() {
   var deny8 = editorOnlyV20_8_('runSkillAuditV20'); if (deny8) return deny8;
   // v20.8 (round 6 TR34): it writes REVIEW on the queue rows it read; under the script lock.
-  return withScriptLockV20_1_('runSkillAuditV20', 30000, function () { return runSkillAuditV20_(); });
+  // Round 6b TR46: its SKILL AUDIT COMPLETE alert is shown after the lock.
+  return withScriptLockAlertsAfterV20_8_('runSkillAuditV20', 30000, function () { return runSkillAuditV20_(); });
 }
 
 /** v20.8 (TRK-SEC): the work itself. runSkillAuditV20() above is the editor/menu
@@ -7009,7 +7038,8 @@ function runSkillAuditV20_() {
   Logger.log(msg);
   systemLog_(flagged ? 'WARN' : 'INFO', 'SKILL AUDIT',
     flagged + ' flagged, ' + clean + ' clean');
-  try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
+  // round 6b TR46: after the lock when the entry asked for that (withScriptLockAlertsAfterV20_8_)
+  alertOrDeferV20_8_(msg);
   return msg;
 }
 
@@ -9453,6 +9483,10 @@ function ensureQueueRequestIdsV20_1_() {
   return added;
 }
 
+/** v20.8 (round 6b TR46). What a guided queue loop says when another
+ *  execution holds the script lock as it gives the queue its REQUEST IDs. */
+var QUEUE_SAVING_ELSEWHERE_V20_8 = 'Someone else is saving; nothing was written. Try again in a minute.';
+
 /** v20.8 (round 6 TR34). ensureQueueRequestIdsV20_1_ under the script lock,
  *  for callers that do not hold it: it writes to the rows of the queue it
  *  reads, so no re-sort may run in between. The lock is taken only when a row
@@ -10828,7 +10862,12 @@ function advanceTraineeNow() {
 function workMyQueueV20_1() {
   if (!gateV20_2_('WORK QUEUE')) return;
   var ui = SpreadsheetApp.getUi();
-  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
+  // every item needs a stable ID to re-find its row; round 6b TR46: a busy lock writes nothing and says so
+  try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    if (!/Could not obtain the script lock/.test(String(eI))) throw eI;
+    ui.alert(QUEUE_SAVING_ELSEWHERE_V20_8);
+    return QUEUE_SAVING_ELSEWHERE_V20_8;
+  }
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
@@ -11026,7 +11065,12 @@ function approveTraineeOnViewV20_1() {
   var hold8 = masterStatusWriteHoldV20_8_(rec.name);
   if (hold8) { ui.alert(rec.name + ' : nothing offered. ' + hold8.reason); return; }
 
-  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
+  // every item needs a stable ID to re-find its row; round 6b TR46: a busy lock writes nothing and says so
+  try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    if (!/Could not obtain the script lock/.test(String(eI))) throw eI;
+    ui.alert(QUEUE_SAVING_ELSEWHERE_V20_8);
+    return QUEUE_SAVING_ELSEWHERE_V20_8;
+  }
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
   var items = [], drafts = [];
@@ -13517,7 +13561,8 @@ function hasStrayV19_(s) { return typeof s === 'string' && s.indexOf(STRAY_V19) 
 function repairCancelledQueueRowsV20_2() {
   if (!gateV20_2_('WORK QUEUE')) return;
   // v20.8 (round 6 TR34): the queue is read and its rows re-opened under the script lock.
-  return withScriptLockV20_1_('repairCancelledQueueRows', 30000, function () {
+  // Round 6b TR46: its CANCELLED QUEUE REPAIR alert is shown after the lock.
+  return withScriptLockAlertsAfterV20_8_('repairCancelledQueueRows', 30000, function () {
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue tab not found.';
   var need = ['TRAINEE', 'SKILL ID', 'SKILL', 'RECORD STATUS'];
@@ -13581,7 +13626,7 @@ function repairCancelledQueueRowsV20_2() {
   systemLog_('WARN', 'CANCELLED QUEUE REPAIR',
     scanned + ' examined, ' + reopened.length + ' re-opened');
   Logger.log(msg);
-  try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
+  alertOrDeferV20_8_(msg.slice(0, 1400));
   return msg;
   });
 }
@@ -13740,23 +13785,25 @@ function scemsFixSelfTest() {
 // v20.8 (round 6 TR34): the matrix rebuild re-sorts 20 SKILL VALIDATION QUEUE
 // (refreshSkillValidationQueueV19_), so these entries hold the script lock for
 // it, as every writer of that tab's rows does; a guided queue session's draft
-// write (writeQueueDecisionIfOpenV20_8_) relies on it.
+// write (writeQueueDecisionIfOpenV20_8_) relies on it. Round 6b TR46: the
+// rebuild's SKILL AUDIT COMPLETE alert is shown after the lock.
 function seedTraineeSkills() {
   var deny8 = editorOnlyV20_8_('seedTraineeSkills'); if (deny8) return deny8;
-  try { withScriptLockV20_1_('seedTraineeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
+  try { withScriptLockAlertsAfterV20_8_('seedTraineeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
 }
 
 function organizeSkills() {
   var deny8 = editorOnlyV20_8_('organizeSkills'); if (deny8) return deny8;
-  try { withScriptLockV20_1_('organizeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
+  try { withScriptLockAlertsAfterV20_8_('organizeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
 }
 
 /** Public name for the skill-matrix rebuild. The underscore form is easy to
  *  miss in the Apps Script Run dropdown; this is the one to pick.
- *  v20.8 (round 6 TR34): the rebuild runs under the script lock. */
+ *  v20.8 (round 6 TR34): the rebuild runs under the script lock; round 6b
+ *  TR46: its SKILL AUDIT COMPLETE alert is shown after the lock. */
 function rebuildSkillMatrix() {
   if (!gateV20_2_('WORK QUEUE')) return;
-  withScriptLockV20_1_('rebuildSkillMatrix', 30000, function () { rebuildSkillMatrixV19_(); });
+  withScriptLockAlertsAfterV20_8_('rebuildSkillMatrix', 30000, function () { rebuildSkillMatrixV19_(); });
   var msg = 'Skill matrix rebuilt from the evidence and sign-off logs.';
   systemLog_('INFO', 'SKILL MATRIX REBUILT', 'rebuildSkillMatrix');
   Logger.log(msg);
@@ -19179,7 +19226,8 @@ function ELITE_ESTATE_FINISH() {
   });
   step(2, 'Skill matrix rebuild', function () {
     // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
-    withScriptLockV20_1_('ELITE_ESTATE_FINISH rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    // Round 6b TR46: the rebuild's SKILL AUDIT COMPLETE alert is shown after the lock.
+    withScriptLockAlertsAfterV20_8_('ELITE_ESTATE_FINISH rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
     return 'matrix rebuilt';
   });
   step(3, 'Engine health (confirm key column)', engineHealthCheck);
@@ -19292,7 +19340,8 @@ function FIX_MY_SHEETS() {
 
   step(1, 'Rebuild the skills matrix', function () {
     // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
-    withScriptLockV20_1_('FIX_MY_SHEETS rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    // Round 6b TR46: the rebuild's SKILL AUDIT COMPLETE alert is shown after the lock.
+    withScriptLockAlertsAfterV20_8_('FIX_MY_SHEETS rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
     return 'readiness recalculated from the evidence log';
   });
   step(2, 'Re-open wrongly cancelled requests', function () {
@@ -19405,7 +19454,8 @@ function goLiveChecklistV20_2(operatorEmail) {
   step(4, 'Migration top-up', function () { return applyMigrationV20_1('APPLY V20_1'); });
   step(5, 'Skill matrix rebuild', function () {
     // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
-    withScriptLockV20_1_('goLiveChecklist rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    // Round 6b TR46: the rebuild's SKILL AUDIT COMPLETE alert is shown after the lock.
+    withScriptLockAlertsAfterV20_8_('goLiveChecklist rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
     return 'matrix rebuilt';
   });
   step(6, 'Record tab protection', function () { return protectRecordTabsV20_2(); });
@@ -20261,4 +20311,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'd14e161d';
+var SCEMS_BUILD = 'cb155e37';

@@ -261,4 +261,71 @@ const BUSY41 = l => 'Error: Could not obtain the script lock for "' + l + '" wit
      'fixPhantomsNowV20_1 with a busy tag lock: PHANTOM REPAIR COMPLETE, the failed row named, the other recorded (before TR41 it threw after reopening both)' + (err ? ' -- ' + err : ''));
 }
 
+section('TR46 the entries TR34 locked show their alerts after the lock; a busy REQUEST ID lock in a guided loop writes nothing');
+// ================================================================= //
+// Round 6b (RVTR6-LOCKS-1, hardening). Ui.alert waits for the person; Google documents that a script lock does not
+// last across that wait, but the entries TR34 newly locked asked for their alerts while they held it: the rebuild's
+// "SKILL AUDIT COMPLETE" (runSkillAuditV20_, at the end of refreshSkillValidationQueueV19_) and "CANCELLED QUEUE
+// REPAIR". They are now kept while the lock is held and shown once it is let go, in the same order, with the same text.
+// Every getUi().alert below records whether this execution held the lock at that moment.
+let ALERTS46 = [];
+const recUi46 = () => { const u = realGetUi(), a = u.alert;
+  u.alert = function () { ALERTS46.push({ first: String(arguments[0]).split('\n')[0].slice(0, 40), locked: HELD || LOCK_HELD_V20_1_.held }); return a.apply(u, arguments); };
+  return u; };
+const CHANGED46 = ['rebuildSkillMatrix', 'seedTraineeSkills', 'organizeSkills', 'runSkillAuditV20', 'repairCancelledQueueRowsV20_2',
+  'ELITE_ESTATE_FINISH', 'FIX_MY_SHEETS', 'goLiveChecklistV20_2'];
+const WANT46 = { rebuildSkillMatrix: ['SKILL AUDIT COMPLETE', 'Skill matrix rebuilt from the evidence a'], seedTraineeSkills: ['SKILL AUDIT COMPLETE'], organizeSkills: ['SKILL AUDIT COMPLETE'],
+  runSkillAuditV20: ['SKILL AUDIT COMPLETE'], repairCancelledQueueRowsV20_2: ['CANCELLED QUEUE REPAIR'], ELITE_ESTATE_FINISH: ['SKILL AUDIT COMPLETE'],
+  FIX_MY_SHEETS: ['SKILL AUDIT COMPLETE', 'CANCELLED QUEUE REPAIR'], goLiveChecklistV20_2: ['SKILL AUDIT COMPLETE'] };
+// The matrix layout (applySkillsLayoutV19_, formatting only) is a no-op here: the fakes have no BorderStyle, and the
+// menu rebuild, which catches nothing, would stop before its own "Skill matrix rebuilt" alert.
+const realLayout46 = applySkillsLayoutV19_;
+ENTRIES.filter(([name]) => CHANGED46.indexOf(name) >= 0).forEach(([name, via, run]) => {
+  world(); WRITES = []; NEST = []; HELD = false; ALERTS46 = [];
+  SpreadsheetApp.getUi = recUi46; applySkillsLayoutV19_ = () => {};
+  let err = '';
+  try { run(); } catch (e) { err = String(e); }
+  SpreadsheetApp.getUi = realGetUi; applySkillsLayoutV19_ = realLayout46; LEADER_ON();
+  const firsts = ALERTS46.map(a => a.first), under = ALERTS46.filter(a => a.locked).map(a => a.first);
+  const wanted = WANT46[name].every(w => firsts.indexOf(w) >= 0) &&
+    WANT46[name].map(w => firsts.indexOf(w)).every((x, i, xs) => i === 0 || x > xs[i - 1]);
+  ok(err === '' && ALERTS46.length > 0 && under.length === 0 && wanted && NEST.length === 0 && !HELD,
+     'TR46 ' + name + ': no alert while the lock is held, and the person still sees ' + WANT46[name].join(', then ') +
+     ' (alerts in order: ' + firsts.join(' / ') + ')' + (under.length ? ' -- UNDER THE LOCK: ' + under.join(', ') : '') + (err ? ' -- ' + err : ''));
+});
+{ // a rebuild that throws after the audit asked for its alert: the alert still comes, after the lock, and the error goes on
+  world(); ALERTS46 = []; SpreadsheetApp.getUi = recUi46;
+  const realLayout = applySkillsLayoutV19_; applySkillsLayoutV19_ = () => { throw new Error('synthetic layout failure'); };
+  let err = '';
+  try { withScriptLockAlertsAfterV20_8_('rebuildSkillMatrix', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) { err = String(e); }
+  applySkillsLayoutV19_ = realLayout; SpreadsheetApp.getUi = realGetUi; LEADER_ON();
+  ok(/synthetic layout failure/.test(err) && ALERTS46.length === 1 && ALERTS46[0].first === 'SKILL AUDIT COMPLETE' && !ALERTS46[0].locked &&
+     UI_ALERTS_DEFERRED_V20_8_ === null && !HELD,
+     'TR46: the rebuild throws after the audit: SKILL AUDIT COMPLETE is still shown, after the lock, and the error is passed on');
+}
+{ // the daily job and the guided sessions are unchanged: runSkillAuditV20_ outside an entry that defers alerts at once
+  world(); ALERTS46 = []; SpreadsheetApp.getUi = recUi46;
+  runSkillAuditV20_();
+  SpreadsheetApp.getUi = realGetUi; LEADER_ON();
+  ok(ALERTS46.length === 1 && ALERTS46[0].first === 'SKILL AUDIT COMPLETE' && !ALERTS46[0].locked,
+     'TR46: runSkillAuditV20_ called on its own (the daily job, a guided session\'s rebuild) alerts at once, as before');
+}
+// A busy lock as the guided loops give the queue its REQUEST IDs (row 7, Syn Amy, has none): before TR46 the raw
+// "Could not obtain the script lock" error left the menu entry.
+const saidUi46 = said => { const u = SpreadsheetApp.getUi;
+  SpreadsheetApp.getUi = () => { const x = u(); x.alert = function (m) { said.push(String(m)); return 'OK'; }; return x; }; };
+[['workMyQueueV20_1', said => { ui(['S', 'S']); saidUi46(said); return workMyQueueV20_1(); }],
+ ['approveTraineeOnViewV20_1', said => { tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Amy']; ui(['S']); saidUi46(said);
+   return approveTraineeOnViewV20_1(); }]
+].forEach(([name, run]) => {
+  world(); WRITES = []; HELD = false;
+  const said = [], undo = busyOnce41('queueRequestIds');
+  let err = '', out;
+  try { out = run(said); } catch (e) { err = String(e); }
+  const fired = undo(); SpreadsheetApp.getUi = realGetUi; LEADER_ON();
+  ok(fired && err === '' && out === 'Someone else is saving; nothing was written. Try again in a minute.' &&
+     said.length === 1 && said[0] === out && WRITES.length === 0 && S.SHEETS[Q].g[6][qc('REQUEST ID')] === '',
+     'TR46 ' + name + ' with a busy REQUEST ID lock: "' + said[0] + '" and nothing written (before TR46 the raw lock error was thrown)' + (err ? ' -- ' + err : ''));
+});
+
 F.done();
