@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 5ea7263f
+ * Build 443e41e6
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -688,7 +688,7 @@ function definedV19_(name) {
 }
 
 function uniqueCountV19_(values) {
-  var seen = {};
+  var seen = Object.create(null);   // Phase 3b T-N5: a value such as '__proto__' counts like any other
   values.forEach(function (v) {
     var key = String(v || '').trim();
     if (key) seen[key] = true;
@@ -1894,7 +1894,11 @@ function onOpen(e) {
 function loadRegistryV20_1_() {
   var t = readTableV20_1_(TAB.REGISTRY, 4);
   var out = {
-    ok: t.ok, byId: {}, byNorm: {}, byEmployeeId: {}, byEmail: {}, rows: []
+    // Phase 3b T-N5 (as R5): no prototype, so a PERSON ID, name, employee id or
+    // email such as '__proto__' or 'constructor' is an ordinary key (byNorm
+    // threw for a row normalised to 'constructor').
+    ok: t.ok, byId: Object.create(null), byNorm: Object.create(null), byEmployeeId: Object.create(null),
+    byEmail: Object.create(null), rows: []
   };
   if (!t.ok) return out;
   t.rows.forEach(function (r) {
@@ -2417,7 +2421,7 @@ function identityIssuesV20_1_() {
                  deciderVariants: [], closedWithOpenWork: [] };
   var trainees = masterTraineeRowsV20_1_();
 
-  var byEmp = {};
+  var byEmp = Object.create(null);                   // Phase 3b T-N5
   trainees.forEach(function (r) {
     if (!r.employeeId) { issues.missingEmployeeIds.push(r.name + ' (row ' + r.row + ')'); return; }
     if (!byEmp[r.employeeId]) byEmp[r.employeeId] = [];
@@ -2468,7 +2472,7 @@ function identityIssuesV20_1_() {
   }
 
   var so = readTableV20_1_(TAB.SKILL_SIGNOFF, 4);
-  var variants = {};
+  var variants = Object.create(null);                // Phase 3b T-N5
   if (so.ok && so.col['DECIDED BY'] !== undefined) {
     so.rows.forEach(function (r) {
       var raw = String(r[so.col['DECIDED BY']] || '').trim();
@@ -2516,7 +2520,7 @@ function previewIdentityMigrationV20_1() {
   var proposed = [];
   var flagged = [];
 
-  var empSeen = {};
+  var empSeen = Object.create(null);                 // Phase 3b T-N5
   trainees.forEach(function (r) {
     var dupEmp = r.employeeId && empSeen[r.employeeId];
     empSeen[r.employeeId] = true;
@@ -2600,7 +2604,7 @@ function currentDeciderV19_() {
 
 /* ---- ported from master (effective winner) ---- */
 function masterTraineeMapV19_() {
-  var map = {};
+  var map = Object.create(null);   // Phase 3b T-N5: a trainee named '__proto__' is a row, not the map's prototype
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return map;
   // v20.8 (A-R09): every master row, names cleaned (inner spaces collapsed).
@@ -4476,7 +4480,8 @@ function decisionAlerts_(v, verifiedEmail) {
     'Audit flag review': '',
     'Other': ''
   };
-  var key = keyMap[itemType] || '';
+  // Phase 3b T-N5: own keys only (an ITEM TYPE such as 'constructor' maps to nothing)
+  var key = Object.prototype.hasOwnProperty.call(keyMap, itemType) ? keyMap[itemType] : '';
 
   // Stamp the phase at decision onto the row just mirrored to tab 16.
   //
@@ -6646,7 +6651,7 @@ function dailyChecks(e) {
   // v20.8 (D-11): every master row, not the first 40.
   var masterSh = S.getSheetByName(TAB.MASTER);
   var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
-  var ftoByTrainee = {}, phaseByTrainee = {};
+  var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
@@ -6680,7 +6685,7 @@ function dailyChecks(e) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
     // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
     // '' are nobody's, so two nameless evaluations are never one trainee's pair.
-    var byTrainee = {}, shownAs = {};
+    var byTrainee = Object.create(null), shownAs = Object.create(null);   // Phase 3b T-N5
     data.forEach(function (r) {
       var eNorm = normalizeNameV20_1_(r[2]);
       if (!eNorm) return;
@@ -6893,13 +6898,15 @@ function computeSkillMatrixV20_8_() {
     ? evidence.getRange(5, 1, evidence.getLastRow() - 4, 20).getValues() : [];
   var soRows = signoff.getLastRow() >= 5
     ? signoff.getRange(5, 1, signoff.getLastRow() - 4, 12).getValues() : [];
-  var eventsByKey = {}, decisionsByKey = {};
+  // Phase 3b T-N5 (as R5): no prototype, so a name or PERSON ID such as
+  // '__proto__' or 'constructor' is an ordinary key.
+  var eventsByKey = Object.create(null), decisionsByKey = Object.create(null);
   // v20.8 (A-R09): join on a key, not on the raw cell. An evidence row that
   // carries a PERSON ID is attached to that registry person's current name;
   // everything else joins on the name trimmed, inner spaces collapsed and
   // case-folded, so "Syn  Trainee" and "syn trainee" are one person.
   var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
-  var normByPid = {};
+  var normByPid = Object.create(null);
   try {
     var reg = loadRegistryV20_1_();
     if (reg.ok) reg.rows.forEach(function (p) {
@@ -7102,7 +7109,7 @@ function skillMatrixDiffV20_8_() {
     readyNow: 0, readyAfter: 0, queueWouldOpen: 0, queueWouldCancel: 0,
     trainees: Object.keys(comp.trainees).length, activeSkills: comp.catalog.length
   };
-  var cur = {}, curTrainees = {};
+  var cur = Object.create(null), curTrainees = Object.create(null);   // Phase 3b T-N5: name-keyed, no prototype
   now.forEach(function (r, i) {
     if (!cell(r[0]) && !cell(r[9])) return;
     d.rowsNow++;
@@ -7124,7 +7131,7 @@ function skillMatrixDiffV20_8_() {
     curTrainees[normalizeNameV20_1_(r[0])] = true;
     if (String(r[6]) === 'READY FOR VALIDATION') d.readyNow++;
   });
-  var after = {}, noRowTrainees = {};
+  var after = Object.create(null), noRowTrainees = Object.create(null);
   comp.output.forEach(function (r) {
     var k = keyOf(r);
     after[k] = r;
@@ -7166,7 +7173,7 @@ function skillMatrixDiffV20_8_() {
       (a ? (cell(a[6]) || '(blank)') : 'row removed') + ')');
   });
   // the validation queue the rebuild would refresh (counts only)
-  var open = {};
+  var open = Object.create(null);
   var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (q.ok && q.col['TRAINEE'] !== undefined && q.col['SKILL ID'] !== undefined && q.col['RECORD STATUS'] !== undefined) {
     q.rows.forEach(function (r) {
@@ -7174,7 +7181,7 @@ function skillMatrixDiffV20_8_() {
       open[normalizeNameV20_1_(r[q.col['TRAINEE']]) + '||' + cell(r[q.col['SKILL ID']])] = true;
     });
   }
-  var readyKeys = {};
+  var readyKeys = Object.create(null);
   comp.output.forEach(function (r) {
     if (SKILL_QUEUE_STATES_V20_8.indexOf(String(r[6])) < 0) return;
     var k = keyOf(r);
@@ -7318,7 +7325,7 @@ function latestByTimestampV19_(rows, timestampIndex) {
 
 /* ---- ported from master (effective winner) ---- */
 function catalogMapsV19_(includeUnapproved) {
-  var byId = {}, byName = {};
+  var byId = Object.create(null), byName = Object.create(null);   // Phase 3b T-N5: SKILL ID / name keyed, no prototype
   catalogObjectsV19_(includeUnapproved).forEach(function (c) {
     byId[c.id] = c;
     byName[normalizeSkillNameV19_(c.skill)] = c;
@@ -7471,7 +7478,7 @@ function skillCatalogIssuesV19_() {
     return ['Skills v19 catalog is not installed.'];
   }
   var rows = catalogObjectsV19_(true);
-  var ids = {}, names = {}, activeCount = 0;
+  var ids = Object.create(null), names = Object.create(null), activeCount = 0;   // Phase 3b T-N5
   rows.forEach(function (c) {
     if (ids[c.id]) issues.push('Duplicate Skill ID on catalog row ' + c.row + ': ' + c.id + '.');
     ids[c.id] = true;
@@ -7538,7 +7545,7 @@ function skillDeploymentIssuesV19_() {
   }
   var log = ss().getSheetByName(TAB.SKILL_SIGNOFF);
   if (log && log.getLastRow() >= 5) {
-    var latest = {};
+    var latest = Object.create(null);                 // Phase 3b T-N5: trainee||skill keyed
     log.getRange(5, 1, log.getLastRow() - 4, 12).getValues().forEach(function (r, i) {
       var key = String(r[2]) + '||' + String(r[3]);
       r._sheetRowV19 = i + 5;
@@ -7792,7 +7799,7 @@ function onSkillsGridSubmitV20(e) {
     }
 
     try {
-      var header = {}, grids = [], reps = {}, labReps = '';
+      var header = {}, grids = [], reps = Object.create(null), labReps = '';   // reps: skill-category keyed (T-N5)
       var failed = [], note = '', attested = false, refCall = '';
       e.response.getItemResponses().forEach(function (r) {
         var item = r.getItem();
@@ -18543,4 +18550,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '5ea7263f';
+var SCEMS_BUILD = '443e41e6';

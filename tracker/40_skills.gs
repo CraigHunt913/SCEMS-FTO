@@ -77,13 +77,15 @@ function computeSkillMatrixV20_8_() {
     ? evidence.getRange(5, 1, evidence.getLastRow() - 4, 20).getValues() : [];
   var soRows = signoff.getLastRow() >= 5
     ? signoff.getRange(5, 1, signoff.getLastRow() - 4, 12).getValues() : [];
-  var eventsByKey = {}, decisionsByKey = {};
+  // Phase 3b T-N5 (as R5): no prototype, so a name or PERSON ID such as
+  // '__proto__' or 'constructor' is an ordinary key.
+  var eventsByKey = Object.create(null), decisionsByKey = Object.create(null);
   // v20.8 (A-R09): join on a key, not on the raw cell. An evidence row that
   // carries a PERSON ID is attached to that registry person's current name;
   // everything else joins on the name trimmed, inner spaces collapsed and
   // case-folded, so "Syn  Trainee" and "syn trainee" are one person.
   var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
-  var normByPid = {};
+  var normByPid = Object.create(null);
   try {
     var reg = loadRegistryV20_1_();
     if (reg.ok) reg.rows.forEach(function (p) {
@@ -286,7 +288,7 @@ function skillMatrixDiffV20_8_() {
     readyNow: 0, readyAfter: 0, queueWouldOpen: 0, queueWouldCancel: 0,
     trainees: Object.keys(comp.trainees).length, activeSkills: comp.catalog.length
   };
-  var cur = {}, curTrainees = {};
+  var cur = Object.create(null), curTrainees = Object.create(null);   // Phase 3b T-N5: name-keyed, no prototype
   now.forEach(function (r, i) {
     if (!cell(r[0]) && !cell(r[9])) return;
     d.rowsNow++;
@@ -308,7 +310,7 @@ function skillMatrixDiffV20_8_() {
     curTrainees[normalizeNameV20_1_(r[0])] = true;
     if (String(r[6]) === 'READY FOR VALIDATION') d.readyNow++;
   });
-  var after = {}, noRowTrainees = {};
+  var after = Object.create(null), noRowTrainees = Object.create(null);
   comp.output.forEach(function (r) {
     var k = keyOf(r);
     after[k] = r;
@@ -350,7 +352,7 @@ function skillMatrixDiffV20_8_() {
       (a ? (cell(a[6]) || '(blank)') : 'row removed') + ')');
   });
   // the validation queue the rebuild would refresh (counts only)
-  var open = {};
+  var open = Object.create(null);
   var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (q.ok && q.col['TRAINEE'] !== undefined && q.col['SKILL ID'] !== undefined && q.col['RECORD STATUS'] !== undefined) {
     q.rows.forEach(function (r) {
@@ -358,7 +360,7 @@ function skillMatrixDiffV20_8_() {
       open[normalizeNameV20_1_(r[q.col['TRAINEE']]) + '||' + cell(r[q.col['SKILL ID']])] = true;
     });
   }
-  var readyKeys = {};
+  var readyKeys = Object.create(null);
   comp.output.forEach(function (r) {
     if (SKILL_QUEUE_STATES_V20_8.indexOf(String(r[6])) < 0) return;
     var k = keyOf(r);
@@ -502,7 +504,7 @@ function latestByTimestampV19_(rows, timestampIndex) {
 
 /* ---- ported from master (effective winner) ---- */
 function catalogMapsV19_(includeUnapproved) {
-  var byId = {}, byName = {};
+  var byId = Object.create(null), byName = Object.create(null);   // Phase 3b T-N5: SKILL ID / name keyed, no prototype
   catalogObjectsV19_(includeUnapproved).forEach(function (c) {
     byId[c.id] = c;
     byName[normalizeSkillNameV19_(c.skill)] = c;
@@ -655,7 +657,7 @@ function skillCatalogIssuesV19_() {
     return ['Skills v19 catalog is not installed.'];
   }
   var rows = catalogObjectsV19_(true);
-  var ids = {}, names = {}, activeCount = 0;
+  var ids = Object.create(null), names = Object.create(null), activeCount = 0;   // Phase 3b T-N5
   rows.forEach(function (c) {
     if (ids[c.id]) issues.push('Duplicate Skill ID on catalog row ' + c.row + ': ' + c.id + '.');
     ids[c.id] = true;
@@ -722,7 +724,7 @@ function skillDeploymentIssuesV19_() {
   }
   var log = ss().getSheetByName(TAB.SKILL_SIGNOFF);
   if (log && log.getLastRow() >= 5) {
-    var latest = {};
+    var latest = Object.create(null);                 // Phase 3b T-N5: trainee||skill keyed
     log.getRange(5, 1, log.getLastRow() - 4, 12).getValues().forEach(function (r, i) {
       var key = String(r[2]) + '||' + String(r[3]);
       r._sheetRowV19 = i + 5;
@@ -976,7 +978,7 @@ function onSkillsGridSubmitV20(e) {
     }
 
     try {
-      var header = {}, grids = [], reps = {}, labReps = '';
+      var header = {}, grids = [], reps = Object.create(null), labReps = '';   // reps: skill-category keyed (T-N5)
       var failed = [], note = '', attested = false, refCall = '';
       e.response.getItemResponses().forEach(function (r) {
         var item = r.getItem();

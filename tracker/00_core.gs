@@ -674,7 +674,7 @@ function definedV19_(name) {
 }
 
 function uniqueCountV19_(values) {
-  var seen = {};
+  var seen = Object.create(null);   // Phase 3b T-N5: a value such as '__proto__' counts like any other
   values.forEach(function (v) {
     var key = String(v || '').trim();
     if (key) seen[key] = true;

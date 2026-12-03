@@ -127,7 +127,8 @@ function decisionAlerts_(v, verifiedEmail) {
     'Audit flag review': '',
     'Other': ''
   };
-  var key = keyMap[itemType] || '';
+  // Phase 3b T-N5: own keys only (an ITEM TYPE such as 'constructor' maps to nothing)
+  var key = Object.prototype.hasOwnProperty.call(keyMap, itemType) ? keyMap[itemType] : '';
 
   // Stamp the phase at decision onto the row just mirrored to tab 16.
   //
@@ -2297,7 +2298,7 @@ function dailyChecks(e) {
   // v20.8 (D-11): every master row, not the first 40.
   var masterSh = S.getSheetByName(TAB.MASTER);
   var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
-  var ftoByTrainee = {}, phaseByTrainee = {};
+  var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
@@ -2331,7 +2332,7 @@ function dailyChecks(e) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
     // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
     // '' are nobody's, so two nameless evaluations are never one trainee's pair.
-    var byTrainee = {}, shownAs = {};
+    var byTrainee = Object.create(null), shownAs = Object.create(null);   // Phase 3b T-N5
     data.forEach(function (r) {
       var eNorm = normalizeNameV20_1_(r[2]);
       if (!eNorm) return;

@@ -28,7 +28,11 @@
 function loadRegistryV20_1_() {
   var t = readTableV20_1_(TAB.REGISTRY, 4);
   var out = {
-    ok: t.ok, byId: {}, byNorm: {}, byEmployeeId: {}, byEmail: {}, rows: []
+    // Phase 3b T-N5 (as R5): no prototype, so a PERSON ID, name, employee id or
+    // email such as '__proto__' or 'constructor' is an ordinary key (byNorm
+    // threw for a row normalised to 'constructor').
+    ok: t.ok, byId: Object.create(null), byNorm: Object.create(null), byEmployeeId: Object.create(null),
+    byEmail: Object.create(null), rows: []
   };
   if (!t.ok) return out;
   t.rows.forEach(function (r) {
@@ -551,7 +555,7 @@ function identityIssuesV20_1_() {
                  deciderVariants: [], closedWithOpenWork: [] };
   var trainees = masterTraineeRowsV20_1_();
 
-  var byEmp = {};
+  var byEmp = Object.create(null);                   // Phase 3b T-N5
   trainees.forEach(function (r) {
     if (!r.employeeId) { issues.missingEmployeeIds.push(r.name + ' (row ' + r.row + ')'); return; }
     if (!byEmp[r.employeeId]) byEmp[r.employeeId] = [];
@@ -602,7 +606,7 @@ function identityIssuesV20_1_() {
   }
 
   var so = readTableV20_1_(TAB.SKILL_SIGNOFF, 4);
-  var variants = {};
+  var variants = Object.create(null);                // Phase 3b T-N5
   if (so.ok && so.col['DECIDED BY'] !== undefined) {
     so.rows.forEach(function (r) {
       var raw = String(r[so.col['DECIDED BY']] || '').trim();
@@ -650,7 +654,7 @@ function previewIdentityMigrationV20_1() {
   var proposed = [];
   var flagged = [];
 
-  var empSeen = {};
+  var empSeen = Object.create(null);                 // Phase 3b T-N5
   trainees.forEach(function (r) {
     var dupEmp = r.employeeId && empSeen[r.employeeId];
     empSeen[r.employeeId] = true;
@@ -734,7 +738,7 @@ function currentDeciderV19_() {
 
 /* ---- ported from master (effective winner) ---- */
 function masterTraineeMapV19_() {
-  var map = {};
+  var map = Object.create(null);   // Phase 3b T-N5: a trainee named '__proto__' is a row, not the map's prototype
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return map;
   // v20.8 (A-R09): every master row, names cleaned (inner spaces collapsed).
