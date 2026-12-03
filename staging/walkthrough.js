@@ -1272,6 +1272,21 @@ async function main() {
         (maxTop === undefined || b.top < maxTop);
       const boxNote = b => b ? JSON.stringify({ n: b.n, l: Math.round(b.left), r: Math.round(b.right), vw: b.vw,
         top: Math.round(b.top), font: b.font, head: b.head }) : 'no note';
+      /** The whole record has painted (PR6, review RV3BI-N4). idle() can read
+       *  "nothing in flight" before recordV1 has started, so on a slow device the
+       *  checks met "Reading the record...". Wait for the record's K1 caution or
+       *  its "submissions on file" line; on a timeout the checks report the screen. */
+      const recordPainted = async () => {
+        try {
+          await appFrame(page).waitForFunction(() => {
+            const v = document.getElementById('view');
+            const t = (v && v.innerText) || '';
+            return /the whole record/i.test(t) && !/Reading the record/.test(t) &&
+              (!!v.querySelector('[data-k1="caution"]') || /submissions? on file/.test(t));
+          }, null, { timeout: 20000 });
+        } catch (e) { /* not painted: the checks below say what is on screen */ }
+        await idle(page);
+      };
 
       // The two Kai Ferns: the notice and nothing of either enrolment.
       CUR.role = 'trainee-kai';
@@ -1360,6 +1375,7 @@ async function main() {
         await shot(page, 'k1-division-person', true);
         await F(page).getByRole('button', { name: /Their whole record/ }).click();
         await idle(page);
+        await recordPainted();
         const r = await viewText(page);
         const rb = await k1Box('caution');
         check('k1-division-record-caution-above-records', CAUTION.test(r) && PROBE.test(r) && !!rb && r.search(CAUTION) < r.search(PROBE),
@@ -1382,7 +1398,7 @@ async function main() {
       {
         const ib = await rpcIn(page, 'divisionInboxV1', []);
         const subs = ib.ok ? (ib.v.duplicateSubs || []) : [];
-        check('i7-combined-response-not-on-settle', ib.ok && !subs.some(d => /^ID:STG-RESP-CMB/.test(d.dupKey)),
+        check('i7-combined-response-not-on-settle', ib.ok && !subs.some(d => /^(ID|RESP):STG-RESP-CMB/.test(d.dupKey)),
               JSON.stringify(subs.map(d => [d.trainee, d.tab, d.dupKey, d.count])));
         check('i7-double-write-still-on-settle', subs.filter(d => /^ID:STG-RESP-DBL/.test(d.dupKey) && d.count === 2).length === 1, '');
         check('k1-settle-lists-kai-once', subs.filter(d => d.trainee === 'Kai Fern').length === 1, '');
@@ -1435,6 +1451,7 @@ async function main() {
         if (await card.count()) {
           await card.first().click();
           await idle(page);
+          await recordPainted();
           const r = await viewText(page);
           check('k1-md-record-caution', CAUTION.test(r) && PROBE.test(r) && /urgent concern/i.test(r), r.slice(0, 200).replace(/\n/g, ' '));
           check('k1-md-record-no-sideways-scroll', await noSideways(page), '');
