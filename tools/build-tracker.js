@@ -9,6 +9,8 @@
  *   node tools/build-tracker.js            writes Code.gs
  *   node tools/build-tracker.js --check    writes nothing; exits non-zero if
  *                                          Code.gs is not a fresh build
+ *   anything else                          prints the usage, exits 2, writes
+ *                                          nothing
  *
  * Two things this refuses to do:
  *
@@ -237,14 +239,44 @@ function verify(originalPath, built) {
 
 module.exports = { splitOut, build, buildHash, verify, everyLineSurvived, OBSOLETE, SRC };
 
+const USAGE = 'usage: node tools/build-tracker.js [--check]   (no argument writes Code.gs; --check writes nothing)';
+
+/** Round 8b cleanup (F5). '' when tracker/*.gs and the build plan (FILES in
+ *  tools/tracker-plan.js) name the same files; otherwise a one-line reason. A
+ *  .gs file the plan does not name would never reach Code.gs, and a planned
+ *  file that is not there would stop the build with a stack trace. */
+function planProblem() {
+  const planned = FILES.map(([name]) => name + '.gs');
+  const have = fs.existsSync(SRC) ? fs.readdirSync(SRC).filter(f => /\.gs$/.test(f)).sort() : [];
+  const extra = have.filter(f => planned.indexOf(f) < 0);
+  const missing = planned.filter(f => have.indexOf(f) < 0);
+  if (extra.length) {
+    return 'tracker/' + extra.join(', tracker/') + (extra.length > 1 ? ' are' : ' is') +
+      ' not in the build plan (FILES in tools/tracker-plan.js), so ' + (extra.length > 1 ? 'they' : 'it') +
+      ' would never reach Code.gs';
+  }
+  if (missing.length) {
+    return 'the build plan (FILES in tools/tracker-plan.js) names tracker/' + missing.join(', tracker/') +
+      ', which ' + (missing.length > 1 ? 'do' : 'does') + ' not exist';
+  }
+  return '';
+}
+
 /** P3-O3: `node tools/build-tracker.js --check`, the twin of
  *  tools/build-one-file.js --check. Writes nothing at all (not Code.gs, not
  *  the frozen fixture the write mode creates when it is missing). Exit 0 when
  *  Code.gs is exactly what a fresh build gives, SCEMS_BUILD stamp included;
- *  otherwise exit 1 with a one-line reason on stderr. */
+ *  otherwise exit 1 with a one-line reason on stderr: also (F5) when tracker/
+ *  and the build plan disagree, and (F6) when the order-check fixture is gone. */
 function check(codePath) {
+  const plan = planProblem();
+  if (plan) return { ok: false, why: plan };
   const built = build();
-  const v = verify(path.join(ROOT, 'test', 'fixtures', 'Code-after-refile.gs'), built);
+  const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'Code-after-refile.gs');
+  if (!fs.existsSync(FIXTURE)) {
+    return { ok: false, why: 'test/fixtures/Code-after-refile.gs is missing, so the declaration-order check cannot run' };
+  }
+  const v = verify(FIXTURE, built);
   if (v.misordered.length) {
     return { ok: false, why: 'a declaration moved above something it is built from (' + v.misordered.join(', ') + ')' };
   }
@@ -266,9 +298,22 @@ function check(codePath) {
 }
 
 module.exports.check = check;
+module.exports.planProblem = planProblem;
 
-if (require.main === module && process.argv.indexOf('--check') >= 0) {
-  const r = check(path.join(ROOT, 'Code.gs'));
+// Round 8b cleanup (F6): the arguments are exact. --check=1, -check, --Check,
+// a second argument, anything unknown: the usage, exit 2, nothing written.
+// (--split, the one-time refile, is still accepted as before.)
+const ARGS = require.main === module ? process.argv.slice(2) : [];
+if (require.main === module &&
+    (ARGS.length > 1 || (ARGS.length === 1 && ARGS[0] !== '--check' && ARGS[0] !== '--split'))) {
+  console.error('Unknown argument ' + JSON.stringify(ARGS.join(' ')) + '. ' + USAGE + '. Nothing was written.');
+  process.exit(2);
+}
+
+if (require.main === module && ARGS[0] === '--check') {
+  let r;
+  try { r = check(path.join(ROOT, 'Code.gs')); }
+  catch (e) { r = { ok: false, why: 'the check could not run (' + String(e && e.message || e).split('\n')[0] + ')' }; }
   if (r.ok) { console.log(r.why); process.exit(0); }
   console.error('Code.gs is STALE: ' + r.why + '. Run: node tools/build-tracker.js');
   process.exit(1);
@@ -285,6 +330,13 @@ if (require.main === module) {
   if (process.argv[2] === '--split') {
     splitOut(ORIG);
     console.log('split ' + ORIG + ' into ' + SRC);
+  }
+  // Round 8b cleanup (F5): a source the plan does not name would be left out
+  // of Code.gs without a word, so the write mode refuses too.
+  const plan = planProblem();
+  if (plan) {
+    console.error('Not built: ' + plan + '.\nNothing was written.');
+    process.exit(1);
   }
   const built = build();
 

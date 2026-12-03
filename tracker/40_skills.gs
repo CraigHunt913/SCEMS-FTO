@@ -762,6 +762,12 @@ function validateSkillEventV20_1_(ev, catalogEntry, traineeResolved, ftoResolved
     problems.push('trainee did not resolve: ' + traineeResolved.reason);
   } else if (traineeResolved.record && traineeResolved.record.closed) {
     problems.push('trainee is closed/released; no new evidence may accrue');
+  } else if (traineeResolved.record) {
+    // Round 8b cleanup (F1): the write guard. A PROGRAM STATUS in doubt on a
+    // 01 TRAINEE MASTER row of this name accrues no evidence (the event is
+    // kept, REJECTED, with this reason, like a closed trainee's).
+    var hold8 = masterStatusWriteHoldV20_8_(traineeResolved.record.name);
+    if (hold8) problems.push(hold8.reason);
   }
 
   if (!ftoResolved.ok) {
@@ -1273,6 +1279,9 @@ function recordSkillDirectV20_1() {
   }
   var rec = resolved.record;
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. Nothing recorded.'); return; }
+  // Round 8b cleanup (F1): the write guard, before anything is asked or written.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : nothing recorded. ' + hold8.reason); return; }
 
   var all = catalogObjectsV19_(false);
   var pool = all.filter(function (c) { return skillApplicableV19_(c, rec.level); });

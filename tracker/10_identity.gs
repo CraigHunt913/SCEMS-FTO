@@ -340,7 +340,10 @@ function hiddenStatusReasonV20_8_(rows, single) {
 }
 
 /** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
- *  WRITE GUARD for release, close and advance: null when they may write, or
+ *  WRITE GUARD for release, close and advance (and, since F1, every writer
+ *  that acts for a trainee: a skill sign-off, skill evidence, the stranded
+ *  migration, the guided queue, the backfill cleanup, a handover card): null
+ *  when they may write, or
  *  { rows, reason } when a 01 TRAINEE MASTER row with this cleaned name (the
  *  row they would write, or another row of the name) is in doubt
  *  (statusHidesInactiveV20_8_). Only the writers call it: key computation
@@ -352,6 +355,22 @@ function masterStatusWriteHoldV20_8_(name) {
   var mine = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
   var doubt = mine.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
   return doubt.length ? { rows: doubt, reason: hiddenStatusReasonV20_8_(doubt, mine.length === 1) } : null;
+}
+
+/** Round 8b cleanup (F1). masterStatusWriteHoldV20_8_ remembered per cleaned
+ *  name, for a writer that walks many queue rows. A writer that reads
+ *  closedTraineeNormsV20_8_ to decide it may act asks this as well: a name
+ *  whose rows are [an old 'Closed / Released', a current 'Clo'+U+200B+'sed']
+ *  is not closed by that rule (the second row reads active as written), so
+ *  without the hold it was treated as re-enrolled and written for. READ-ONLY. */
+function writeHoldLookupV20_8_() {
+  var seen = {};
+  return function (name) {
+    var norm = normalizeNameV20_1_(name);
+    if (!norm) return null;
+    if (!seen.hasOwnProperty(norm)) seen[norm] = masterStatusWriteHoldV20_8_(name);
+    return seen[norm];
+  };
 }
 
 /** Resolves an FTO by display name against the roster. */

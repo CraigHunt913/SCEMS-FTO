@@ -6,7 +6,10 @@
 // writes nothing, exits 0 when Code.gs is exactly a fresh build of tracker/*.gs
 // (the SCEMS_BUILD stamp included), and otherwise exits non-zero with a
 // one-line reason. Run here on the repository itself and on a temporary copy
-// with one character changed at a time.
+// with one character changed at a time. Since the review of 8824c64 (F5, F6):
+// a tracker/*.gs file the build plan does not name, or a planned file that is
+// not there, fails with one line; a mistyped argument prints the usage, exits
+// 2 and writes nothing; a missing order-check fixture is one line, not a stack.
 //   node test/tracker-build-check.test.js
 const crypto = require('crypto');
 const fs = require('fs');
@@ -111,6 +114,58 @@ try {
   const w = run(TMP, []);
   ok(w.status === 0 && fs.readFileSync(CODE, 'utf8') !== fresh && run(TMP, ['--check']).status === 0,
      'the write mode still writes Code.gs (the source changed above), after which --check exits 0');
+
+  // ---------------------------------------------------------------- //
+  section('F5  tracker/ and the build plan (FILES in tools/tracker-plan.js) must name the same files');
+  // ---------------------------------------------------------------- //
+  fs.writeFileSync(CODE, fresh);
+  fs.rmSync(path.join(TMP, 'tracker'), { recursive: true, force: true });
+  fs.cpSync(path.join(F.ROOT, 'tracker'), path.join(TMP, 'tracker'), { recursive: true });
+  ok(run(TMP, ['--check']).status === 0, 'control: the copy is fresh again');
+  const EXTRA = path.join(TMP, 'tracker', '96_extra.gs');
+  fs.writeFileSync(EXTRA, 'function extraV99_() { return 1; }\n');
+  snap = snapshot(TMP);
+  r = run(TMP, ['--check']);
+  ok(r.status === 1 && oneLine(r.err) && /tracker\/96_extra\.gs is not in the build plan \(FILES in tools\/tracker-plan\.js\)/.test(r.err) &&
+     snapshot(TMP) === snap,
+     'a .gs file the plan does not name: exit 1, one line naming it, nothing written (' + r.err.trim() + ')');
+  r = run(TMP, []);
+  ok(r.status === 1 && /Not built: tracker\/96_extra\.gs is not in the build plan/.test(r.err) && snapshot(TMP) === snap,
+     'and the write mode refuses too, writing nothing (its code would never reach Code.gs)');
+  fs.rmSync(EXTRA);
+  const PLANNED = path.join(TMP, 'tracker', '99_config.gs');
+  fs.renameSync(PLANNED, PLANNED + '.away');
+  snap = snapshot(TMP);
+  r = run(TMP, ['--check']);
+  ok(r.status === 1 && oneLine(r.err) && /names tracker\/99_config\.gs, which does not exist/.test(r.err) && !/\n\s+at /.test(r.err) &&
+     snapshot(TMP) === snap,
+     'a planned file that is not there: exit 1, one line, no stack trace (' + r.err.trim() + ')');
+  fs.renameSync(PLANNED + '.away', PLANNED);
+  ok(run(TMP, ['--check']).status === 0, 'control: restored, the check passes again');
+
+  // ---------------------------------------------------------------- //
+  section('F6  a mistyped argument prints the usage, exits 2 and writes nothing');
+  // ---------------------------------------------------------------- //
+  fs.appendFileSync(path.join(TMP, 'tracker', '00_core.gs'), '\n');   // Code.gs is now stale, so a write would show
+  fs.rmSync(path.join(TMP, 'test', 'fixtures', 'Code-before-refile.gs'), { force: true });
+  [['--check=1'], ['-check'], ['--Check'], ['--chek'], ['check'], ['--check', '--split'], ['--check', 'extra']].forEach(args => {
+    const before = snapshot(TMP);
+    const u = run(TMP, args);
+    ok(u.status === 2 && oneLine(u.err) && /usage: node tools\/build-tracker\.js \[--check\]/.test(u.err) && !u.out.trim() &&
+       snapshot(TMP) === before && !fs.existsSync(path.join(TMP, 'test', 'fixtures', 'Code-before-refile.gs')),
+       JSON.stringify(args.join(' ')) + ': usage on one line, exit 2, nothing written' +
+       (args.length > 1 ? ' (at 8824c64 the second argument was ignored)' : ' (at 8824c64 it ran the write mode, exit 0)'));
+  });
+  r = run(TMP, ['--check']);
+  ok(r.status === 1 && /is stamped [0-9a-f]{8} but tracker\/\*\.gs builds/.test(r.err), 'control: --check itself still reports the stale Code.gs');
+  const FIX = path.join(TMP, 'test', 'fixtures', 'Code-after-refile.gs');
+  fs.renameSync(FIX, FIX + '.away');
+  snap = snapshot(TMP);
+  r = run(TMP, ['--check']);
+  ok(r.status === 1 && oneLine(r.err) && /test\/fixtures\/Code-after-refile\.gs is missing/.test(r.err) && !/\n\s+at /.test(r.err) &&
+     snapshot(TMP) === snap,
+     'the order-check fixture missing: exit 1, one line, no stack trace (' + r.err.trim() + ')');
+  fs.renameSync(FIX + '.away', FIX);
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
 }

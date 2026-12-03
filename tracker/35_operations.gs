@@ -82,9 +82,11 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
  *  the trainee's cleaned name holds a PROGRAM STATUS that is in doubt (an
  *  invisible character inside a word that reads closed: 'Clo'+U+200B+'sed';
  *  masterStatusWriteHoldV20_8_), the release is HELD: nothing is written to
- *  01 TRAINEE MASTER or to the Decision Queue item, one 18 SYSTEM LOG row
- *  gives the reason (naming the row), and the Division Chief of Training, who
- *  keeps the queue, is told what to correct. Returns true when held. The
+ *  01 TRAINEE MASTER or to the Decision Queue item, one RELEASE HELD row on
+ *  18 SYSTEM LOG gives the reason (naming the row), and the Division Chief of
+ *  Training, who keeps the queue, is told what to correct (that mail adds
+ *  sendMail_'s own audit row, MAIL ROUTED TO TEST INBOX or MAIL SENT, so a
+ *  held release writes two 18 SYSTEM LOG rows). Returns true when held. The
  *  filing stays on 16 DECISIONS RAW; nothing re-checks it when the cell is
  *  retyped, so a new filing is needed. Key computation is not touched. */
 function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {

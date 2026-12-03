@@ -594,6 +594,12 @@ function recordDecisionForRowV20_1_(row) {
     }
     var authority = deciderAuthorityV20_1_(decidedBy);
     if (!authority.allowed) problems.push('authority check failed: ' + authority.note);
+    // Round 8b cleanup (F1): the write guard, here at the single writer to the
+    // permanent sign-off log, so every path that records (the RECORD checkbox,
+    // recordPending, the stranded migration, the guided queue, tab 23, a
+    // witnessed skill) is held while a PROGRAM STATUS of this name is in doubt.
+    var hold8 = masterStatusWriteHoldV20_8_(trainee);
+    if (hold8) problems.push(hold8.reason.replace(/\.$/, ''));
     // v20.2 SPEC-v20.2.md #2: this is the single writer to the permanent
     // sign-off log, and until now it never once consulted the evidence it was
     // certifying. An approval on a skill the matrix does not call READY FOR
@@ -806,6 +812,8 @@ function previewStrandedDecisionsV20_1() {
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
   var closed = closedTraineeNormsV20_8_(), onMaster = {};
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
+  // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is flagged and held.
+  var holdOf = writeHoldLookupV20_8_();
   var idx = signoffIndexV20_1_();
   var L = ['STRANDED DECISION MIGRATION PREVIEW — READ ONLY. Nothing was written.', ''];
   var n = 0;
@@ -823,7 +831,10 @@ function previewStrandedDecisionsV20_1() {
     var requestId = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '(assigned on apply)';
     var flags = [];
     var tn = normalizeNameV20_1_(trainee);
-    if (closed[tn]) flags.push('TRAINEE IS CLOSED/RELEASED — confirm with the Division Chief before recording');
+    var hold8 = holdOf(trainee);
+    if (hold8) flags.push('HELD : PROGRAM STATUS IN DOUBT — ' + hold8.reason +
+      ' Apply skips this row, with or without "INCLUDE CLOSED".');
+    else if (closed[tn]) flags.push('TRAINEE IS CLOSED/RELEASED — confirm with the Division Chief before recording');
     else if (!onMaster[tn]) flags.push('TRAINEE NOT ON THE ACTIVE MASTER — treated as closed; Division Chief confirmation required');
     var prior = requestId && idx.byRequestId[requestId] ? idx.byRequestId[requestId] : [];
     if (prior.length) flags.push('log already holds ' + prior.map(function (p) { return p.decision; }).join('+') + ' for this request');
@@ -857,6 +868,10 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
   var closed = closedTraineeNormsV20_8_(), onMaster = {};
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
+  // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is skipped
+  // before anything is written (the rationale note included), even when
+  // "INCLUDE CLOSED" is given; recordDecisionForRowV20_1_ holds it as well.
+  var holdOf = writeHoldLookupV20_8_();
   var done = [], skipped = [];
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
@@ -866,6 +881,11 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     if (!decision || !String(r[t.col['DECIDED BY']] || '').trim() ||
         !r[t.col['DECISION DATE']] || !String(r[t.col['RATIONALE']] || '').trim()) return;
     var row = t.firstDataRow + i;
+    var hold8 = holdOf(trainee);
+    if (hold8) {
+      skipped.push('row ' + row + ' ' + trainee + ' (held : PROGRAM STATUS IN DOUBT — ' + hold8.reason + ')');
+      return;
+    }
     var tn2 = normalizeNameV20_1_(trainee);
     if ((closed[tn2] || !onMaster[tn2]) && !includeClosed) {
       skipped.push('row ' + row + ' ' + trainee + ' (' +
@@ -1182,6 +1202,9 @@ function advanceTraineeNow() {
   var rec = resolved.record;
   var i = PHASES_V20_1.indexOf(rec.phase);
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. No advancement.'); return; }
+  // Round 8b cleanup (F1): applyAdvancementV20_1 holds it (T8c); say so before asking anything more.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : no advancement. ' + hold8.reason); return; }
   if (i < 0) { ui.alert('Current phase "' + rec.phase + '" is not a known phase. Fix the master row first.'); return; }
   if (i === PHASES_V20_1.length - 1) {
     ui.alert(rec.name + ' is already in ' + rec.phase + '.\n\nClearance beyond Phase 4 is a ' +
@@ -1234,6 +1257,9 @@ function workMyQueueV20_1() {
   var closed = closedTraineeNormsV20_8_(), onMaster = {};
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
+  // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is not
+  // offered; it is listed with the reason (recordDecisionForRowV20_1_ holds it too).
+  var holdOf = writeHoldLookupV20_8_(), held = [];
   var items = [], drafts = [];
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
@@ -1243,6 +1269,11 @@ function workMyQueueV20_1() {
     if (closed[tn] || !onMaster[tn]) return; // stranded workflow owns these
     var row = t.firstDataRow + i;
     var skill = String(r[t.col['SKILL']] || '').slice(0, 40);
+    var hold8 = holdOf(trainee);
+    if (hold8) {
+      held.push(trainee + ' — ' + skill + ' (row ' + row + '): ' + hold8.reason);
+      return;
+    }
     if (String(r[t.col['DECISION']] || '').trim()) {
       drafts.push(trainee + ' — ' + skill + ' (row ' + row + ' already has a draft decision; ' +
         'finish it on the tab with the RECORD checkbox, or clear it)');
@@ -1254,9 +1285,11 @@ function workMyQueueV20_1() {
                    ? String(r[t.col['REQUEST ID']] || '').trim() : '' });
   });
 
+  var heldNote = held.length
+    ? '\n\nHeld, not offered (PROGRAM STATUS IN DOUBT):\n' + held.join('\n') : '';
   if (!items.length) {
-    ui.alert('Queue is clear. Nothing needs you.' +
-      (drafts.length ? '\n\nDraft(s) in progress:\n' + drafts.join('\n') : ''));
+    ui.alert((held.length ? 'Nothing can be offered now.' : 'Queue is clear. Nothing needs you.') +
+      (drafts.length ? '\n\nDraft(s) in progress:\n' + drafts.join('\n') : '') + heldNote);
     return;
   }
 
@@ -1326,7 +1359,7 @@ function workMyQueueV20_1() {
 
   var summary = 'DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
     '\nSkipped : ' + skippedN + homeNote +
-    (drafts.length ? '\n\nDraft(s) left for the tab:\n' + drafts.join('\n') : '') +
+    (drafts.length ? '\n\nDraft(s) left for the tab:\n' + drafts.join('\n') : '') + heldNote +
     (results.length ? '\n\n' + results.join('\n').slice(0, 900) : '');
   systemLog_('INFO', 'GUIDED QUEUE SESSION',
     approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped via workMyQueueV20_1');
@@ -1379,6 +1412,9 @@ function approveTraineeOnViewV20_1() {
   }
   var rec = resolved.record;
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. Nothing to decide.'); return; }
+  // Round 8b cleanup (F1): the write guard, before anything is offered.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : nothing offered. ' + hold8.reason); return; }
 
   ensureQueueRequestIdsV20_1_(); // every item needs a stable ID to re-find its row
   var t = queueTableV20_1_();

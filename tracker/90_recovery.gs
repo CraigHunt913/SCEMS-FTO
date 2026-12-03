@@ -515,18 +515,27 @@ function backfillCleanupPlanV20_1_() {
   //     and is listed under notOnMaster;
   //   - open means not closed by the one closure rule
   //     (decisionQueueRowClosedV20_8_), as for every other queue reader.
-  // Each planned closure carries the TRAINEE and ITEM cells it was planned
-  // on; applyBackfillCleanupV20_1 re-derives this plan and re-checks them.
+  //   - (F1) a name with a PROGRAM STATUS in doubt (masterStatusWriteHoldV20_8_)
+  //     is never closed here either; it is listed under heldInDoubt with the
+  //     reason.
+  // (F3) Each planned closure carries every cell of its row as it was read
+  // (the 12 DECISION QUEUE has no REQUEST ID / ITEM ID column, so the whole
+  // row is its identity; an ID column, if one is added, is one of those
+  // cells). applyBackfillCleanupV20_1 re-derives this plan and, before each
+  // write, closes the row only if every cell still reads as planned.
   var q = ss().getSheetByName(TAB.QUEUE);
   plan.leftForMd = [];
   plan.notOnMaster = [];
+  plan.heldInDoubt = [];
   if (q && q.getLastRow() >= 5) {
     // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
     // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
     // items were planned, and on apply written, as 'Closed : trainee released'.
     var closed = closedTraineeNormsV20_8_(), onMaster = {};
     masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
-    var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), 9).getValues();
+    var holdOf = writeHoldLookupV20_8_();
+    var width = Math.max(q.getLastColumn(), 9);
+    var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), width).getValues();
     var earliest = {};
     qv.forEach(function (r, i) {
       var row = 5 + i;
@@ -540,12 +549,15 @@ function backfillCleanupPlanV20_1_() {
       var norm = normalizeNameV20_1_(name);
       var ask = String(r[DQ_COL_V20_8.ITEM] || '').trim();
       var label = name + ' | ' + ask;
-      var close = function (note) {
+      var close = function (note, keeper) {
         plan.queueCloses.push({ row: row, note: note, label: label,
           trainee: String(r[DQ_COL_V20_8.TRAINEE] == null ? '' : r[DQ_COL_V20_8.TRAINEE]),
-          item: String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]) });
+          item: String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]),
+          width: width, cells: queueRowCellsKeyV20_8_(r), keeper: keeper || null });
       };
       if (queueItemForMedicalDirectorV20_8_(r)) { plan.leftForMd.push({ row: row }); return; }
+      var hold8 = holdOf(name);
+      if (hold8) { plan.heldInDoubt.push({ row: row, reason: hold8.reason }); return; }
       if (name && (name.indexOf('EXAMPLE') === 0 || name.indexOf(TEST_PREFIX) === 0)) {
         close('Closed : test data');
         return;
@@ -557,9 +569,10 @@ function backfillCleanupPlanV20_1_() {
       }
       var k = norm + '|' + ask.toLowerCase();
       if (earliest[k] !== undefined) {
-        close('Duplicate : consolidated with row ' + earliest[k]);
+        // (F3) the row the note names must still hold the kept item at apply
+        close('Duplicate : consolidated with row ' + earliest[k].row, earliest[k]);
       } else {
-        earliest[k] = row;
+        earliest[k] = { row: row, cells: queueRowCellsKeyV20_8_(r) };
       }
     });
   } else {
@@ -568,20 +581,61 @@ function backfillCleanupPlanV20_1_() {
   return plan;
 }
 
-/** Round 8b cleanup (T10, P3-O2; rules R2 / R7, B-10). True when a 12 DECISION
- *  QUEUE row (read by position, DQ_COL_V20_8) belongs to the Medical Director:
- *  its ITEM is a clinical disagreement, or its ITEM (e.g. 'Clinical
- *  disagreement : Medical Director review'), OWNER (queueAdd_ routes it to
- *  DUAL_ROLE_MEDICAL_V19), DECIDED BY (where decisionAlerts_ writes a stage
- *  such as 'AWAITING MEDICAL DIRECTOR') or STATUS names the Medical Director
- *  or MD, read after the shared Normalise. Such an item closes only on a
- *  Medical Director filing, never by a System cleanup. READ-ONLY. */
+/** Round 8b cleanup (F2). A queue cell as the Medical Director test reads
+ *  it: the invisible characters removed (U+200B, U+200C, U+200D, U+2060,
+ *  U+FEFF, U+00AD and the stray U+00C2), lower case, then every run of
+ *  anything that is not a letter or digit (hyphens, colons, other
+ *  punctuation, any space) read as one space, trimmed. READ-ONLY. */
+function mdQueueTextV20_8_(v) {
+  return String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD\u00C2]/g, '')
+    .toLowerCase().replace(/[^a-z0-9\u00DF-\u024F]+/g, ' ').trim();
+}
+
+/** Round 8b cleanup (F2). True when normalised text (mdQueueTextV20_8_)
+ *  names the Medical Director or her review: 'medical director(s)' or 'med
+ *  director' (also run together), 'physician review', or MD / M.D. / MDs as
+ *  a word. */
+function mdQueueTextNamesMdV20_8_(t) {
+  return /medicaldirector|meddirector|physicianreview/.test(t.replace(/ /g, '')) ||
+    /(^| )(md|mds|m d)( |$)/.test(t);
+}
+
+/** Round 8b cleanup (T10, P3-O2; rules R2 / R7, B-10; F2). True when a 12
+ *  DECISION QUEUE row (read by position, DQ_COL_V20_8) belongs to the Medical
+ *  Director, read after mdQueueTextV20_8_:
+ *    - its ITEM holds 'clinical' anywhere (a clinical disagreement however
+ *      spelled: 'Clinical-disagreement : review', 'Clinicaldisagreement',
+ *      'Clinical'+U+2060+' disagreement') or names the Medical Director;
+ *    - its OWNER (queueAdd_ routes it to DUAL_ROLE_MEDICAL_V19), DECIDED BY
+ *      (where decisionAlerts_ writes a stage such as 'AWAITING MEDICAL
+ *      DIRECTOR'), STATUS, or DECIDED BY and STATUS read together, names her.
+ *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
+ *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
+ *  ' ' + STATUS); the round 8b test checks that against the portal file.
+ *  Such an item closes only on a Medical Director filing, never by a System
+ *  cleanup. READ-ONLY. */
 function queueItemForMedicalDirectorV20_8_(r) {
   if (!r) return false;
-  if (/^clinical disagreement\b/.test(normalizeNameV20_1_(r[DQ_COL_V20_8.ITEM]))) return true;
-  return [DQ_COL_V20_8.ITEM, DQ_COL_V20_8.OWNER, DQ_COL_V20_8.DECIDED_BY, DQ_COL_V20_8.STATUS].some(function (c) {
-    return /\b(medical director|md)\b/.test(normalizeNameV20_1_(r[c]));
-  });
+  var item = mdQueueTextV20_8_(r[DQ_COL_V20_8.ITEM]);
+  if (item.replace(/ /g, '').indexOf('clinical') >= 0) return true;
+  return [item, mdQueueTextV20_8_(r[DQ_COL_V20_8.OWNER]), mdQueueTextV20_8_(r[DQ_COL_V20_8.DECIDED_BY]),
+          mdQueueTextV20_8_(r[DQ_COL_V20_8.STATUS]),
+          mdQueueTextV20_8_(String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]) + ' ' +
+                            String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]))
+         ].some(mdQueueTextNamesMdV20_8_);
+}
+
+/** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
+ *  (a date by its instant). One exception: STATUS is the sheet's own formula
+ *  (=IF(B="","",IF(F<>"","CLOSED",IF(AND(E<>"",E<NOW()),"BREACHED","OPEN"))))
+ *  and turns from OPEN to BREACHED by the clock alone, so those two read as
+ *  one value; anything else in STATUS (CLOSED, typed text) still counts, and
+ *  a closed row is refused by decisionQueueRowClosedV20_8_ anyway. READ-ONLY. */
+function queueRowCellsKeyV20_8_(r) {
+  return JSON.stringify((r || []).map(function (v, c) {
+    if (c === DQ_COL_V20_8.STATUS && /^(open|breached)$/i.test(String(v == null ? '' : v).trim())) return 'status:open';
+    return v instanceof Date ? 'D' + v.getTime() : (typeof v) + ':' + String(v);
+  }));
 }
 
 /** Round 8b cleanup (T10). One line for items the cleanup leaves open: the
@@ -589,6 +643,15 @@ function queueItemForMedicalDirectorV20_8_(r) {
 function backfillLeftOpenLineV20_8_(list, title, why) {
   return 'Tab 12 open items ' + title + ' : ' + list.length +
     (list.length ? '  (rows ' + list.map(function (x) { return x.row; }).join(', ') + ')' : '') + '  - ' + why;
+}
+
+/** Round 8b cleanup (F1). The lines for items held because a PROGRAM STATUS
+ *  of the name is in doubt: the count and rows, then each row's reason. */
+function backfillHeldLinesV20_8_(list) {
+  list = list || [];
+  return [backfillLeftOpenLineV20_8_(list, 'held : PROGRAM STATUS IN DOUBT',
+    'never closed here while a PROGRAM STATUS of the name is in doubt')]
+    .concat(list.map(function (x) { return '   row ' + x.row + ' : ' + x.reason; }));
 }
 
 /** READ-ONLY preview of the cleanup. */
@@ -608,6 +671,7 @@ function previewBackfillCleanupV20_1() {
     'never closed here: a Medical Director review closes only on a Medical Director filing'));
   L.push(backfillLeftOpenLineV20_8_(p.notOnMaster, 'name not found on the master',
     'never closed here: the TRAINEE matches no 01 TRAINEE MASTER row, so nothing shows the trainee was released; correct the name'));
+  backfillHeldLinesV20_8_(p.heldInDoubt).forEach(function (l) { L.push(l); });
   p.notes.forEach(function (n) { L.push(n); });
   L.push('');
   L.push('Date-only legacy mirror rows are left untouched, always.');
@@ -617,8 +681,11 @@ function previewBackfillCleanupV20_1() {
   return msg;
 }
 
-/** APPLY the cleanup. Token baked into the stepK runner. */
-function applyBackfillCleanupV20_1(confirmToken) {
+/** APPLY the cleanup. Token baked into the stepK runner.
+ *  The plan is derived again under the lock (by design, F4), so the result
+ *  lists every row it closed; pass the preview's 'Tab 12 open items to close'
+ *  count as previewCount and the result also says when that differs. */
+function applyBackfillCleanupV20_1(confirmToken, previewCount) {
   var deny8 = editorOnlyV20_8_('applyBackfillCleanupV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'CLEAN BACKFILL') {
     return 'Not run. Review previewBackfillCleanupV20_1(), then use stepK_cleanBackfill.';
@@ -635,15 +702,18 @@ function applyBackfillCleanupV20_1(confirmToken) {
         .forEach(function (row) { m.deleteRow(row); deleted++; });
     }
     var q = ss().getSheetByName(TAB.QUEUE);
-    var closedN = 0, changed = [];
+    var closedN = 0, changed = [], closedList = [];
     if (q) {
       p.queueCloses.forEach(function (x) {
-        // Round 8b cleanup (T10): the row must still be the open item it was
-        // planned on (same TRAINEE and ITEM cells, still open), or it is left.
-        var now = q.getRange(x.row, 1, 1, 9).getValues()[0];
-        if (decisionQueueRowClosedV20_8_(now) || queueItemForMedicalDirectorV20_8_(now) ||
-            String(now[DQ_COL_V20_8.TRAINEE] == null ? '' : now[DQ_COL_V20_8.TRAINEE]) !== x.trainee ||
-            String(now[DQ_COL_V20_8.ITEM] == null ? '' : now[DQ_COL_V20_8.ITEM]) !== x.item) {
+        // Round 8b cleanup (T10; F3): the row must still be the open item it
+        // was planned on, every cell as planned (a row inserted or deleted
+        // above it moves another item here, possibly one with the same
+        // TRAINEE and ITEM), or it is left and listed.
+        var now = q.getRange(x.row, 1, 1, x.width || 9).getValues()[0];
+        var keeperMoved = x.keeper &&
+          queueRowCellsKeyV20_8_(q.getRange(x.keeper.row, 1, 1, x.width || 9).getValues()[0]) !== x.keeper.cells;
+        if (queueRowCellsKeyV20_8_(now) !== x.cells || keeperMoved ||
+            decisionQueueRowClosedV20_8_(now) || queueItemForMedicalDirectorV20_8_(now)) {
           changed.push(x.row);
           return;
         }
@@ -651,21 +721,30 @@ function applyBackfillCleanupV20_1(confirmToken) {
         q.getRange(x.row, 7).setValue('System');
         q.getRange(x.row, 8).setValue(new Date());
         closedN++;
+        closedList.push('   row ' + x.row + ' : ' + x.label + '  → ' + x.note);
       });
     }
+    var hasPreview = previewCount !== undefined && previewCount !== null && String(previewCount).trim() !== '';
+    var previewN = hasPreview ? Number(previewCount) : NaN;
     try { refreshHomeNowV20_1_(); } catch (eH) {}
     var msg = 'BACKFILL CLEANUP COMPLETE\n\nEcho rows deleted from tab 02 : ' + deleted +
-      '\nTab 12 items closed : ' + closedN +
+      '\nTab 12 items closed : ' + closedN + (closedList.length ? '\n' + closedList.join('\n') : '') +
+      (hasPreview && previewN !== closedN
+        ? '\nThis differs from the preview count passed in (' + String(previewCount).trim() + '): the plan was ' +
+          'derived again under the lock, and the rows listed above are what was closed.' : '') +
       (changed.length ? '\nTab 12 rows left because they changed while this ran : ' + changed.length +
         ' (rows ' + changed.join(', ') + ')' : '') +
       '\n' + backfillLeftOpenLineV20_8_(p.leftForMd || [], 'left for the Medical Director',
         'never closed here: a Medical Director review closes only on a Medical Director filing') +
       '\n' + backfillLeftOpenLineV20_8_(p.notOnMaster || [], 'name not found on the master',
         'never closed here: correct the name on tab 12 or 01 TRAINEE MASTER') +
+      '\n' + backfillHeldLinesV20_8_(p.heldInDoubt).join('\n') +
       '\n\nRun previewBackfillCleanupV20_1 again — it should report 0 and 0.';
     systemLog_('WARN', 'BACKFILL CLEANUP APPLIED', deleted + ' mirror echoes deleted, ' + closedN + ' queue items closed, ' +
       (p.leftForMd || []).length + ' left for the Medical Director, ' + (p.notOnMaster || []).length +
-      ' left with a name not found on the master' + (changed.length ? ', ' + changed.length + ' changed while running' : ''));
+      ' left with a name not found on the master, ' + (p.heldInDoubt || []).length +
+      ' held (PROGRAM STATUS in doubt)' + (changed.length ? ', ' + changed.length + ' changed while running' : '') +
+      (hasPreview && previewN !== closedN ? ', preview count passed in ' + String(previewCount).trim() : ''));
     Logger.log(msg);
     return msg;
   });

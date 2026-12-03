@@ -19,6 +19,13 @@
 //   T10 (P3-O2) the backfill cleanup never closes a Medical Director item, and
 //       closes 'trainee released' only when the name's every master row is inactive
 //   U   rule U note: what a word is (the lead's shared vectors)
+//   F1  (review of 8824c64) a name with a PROGRAM STATUS in doubt is held by
+//       every writer that acts for a trainee, with the hold's own reason
+//   F2  the backfill cleanup leaves open everything the portal routes to the
+//       Medical Director (checked against portal/20_Data.gs, read only)
+//   F3  apply closes a planned row only if every cell still reads as planned
+//   F4  apply lists what it closed and says when that differs from a preview
+//       count passed in (F1-F4 fail on 8824c64)
 // Synthetic people and addresses only; invisible characters are written as escapes.
 //   node test/tracker-cleanup-round8b.test.js
 process.env.TZ = 'America/New_York';
@@ -290,7 +297,8 @@ section('T8c  the release WRITE GUARD: a PROGRAM STATUS in doubt holds the relea
 // ================================================================= //
 // CONTRACT "Master STATUS (lead, REVISED)": rule K1 and releaseKeysV20_8_ keep reading PROGRAM STATUS as the
 // cell reads (V60, V84 and F4 unchanged), so the keys below are still complete / counted. The guard is at the
-// write in decisionAlerts_: nothing is written to 01 TRAINEE MASTER or the queue item, one 18 SYSTEM LOG row.
+// write in decisionAlerts_: nothing is written to 01 TRAINEE MASTER or the queue item; one RELEASE HELD row on
+// 18 SYSTEM LOG (the Training Division mail adds sendMail_'s own audit row, so two 18 SYSTEM LOG rows in all).
 const HELD = 'RELEASE HELD : PROGRAM STATUS IN DOUBT';
 const MD_ROW = { 'PERSON ID': 'SYN-R1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Staging Medical Director', 'ROLE': 'Medical Director', 'ACTIVE': 'Y' };
 /** rows: [status, phase] per master row of 'Syn Medic' (rows 5, 6, ...), all at `level`. */
@@ -330,7 +338,7 @@ const OLD_CLOSED = ['Closed / Released', 'Phase 4'];
      via + ': the queue item is not closed (DECISION and CLOSED blank) - it was closed as released');
   ok(heldLogs().length === 1 && new RegExp('row ' + hiddenRow + '\\b').test(heldLogs()[0].detail) &&
      /invisible character/.test(heldLogs()[0].detail) && /Retype that cell/.test(heldLogs()[0].detail),
-     via + ': one 18 SYSTEM LOG row gives the reason and names row ' + hiddenRow);
+     via + ': one RELEASE HELD row on 18 SYSTEM LOG gives the reason and names row ' + hiddenRow);
   ok(!S.SENT.some(m => /Release Authorised|Decision Recorded/.test(m.subject)) &&
      S.SENT.filter(m => /ACTION REQUIRED : Release Held : Syn Medic$/.test(m.subject)).length === 1 &&
      intended(S.SENT.filter(m => /Release Held/.test(m.subject))[0]) === String(CONFIG.TCO_EMAIL).toLowerCase(),
@@ -676,5 +684,298 @@ const ap10c = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
 backfillCleanupPlanV20_1_ = realPlan;
 ok(/Tab 12 items closed : 0\b/.test(ap10c) && /changed while this ran : 1 \(rows 10\)/.test(ap10c) && !qRow(10)[5],
    'a planned row that no longer holds the planned TRAINEE is left, and said');
+
+
+// ================================================================= //
+section('F1  a name with a PROGRAM STATUS in doubt is held by every writer that acts for a trainee');
+// ================================================================= //
+// T2 (closed = every master row inactive) reads a current "Clo"+U+200B+"sed" row as active as written, so a name
+// whose rows are [old "Closed / Released", current "Clo"+U+200B+"sed"] looked re-enrolled: "Work my queue" offered
+// it and the stranded migration wrote a permanent 21 SKILL SIGN-OFF LOG row for it (8f5ad76 refused both). One row
+// in doubt alone resolves (K1 reads the cell as written), so the writers behind resolve need the hold too.
+const F1_SHAPES = {
+  'old "Closed / Released" + current hidden': [['Closed / Released', 'Phase 4', 400], [HIDDEN_CLOSED, 'Phase 2', 30]],
+  'current hidden + old "Closed / Released"': [[HIDDEN_CLOSED, 'Phase 2', 30], ['Closed / Released', 'Phase 4', 400]],
+  'one row, hidden': [[HIDDEN_CLOSED, 'Phase 2', 30]]
+};
+function f1World(shape) {
+  F.reset(); asDivision();
+  prodTab(TAB.MASTER, F1_SHAPES[shape].map(r => ({ 'Trainee': 'Syn Held', 'Level': 'EMT', 'Current Phase': r[1],
+    'Program status': r[0], 'Phase started': daysAgo(r[2]) })).concat([
+    { 'Trainee': 'Syn Ok', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Phase started': daysAgo(30) }]));
+  prodTab(TAB.SKILL_SIGNOFF, []);
+}
+const f1HeldRow = shape => 5 + F1_SHAPES[shape].findIndex(r => r[0] === HIDDEN_CLOSED);
+const f1Signed = () => S.SHEETS[TAB.SKILL_SIGNOFF].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null))
+  .map(r => String(r[F.PROD_HEADERS[TAB.SKILL_SIGNOFF].indexOf('TRAINEE')]));
+const f1Request = (n, decided) => Object.assign({ 'Ready since': daysAgo(9), 'TRAINEE': n, 'SKILL ID': 'SYN-A',
+  'SKILL': 'Synthetic Skill A', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-' + n.replace(/\W/g, '') },
+  decided ? { 'DECISION': 'Return for more evidence', 'DECIDED BY': 'Staging Division Chief', 'DECISION DATE': daysAgo(1),
+              'Reason for the decision': 'synthetic rationale' } : {});
+const f1RatCol = F.PROD_HEADERS[TAB.SKILL_VALIDATION].indexOf('Reason for the decision');
+Object.keys(F1_SHAPES).forEach(shape => {
+  f1World(shape);
+  const hold = masterStatusWriteHoldV20_8_('Syn Held');
+  const reason = hold ? hold.reason : '(no hold)';
+  ok(hold && /invisible character/.test(reason) && reason.indexOf('row ' + f1HeldRow(shape) + ' ') >= 0 && !masterStatusWriteHoldV20_8_('Syn Ok'),
+     shape + ': control: the hold names row ' + f1HeldRow(shape) + ', and the clean name has none');
+
+  // workMyQueueV20_1
+  f1World(shape);
+  prodTab(TAB.SKILL_VALIDATION, [f1Request('Syn Held'), f1Request('Syn Ok')]);
+  let ui = fakeUi([]);
+  workMyQueueV20_1();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(ui.prompts.length === 1 && /Syn Ok/.test(ui.prompts[0]) && !ui.prompts.some(x => /Syn Held/.test(x)),
+     shape + ': "Work my queue" does not offer the held name (the clean name is still offered)');
+  ok(ui.alerts.some(a => /Held, not offered \(PROGRAM STATUS IN DOUBT\)/.test(a) && a.indexOf(reason) >= 0),
+     shape + ': and lists it with the hold\'s own reason');
+  f1World(shape);
+  prodTab(TAB.SKILL_VALIDATION, [f1Request('Syn Held')]);
+  ui = fakeUi([]);
+  workMyQueueV20_1();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(!ui.prompts.length && ui.alerts.length === 1 && /^Nothing can be offered now\./.test(ui.alerts[0]) &&
+     !/Queue is clear/.test(ui.alerts[0]) && ui.alerts[0].indexOf(reason) >= 0,
+     shape + ': with only the held request, it says nothing can be offered (not "Queue is clear") and why');
+
+  // previewStrandedDecisionsV20_1 / applyStrandedDecisionsV20_1, even with "INCLUDE CLOSED"
+  f1World(shape);
+  prodTab(TAB.SKILL_VALIDATION, [f1Request('Syn Held', true), f1Request('Syn Ok', true)]);
+  const pv = String(previewStrandedDecisionsV20_1());
+  ok(pv.indexOf('FLAG: HELD : PROGRAM STATUS IN DOUBT — ' + reason) >= 0 && !/TRAINEE IS CLOSED\/RELEASED/.test(pv),
+     shape + ': the stranded preview flags the held name with the hold\'s reason');
+  const ap = String(applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED'));
+  ok(f1Signed().indexOf('Syn Held') < 0 && f1Signed().indexOf('Syn Ok') >= 0,
+     shape + ': the stranded apply writes no 21 SKILL SIGN-OFF LOG row for the held name, even with "INCLUDE CLOSED" (the clean name is recorded)');
+  ok(ap.slice(ap.indexOf('Skipped:')).indexOf('row 5 Syn Held (held : PROGRAM STATUS IN DOUBT — ' + reason + ')') >= 0 &&
+     String(S.SHEETS[TAB.SKILL_VALIDATION].g[4][f1RatCol]) === 'synthetic rationale',
+     shape + ': it is listed as skipped with the reason, and its RATIONALE is not annotated');
+
+  // recordDecisionForRowV20_1_: the single sign-off writer (the RECORD checkbox, recordPending, tab 23, a witnessed skill)
+  f1World(shape);
+  prodTab(TAB.SKILL_VALIDATION, [f1Request('Syn Held', true)]);
+  S.SYSLOG = [];
+  const rd = String(recordDecisionForRowV20_1_(5));
+  ok(f1Signed().length === 0 && rd.indexOf('Row 5 NOT recorded: ') === 0 && rd.indexOf(reason.replace(/\.$/, '')) >= 0 &&
+     S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && l.detail.indexOf(reason.replace(/\.$/, '')) >= 0),
+     shape + ': the sign-off writer itself refuses the held name, logs SKILL DECISION BLOCKED and writes no row');
+
+  // approveTraineeOnViewV20_1 (tab 23)
+  f1World(shape);
+  prodTab(TAB.SKILL_VALIDATION, [f1Request('Syn Held')]);
+  tab(TAB.TRAINEE_SKILLS, [], []);
+  S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Held'];
+  ui = fakeUi(['A', 'synthetic rationale']);
+  approveTraineeOnViewV20_1();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(!ui.prompts.length && f1Signed().length === 0 && ui.alerts.some(a => a.indexOf(reason) >= 0),
+     shape + ': "Approve on tab 23" offers nothing for the held name and gives the reason');
+
+  // recordSkillDirectV20_1 (a witnessed skill)
+  f1World(shape);
+  prodTab(TAB.SKILL_VALIDATION, []);
+  ui = fakeUi(['Syn Held', 'SYN-A', '', 'synthetic rationale']);
+  recordSkillDirectV20_1();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(ui.prompts.length === 1 && f1Signed().length === 0 && S.SHEETS[TAB.SKILL_VALIDATION].g.length === 4 &&
+     ui.alerts.some(a => a.indexOf(reason) >= 0),
+     shape + ': "Record a witnessed skill" stops after the name, writes nothing, and gives the reason');
+
+  // advanceTraineeNow (menu): applyAdvancementV20_1 holds it (T8c); now it says so after the name, not after four questions
+  f1World(shape);
+  const mBefore = masterSnap();
+  ui = fakeUi(['Syn Held', '', 'synthetic rationale']);
+  advanceTraineeNow();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(ui.prompts.length === 1 && masterSnap() === mBefore && ui.alerts.some(a => a.indexOf(reason) >= 0),
+     shape + ': "Advance a trainee" stops after the name with the reason, and writes nothing');
+
+  // validateSkillEventV20_1_ (the Skills Quick Log): the event is rejected with the reason
+  f1World(shape);
+  const probs = validateSkillEventV20_1_({ shiftDate: daysAgo(1), stage: 'P', attested: true },
+    { status: 'APPROVED', levels: 'ALL' }, resolveTraineeV20_1_('Syn Held'), { ok: false, reason: 'synthetic' });
+  ok(probs.some(x => x.indexOf(reason) >= 0), shape + ': skill evidence for the held name is rejected with the reason');
+  const okProbs = validateSkillEventV20_1_({ shiftDate: daysAgo(1), stage: 'P', attested: true },
+    { status: 'APPROVED', levels: 'ALL' }, resolveTraineeV20_1_('Syn Ok'), { ok: false, reason: 'synthetic' });
+  ok(!okProbs.some(x => /invisible character/.test(x)), shape + ': control: the clean name\'s evidence carries no hold');
+
+  // backfillCleanupPlanV20_1_: two identical open items of the held name (the second was closed as a duplicate)
+  f1World(shape);
+  const DIV = 'Division Chief of Training';
+  tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], [
+    [daysAgo(6), 'Syn Held', 'Advancement review', DIV, '', '', '', '', ''],
+    [daysAgo(4), 'Syn Held', 'Advancement review', DIV, '', '', '', '', ''],
+    [daysAgo(6), 'Syn Ok', 'Advancement review', DIV, '', '', '', '', ''],
+    [daysAgo(4), 'Syn Ok', 'Advancement review', DIV, '', '', '', '', '']]);
+  const hp = backfillCleanupPlanV20_1_();
+  ok(rowsOf(hp.queueCloses) === '8' && rowsOf(hp.heldInDoubt) === '5,6' && hp.heldInDoubt.every(x => x.reason === reason),
+     shape + ': the backfill cleanup closes neither item of the held name (held, with the reason); the clean duplicate (row 8) still closes - closes: ' + rowsOf(hp.queueCloses));
+  const hpv = String(previewBackfillCleanupV20_1());
+  ok(/Tab 12 open items held : PROGRAM STATUS IN DOUBT : 2  \(rows 5, 6\)/.test(hpv) && hpv.indexOf('   row 5 : ' + reason) >= 0,
+     shape + ': the preview lists them as held, with the reason');
+});
+
+// onHandoverSubmitV19: a card is never issued for a name in doubt (a closed trainee's card is refused to an FTO)
+(function () {
+  const saved = { a: resolveAuthorizedActorV20_1_, v: actorMayViewTraineeV20_1_, h: handoverHtmlV19_, b: badgeBlobV19_ };
+  resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: ['FTO'], person: { name: 'Syn Fto', email: 'syn.fto@example.invalid' } });
+  actorMayViewTraineeV20_1_ = () => true;   // the FTO may view this trainee: only the hold can refuse
+  handoverHtmlV19_ = () => '<p>synthetic card</p>';
+  badgeBlobV19_ = () => null;
+  const send = (shape, who) => {
+    f1World(shape);
+    prodTab(TAB.LEDGER, []);
+    tab(TAB.ACCESS, ['ACCESS ID', 'TIMESTAMP', 'KIND', 'REQUESTED BY', 'VERIFIED EMAIL', 'AUTHORIZED', 'SUBJECT', 'DELIVERED TO', 'REASON', 'DETAIL'], []);
+    S.SYSLOG = []; S.SENT = [];
+    const items = [['Your name', 'Syn Fto'], ['Trainee you are covering', who], ['Reason', 'coverage']].map(([t, v]) =>
+      ({ getItem: () => ({ getTitle: () => t }), getResponse: () => v }));
+    const resp = { getId: () => 'RESP-F1', getItemResponses: () => items, getRespondentEmail: () => 'syn.fto@example.invalid', getTimestamp: () => new Date() };
+    const HF = { getId: () => 'HANDOVER-FORM', getTitle: () => FORM_TITLES.HANDOVER, getResponses: () => [resp], getResponse: () => resp };
+    S.FORMS['HANDOVER-FORM'] = HF; S.PROPS.FORM_IDS = JSON.stringify(['HANDOVER-FORM']);
+    onHandoverSubmitV19({ response: resp, source: HF });
+    return S.SENT.filter(m => /Handover Card :/.test(m.subject || '')).length;
+  };
+  try {
+    Object.keys(F1_SHAPES).forEach(shape => {
+      const cards = send(shape, 'Syn Held');
+      ok(cards === 0 && S.SYSLOG.some(l => l.kind === 'HANDOVER DENIED' && /invisible character/.test(l.detail)),
+         shape + ': a handover card for the held name is not issued; the request goes to the Training Division with the reason');
+    });
+    ok(send('one row, hidden', 'Syn Ok') === 1, 'control: a handover card for the clean name is issued');
+  } finally {
+    resolveAuthorizedActorV20_1_ = saved.a; actorMayViewTraineeV20_1_ = saved.v; handoverHtmlV19_ = saved.h; badgeBlobV19_ = saved.b;
+  }
+})();
+
+// ================================================================= //
+section('F2  the backfill cleanup leaves open every spelling of a Medical Director item, and all the portal routes to her');
+// ================================================================= //
+// queueItemForMedicalDirectorV20_8_ read 'clinical disagreement' only at the start of ITEM and 'medical director' /
+// 'md' only as whole words after the name normaliser, so hand-typed spellings the portal shows the Medical Director
+// were closed 'Closed : trainee released' by System.
+const F2_DIV = 'Division Chief of Training';
+const F2_ROWS = [  // [ITEM, OWNER, DECIDED BY, STATUS, why]
+  ['Clinical-disagreement : review', F2_DIV, '', '', 'ITEM with a hyphen'],
+  ['Clinicaldisagreement', F2_DIV, '', '', 'ITEM run together'],
+  ['Clinical\u2060 disagreement : review', F2_DIV, '', '', 'ITEM with U+2060'],
+  ['Clinical readiness : physician review', F2_DIV, '', '', 'ITEM naming a physician review'],
+  ['Medical Directors review', F2_DIV, '', '', 'ITEM plural'],
+  ['Advancement review', 'M.D.', '', '', 'OWNER M.D.'],
+  ['Advancement review', 'Med Director', '', '', 'OWNER Med Director'],
+  ['Advancement review', 'medical_director', '', '', 'OWNER medical_director'],
+  ['Advancement review', F2_DIV, 'AWAITING MEDICAL-DIRECTOR', '', 'DECIDED BY with a hyphen'],
+  ['Advancement review', F2_DIV, '', 'Pending M.D.', 'STATUS Pending M.D.'],
+  ['Advancement review', F2_DIV, 'AWAITING MEDICAL', 'DIRECTOR', 'DECIDED BY + STATUS read together (the portal joins them)'],
+  ['Advancement review', 'Physician review', '', '', 'OWNER physician review'],
+  ['Nonclinical follow-up', F2_DIV, '', '', 'ITEM holding "clinical" inside a word (the portal\'s substring)']
+];
+const F2_CONTROLS = [['Advancement review', F2_DIV, '', ''], ['Command staff review', F2_DIV, '', ''], ['NRT outcome : extend', 'Admin', '', 'OPEN']];
+function f2World(rows) {
+  F.reset(); asDivision();
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Gone', 'Level': 'EMT', 'Current Phase': 'Phase 4', 'Program status': 'Closed / Released' }]);
+  tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], rows.map(r => [daysAgo(4), 'Syn Gone', r[0], r[1], '', '', r[2], '', r[3]]));
+}
+f2World(F2_ROWS.concat(F2_CONTROLS));
+const f2p = backfillCleanupPlanV20_1_();
+F2_ROWS.forEach((r, i) => ok(f2p.leftForMd.some(x => x.row === 5 + i) && !f2p.queueCloses.some(x => x.row === 5 + i),
+  'left for the Medical Director: ' + r[4] + ' ' + show(r.slice(0, 4))));
+ok(rowsOf(f2p.queueCloses) === [0, 1, 2].map(i => 5 + F2_ROWS.length + i).join(','),
+   'control: an ordinary item, "Command staff review" (no MD word) and an item owned by Admin still close - closes: ' + rowsOf(f2p.queueCloses));
+
+// Parity: every open item portal/20_Data.gs routedToMedicalDirectorV1_ accepts must be left open. The predicate is
+// loaded from the portal file (read only) and called with an empty trainee map, its broadest answer.
+const portalSrc = require('fs').readFileSync(require('path').join(F.ROOT, 'portal', '20_Data.gs'), 'utf8');
+const portalFn = (portalSrc.match(/^function routedToMedicalDirectorV1_\(item, byNorm\) \{[\s\S]*?^\}$/m) || [])[0];
+ok(!!portalFn && /medical director\|clinical/.test(portalFn), 'the portal predicate is found in portal/20_Data.gs');
+const portalRouted = new Function('dualReleaseTraineeV1_', 'dualReleaseLevelV1_', portalFn + '\nreturn routedToMedicalDirectorV1_;')(
+  () => ({ unresolved: true, levelInDoubt: true, rec: {} }), () => true);
+let seed = 20261203;
+const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+const pick = a => a[rnd(a.length)];
+const ITEM_T = ['Clinical', 'clinical', 'CLINICAL', 'Nonclinical', 'clinically', 'Medical Director', 'medical director', 'MEDICAL DIRECTOR',
+  'Medical Directors', 'Medical Directorate', 'Advancement', 'advancement', 'review', ' ', ' : ', '-', '_', 'disagreement', 'Clin', 'ical',
+  'Medical', 'Director', '\u200B', '\u2060', '\u00A0', 'MD', 'M.D.', 'x', 'Pre', 'NRT outcome', 'Phase 3', '/', '(', ')'];
+const BY_T = ['', '', 'AWAITING MEDICAL DIRECTOR', 'awaiting medical director', 'AWAITING MEDICAL', 'AWAITING', 'MEDICAL DIRECTOR', 'DIRECTOR',
+  'Staging Division Chief', 'AWAITING MEDICAL DIRECTOR (two keys)', ' AWAITING MEDICAL DIRECTOR '];
+const ST_T = ['', '', 'OPEN', 'DIRECTOR', 'MEDICAL DIRECTOR', 'Pending', ' DIRECTOR', 'Awaiting Medical Director', 'Open'];
+const corpus = [];
+F2_ROWS.concat(F2_CONTROLS).forEach(r => corpus.push([r[0], r[1], r[2], r[3]]));
+for (let i = 0; i < 4000; i++) {
+  let item = ''; const n = 1 + rnd(4); for (let k = 0; k < n; k++) item += pick(ITEM_T);
+  corpus.push([item, pick([F2_DIV, 'Admin', '', 'Medical Director']), pick(BY_T), pick(ST_T)]);
+}
+const accepted = corpus.filter(r => portalRouted({ item: String(r[0]).trim(), norm: 'syn gone', decidedBy: String(r[2]).trim(), status: String(r[3]).trim() }, {}));
+f2World(accepted);
+const parity = backfillCleanupPlanV20_1_();
+const missed = accepted.filter((r, i) => !parity.leftForMd.some(x => x.row === 5 + i));
+ok(accepted.length > 1000 && missed.length === 0 && parity.queueCloses.length === 0,
+   'parity: all ' + accepted.length + ' open items the portal routes to the Medical Director (of ' + corpus.length +
+   ' generated) are left open; missed ' + missed.length + (missed.length ? ' e.g. ' + show(missed[0]) : ''));
+ok(corpus.some(r => !portalRouted({ item: String(r[0]).trim(), norm: 'syn gone', decidedBy: String(r[2]).trim(), status: String(r[3]).trim() }, {})),
+   'control: the generated corpus also holds items the portal does not route (so the check above is not vacuous)');
+
+// ================================================================= //
+section('F3  apply closes a planned row only if every cell still reads as planned');
+// ================================================================= //
+// The re-check compared TRAINEE and ITEM only, so with two open items of one TRAINEE and ITEM (the duplicate case), a
+// row inserted above them while apply ran moved the KEPT item onto the planned row and apply closed it.
+function dupWorld() {
+  F.reset(); asDivision();
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Dup', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], [
+    [daysAgo(10), 'Syn Dup', 'Advancement review', 'Division Chief of Training', '', '', '', '', ''],    // 5 kept (older)
+    [daysAgo(2), 'Syn Dup', 'Advancement review', 'Division Chief of Training', '', '', '', '', '']]);   // 6 the duplicate
+}
+const NEW_ROW = () => [daysAgo(1), 'Syn New', 'NRT outcome : extend', 'Division Chief of Training', '', '', '', '', ''];
+const withEdit = edit => {
+  const real = backfillCleanupPlanV20_1_;
+  backfillCleanupPlanV20_1_ = function () { const p = real(); edit(); return p; };   // a person edits tab 12 mid-run
+  try { return String(applyBackfillCleanupV20_1('CLEAN BACKFILL')); } finally { backfillCleanupPlanV20_1_ = real; }
+};
+dupWorld();
+const dp = backfillCleanupPlanV20_1_();
+ok(rowsOf(dp.queueCloses) === '6' && dp.queueCloses[0].note === 'Duplicate : consolidated with row 5', 'control: the plan closes row 6 as a duplicate of row 5');
+let r3 = withEdit(() => S.SHEETS[TAB.QUEUE].g.splice(4, 0, NEW_ROW()));
+ok(!qRow(5)[5] && !qRow(6)[5] && !qRow(7)[5] && /Tab 12 items closed : 0\b/.test(r3) && /changed while this ran : 1 \(rows 6\)/.test(r3),
+   'a row inserted above the pair: the kept item (now row 6) is not closed, nothing is, and row 6 is reported as changed');
+dupWorld();
+r3 = withEdit(() => { S.SHEETS[TAB.QUEUE].g[4] = NEW_ROW(); });
+ok(!qRow(6)[5] && /Tab 12 items closed : 0\b/.test(r3) && /changed while this ran : 1 \(rows 6\)/.test(r3),
+   'the kept row 5 replaced by another item: the duplicate (row 6, unchanged) is not closed against a row 5 that no longer holds it');
+dupWorld();
+r3 = withEdit(() => { S.SHEETS[TAB.QUEUE].g[5][3] = 'Admin'; });
+ok(!qRow(6)[5] && /changed while this ran : 1 \(rows 6\)/.test(r3), 'any cell of the planned row changed (OWNER): left, and said');
+dupWorld();
+r3 = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+ok(qRow(6)[5] === 'Duplicate : consolidated with row 5' && !qRow(5)[5] && !/changed while this ran/.test(r3),
+   'control: with no edit, the duplicate row 6 is closed and the kept row 5 is not');
+// STATUS is the sheet's formula (production: OPEN, or BREACHED once DUE < NOW()): the clock alone is not a change
+dupWorld();
+S.SHEETS[TAB.QUEUE].g[4][8] = 'OPEN'; S.SHEETS[TAB.QUEUE].g[5][8] = 'OPEN';
+r3 = withEdit(() => { S.SHEETS[TAB.QUEUE].g[4][8] = 'BREACHED'; S.SHEETS[TAB.QUEUE].g[5][8] = 'BREACHED'; });
+ok(qRow(6)[5] === 'Duplicate : consolidated with row 5' && !/changed while this ran/.test(r3),
+   'STATUS turning from OPEN to BREACHED by the clock while apply runs is not a change: the duplicate still closes');
+
+// ================================================================= //
+section('F4  apply lists what it closed, and says when that differs from a preview count passed in');
+// ================================================================= //
+cleanupWorld();
+let p4 = String(previewBackfillCleanupV20_1());
+let a4 = String(applyBackfillCleanupV20_1('CLEAN BACKFILL', 1));
+ok(/Tab 12 items closed : 1\n   row 10 : Syn Gone \| NRT outcome : extend \/ reassign \/ release  → Closed : trainee released\n/.test(a4) &&
+   !/differs from the preview count/.test(a4) && /Tab 12 open items to close : 1\b/.test(p4),
+   'the result lists the row it closed, with the same line the preview showed; the count matches the preview (1), so nothing more is said');
+cleanupWorld();
+p4 = String(previewBackfillCleanupV20_1());
+S.SHEETS[TAB.QUEUE].g.push([daysAgo(1), 'Syn Gone', 'Advancement review (late)', 'Division Chief of Training', '', '', '', '', '', '']);
+a4 = String(applyBackfillCleanupV20_1('CLEAN BACKFILL', '1'));
+ok(/Tab 12 items closed : 2\n   row 10 : [^\n]*\n   row 13 : [^\n]*→ Closed : trainee released\n/.test(a4) &&
+   /This differs from the preview count passed in \(1\)/.test(a4) && qRow(13)[5] === 'Closed : trainee released',
+   'an item appended after the preview: apply closes 2, lists both, and says it differs from the preview count 1');
+ok(S.SYSLOG.some(l => l.kind === 'BACKFILL CLEANUP APPLIED' && /preview count passed in 1/.test(l.detail)), 'and the log line says so');
+cleanupWorld();
+a4 = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+ok(/Tab 12 items closed : 1\n   row 10 : /.test(a4) && !/differs/.test(a4), 'no preview count passed in: the list, and no comparison (stepK_cleanBackfill is unchanged)');
 
 F.done();
