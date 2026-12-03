@@ -282,6 +282,23 @@ var ROSTER_NAME_HEADERS_V1   = ['FTO NAME', 'FTO', 'NAME', 'TRAINING OFFICER'];
 var ROSTER_EMAIL_HEADERS_V1  = ['EMAIL', 'FTO EMAIL', 'WORK EMAIL'];
 var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
 
+/** The text of an ACTIVE cell, as every ACTIVE reader that treats 'N' / 'No'
+ *  as inactive compares it (post3b, the rule the tracker is switching to):
+ *  Unicode NFKC first, so a fullwidth 'N' (U+FF2E) is 'N' and U+00A0 or
+ *  U+3000 is a space; then every format character (\p{Cf}: U+200B-U+200F,
+ *  U+2060-U+2064, U+180E, U+FEFF, U+00AD and the rest) and every non-spacing
+ *  mark (\p{Mn}: U+034F and the rest) is removed, and so is the reason
+ *  normaliser's set (PORTAL_REASON_INVISIBLE_V1, which adds U+00C2); then the
+ *  ends are trimmed. 'N' + U+2063, U+2063 + 'N', 'N' + U+034F and the
+ *  fullwidth 'N' all read 'N' (CONTRACT "Registry ACTIVE for roles": fail
+ *  closed). Callers compare the result; case is theirs to fold. */
+function activeCellTextV1_(v) {
+  return String(v == null ? '' : v).normalize('NFKC')
+    .replace(/[\p{Cf}\p{Mn}]/gu, '')
+    .replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .trim();
+}
+
 /** Is this roster row a person who still works here?
  *
  *  Blank means yes. It has to: the column is optional, and a roster that
@@ -291,12 +308,10 @@ var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  // Invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
-  // removed first and U+00A0 reads as a space, so 'N' + U+200B, or U+200B +
-  // 'N', is 'N' and the row is inactive (CONTRACT "Registry ACTIVE for roles":
-  // fail closed).
-  var s = String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
-    .replace(/\u00A0/g, ' ').trim().toLowerCase();
+  // The cell is read by the ACTIVE cell rule (activeCellTextV1_) before the
+  // words below are compared, so 'N' + an invisible character, an invisible
+  // character + 'N', or a fullwidth 'N' is 'N' and the row is inactive.
+  var s = activeCellTextV1_(v).toLowerCase();
   if (!s) return true;
   return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
 }
