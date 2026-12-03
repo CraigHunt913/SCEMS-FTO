@@ -474,13 +474,13 @@ section('TR8  section 5: a Medical Director item closed by hand is backed only b
 // ================================================================= //
 const DEC8_H = F.PROD_HEADERS['16 DECISIONS RAW'].concat(['EMAIL ADDRESS']);
 const MDN = 'Syn Medical Director', MDE = 'syn.md@example.invalid';
-function planWorld8(queueRow, filings) {
+function planWorld8(queueRow, filings, master) {
   F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
   prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
   tab(TAB.DECISIONS, DEC8_H, filings.map(f => [f.at || new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
     'Synthetic', '', f.phase || '', f.email || '']));
   tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [queueRow]);
-  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
+  prodTab(TAB.MASTER, master || [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
   prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MDN, 'EMAIL': MDE, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
 }
 const closedQ8 = (item, owner, decision, decidedBy) => [new Date(Date.now() - 86400000), 'Syn Trainee Alpha', item, owner, '', decision, decidedBy, new Date(), '', ''];
@@ -518,6 +518,26 @@ ok(!flagged8(), 'TR19: with both release keys on 16 since it was raised (Divisio
   planWorld8(TWO8, filings);
   ok(flagged8(), 'TR19: "Training + Medical Director" with ' + what + ': FLAGGED');
 });
+// Round 4 TR22 (RV3BTR3-DEC-2): rule K1 first, as the release itself (releaseKeysV20_8_). planWorld8's optional third
+// argument replaces the master rows (default unchanged).
+const PMD22 = { 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' };
+planWorld8(TWO8, [DIV8, MDK8], [PMD22, Object.assign({}, PMD22, { 'Current Phase': 'Phase 2' })]);
+const rk22 = releaseKeysV20_8_('Syn Trainee Alpha');
+ok(rk22.ambiguous && !rk22.complete && flagged8(),
+   'TR22: the name on two active master rows (K1: the release counts no key): a closure typed "Training + Medical Director" ' +
+   'with both keys on 16 is FLAGGED');
+planWorld8(TWO8, [DIV8, MDK8], [Object.assign({}, PMD22, { 'Current Phase': 'Phase 2', 'Program status': 'Closed / Released' }), PMD22]);
+ok(!releaseKeysV20_8_('Syn Trainee Alpha').ambiguous && !flagged8(),
+   'TR22 control: two master rows of the name, exactly one active (K1 resolves it): both keys on 16 back it');
+planWorld8(TWO8, [DIV8, MDK8], [{ 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+ok(traineeRecordV19_('Syn Trainee Alpha') === null && !flagged8(),
+   'TR22: the name no longer on the master (archived): judged on 16 alone, both keys back it, as before');
+planWorld8(TWO8, [DIV8], [{ 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+ok(flagged8(), 'TR22: archived with only the Division key on 16: FLAGGED, as before');
+S.ACTIVE = S.EFFECTIVE;
+ok(/As for the release itself, no key counts while the name is on more than one row of 01 TRAINEE MASTER\n\s+and not exactly one is active \(rule K1\)\./.test(String(reconciliationPreviewV20_8())),
+   'TR22: section 5 of the preview says rule K1 applies');
+planWorld8(TWO8, [DIV8, Object.assign({}, MDK8, { phase: 'Phase 3' })]);   // the world the TR19 check below ran in before TR22
 S.ACTIVE = S.EFFECTIVE;
 const pv19 = String(reconciliationPreviewV20_8());
 ok(/DECIDED BY "Training \+ Medical Director" with both\n\s+release keys on 16 DECISIONS RAW since the item was raised \(the words alone back nothing\)\./.test(pv19),
@@ -704,6 +724,33 @@ ok(rows16().length === 1 && email16(rows16()[0]) === '' && open11(), 'backfill o
      open11() && email16(rows16()[0]) === '(no column)',
      'TR20, ' + what + ': the WARN names the reason ("' + why + '"), the address is not used' + (threw20 ? ' (threw ' + threw20.slice(0, 50) + ')' : ''));
 });
+// Round 4 TR25 (RV3BTR3-DEC-7): one read of the project triggers gives both "live" and the reason. With two reads, a
+// first that failed and a second that found onHubFormSubmit's own trigger wrote "its triggerUid is the trigger of
+// onHubFormSubmit, not of onHubFormSubmit".
+{
+  resp11 = world11();
+  resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+  S.UI = true; S.ACTIVE = 'owner@example.invalid';
+  const real25 = ScriptApp.getProjectTriggers;
+  let calls25 = 0, threw25 = '';
+  ScriptApp.getProjectTriggers = () => {
+    calls25++;
+    if (calls25 === 1) throw new Error('synthetic: transient');
+    return [{ getHandlerFunction: () => 'onHubFormSubmit', getUniqueId: () => HUB11 }];
+  };
+  const ev25 = { range: resp11.getRange(2, 1, 1, RESP11_H.length), values: resp11.getRange(2, 1, 1, RESP11_H.length).getDisplayValues()[0], triggerUid: HUB11 };
+  try { onHubFormSubmit(ev25); } catch (e) { threw25 = String(e.message || e); } finally { ScriptApp.getProjectTriggers = real25; }
+  const w25 = warn11();
+  ok(!threw25 && calls25 === 1 && w25.length === 1 &&
+     w25[0].detail.indexOf('this is not the live form submission: its triggerUid could not be checked (the project triggers could not be read).') >= 0 &&
+     w25[0].detail.indexOf('not of onHubFormSubmit') < 0 && open11() && email16(rows16()[0]) === '(no column)',
+     'TR25: the first read of the triggers fails, a second would succeed: one read, the WARN says the triggers could not be read ' +
+     '(no self-contradiction), the address is not used (calls ' + calls25 + (threw25 ? ', threw ' + threw25.slice(0, 50) : '') + ')');
+  const v25 = (() => { let n = 0; ScriptApp.getProjectTriggers = () => { n++; if (n === 1) throw new Error('synthetic'); return [{ getHandlerFunction: () => 'dailyChecks', getUniqueId: () => 'SYN-D' }]; };
+    try { return [onHubFormSubmitIsLiveV20_8_({ triggerUid: 'SYN-D' }), triggerEventVerdictV20_8_('dailyChecks', { triggerUid: 'SYN-D' }), n]; } finally { ScriptApp.getProjectTriggers = real25; } })();
+  ok(v25[0].live === false && /could not be checked/.test(v25[0].why) && v25[1].genuine === true && v25[1].why === '' && v25[2] === 2,
+     'TR25: triggerEventVerdictV20_8_ makes one read per call; a genuine event has no reason');
+}
 // Control: on the live submit a RESPONDER_INPUT form still gets the WARN naming the collection type.
 resp11 = world11(); coll11 = 'RESPONDER_INPUT';
 resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
@@ -865,7 +912,120 @@ deliver11(w18.resp, 2, HUB11, [['onHubFormSubmit', HUB11]]);
 refreshDropdownsV20_8_();
 ok(!decisionQueueRowClosedV20_8_(qRow6(5)) && w18.dec.choices().indexOf('Syn Trainee Alpha') >= 0,
    'a filing by anyone else leaves the item open (no new closing route), and the name stays a choice');
+// Round 4 TR23 (RV3BTR3-DEC-4): which names are kept. Compared and deduplicated by normalised name; a name an active
+// trainee covers is not added; only names on 01 TRAINEE MASTER or 17 TRAINEE ARCHIVE (not a VOID archive row), in that
+// spelling; activeTraineesV20_1_'s EXAMPLE exclusion, and its TEST_PREFIX one outside TEST mode. Master: Syn Trainee
+// Alpha and Syn Trainee Bravo (active).
+const CLIN23 = 'Clinical disagreement : Medical Director review';
+function kept23(queueNames, archive, live, extraMaster) {
+  closeWorld6(queueNames.map(n => Q6(CLIN23, 'Medical Director', '', '', n)));
+  if (extraMaster) S.SHEETS[TAB.MASTER].g.push(F.prodRow(TAB.MASTER, extraMaster));
+  prodTab(TAB.ARCHIVE, (archive || []).map(a => (typeof a === 'string' ? { 'TRAINEE': a } : a)));
+  if (live) S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
+  const dec = listItem18('Trainee', []), evl = listItem18('Trainee', []);
+  S.FORMS.DECFORM = { getId: () => 'DECFORM', getTitle: () => FORM_TITLES.DECISION, getItems: () => [dec] };
+  S.FORMS.EVALFORM = { getId: () => 'EVALFORM', getTitle: () => FORM_TITLES.EVAL, getItems: () => [evl] };
+  S.PROPS.FORM_IDS = JSON.stringify(['DECFORM', 'EVALFORM']);
+  refreshDropdownsV20_8_();
+  return { dec: JSON.stringify(dec.choices()), evl: JSON.stringify(evl.choices()) };
+}
+const AB23 = '["Syn Trainee Alpha","Syn Trainee Bravo"]';
+[[['syn trainee bravo'], [], true, AB23, 'a case variant of an active trainee is covered by that trainee: no second choice'],
+ [['Syn Gone Person', 'SYN GONE PERSON'], ['Syn Gone Person'], true, '["Syn Gone Person","Syn Trainee Alpha","Syn Trainee Bravo"]',
+  'two case variants of one archived name: one choice, in the archive\'s spelling'],
+ [['syn gone person'], ['Syn Gone Person'], true, '["Syn Gone Person","Syn Trainee Alpha","Syn Trainee Bravo"]',
+  'an archived name typed in another case on the queue: kept in the archive\'s spelling'],
+ [['Syn Never Enrolled'], [], true, AB23, 'a name on no master or archive row: not added'],
+ [['Syn Void Person'], [{ 'TRAINEE': 'Syn Void Person', 'NOTES': 'VOID: recorded in error' }], true, AB23, 'a name only on a VOID archive row: not added'],
+ [['EXAMPLE TRAINEE'], ['EXAMPLE TRAINEE'], true, AB23, 'an EXAMPLE name (archived), LIVE mode: not added'],
+ [['EXAMPLE TRAINEE'], ['EXAMPLE TRAINEE'], false, AB23, 'an EXAMPLE name (archived), TEST mode: not added'],
+ [['ZZ TEST Synthetic'], ['ZZ TEST Synthetic'], true, AB23, 'a ZZ TEST name (archived), LIVE mode: not added'],
+ [['ZZ TEST Synthetic'], ['ZZ TEST Synthetic'], false, '["Syn Trainee Alpha","Syn Trainee Bravo","ZZ TEST Synthetic"]',
+  'a ZZ TEST name (archived), TEST mode: kept, as activeTraineesV20_1_ keeps it there']
+].forEach(([q, arch, live, want, what]) => {
+  const k = kept23(q, arch, live);
+  ok(k.dec === want && k.evl === AB23, 'TR23: ' + what + ': ' + k.dec);
+});
+const k23 = kept23(['Syn Trainee Charlie'], [], true, { 'Trainee': 'Syn Trainee Charlie', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Closed / Released' });
+ok(k23.dec === '["Syn Trainee Alpha","Syn Trainee Bravo","Syn Trainee Charlie"]' && k23.evl === AB23,
+   'TR23: a closed trainee still on the master (not cleared): kept on the Decision Record only');
 FormApp.openByUrl = openByUrl11;
 if (!hadItemType18) delete FormApp.ItemType;
+
+// ================================================================= //
+section('TR24 the guided queue loops never overwrite a request someone else decided meanwhile');
+// ================================================================= //
+// Round 4 (RV3BTR3-DEC-5, pre-existing on the deployed line): both loops wrote the queue row before the single writer
+// checked it, and counted Approved/Returned whatever it returned. The race, as the skeptic's probe ran it: while
+// session A's second prompt is open, another authorised decider fills the row on tab 20 and ticks RECORD (the real
+// single writer runs). Synthetic people only; session A is the configured Training Division address.
+const c24 = h => col(TAB.SKILL_VALIDATION, h);
+const row24 = () => { const q = S.SHEETS[TAB.SKILL_VALIDATION].g; for (let i = 4; i < q.length; i++) if (q[i] && q[i][c24('REQUEST ID')] === 'REQ-SYN-17') return { r: q[i], n: i + 1 }; return null; };
+function race24(run, prep, answers, otherDecision) {
+  queueWorld17(); prep(); S.SYSLOG.length = 0;
+  const alerts = []; let n = 0, other = '';
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'YES'; },
+    prompt: function () {
+      n++;
+      if (n === 2) {
+        const x = row24();
+        x.r[c24('DECISION')] = otherDecision; x.r[c24('DECIDED BY')] = 'Syn Other Decider';
+        x.r[c24('DECISION DATE')] = new Date(); x.r[c24('Reason for the decision')] = 'Synthetic: the other decider\'s reason';
+        other = String(recordDecisionForRowV20_1_(x.n));
+      }
+      const a = n <= answers.length ? answers[n - 1] : null;
+      return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => (a === null ? '' : a) };
+    }
+  });
+  try { run(); } finally { SpreadsheetApp.getUi = realGetUi; }
+  return { alerts, other, x: row24().r.slice(), r21: dataRows(TAB.SKILL_SIGNOFF), log: S.SYSLOG.slice() };
+}
+[['workMyQueueV20_1', () => workMyQueueV20_1(), () => {}, 'GUIDED QUEUE SESSION', /^0 approved, 0 returned, 1 skipped via workMyQueueV20_1$/],
+ ['approveTraineeOnViewV20_1', () => approveTraineeOnViewV20_1(), viewTab17, 'TRAINEE VIEW APPROVAL SESSION', /^Syn Trainee Ok : 0 approved, 0 returned, 1 skipped$/]
+].forEach(([name, run, prep, kind, logRe]) => {
+  const w = race24(run, prep, ['R', 'Synthetic: add two more supervised reps'], 'Approve sign-off');
+  const sum = w.alerts[w.alerts.length - 1] || '';
+  ok(/^Recorded /.test(w.other), name + ': setup, the other decider\'s Approve is recorded while this session types its Return reason');
+  ok(w.x[c24('DECISION')] === 'Approve sign-off' && w.x[c24('DECIDED BY')] === 'Syn Other Decider' &&
+     w.x[c24('Reason for the decision')] === 'Synthetic: the other decider\'s reason' && w.x[c24('RECORD STATUS')] === 'RECORDED',
+     name + ': the queue row keeps the other decider\'s decision, decider and reason (before TR24 it was overwritten with this session\'s Return)');
+  ok(w.r21.length === 1 && w.r21[0][col(TAB.SKILL_SIGNOFF, 'DECISION')] === 'Approve sign-off',
+     name + ': 21 SKILL SIGN-OFF LOG holds the other decider\'s one record only');
+  ok(/Approved : 0\nReturned : 0\nSkipped : 1/.test(sum) &&
+     sum.indexOf('Synthetic Skill A SKIPPED: decided by someone else while you were answering. Nothing was written for this row.') >= 0 &&
+     !/Not recorded/.test(sum),
+     name + ': the summary counts it as skipped, with the reason (before TR24 it said Returned : 1)');
+  ok(w.log.some(l => l.kind === kind && logRe.test(l.detail)), name + ': and so does the 18 SYSTEM LOG session row');
+});
+// Session A approves; the other decider returns it while A types the approval rationale.
+{
+  const w = race24(() => workMyQueueV20_1(), () => {}, ['A', 'Synthetic: approval rationale typed by session A'], 'Return for more evidence');
+  ok(/^Recorded /.test(w.other) && w.x[c24('DECISION')] === 'Return for more evidence' && w.x[c24('RECORD STATUS')] === 'RETURNED' &&
+     w.r21.length === 1 && /Approved : 0\nReturned : 0\nSkipped : 1/.test(w.alerts[w.alerts.length - 1] || ''),
+     'workMyQueueV20_1, A while another decider returns it: the Return stands, nothing of this session\'s is written, counted as skipped');
+}
+// Counted only when the single writer says "Recorded ...".
+{
+  const real24 = recordDecisionForRowV20_1_;
+  recordDecisionForRowV20_1_ = row => 'Row ' + row + ' NOT recorded: synthetic refusal.';
+  let u;
+  try { queueWorld17(); S.SYSLOG.length = 0; u = fakeUi(['R', 'Synthetic: add two more supervised reps']); workMyQueueV20_1(); }
+  finally { SpreadsheetApp.getUi = realGetUi; recordDecisionForRowV20_1_ = real24; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(/Approved : 0\nReturned : 0\nSkipped : 0\nNot recorded : 1 \(the reason is below\)/.test(sum) && /NOT recorded: synthetic refusal\./.test(sum) &&
+     S.SYSLOG.some(l => l.kind === 'GUIDED QUEUE SESSION' && /^0 approved, 0 returned, 0 skipped, 1 not recorded via workMyQueueV20_1$/.test(l.detail)),
+     'workMyQueueV20_1: when the single writer does not record it, it is not counted as Returned; the summary says Not recorded');
+}
+// Control: no race, as before.
+{
+  queueWorld17(); S.SYSLOG.length = 0;
+  const u = fakeUi(['R', 'Synthetic: add two more supervised reps']); workMyQueueV20_1(); SpreadsheetApp.getUi = realGetUi;
+  ok(/Approved : 0\nReturned : 1\nSkipped : 0/.test(u.alerts[u.alerts.length - 1] || '') && !/Not recorded/.test(u.alerts[u.alerts.length - 1] || '') &&
+     dataRows(TAB.SKILL_SIGNOFF).length === 1 && row24().r[c24('RECORD STATUS')] === 'RETURNED' &&
+     S.SYSLOG.some(l => l.kind === 'GUIDED QUEUE SESSION' && /^0 approved, 1 returned, 0 skipped via workMyQueueV20_1$/.test(l.detail)),
+     'control, no race: Returned : 1, one 21 row, RETURNED, and the session row as before');
+}
 
 F.done();

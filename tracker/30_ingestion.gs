@@ -288,11 +288,15 @@ function decisionResponseV20_8_(sheet, vals, formInfo, live) {
  *  reason, as clockCallRefusalReasonV20_8_ words it for the clock jobs: no
  *  triggerUid; a triggerUid that matches no trigger of this project (or is
  *  another handler's trigger); or the project triggers could not be read
- *  (which counts as not live). Never throws. */
+ *  (which counts as not live). Never throws.
+ *  v20.8 (round 4 TR25). Both from one read of the project triggers
+ *  (triggerEventVerdictV20_8_): with two reads, a first that failed and a
+ *  second that found this trigger gave 'its triggerUid is the trigger of
+ *  onHubFormSubmit, not of onHubFormSubmit'. */
 function onHubFormSubmitIsLiveV20_8_(e) {
   try {
-    if (triggerEventIsGenuineV20_8_('onHubFormSubmit', e)) return { live: true, why: '' };
-    return { live: false, why: clockCallRefusalReasonV20_8_('onHubFormSubmit', e) };
+    var v = triggerEventVerdictV20_8_('onHubFormSubmit', e);
+    return { live: v.genuine === true, why: v.genuine === true ? '' : v.why };
   } catch (err) {
     return { live: false, why: 'its triggerUid could not be checked (' + String(err && err.message ? err.message : err) + ')' };
   }

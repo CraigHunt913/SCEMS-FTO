@@ -24,7 +24,7 @@
 //     its interval plus a margin (counted from the liveness start row the
 //     HOME status line writes once);
 //   - refusals appear in the health check as INFO only.
-// TR13 (round 3): the liveness start row is written once per build
+// TR13 (round 3): the liveness start row is written once per build (one start row, rarely two; the earliest counts)
 // ('build <SCEMS_BUILD> | ...') by the first execution of the new Code.gs:
 // any scheduled-job call (run or refused), onOpen, the health check, the
 // skill matrix rebuild preview or the HOME line. Only this build's start row
@@ -413,5 +413,167 @@ ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\)/.test(h3()),
 doneAt(20 * HOUR, 'dailyChecks');
 homeStatusLineV20_8_();
 ok(!/^BLOCKER/.test(h3()), 'one of this build counts');
+
+// ---------------------------------------------------------------- //
+section('TR21 each return of a build gets its own liveness window (rollback, then re-paste)');
+// ---------------------------------------------------------------- //
+// Round 4 (RV3BTR3-OPS-1): after a rollback, the old start row and completion rows of this build used to count,
+// so a re-paste gave a false BLOCKER (advice: roll back). (b) A later build rolled back to this one: the later
+// build's start row marks it, and this build starts a new window at its next execution. (a) This same Code.gs
+// pasted again after a rollback to v20.7.1, which writes nothing that identifies it: restartLivenessAfterRollbackV20_8
+// (editor-only, RELEASE.md) writes the new start row. A job whose trigger is really dead still reaches BLOCKER.
+const THIS_BUILD21 = SCEMS_BUILD;
+/** n days of scheduled runs by their own triggers; `dead` lists jobs whose trigger never fires. Counting days from
+ *  the last world(), day % 7 === 0 is a Monday (the four weekly jobs), day % 30 === 0 the 1st (monthlySnapshot). */
+let day21 = 0, advanced21 = 0;
+/** advance(), counted, so watch21 can say when a BLOCKER was first seen. */
+const adv21 = ms => { advanced21 += ms; advance(ms); };
+const days21 = (n, dead, check) => {
+  for (let k = 1; k <= n; k++) {
+    adv21(13 * HOUR); if (check) check();
+    adv21(11 * HOUR); day21++;
+    const run = j => { if ((dead || []).indexOf(j) < 0) genuine(j); };
+    run('dailyChecks');
+    if (day21 % 7 === 0) CLOCK.slice(1, 5).forEach(run);
+    if (day21 % 30 === 0) run('monthlySnapshot');
+    if (check) check();
+  }
+};
+/** The deployed v20.7.1 runs the jobs for n days: its rows carry nothing v20.8 reads, and it never touches the property. */
+const oldCode21 = n => { for (let k = 1; k <= n; k++) { advance(24 * HOUR); logAt(0, 'INFO', 'HOME COUNTERS RECONCILED', 'synthetic old-code row'); } };
+const newestStart21 = () => String((curStarts().slice(-1)[0] || [])[3] || '');
+/** n days of runs (days21) with a health check twice a day (13 h after the day's start, and after its runs). Returns
+ *  the jobs that showed a BLOCKER, in the health check or on HOME ('HOME:<job>'), each with the hours elapsed from
+ *  the call when it was first seen: { <key>: hours }. */
+const watch21 = (n, dead) => {
+  const seen = {}, t0 = advanced21; let elapsed = 0;
+  const note = k => { if (!(k in seen)) seen[k] = elapsed; };
+  const check = () => {
+    elapsed = Math.round((advanced21 - t0) / HOUR);
+    blockerLines(health()).forEach(l => { const m = l.match(/Scheduled job (\w+) has not/); note(m ? m[1] : l.slice(0, 40)); });
+    const hm = h3().match(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(([^)]*)\)/);
+    if (hm) hm[1].split(', ').forEach(j => note('HOME:' + j));
+  };
+  days21(n, dead, check);
+  return seen;
+};
+const trigOps21 = [];
+ScriptApp.deleteTrigger = t => { trigOps21.push('delete'); };
+/** This build live 10 days, rolled back to v20.7.1 for 40 days, then pasted again (property untouched). */
+function sameBuildRepaste21() {
+  world(); day21 = 0;
+  onOpen({}); CLOCK.forEach(j => genuine(j)); days21(10);
+  oldCode21(40);
+}
+// (a) same-build re-paste after a rollback to v20.7.1, with the RELEASE.md step.
+sameBuildRepaste21();
+ok(S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === stamp && curStarts().length === 1,
+   'setup: the old code left the property and this build\'s one old start row in place');
+const trig21 = JSON.stringify(TRIGGERS.map(t => [t.getUniqueId(), t.getHandlerFunction()]));
+asVisitor();
+ok(/^REFUSED : restartLivenessAfterRollbackV20_8/.test(String(restartLivenessAfterRollbackV20_8())) && curStarts().length === 1,
+   'restartLivenessAfterRollbackV20_8 from a web visitor: refused (editor-only), nothing written');
+const sent21 = S.SENT.length;
+asOwner();
+const msg21 = String(restartLivenessAfterRollbackV20_8());
+asClock();
+ok(curStarts().length === 2 && (curStarts()[1] || [])[1] === 'INFO' &&
+   newestStart21().indexOf(stamp + ' | re-paste after rollback (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. Liveness counts from here: each scheduled job must complete from its own trigger within its interval plus a margin (dailyChecks 24+6 h') === 0,
+   'the owner runs it once: one INFO start row "re-paste after rollback": ' + newestStart21().slice(0, 70));
+ok(S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === stamp && JSON.stringify(TRIGGERS.map(t => [t.getUniqueId(), t.getHandlerFunction()])) === trig21 &&
+   trigOps21.length === 0 && /No trigger was changed\.$/.test(msg21) && S.SENT.length === sent21,
+   'it sets the property, changes no trigger and sends nothing; its message says so');
+onOpen({});
+let hc21 = health();
+ok(blockerLines(hc21).length === 0 && !/^BLOCKER/.test(h3()) && curStarts().length === 2,
+   'paste, rollback, same-build re-paste: no BLOCKER on HOME or in the health check, and no further start row');
+let seen21 = Object.keys(watch21(40));
+ok(seen21.length === 0, 'then 40 days of runs by their triggers: no BLOCKER at any check' + (seen21.length ? ' (' + seen21.join(', ') + ')' : ''));
+// After (a), a job whose trigger is really dead still reaches BLOCKER at the window end.
+sameBuildRepaste21();
+asOwner(); restartLivenessAfterRollbackV20_8(); asClock();
+advance(29 * HOUR);
+ok(!healthBlocker(health(), 'dailyChecks'), 'after (a), dailyChecks dead: 29 h after the restart, inside 24 + 6 h, no BLOCKER yet');
+advance(2 * HOUR); hc21 = health(); homeStatusLineV20_8_();
+ok(healthBlocker(hc21, 'dailyChecks') && /no completion since liveness started/.test(blockerLines(hc21)[0]) && homeBlocker(),
+   'after (a), dailyChecks dead: 31 h after the restart, the BLOCKER (health check and HOME); its earlier completions did not hide it');
+sameBuildRepaste21();
+asOwner(); restartLivenessAfterRollbackV20_8(); asClock();
+seen21 = Object.keys(watch21(7, ['systemHeartbeat']));
+ok(seen21.length === 0, 'after (a), systemHeartbeat dead: 7 days on, inside 168 + 12 h, no BLOCKER yet' + (seen21.length ? ' (' + seen21.join(', ') + ')' : ''));
+advance(13 * HOUR);
+ok(blockerLines(health()).length === 1 && healthBlocker(health(), 'systemHeartbeat'),
+   'after (a), systemHeartbeat dead: 181 h after the restart, its BLOCKER (its completions before the rollback do not count)');
+
+// (b) a later build rolled back to this one: automatic.
+/** This build live 30 days; a later build pasted and live `n` days; then rolled back to this build. */
+function rollbackToThis21(n) {
+  world(); day21 = 0;
+  onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = '1234abcd';
+  advance(HOUR); onOpen({}); CLOCK.forEach(j => genuine(j)); days21(n);
+  SCEMS_BUILD = THIS_BUILD21;
+  advance(HOUR);
+}
+rollbackToThis21(7);
+ok(S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === 'build 1234abcd' && startRows().length === 2,
+   'setup: the later build wrote its own start row and property');
+onOpen({});
+ok(curStarts().length === 2 && /^build [0-9a-f]{8} \| first run of this Code\.gs since another build started \d{4}-\d{2}-\d{2}[^(]* \(the spreadsheet was opened\)\. Rows of this build from before that do not count\. Liveness counts from here:/.test(newestStart21()) &&
+   S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === stamp,
+   'at its first execution this build writes a new start row naming the interruption: ' + newestStart21().slice(0, 90));
+hc21 = health();
+ok(blockerLines(hc21).length === 0 && !/^BLOCKER/.test(h3()),
+   'rollback of a later build to this one: no BLOCKER on HOME or in the health check (5 were reported before TR21)');
+seen21 = Object.keys(watch21(40));
+ok(seen21.length === 0, 'then 40 days of runs by their triggers: no BLOCKER at any check' + (seen21.length ? ' (' + seen21.join(', ') + ')' : ''));
+rollbackToThis21(28);
+genuine('dailyChecks');
+ok(curStarts().length === 2 && /\(a call to dailyChecks\)/.test(newestStart21()) && blockerLines(health()).length === 0,
+   'the later build ran across a 1st: the first scheduled run after the rollback starts the new window; no BLOCKER');
+// After (b), a job whose trigger is really dead still reaches BLOCKER at the window end.
+rollbackToThis21(7);
+onOpen({});
+advance(29 * HOUR);
+ok(!healthBlocker(health(), 'dailyChecks'), 'after (b), dailyChecks dead: 29 h after the rollback, no BLOCKER yet');
+advance(2 * HOUR); homeStatusLineV20_8_();
+ok(healthBlocker(health(), 'dailyChecks') && homeBlocker(), 'after (b), dailyChecks dead: 31 h after the rollback, the BLOCKER (health check and HOME)');
+rollbackToThis21(7);
+onOpen({});
+advance(2 * HOUR);
+const mon21 = watch21(34, ['monthlySnapshot']);
+ok(JSON.stringify(Object.keys(mon21).sort()) === '["HOME:monthlySnapshot","monthlySnapshot"]' && mon21.monthlySnapshot >= 792 - 2 && mon21.monthlySnapshot <= 792 + 24 - 2,
+   'after (b), monthlySnapshot dead: its BLOCKER comes at the first check after 744 + 48 h from the rollback, and nothing else is reported: ' + JSON.stringify(mon21));
+// What does not open a new window.
+world();
+logAt(60 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'build 1234abcd | an earlier build, before this one');
+startAt(40 * HOUR);
+onOpen({});
+ok(curStarts().length === 1 && healthBlocker(health(), 'dailyChecks'),
+   'a start row of another build older than this build\'s newest one is no interruption: the BLOCKER stands, no new start row');
+world();
+startAt(31 * HOUR, 'first run of this Code.gs seen (the health check)');
+logAt(29 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', stamp + ' | first run of this Code.gs seen (a call to dailyChecks)');
+homeStatusLineV20_8_();
+ok(curStarts().length === 2 && homeBlocker() && /since liveness started/.test(blockerLines(health())[0] || ''),
+   'two start rows of this build with no other build between them (overlapping first executions): the earliest counts ' +
+   '(31 h ago: dailyChecks is overdue; from the later one, 29 h ago, it would not be)');
+SCEMS_BUILD = THIS_BUILD21;
+
+// ---------------------------------------------------------------- //
+section('TR26 the health check and the matrix preview say what they may write');
+// ---------------------------------------------------------------- //
+// Round 4 (RV3BTR3-OPS-4): the first execution of a build can be either of them, and it writes the liveness start row
+// and the script property; their texts said "read only" / "NOTHING IS CHANGED" without the exception. Wording only.
+const EXC26 = 'except one liveness start row and one script property (SCEMS_LIVENESS_STARTED_BUILD) per build';
+world();
+const hc26 = health();
+ok(hc26.split('\n')[0] === 'SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only, ' + EXC26 && curStarts().length === 1,
+   'the health check header: "' + hc26.split('\n')[0].replace(/build [0-9a-f]{8}/, 'build <b>') + '"');
+world();
+asOwner(); const pv26 = String(previewSkillMatrixRebuildV20_8()); asClock();
+const pvl26 = pv26.split('\n');
+ok(pvl26[0] === 'SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED ' + EXC26 && curStarts().length === 1,
+   'the matrix preview header: "' + pvl26[0] + '"');
 
 F.done();
