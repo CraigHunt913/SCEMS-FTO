@@ -10,6 +10,9 @@
 // a tracker/*.gs file the build plan does not name, or a planned file that is
 // not there, fails with one line; a mistyped argument prints the usage, exits
 // 2 and writes nothing; a missing order-check fixture is one line, not a stack.
+// Since the re-review of c48eb5b (R2, R3): every write-mode refusal comes
+// before any write (the frozen Code-before-refile.gs included), and --split
+// refuses to change an existing tracker/*.gs file unless --force is given.
 //   node test/tracker-build-check.test.js
 const crypto = require('crypto');
 const fs = require('fs');
@@ -148,10 +151,11 @@ try {
   // ---------------------------------------------------------------- //
   fs.appendFileSync(path.join(TMP, 'tracker', '00_core.gs'), '\n');   // Code.gs is now stale, so a write would show
   fs.rmSync(path.join(TMP, 'test', 'fixtures', 'Code-before-refile.gs'), { force: true });
-  [['--check=1'], ['-check'], ['--Check'], ['--chek'], ['check'], ['--check', '--split'], ['--check', 'extra']].forEach(args => {
+  [['--check=1'], ['-check'], ['--Check'], ['--chek'], ['check'], ['--check', '--split'], ['--check', 'extra'],
+   ['--force'], ['--split', '--force', '--check'], ['--split', '--split']].forEach(args => {
     const before = snapshot(TMP);
     const u = run(TMP, args);
-    ok(u.status === 2 && oneLine(u.err) && /usage: node tools\/build-tracker\.js \[--check\]/.test(u.err) && !u.out.trim() &&
+    ok(u.status === 2 && oneLine(u.err) && /usage: node tools\/build-tracker\.js \[--check \| --split \[--force\]\]/.test(u.err) && !u.out.trim() &&
        snapshot(TMP) === before && !fs.existsSync(path.join(TMP, 'test', 'fixtures', 'Code-before-refile.gs')),
        JSON.stringify(args.join(' ')) + ': usage on one line, exit 2, nothing written' +
        (args.length > 1 ? ' (at 8824c64 the second argument was ignored)' : ' (at 8824c64 it ran the write mode, exit 0)'));
@@ -166,6 +170,63 @@ try {
      snapshot(TMP) === snap,
      'the order-check fixture missing: exit 1, one line, no stack trace (' + r.err.trim() + ')');
   fs.renameSync(FIX + '.away', FIX);
+
+  // ---------------------------------------------------------------- //
+  section('R2  the write mode decides every refusal before it writes anything, the frozen copy included');
+  // ---------------------------------------------------------------- //
+  fs.rmSync(path.join(TMP, 'tracker'), { recursive: true, force: true });
+  fs.cpSync(path.join(F.ROOT, 'tracker'), path.join(TMP, 'tracker'), { recursive: true });
+  fs.writeFileSync(CODE, fresh);
+  const ORIG = path.join(TMP, 'test', 'fixtures', 'Code-before-refile.gs');
+  fs.rmSync(ORIG, { force: true });
+  fs.writeFileSync(path.join(TMP, 'tracker', '15_extra.gs'), 'function extraV99_() { return 1; }\n');
+  snap = snapshot(TMP);
+  r = run(TMP, []);
+  ok(r.status === 1 && oneLine(r.err) && /^Not built: tracker\/15_extra\.gs is not in the build plan.*Nothing was written\.$/.test(r.err.trim()) &&
+     !fs.existsSync(ORIG) && snapshot(TMP) === snap,
+     'the frozen copy missing and an unplanned file present: exit 1, one line, and no file created (it wrote Code-before-refile.gs first)');
+  fs.rmSync(path.join(TMP, 'tracker', '15_extra.gs'));
+  fs.renameSync(FIX, FIX + '.away');
+  snap = snapshot(TMP);
+  r = run(TMP, []);
+  ok(r.status === 1 && oneLine(r.err) && /Code-after-refile\.gs is missing/.test(r.err) && !fs.existsSync(ORIG) && snapshot(TMP) === snap,
+     'the order-check fixture missing: the write mode refuses in one line too, and creates nothing');
+  fs.renameSync(FIX + '.away', FIX);
+  r = run(TMP, []);
+  ok(r.status === 0 && fs.existsSync(ORIG) && fs.readFileSync(ORIG, 'utf8') === fresh && fs.readFileSync(CODE, 'utf8') === fresh,
+     'control: with nothing to refuse, the write mode freezes the missing copy (from Code.gs as it was) and writes Code.gs');
+
+  // ---------------------------------------------------------------- //
+  section('R3  --split refuses to rewrite an existing tracker/*.gs file unless --force is given');
+  // ---------------------------------------------------------------- //
+  fs.copyFileSync(path.join(F.ROOT, 'test', 'fixtures', 'Code-before-refile.gs'), ORIG);   // the real frozen file
+  const srcSnap = () => snapshot(path.join(TMP, 'tracker'));
+  snap = snapshot(TMP);
+  r = run(TMP, ['--split']);
+  ok(r.status === 1 && oneLine(r.err) && /^Not built: --split would rewrite \d+ existing tracker\/\*\.gs files? .*--split --force.*Nothing was written\.$/.test(r.err.trim()) &&
+     snapshot(TMP) === snap && /masterStatusWriteHoldV20_8_/.test(fs.readFileSync(CODE, 'utf8')),
+     'a bare --split over the current sources: exit 1, one line, nothing written (it rewrote every source from the pre-refile file and exited 0)');
+  const current = srcSnap();
+  fs.readdirSync(path.join(TMP, 'tracker')).forEach(f => fs.rmSync(path.join(TMP, 'tracker', f)));
+  r = run(TMP, ['--split']);
+  const splitSrc = srcSnap();
+  ok(r.status === 0 && fs.readdirSync(path.join(TMP, 'tracker')).filter(f => /\.gs$/.test(f)).length === 17 &&
+     run(TMP, ['--check']).status === 0,
+     'a bare --split into an empty tracker/ still works: 17 sources written, Code.gs built from them (--check exits 0)');
+  snap = snapshot(TMP);
+  r = run(TMP, ['--split']);
+  ok(r.status === 0 && snapshot(TMP) === snap, 'a bare --split whose output equals the sources already there changes nothing and is allowed');
+  fs.rmSync(path.join(TMP, 'tracker'), { recursive: true, force: true });
+  fs.cpSync(path.join(F.ROOT, 'tracker'), path.join(TMP, 'tracker'), { recursive: true });
+  fs.writeFileSync(CODE, fresh);
+  ok(srcSnap() === current && current !== splitSrc, 'control: the current sources are back, and differ from the split');
+  r = run(TMP, ['--split', '--force']);
+  ok(r.status === 0 && srcSnap() === splitSrc && !/masterStatusWriteHoldV20_8_/.test(fs.readFileSync(CODE, 'utf8')),
+     '--split --force, the deliberate case: the sources are rewritten from the pre-refile file and Code.gs rebuilt from them');
+  fs.rmSync(path.join(TMP, 'tracker'), { recursive: true, force: true });
+  fs.cpSync(path.join(F.ROOT, 'tracker'), path.join(TMP, 'tracker'), { recursive: true });
+  r = run(TMP, ['--force', '--split']);
+  ok(r.status === 0 && srcSnap() === splitSrc, 'the two flags in either order');
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
 }

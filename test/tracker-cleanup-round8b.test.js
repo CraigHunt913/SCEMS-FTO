@@ -26,6 +26,8 @@
 //   F3  apply closes a planned row only if every cell still reads as planned
 //   F4  apply lists what it closed and says when that differs from a preview
 //       count passed in (F1-F4 fail on 8824c64)
+//   R1  (re-review of c48eb5b) a Skills Quick Log submission computes the hold
+//       once, not once per event; the results are the same (fails on c48eb5b)
 // Synthetic people and addresses only; invisible characters are written as escapes.
 //   node test/tracker-cleanup-round8b.test.js
 process.env.TZ = 'America/New_York';
@@ -977,5 +979,72 @@ ok(S.SYSLOG.some(l => l.kind === 'BACKFILL CLEANUP APPLIED' && /preview count pa
 cleanupWorld();
 a4 = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
 ok(/Tab 12 items closed : 1\n   row 10 : /.test(a4) && !/differs/.test(a4), 'no preview count passed in: the list, and no comparison (stepK_cleanBackfill is unchanged)');
+
+
+// ================================================================= //
+section('R1  a Skills Quick Log submission computes the hold once, however many events it has; results unchanged');
+// ================================================================= //
+// F1 put the hold in validateSkillEventV20_1_, which runs once per event, and each call read 01 TRAINEE MASTER: a
+// 100-event submission (two skills x 50 reps) read it 101 times where 8824c64 read it once. One writeHoldLookupV20_8_
+// per submission now serves every event (they all have the same trainee).
+const R1_SHAPES = {
+  clean: [['Active', 30]],
+  'one row, hidden': [[HIDDEN_CLOSED, 30]],
+  closed: [['Closed / Released', 30]],
+  're-enrolled': [['Closed / Released', 400], ['Active', 30]]
+};
+const r1Item = (t, type, v, rows) => ({ getItem: () => ({ getTitle: () => t, getType: () => type, asGridItem: () => ({ getRows: () => rows }) }),
+  getResponse: () => v });
+const r1Real = { read: readTableV20_1_, hold: masterStatusWriteHoldV20_8_, lookup: writeHoldLookupV20_8_ };
+let r1Reads = 0, r1Holds = 0;
+readTableV20_1_ = function (name) { if (name === TAB.MASTER) r1Reads++; return r1Real.read.apply(this, arguments); };
+masterStatusWriteHoldV20_8_ = function () { r1Holds++; return r1Real.hold.apply(this, arguments); };
+function r1Submit(shape, reps, noMemo) {
+  F.reset();
+  prodTab(TAB.LEDGER, []);
+  tab(TAB.SKILL_EVIDENCE, SKILL_EVIDENCE_HEADERS_V19.concat(SKILL_EVIDENCE_V20_1_EXTRA), []);
+  prodTab(TAB.MASTER, R1_SHAPES[shape].map(r => ({ 'Trainee': 'Syn Trainee', 'Level': 'EMT', 'Current Phase': 'Phase 2',
+    'Program status': r[0], 'Training officer': 'Syn Fto', 'Phase started': daysAgo(r[1]) })));
+  prodTab(TAB.FTO_ROSTER, [{ 'FTO NAME': 'Syn Fto', 'TRAINS EMT': 'Y', 'TRAINS AEMT': 'N', 'TRAINS PARAMEDIC': 'N', 'ACTIVE': 'Y' }]);
+  tab(TAB.CATALOG, F.PROD_HEADERS['15 SKILL CATALOG'], [
+    ['SK-1', 'Airway', 'Synthetic skill', 'Y', 'Y', 'Y', 'Y', '', 1, 0, 1, 1, '', '', '', '', 'APPROVED'],
+    ['SK-2', 'Airway', 'Synthetic skill two', 'Y', 'Y', 'Y', 'Y', '', 1, 0, 1, 1, '', '', '', '', 'APPROVED']]);
+  S.SYSLOG = []; S.SENT = [];
+  const items = [r1Item('FTO name', 'TEXT', 'Syn Fto'), r1Item('Trainee', 'TEXT', 'Syn Trainee'),
+    r1Item('Shift date', 'DATE', '2026-11-30'),
+    r1Item('Airway', 'GRID', ['Performed with coaching', 'Performed with coaching'], ['Synthetic skill', 'Synthetic skill two']),
+    r1Item('Attestation', 'CHECKBOX', ['yes'])];
+  if (reps) items.push(r1Item('Airway' + REPS_SUFFIX_V20, 'PARAGRAPH_TEXT', reps));
+  const resp = { getId: () => 'R-R1', getRespondentEmail: () => '', getTimestamp: () => new Date(2026, 10, 30, 12), getItemResponses: () => items };
+  if (noMemo) writeHoldLookupV20_8_ = () => masterStatusWriteHoldV20_8_;     // c48eb5b: the hold read for every event
+  r1Reads = 0; r1Holds = 0;
+  try { onSkillsGridSubmitV20({ response: resp, source: { getId: () => 'SKF', getTitle: () => FORM_TITLES.SKILLS_EMT } }); }
+  finally { writeHoldLookupV20_8_ = r1Real.lookup; }
+  const H = SKILL_EVIDENCE_HEADERS_V19.concat(SKILL_EVIDENCE_V20_1_EXTRA);
+  const volatile = ['EVENT ID', 'TIMESTAMP'].map(h => H.indexOf(h));
+  const rows = S.SHEETS[TAB.SKILL_EVIDENCE].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+  return { reads: r1Reads, holds: r1Holds, events: rows.length,
+    results: rows.map(r => String(r[H.indexOf('VALIDATION RESULT')])),
+    evidence: JSON.stringify(rows.map(r => r.map((v, i) => volatile.indexOf(i) >= 0 ? '' : v instanceof Date ? v.getTime() : v))),
+    mail: JSON.stringify(S.SENT.map(m => [m.to, m.subject, m.body])), logs: JSON.stringify(S.SYSLOG.map(l => [l.kind, l.detail])) };
+}
+try {
+  Object.keys(R1_SHAPES).forEach(shape => {
+    const one = r1Submit(shape, '');
+    const many = r1Submit(shape, 'Synthetic skill 50, Synthetic skill two 50');
+    ok(many.events === 100 && one.events === 2, shape + ': control: the submissions hold 2 and 100 events (got ' + one.events + ', ' + many.events + ')');
+    ok(many.reads === one.reads && many.reads <= 2 && many.holds <= 1,
+       shape + ': 100 events read 01 TRAINEE MASTER ' + many.reads + ' time(s), as 2 events do (' + one.reads +
+       '), and compute the hold ' + many.holds + ' time(s) (c48eb5b: 101 reads, 100 holds)');
+    const old = r1Submit(shape, 'Synthetic skill 50, Synthetic skill two 50', true);
+    ok(old.holds === (many.holds ? 100 : 0) && old.evidence === many.evidence && old.mail === many.mail && old.logs === many.logs,
+       shape + ': the evidence rows, mails and log rows are identical to the hold read per event (' + JSON.stringify([...new Set(many.results.map(x => x.replace(/:.*/, '')))]) + ')');
+  });
+  const held = r1Submit('one row, hidden', 'Synthetic skill 50, Synthetic skill two 50');
+  ok(held.results.every(x => /^REJECTED : .*invisible character/.test(x)) && r1Submit('clean', '').results.every(x => /^ACCEPTED/.test(x)),
+     'control: the held trainee\'s 100 events are all rejected with the reason; the clean trainee\'s are accepted');
+} finally {
+  readTableV20_1_ = r1Real.read; masterStatusWriteHoldV20_8_ = r1Real.hold; writeHoldLookupV20_8_ = r1Real.lookup;
+}
 
 F.done();
