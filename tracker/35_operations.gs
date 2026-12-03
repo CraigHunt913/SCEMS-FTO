@@ -449,6 +449,8 @@ function weeklyRollup(e) {
   var msg = 'Weekly roll-up sent to ' + actual + ', ' + names.length + ' trainee(s).';
   Logger.log(msg);
   systemLog_('INFO', 'WEEKLY ROLLUP', names.length + ' trainee(s)');
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('weeklyRollup', e);
   return msg;
 }
 
@@ -2451,6 +2453,9 @@ function dailyChecks(e) {
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads. Written
+  // before the HOME refresh below, so the HOME status line already counts it.
+  scheduledJobDoneV20_8_('dailyChecks', e);
   // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt
   // only by interactive menu actions, so it kept showing items closed months ago.
   try { refreshHomeNowV20_1_(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }

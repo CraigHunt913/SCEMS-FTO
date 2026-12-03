@@ -215,6 +215,8 @@ function traineeStatusCards(e) {
       dupNotes.concat(noViewRow).join('\n') +
       '\n\nCorrect 01 TRAINEE MASTER (one active row per trainee) so they get their Monday card.');
   }
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('traineeStatusCards', e);
 }
 
 /* ---------------------------------------------------------------- *
@@ -417,6 +419,8 @@ function supervisorDigest(e) {
   reportBulkTruncationV20_2_('Supervisor digest', digestSent, digestUnsent);
   Logger.log('HTML supervisor snapshots sent: ' + digestSent +
     (digestUnsent.length ? ' (' + digestUnsent.length + ' held back for quota)' : '') + '.');
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('supervisorDigest', e);
 }
 
 /* ---- ported from master (effective winner) ---- */
@@ -491,6 +495,8 @@ function systemHeartbeat(e) {
       '\n\nThe system stays silent when healthy; this email only exists because something is broken.');
   }
   Logger.log('Heartbeat: ' + (problems.length ? problems.length + ' problem(s), email sent.' : 'all healthy, silent.'));
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('systemHeartbeat', e);
 }
 
 /* ---- ported from master (effective winner) ---- */
@@ -512,6 +518,8 @@ function monthlySnapshot(e) {
     'SCEMS Tracker Backup Complete : ' + name,
     'Full workbook snapshot saved:\n' + file.getUrl());
   Logger.log('Backup saved: ' + file.getUrl());
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('monthlySnapshot', e);
 }
 
 /** v20.8 round 8 (D15). Rows 5..n of 13 AUDIT - EXCEPTION LOG (A..G) whose
