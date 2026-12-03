@@ -559,6 +559,20 @@ function readTabAllV1_(tabName) {
   // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
   // book, so two rows of one other book can be told apart (sourceRowV1_).
   var srcRows = [];
+  // JI10 (lead check on the OTHERBOOK counts): on 01 TRAINEE MASTER the
+  // status column says who is still in training (masterStatusClosedV1_), and
+  // a status that is not there reads as active. A listed book whose master
+  // has no column that lines up with this book's status column (a second
+  // tracker says 'Set Status' where this book says 'Program status') had every row
+  // read as active: trainees it shows as cleared came back as active, with no
+  // officer. Such a master is left out, as a tab that cannot be read is, and
+  // every screen says so (otherBookMasterStatusUnreadV1_). This book's own
+  // master is read as before.
+  var statusH = '';
+  if (tabName === PORTAL.TAB.MASTER) {
+    var si = headerIndexV1_(here, ['SET STATUS', 'PROGRAM STATUS']);
+    statusH = si < 0 ? '' : here.headers[si];
+  }
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
@@ -587,6 +601,14 @@ function readTabAllV1_(tabName) {
     try { src = readTabInV1_(bookId, tabName); }
     catch (e) { otherBookReadFailedV1_(bookId, tabName, e); return; }
     if (!src || !src.ok) return;   // that book has no such tab: nothing of it to merge
+    if (tabName === PORTAL.TAB.MASTER && !(statusH && src.headers.some(function (h) {
+      var target = '';
+      try { target = h ? matchHeaderV1_(h, here.headers) : ''; } catch (e) { target = ''; }
+      return target === statusH;
+    }))) {
+      otherBookMasterStatusUnreadV1_(bookId, tabName, statusH);
+      return;
+    }
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
