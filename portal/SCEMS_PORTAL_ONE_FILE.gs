@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 726dea48
+ * Build 00722654
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -8171,31 +8171,15 @@ function flushPortalWritesV1_() {
  *  shared rule V): { trainee, skill, skillId, requestId, requested }. */
 function approveSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
-    refuseIfQueueTraineeAmbiguousV1_(row, requestId);   // rule K1 (Phase 3b I1)
-    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);   // rule K1 inside
   });
 }
 
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
-    refuseIfQueueTraineeAmbiguousV1_(row, requestId);   // rule K1 (Phase 3b I1)
-    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);   // rule K1 inside
   });
-}
-
-/** Rule K1 for a sign-off decision: the trainee named on the open queue row
- *  (by REQUEST ID, else by row) is on more than one active master row. Only
- *  for the Training Division: anyone else is refused by the decision path in
- *  its own words. A request not found here is left to the decision path. */
-function refuseIfQueueTraineeAmbiguousV1_(row, requestId) {
-  if (resolveViewerV1_(whoIsVisitingV1_()).role !== PORTAL.ROLE.DIVISION) return;
-  var rid = String(requestId == null ? '' : requestId).trim(), n = Number(row), hit = null;
-  openQueueV1_().forEach(function (q) {
-    if (!hit && !q.from && rid && q.requestId === rid) hit = q;
-  });
-  if (!hit) openQueueV1_().forEach(function (q) { if (!hit && !q.from && q.row === n) hit = q; });
-  if (hit) refuseIfTraineeAmbiguousV1_(hit.trainee);
 }
 
 /** Rule K1 for a write keyed by a trainee name, for the Training Division. */
@@ -8443,6 +8427,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     throw new Error(PORTAL_SIGNOFF_CHANGED_V1 + ' Row ' + r + ' on ' + PORTAL.TAB.QUEUE +
       ' now holds ' + changed + '.');
   }
+  // Rule K1 (Phase 3b I1; review ID-1): the trainee on the row this call
+  // writes, read here under the lock once rule V has matched it to the page.
+  // It used to be the trainee of the request the requestId argument named,
+  // so a call naming another open request wrote this row unchecked.
+  refuseIfTraineeAmbiguousV1_(t.col['TRAINEE'] === undefined ? '' : live[t.col['TRAINEE']]);
 
   var status = String(live[t.col['RECORD STATUS']] || '').trim();
   if (status !== 'OPEN') {
@@ -18105,7 +18094,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '726dea48';
+var PORTAL_BUILD = '00722654';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
