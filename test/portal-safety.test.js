@@ -846,6 +846,71 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
      r6[ci('DECISION DATE')] instanceof Date && r6[ci('EXPIRATION')] === '' && log21().length === 1 &&
      rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
      'PJ31 control: the normal path closes the row with the same five cells (EXPIRATION untouched) and the same answer (' + out + ')');
+
+  // Joint review PJ32 (RVPJ31-1, RVPJ31-2). What the not-closed answer asks of the Training Division. (a) The request's
+  // row is still OPEN: the decision cells as on the SD-P- row of 21, then RECORD STATUS, no RECORD tick, and for an
+  // Approve before the tracker's next matrix rebuild, whose queue sweep would otherwise cancel the row or mail a
+  // refusal. (b) The row was decided or cancelled meanwhile: 21 now also holds this decision, the Division decides which
+  // one stands, and nothing tells them to mark it RECORDED.
+  section('PJ32  The not-closed answer says what to enter, or that the request was decided or cancelled meanwhile');
+  const QT = PORTAL.TAB.QUEUE, ST = PORTAL.TAB.SIGNOFF;
+  const sdp = () => { const h = BOOKS['PROD-BOOK'].sheets[ST].g[HR - 1]; return String((log21()[0] || [])[h.indexOf('DECISION ID')]); };
+  const after21 = fn => { appendSignoffLogV1_ = function () { const o = realAppend.apply(this, arguments); fn(); return o; }; };
+  // (a) Approve, no REQUEST ID, the sort of case 2: the request's row (now row 5) is still OPEN with a blank DECISION.
+  twoRows(false);
+  as('chief@example.invalid');
+  tracker('sort');
+  out = run(() => approveSignoffV1(6, WHY, '', BEN6_NOID));
+  let id32 = sdp();
+  ok(/^SD-P-\d+$/.test(id32) && out === 'Accepted on the tracker: permanent sign-off log written (' + id32 + '), but queue row ' +
+     'NOT closed, matrix SIGNED OFF. The queue row was not closed: row 6 no longer holds that trainee and skill (the queue has ' +
+     'moved). Do not decide it again. The Training Division should check the OPEN row of this trainee and skill (row 6 when it ' +
+     'was read) on ' + QT + '. While its row is OPEN, set DECISION there to Approve sign-off, and DECIDED BY, DECISION DATE and ' +
+     'the reason to match ' + id32 + ' on ' + ST + ', then set RECORD STATUS to RECORDED. Do not tick RECORD. Do this before the ' +
+     'tracker\'s next matrix rebuild, which may otherwise mark the row CANCELLED : CRITERIA CHANGED or send a \'queue sweep ' +
+     'refused\' alert.',
+     'PJ32 (a) approve, row still OPEN: the answer says what to enter, not to tick RECORD, and to do it before the next matrix ' +
+     'rebuild (' + out + ')');
+  // (a) The same on the return path: RETURNED, and no matrix-rebuild sentence (the skill is not signed off).
+  twoRows(false);
+  as('chief@example.invalid');
+  tracker('sort');
+  out = run(() => returnSignoffV1(6, WHY, '', BEN6_NOID));
+  id32 = sdp();
+  ok(/^SD-P-\d+$/.test(id32) && /^Returned on the tracker: sign-off log written \(SD-P-\d+\), but queue NOT marked RETURNED/.test(out) &&
+     out.endsWith(' The queue row was not closed: row 6 no longer holds that trainee and skill (the queue has moved). Do not ' +
+     'decide it again. The Training Division should check the OPEN row of this trainee and skill (row 6 when it was read) on ' +
+     QT + '. While its row is OPEN, set DECISION there to Return for more evidence, and DECIDED BY, DECISION DATE and the ' +
+     'reason to match ' + id32 + ' on ' + ST + ', then set RECORD STATUS to RETURNED. Do not tick RECORD.'),
+     'PJ32 (a) return, row still OPEN: the same instruction with RETURNED, and no matrix-rebuild sentence (' + out + ')');
+  // (b) The request's row is cancelled after the 21 append (the reviewer's C1).
+  twoRows(true);
+  as('chief@example.invalid');
+  after21(() => { rowOf('Ben Early')[ci('RECORD STATUS')] = 'CANCELLED : CRITERIA CHANGED'; });
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  id32 = sdp();
+  ok(out === 'Accepted on the tracker: permanent sign-off log written (' + id32 + '), but queue row NOT closed, matrix SIGNED ' +
+     'OFF. The queue row was not closed: row 6 is no longer OPEN with a blank DECISION (CANCELLED : CRITERIA CHANGED). Do not ' +
+     'decide it again. Request QR-1 was decided or cancelled on ' + QT + ' meanwhile, so ' + ST + ' now also holds this decision (' +
+     id32 + '). The Training Division should check request QR-1 (row 6 when it was read) on ' + QT + ' and decide which one ' +
+     'stands.' && JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['', '', '', 'CANCELLED : CRITERIA CHANGED']),
+     'PJ32 (b) cancelled meanwhile: the answer says so and that the Division decides which one stands; the row is left as it is (' +
+     out + ')');
+  // (b) Another decider returns the request in the tracker after the 21 append (the reviewer's C2).
+  twoRows(true);
+  as('chief@example.invalid');
+  after21(() => { const b = rowOf('Ben Early'); b[ci('DECISION')] = 'Return for more evidence'; b[ci('DECIDED BY')] = OTHER;
+    b[ci('Reason for the decision')] = OTHER_WHY; b[ci('RECORD STATUS')] = 'RETURNED'; });
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  id32 = sdp();
+  ok(out === 'Accepted on the tracker: permanent sign-off log written (' + id32 + '), but queue row NOT closed, matrix SIGNED ' +
+     'OFF. The queue row was not closed: row 6 is no longer OPEN with a blank DECISION (RETURNED, DECISION Return for more ' +
+     'evidence). Do not decide it again. Request QR-1 was decided or cancelled on ' + QT + ' meanwhile, so ' + ST + ' now also ' +
+     'holds this decision (' + id32 + '). The Training Division should check request QR-1 (row 6 when it was read) on ' + QT +
+     ' and decide which one stands.' && !/RECORD STATUS to|mark the request|RECORDED there/.test(out) &&
+     JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Return for more evidence', OTHER, OTHER_WHY, 'RETURNED']),
+     'PJ32 (b) returned by another decider meanwhile: no instruction to mark it RECORDED over that decision (' + out + ')');
+  untrack();
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

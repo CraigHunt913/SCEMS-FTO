@@ -474,11 +474,12 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // again, is no longer OPEN with a blank DECISION, or the read-back does not
   // show it, no other row is written, and the answer says the queue row was
   // not closed (notClosed).
-  var qRow = r, notClosed = '', wroteRow = 0;
+  var qRow = r, notClosed = '', wroteRow = 0, decidedMeanwhile = false;
   var again = signoffQueueRowAgainV1_(rid, r, trainee, skillId, skill);
   if (again.row) qRow = again.row;
   if (again.why) {
     notClosed = again.why;
+    decidedMeanwhile = !!again.other;
   } else {
     try {
       notClosed = signoffQueueCloseV1_(again.t, again.row, [['DECISION', decision], ['DECIDED BY', viewer.email],
@@ -520,7 +521,9 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   } else {
     msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
   }
-  if (notClosed) msg += ' ' + signoffNotClosedV1_(notClosed, rid, r, recordStatus, wroteRow);
+  if (notClosed) {
+    msg += ' ' + signoffNotClosedV1_(notClosed, rid, r, recordStatus, wroteRow, decision, decisionId, decidedMeanwhile);
+  }
 
   // The identity tier (R2): the portal acts only for the account Google names
   // (whoIsVisitingV1_, no fallback), which the tracker calls ACTIVE, verified.
@@ -538,7 +541,9 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  *  carries it, and that row still names the same trainee, SKILL ID and
  *  SKILL); with none, row `row` only while it still names them. The row must
  *  also still be OPEN with a blank DECISION. { t, row } when it is, else
- *  { why } (with { row } when the request was found but has changed).
+ *  { why } (with { row } when the request was found but has changed, and
+ *  other: true when that row is no longer OPEN or holds a DECISION: the
+ *  request was decided or cancelled meanwhile, joint review PJ32).
  *  READ-ONLY. */
 function signoffQueueRowAgainV1_(rid, row, trainee, skillId, skill) {
   var t = readTabUncachedV1_(PORTAL.TAB.QUEUE);
@@ -567,8 +572,8 @@ function signoffQueueRowAgainV1_(rid, row, trainee, skillId, skill) {
   }
   var status = cell(live, 'RECORD STATUS'), already = cell(live, 'DECISION');
   if (status !== 'OPEN' || already) {
-    return { row: found, why: 'row ' + found + ' is no longer OPEN with a blank DECISION (' + (status || 'no status') +
-      (already ? ', DECISION ' + already : '') + ')' };
+    return { row: found, other: true, why: 'row ' + found + ' is no longer OPEN with a blank DECISION (' +
+      (status || 'no status') + (already ? ', DECISION ' + already : '') + ')' };
   }
   return { t: t, row: found };
 }
@@ -622,24 +627,43 @@ function signoffQueueCloseV1_(t, row, cells, rid, trainee, skillId, skill) {
  *  row: the row as first read; written: the row written, when the read-back
  *  did not show the request there (it may then hold another request's row
  *  with this decision on it).
- *  Nothing in the tracker closes such a row by itself. Its read-only
- *  reconcileDecisionsV20 shows an OPEN row with a REQUEST ID, a blank
- *  DECISION and a decision on 21 under TYPE CONTRADICTIONS ("log has ... but
- *  the row now asks (nothing)"), not under STATUS LAG, which needs the row's
- *  DECISION to match. The RECORD tick, recordPendingDecisionsV20_1 and
- *  applyStrandedDecisionsV20_1 act only on OPEN rows that carry a DECISION,
- *  and the single writer's "this exact decision is already recorded (...).
- *  Status corrected; no duplicate written." comes after its gates (for an
- *  Approve, the evidence gate refuses once the matrix reads SIGNED OFF,
- *  unless the reason carries the override marker); a row with no REQUEST ID
- *  is given a new one first, so it would be recorded a second time. So the
- *  row is closed by hand, as when the queue write fails (above). */
-function signoffNotClosedV1_(why, rid, row, recordStatus, written) {
-  return 'The queue row was not closed: ' + why + '. Do not decide it again. Nothing in the tracker closes it ' +
-    'by itself. The Training Division should check ' +
-    (rid ? 'request ' + rid : 'the OPEN row of this trainee and skill') +
-    (written ? ' and row ' + written + ' (written)' : ' (row ' + row + ' when it was read)') +
-    ' on ' + PORTAL.TAB.QUEUE + ' and mark the request ' + recordStatus + ' there by hand.';
+ *  Joint review PJ32 (RVPJ31-1, RVPJ31-2): what the Training Division does
+ *  depends on the row. other: the request's row was decided or cancelled
+ *  meanwhile (it holds a DECISION, or is no longer OPEN), so 21 now also
+ *  holds this decision, and the Division decides which one stands; nothing
+ *  is said about marking it. Otherwise the row is put right by hand: DECISION,
+ *  DECIDED BY, DECISION DATE and the reason as on the SD-P- row of 21, then
+ *  RECORD STATUS. RECORD STATUS alone leaves the row a PHANTOM in the
+ *  tracker's reconcileDecisionsV20; with the decision cells too it reconciles
+ *  clean. RECORD is not ticked: the RECORD tick, recordPendingDecisionsV20_1
+ *  and the single writer come to an Approve only through its evidence gate,
+ *  which refuses once the matrix reads SIGNED OFF (unless the reason carries
+ *  the override marker), and a row with no REQUEST ID is given a new one
+ *  first, so it would be recorded a second time.
+ *  For an Approve that is urgent. While the row is OPEN with a blank
+ *  DECISION, reconcileDecisionsV20 shows it (with a REQUEST ID) under TYPE
+ *  CONTRADICTIONS ("log has ... but the row now asks (nothing)"), and the
+ *  tracker's queue refresh after every matrix rebuild
+ *  (refreshSkillValidationQueueV19_, sweepStaleQueueRowsV20_2_) takes it for
+ *  stale, as its skill no longer reads READY on the matrix: it marks it
+ *  CANCELLED : CRITERIA CHANGED (reconcile then ignores it), or, when that
+ *  would cancel past its limit (as when it is the only OPEN request), refuses
+ *  the sweep and mails a 'queue sweep refused' alert on every rebuild. A row
+ *  with a DECISION typed on it is left alone by the sweep. */
+function signoffNotClosedV1_(why, rid, row, recordStatus, written, decision, decisionId, other) {
+  var head = 'The queue row was not closed: ' + why + '. Do not decide it again. ';
+  var check = 'The Training Division should check ' +
+    (rid ? 'request ' + rid : 'the ' + (other ? '' : 'OPEN ') + 'row of this trainee and skill') +
+    (written ? ' and row ' + written + ' (written)' : ' (row ' + row + ' when it was read)') + ' on ' + PORTAL.TAB.QUEUE;
+  if (other) {
+    return head + (rid ? 'Request ' + rid : 'This request') + ' was decided or cancelled on ' + PORTAL.TAB.QUEUE +
+      ' meanwhile, so ' + PORTAL.TAB.SIGNOFF + ' now also holds this decision (' + decisionId + '). ' + check +
+      ' and decide which one stands.';
+  }
+  return head + check + '. While its row is OPEN, set DECISION there to ' + decision + ', and DECIDED BY, DECISION DATE ' +
+    'and the reason to match ' + decisionId + ' on ' + PORTAL.TAB.SIGNOFF + ', then set RECORD STATUS to ' + recordStatus +
+    '. Do not tick RECORD.' + (decision === 'Approve sign-off' ? ' Do this before the tracker\'s next matrix rebuild, ' +
+    'which may otherwise mark the row CANCELLED : CRITERIA CHANGED or send a \'queue sweep refused\' alert.' : '');
 }
 
 /**
