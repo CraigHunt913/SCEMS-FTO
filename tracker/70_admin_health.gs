@@ -289,6 +289,16 @@ function parseSkills(v) {
 function doGet() {
   var built = portalHtmlV19_();
   var html = built.html || '';
+  // v20.8 (A4): with the page file missing from the project this served an
+  // empty page that said nothing. Name the missing file instead.
+  if (!built.ok && built.how === 'file not found') {
+    var file = String(PORTAL_FILE_V19).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+    html = '<!DOCTYPE html><html><body style="font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em">' +
+      '<h1 style="font-size:1.3em">This page cannot be shown</h1>' +
+      '<p>The HTML file \'' + file + '\' is missing from this Apps Script project, so there is nothing to serve.</p>' +
+      '<p>In the script editor, add an HTML file named \'' + file + '\', then deploy a new version ' +
+      '(Deploy, Manage deployments). The Google Forms themselves still work.</p></body></html>';
+  }
   PORTAL_CARDS.forEach(function (card) {
     var f = getStoredFormV19_(FORM_TITLES[card.key]);
     if (!f) return;
