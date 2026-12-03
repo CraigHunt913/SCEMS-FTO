@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b0da1aec
+ * Build 128b8279
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -4586,21 +4586,46 @@ function formLinksLiveV1_() {
 
 /* ---------------- URLs ---------------- */
 
+/* PR6 (review RV3BI-N3). A lookup that failed (the form could not be read,
+ * or a readable form gave no usable answer) is remembered in CacheService for
+ * ten minutes, so a page load does not open the form again on every screen,
+ * and a passing failure is still retried soon. Successes stay in script
+ * properties as before. warmFormCache looks again whatever is remembered;
+ * clearFormCache forgets both. */
+var PORTAL_FORM_FAIL_SECONDS_V1 = 600;
+function formFailKeyV1_(what, entry) { return 'portal-form-fail|' + what + '|' + entry.key; }
+function formFailRememberedV1_(what, entry) {
+  if (typeof CacheService === 'undefined' || !CacheService) return false;
+  try { return CacheService.getScriptCache().get(formFailKeyV1_(what, entry)) != null; } catch (e) { return false; }
+}
+function rememberFormFailV1_(what, entry) {
+  if (typeof CacheService === 'undefined' || !CacheService) return;
+  try { CacheService.getScriptCache().put(formFailKeyV1_(what, entry), '1', PORTAL_FORM_FAIL_SECONDS_V1); } catch (e) {}
+}
+function forgetFormFailV1_(what, entry) {
+  if (typeof CacheService === 'undefined' || !CacheService) return;
+  try { CacheService.getScriptCache().remove(formFailKeyV1_(what, entry)); } catch (e) {}
+}
+
 /** The published URL, cached. Falls back to the document URL, which resolves
  *  for anyone in the county domain, so a forms-scope failure costs prefill
  *  but never costs the link. Only a published URL read from the form is
  *  cached (v6 N2): the fallback is answered, not written to script
  *  properties, so a moment when FormApp could not read the form is not
- *  remembered as the answer. */
-function formUrlV1_(entry) {
+ *  remembered as the answer. A failure is remembered for ten minutes in
+ *  CacheService (PR6); recheck (warmFormCache) looks again regardless. */
+function formUrlV1_(entry, recheck) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_URL_' + entry.key;
   var hit = props.getProperty(cacheKey);
   if (hit) return hit;
+  var fallback = 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
+  if (!recheck && formFailRememberedV1_('url', entry)) return fallback;
   var url = '';
   try { url = String(FormApp.openById(entry.id).getPublishedUrl() || '').trim(); } catch (e) { url = ''; }
-  if (!url) return 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
+  if (!url) { rememberFormFailV1_('url', entry); return fallback; }
   try { props.setProperty(cacheKey, url); } catch (e) {}
+  forgetFormFailV1_('url', entry);
   return url;
 }
 
@@ -4632,6 +4657,14 @@ function formFieldsV1_(entry, recheck) {
     return !cached || !(field in cached) || (recheck && !cached[field]);
   });
   if (cached && !todo.length) return cached;
+  // PR6 (review RV3BI-N3): a lookup that failed in the last ten minutes is
+  // answered as it was (null for what is still unknown), without the form.
+  if (!recheck && todo.length && formFailRememberedV1_('fields', entry)) {
+    var held = {};
+    if (cached) Object.keys(cached).forEach(function (k) { held[k] = cached[k]; });
+    todo.forEach(function (field) { if (!(field in held)) held[field] = null; });
+    return held;
+  }
 
   var map = {};
   if (cached) Object.keys(cached).forEach(function (k) { map[k] = cached[k]; });
@@ -4651,13 +4684,20 @@ function formFieldsV1_(entry, recheck) {
     });
   } catch (e) { read = false; }
 
+  var anyId = false;
   if (read) {
-    var anyId = Object.keys(map).some(function (k) { return !!map[k]; });
+    anyId = Object.keys(map).some(function (k) { return !!map[k]; });
     var json = JSON.stringify(map);
     if (anyId && json !== hit) {
       try { props.setProperty(cacheKey, json); } catch (e) {}
     }
   }
+  // A failure: the form could not be read, nothing usable was found, or a
+  // field still has no answer (its item could not be probed). Remembered for
+  // ten minutes, so the next loads do not open the form for it again.
+  var unresolved = todo.some(function (field) { return !(field in map); });
+  if (!read || !anyId || unresolved) rememberFormFailV1_('fields', entry);
+  else forgetFormFailV1_('fields', entry);
   var out = {};
   Object.keys(map).forEach(function (k) { out[k] = map[k]; });
   todo.forEach(function (field) { if (!(field in out)) out[field] = null; });
@@ -4937,7 +4977,7 @@ function warmFormCache() {
   var lines = [];
   PORTAL_FORMS.forEach(function (f) {
     var url = '', fields = {}, err = '';
-    try { url = formUrlV1_(f); fields = formFieldsV1_(f, true); }   // round 8b: null fields are looked for again
+    try { url = formUrlV1_(f, true); fields = formFieldsV1_(f, true); }   // round 8b: null fields are looked for again; PR6: so are remembered failures
     catch (e) { err = String(e.message || e); }
     lines.push(f.key + '\n  url    : ' + (url || '(could not read)') +
       '\n  prefill: ' + (Object.keys(fields).filter(function (k) { return fields[k]; }).join(', ') || 'none found') +
@@ -4954,6 +4994,8 @@ function clearFormCache() {
   PORTAL_FORMS.forEach(function (f) {
     props.deleteProperty('PORTAL_FORM_URL_' + f.key);
     props.deleteProperty('PORTAL_FORM_FIELDS_' + f.key);
+    forgetFormFailV1_('url', f);       // PR6: and the remembered failures
+    forgetFormFailV1_('fields', f);
   });
   return noteV1_('Form cache cleared. It rebuilds on the next page load.');
 }
@@ -18274,7 +18316,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b0da1aec';
+var PORTAL_BUILD = '128b8279';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

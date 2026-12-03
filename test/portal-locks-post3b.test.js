@@ -221,6 +221,11 @@ function lookup(rt, which, recheck) {
   return r.result;
 }
 const props = rt => rt.state().scriptProperties;
+// PR6 (review RV3BI-N3): a failed lookup is remembered in CacheService for ten
+// minutes, so each new state of the form below is met eleven minutes later,
+// when the portal looks at the form again.
+let laterMin = 0;
+function later(rt) { laterMin += 11; rt.setClock(new GE.RealDate(Date.parse(T0) + laterMin * 60000).toISOString()); }
 {
   const rt = world();
   // The form cannot be opened at all.
@@ -232,15 +237,18 @@ const props = rt => rt.state().scriptProperties;
   ok(f && f.trainee == null && f.filedBy == null && props(rt)[FIELDS_KEY] === undefined,
      'and no prefill id is cached as "not found" (' + props(rt)[FIELDS_KEY] + ')');
   // It opens, but has no published URL and no item to prefill: an empty lookup.
+  later(rt);
   FAKE_FORMS = fakeForms({ url: '', items: [] });
   lookup(rt, 'formUrlV1_'); lookup(rt, 'formFieldsV1_');
   ok(props(rt)[URL_KEY] === undefined && props(rt)[FIELDS_KEY] === undefined,
      'an empty lookup (no published URL, no field found) is not cached either (' + J([props(rt)[URL_KEY], props(rt)[FIELDS_KEY]]) + ')');
   // getPublishedUrl throws.
+  later(rt);
   FAKE_FORMS = fakeForms({ urlThrows: true, items: [] });
   lookup(rt, 'formUrlV1_');
   ok(props(rt)[URL_KEY] === undefined, 'a published URL that cannot be read is not cached');
   // A title matches but the probe fails: that field is not cached as "not found".
+  later(rt);
   FAKE_FORMS = fakeForms({ url: 'https://forms.example.invalid/d/e/SYN/viewform',
     items: [{ title: 'Trainee', id: 'entry.111' }, { title: 'Filed by', id: 'entry.222', broken: true }] });
   const f2 = lookup(rt, 'formFieldsV1_');

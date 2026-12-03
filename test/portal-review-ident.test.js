@@ -19,6 +19,9 @@
 //   N2    a Settle item and its pair detail for a name on two active rows
 //         carry the K1 caution; the page shows "Two people, one name" and
 //         offers no settle buttons for it.
+//   N3    a failed form lookup is remembered in CacheService for ten minutes:
+//         not opened again on every load, retried after; successes stay in
+//         script properties; warmFormCache looks again; clearFormCache forgets.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -501,6 +504,92 @@ section('N2  Settle for a name on two active rows: the caution, and no settle bu
   const ha = p.html();
   ok(!/data-k1="caution"/.test(ha) && /id="sbBoth"/.test(ha) && /settleWhy/.test(ha),
      'control: Alex Bramble\'s pair still offers the reason box and the buttons');
+}
+
+/* ================================================================== */
+section('N3  a failed form lookup is remembered for ten minutes, not retried on every load');
+/* ================================================================== */
+{
+  // FormApp.openById, answered by the test (synthetic forms only).
+  let formMode = null, opens = 0;
+  const FAKE_OPEN = function () {
+    opens++;
+    if (formMode === 'unreadable') throw new Error('Synthetic: no access to this form.');
+    const items = formMode === 'readable' ? [{ title: 'Trainee', id: 'entry.111' }] : [];
+    return {
+      getPublishedUrl: () => (formMode === 'readable' ? 'https://forms.example.invalid/d/e/SYN/viewform' : ''),
+      getItems: () => items.map(it => ({ getTitle: () => it.title, getType: () => 'TEXT',
+        asTextItem: () => ({ createResponse: v => ({ id: it.id, v: v }) }) })),
+      createResponse: () => ({ withItemResponse: x => ({ toPrefilledUrl: () =>
+        'https://forms.example.invalid/viewform?usp=pp_url&' + x.id + '=' + x.v }) })
+    };
+  };
+  const realCreate = GE.createServices;
+  GE.createServices = function () {
+    const b = realCreate.apply(this, arguments);
+    const realForm = b.services.FormApp || {};
+    b.services.FormApp = new Proxy(realForm, { get(t, k) { return (formMode && k === 'openById') ? FAKE_OPEN : t[k]; } });
+    return b;
+  };
+  const TRAINEE = PR.identityByKey('trainee').email;
+  const MDIR = PR.identityByKey('medical').email;
+  let min = 0;
+  function formWorld() {
+    min = 0;
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: [] });
+    rt.state().scriptProperties.PORTAL_FORM_LINKS = 'ON';
+    return rt;
+  }
+  function later(rt, m) { min += m; rt.setClock(new GE.RealDate(Date.parse(T0) + min * 60000).toISOString()); }
+  function loads(rt, who, n) {
+    const per = [];
+    for (let i = 0; i < n; i++) { const o = opens; val(call(rt, who, 'refreshV1'), 'load'); per.push(opens - o); }
+    return per;
+  }
+  const formProps = rt => Object.keys(rt.state().scriptProperties).filter(k => /^PORTAL_FORM_(URL|FIELDS)_/.test(k));
+  try {
+    ['unreadable', 'noitems'].forEach(mode => {
+      formMode = mode;
+      const rt = formWorld();
+      const first = loads(rt, TRAINEE, 3);
+      ok(first[0] > 0 && first[1] === 0 && first[2] === 0,
+         mode + ': the first load opens the forms, the next two within ten minutes do not (' + J(first) + ')');
+      ok(formProps(rt).length === 0, mode + ': nothing is written to script properties (' + J(formProps(rt)) + ')');
+      // The Medical Director's screen links forms of its own: those are looked at once, then remembered too.
+      const md = loads(rt, MDIR, 2);
+      ok(md[1] === 0, mode + ': another person\'s screen opens only forms not yet looked at, and not again on its next load (' +
+         J(md) + ')');
+      later(rt, 11);
+      const after = loads(rt, TRAINEE, 2);
+      ok(after[0] === first[0] && after[1] === 0, mode + ': eleven minutes later they are looked at again, once (' + J(after) + ')');
+      // warmFormCache looks again whatever is remembered.
+      const o = opens;
+      const w = rt.editorRun(PR.OWNER, 'warmFormCache', []);
+      ok(!w.error && opens > o, mode + ': warmFormCache opens the forms regardless (' + (opens - o) + ' opens)');
+      // clearFormCache forgets the failures too.
+      rt.editorRun(PR.OWNER, 'clearFormCache', []);
+      const cleared = loads(rt, TRAINEE, 1);
+      ok(cleared[0] === first[0], mode + ': after clearFormCache the next load looks again (' + J(cleared) + ')');
+    });
+    // A form that becomes readable: found once the ten minutes are up, then kept in script properties.
+    formMode = 'unreadable';
+    const rt = formWorld();
+    loads(rt, TRAINEE, 1);
+    formMode = 'readable';
+    const still = loads(rt, TRAINEE, 1);
+    ok(still[0] === 0 && formProps(rt).length === 0, 'readable again within ten minutes: not yet looked at (' + J(still) + ')');
+    later(rt, 11);
+    const found = loads(rt, TRAINEE, 1);
+    const keys = formProps(rt);
+    ok(found[0] > 0 && keys.some(k => /^PORTAL_FORM_URL_/.test(k)) && keys.some(k => /^PORTAL_FORM_FIELDS_/.test(k)),
+       'after the ten minutes it is read, and the URL and ids go to script properties as before (' + J(keys) + ')');
+    const next = loads(rt, TRAINEE, 1);
+    ok(next[0] === 0, 'and the next load opens nothing (' + J(next) + ')');
+  } finally {
+    formMode = null;
+    GE.createServices = realCreate;
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
