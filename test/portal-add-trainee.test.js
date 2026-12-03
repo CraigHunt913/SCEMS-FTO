@@ -886,5 +886,69 @@ section('PJ26: no drill row (EXAMPLE, or ZZ TEST) on the production forms, from 
      'an open item is still kept (' + JSON.stringify(ev2) + ' / ' + JSON.stringify(dr2) + ')');
 }
 
+section('PJ27: every name the sync offers is spelled as the tracker spells it, and still joins to its master row');
+{
+  // Joint review PJ27 (review of PJ18, F3). The active part of every list used the master cell only
+  // trimmed, while the tracker offers its cleaned spelling (cleanNameV20_1_), so a double space, a
+  // zero-width character, a stray U+00C2 or a no-break space gave two spellings and each sync rewrote the
+  // other's. The cleaned name must still be the one the portal's own write paths accept: the same
+  // normNameV1_ key as the cell, found on the master. Synthetic people only.
+  const V = JSON.parse(fs.readFileSync(ROOT + '/test/fixtures/decision-record-kept-vectors.json', 'utf8'));
+  const TABS = ['01 TRAINEE MASTER', '17 TRAINEE ARCHIVE', '12 DECISION QUEUE'];
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  function load(tabs) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    TABS.forEach(n => {
+      if (tabs[n]) SHEETS[n] = new FakeSheet(n, pad().concat(tabs[n].map(r => r.slice())));
+      else delete SHEETS[n];
+    });
+    forgetTabsV1_();
+  }
+  function lists() {
+    const out = {};
+    PORTAL_FORMS.filter(e => !e.retired && FORMS[e.id]).forEach(e => {
+      FORMS[e.id].items.filter(i => /^Trainee/.test(i.title)).forEach(i => { out[e.key + ' / ' + i.title] = (i.choices || []).slice(); });
+    });
+    return out;
+  }
+  const J = x => JSON.stringify(x);
+  ['active-spelling', 'active-spelling-more'].forEach(id => {
+    const w = V.worlds.find(x => x.id === id);
+    load(w.tabs);
+    syncRegisteredFormChoicesV1_();
+    const L = lists(), raw = Object.keys(L).filter(k => L[k].some(n => /^none/.test(n) ? false : n !== trackerCleanNameV1_(n)));
+    ok(!!w && Object.keys(L).length >= 6 && raw.length === 0 && J(L['FTO_EVAL / Trainee']) === J(w.tracker.LIVE.decisionRecord),
+       'PJ27 ' + id + ': every Trainee list holds the tracker\'s cleaned spellings, and the evaluation\'s is the tracker\'s list (' +
+       J(L['FTO_EVAL / Trainee']) + (raw.length ? '; not cleaned: ' + raw.join(', ') : '') + ')');
+    if (id === 'active-spelling-more') {
+      ok(J(L['SKILLS_PMD / Trainee']) === J(['Syn FeffActive']) && J(L['SKILLS_AEMT / Trainee']) === J(['Syn Tab Active']),
+         'PJ27: the level lists too (' + J(L['SKILLS_AEMT / Trainee']) + ', ' + J(L['SKILLS_PMD / Trainee']) + ')');
+    }
+    // The write paths: each name offered still finds its own master row, as a release, close or retire looks it up.
+    const offeredNames = L['FTO_EVAL / Trainee'] || [];
+    const lost = offeredNames.filter(n => {
+      const t = findTraineeOnMasterV1_(n);
+      return !t || t.from || !(t.row > 0) || !sameNameV1_(n, t.name) || normNameV1_(n) !== normNameV1_(t.name) ||
+             releaseNormV1_(n) !== releaseNormV1_(t.name);
+    });
+    ok(offeredNames.length > 0 && lost.length === 0,
+       'PJ27 ' + id + ': every name offered has the same normalised key as its master cell and finds that row on the master (' +
+       offeredNames.length + ' name(s)' + (lost.length ? '; lost: ' + J(lost) : '') + ')');
+  });
+  // Two active rows of one name: the tracker lists both (activeTraineesV20_1_ is not deduplicated), so this
+  // sync does too, now in one spelling.
+  const H = ['TRAINEE', 'EMPLOYEE ID', 'LEVEL', 'ENTRY PROFILE', 'ASSIGNED FTO', 'START DATE', 'CURRENT PHASE', 'SET STATUS', 'TRAINEE EMAIL', 'PHASE START DATE', 'SHIFT'];
+  const row = n => [n, '', 'EMT', '', 'Syn FTO One', '', 'Phase 2', 'Active', '', '', 'A'];
+  load({ '01 TRAINEE MASTER': [H, row('Syn Twin Active'), row('Syn  Twin Active'), row('Syn Plain Active')],
+         '17 TRAINEE ARCHIVE': [['DATE ARCHIVED', 'TRAINEE', 'LEVEL', 'FINAL STATUS', 'PHASE AT EXIT', 'NOTES']],
+         '12 DECISION QUEUE': [['Raised', 'TRAINEE', 'What it is', 'OWNER', 'DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS']] });
+  syncRegisteredFormChoicesV1_();
+  const tw = lists()['FTO_EVAL / Trainee'];
+  ok(J(tw) === J(['Syn Plain Active', 'Syn Twin Active', 'Syn Twin Active']),
+     'PJ27: two active rows of one name are listed twice, as the tracker lists them, in its spelling (' + J(tw) + ')');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

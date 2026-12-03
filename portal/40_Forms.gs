@@ -586,11 +586,20 @@ function syncRegisteredFormChoicesV1_() {
       'could not be read (' + String(eKept.message || eKept) + '), so its Trainee list was left as it was.' };
   }
   if (kept.note) out.notes.push(kept.note);
-  var allNames = active.map(function (t) { return t.name; }).sort();
+  // Joint review PJ27 (review of PJ18, F3): every name is offered in the
+  // tracker's cleaned spelling (cleanNameV20_1_, as its activeTraineesV20_1_
+  // offers it), as the kept names already are, so the two syncs no longer
+  // swap a master cell's double space, zero-width character, stray U+00C2 or
+  // no-break space back and forth. The cleaned name has the same
+  // normNameV1_ key as the cell, so it still joins to the same master row.
+  // Nothing is deduplicated that the tracker does not: two active rows of
+  // one name are listed twice, as the tracker lists them.
+  var offered = function (t) { return trackerCleanNameV1_(t.name); };
+  var allNames = active.map(offered).sort();
   var byLevel = { emt: [], aemt: [], pmd: [] };
   active.forEach(function (t) {
     var k = t.levelKey || levelKeyV1_(t.level);
-    if (byLevel[k]) byLevel[k].push(t.name);
+    if (byLevel[k]) byLevel[k].push(offered(t));
   });
   Object.keys(byLevel).forEach(function (k) { byLevel[k].sort(); });
 
