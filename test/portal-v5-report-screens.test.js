@@ -624,6 +624,41 @@ section('PR4  .app clips without being a scroll container, so the top bar sticks
   ok(wide.length === 1 && wide[0] >= 83 + 8,
      'PJ2 and from 700 px wide the bar there (83 px) plus a margin (' + show(wide) + ')');
 }
+{
+  // PJ16: the bar wraps at 320 px (114 px in STAGING, 131 px in PRODUCTION), taller than those fixed values.
+  // Each padding rule ends with var(--bar-pad, N px), N being its own fixed value, and the page sets
+  // --bar-pad to the bar's measured height plus 12 px: on load, on resize, and when the mode chip is painted.
+  const html = rulesFor(CSS, 'html').filter(r => /scroll-padding-top/.test(r.body));
+  const decls = r => (r.body.match(/scroll-padding-top\s*:\s*[^;}]+/g) || []).map(d => d.replace(/^[^:]*:\s*/, '').trim());
+  const follows = r => { const d = decls(r), fixed = (d[0] || '').match(/^(\d+)px$/), last = d[d.length - 1] || '';
+                         return !!fixed && last === 'var(--bar-pad,' + fixed[1] + 'px)'; };
+  ok(html.length === 2 && html.every(follows),
+     'PJ16 each scroll padding rule ends with var(--bar-pad, its fixed value) (' + show(html.map(decls)) + ')');
+  const rt = fresh();
+  let barH = 114;
+  const props = {}, listeners = {}, nodes = {};
+  const doc = {
+    getElementById: id => (nodes[id] = nodes[id] || mk(id)),
+    querySelector: q => (q === '.bar' ? { getBoundingClientRect: () => ({ height: barH }) } : null),
+    documentElement: { style: { setProperty: (k, v) => { props[k] = String(v); } } }
+  };
+  const win = { scrollTo() {}, open() { return null; }, addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); } };
+  const chain = () => new Proxy({}, { get(_, prop) { return /^with/.test(String(prop)) ? () => chain() : function () {}; } });
+  const google = { script: { get run() { return chain(); } } };
+  const r = rt.rpc(DIV, 'refreshV1', []);
+  const bootObj = Object.assign({ version: 'portal-test', deferred: false, errorCode: '' }, r.value);
+  const api = new Function('document', 'window', 'alert', 'confirm', 'google',
+    BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };')(
+    doc, win, () => {}, () => true, google);
+  ok(props['--bar-pad'] === '126px', 'PJ16 on load, a 114 px bar: --bar-pad is 126px (' + show(props['--bar-pad']) + ')');
+  barH = 130.4;
+  (listeners.resize || []).forEach(f => f());
+  ok((listeners.resize || []).length >= 1 && props['--bar-pad'] === '143px',
+     'PJ16 on resize, the bar now 130.4 px: --bar-pad is 143px, whole pixels rounded up (' + show(props['--bar-pad']) + ')');
+  barH = 92;
+  try { api.run('paintChrome_()'); } catch (e) { /* counted below */ }
+  ok(props['--bar-pad'] === '104px', 'PJ16 when the chip is painted, a 92 px bar: --bar-pad is 104px (' + show(props['--bar-pad']) + ')');
+}
 
 /* ================================================================== */
 section('PJ17  The Division Menu\'s unbroken runs may wrap, so 320 px does not scroll sideways (geometry in staging/walkthrough.js)');

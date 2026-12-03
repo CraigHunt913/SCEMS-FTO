@@ -1341,7 +1341,42 @@ async function main() {
         const vw = await appFrame(page).evaluate(() => window.innerWidth);
         check('division-tabs-no-sideways-scroll-at-320px', vw === 320 && !off.length,
               'width ' + vw + (off.length ? '; ' + off.join('; ') : ''));
+        // PJ16 (PJ2-320PX-BAR-TALLER-THAN-PADDING): here the bar wraps, most in PRODUCTION, whose chip is the
+        // longest. The scroll padding must clear the bar's measured height, and keyboard focus, Tab down the
+        // People tab and Shift+Tab back up, must never sit under the bar, wholly or in part (as UI-PR4-1 above).
+        for (const mode of ['STAGING', 'PRODUCTION']) {
+          await api(ctx, '/__staging/mode', { mode });
+          await as(ctx, page, 'division');
+          await F(page).getByRole('tab', { name: /^People/ }).first().click();
+          await idle(page);
+          const fr = appFrame(page);
+          const m = await fr.evaluate(() => ({
+            bar: Math.round(document.querySelector('.bar').getBoundingClientRect().height),
+            pad: Math.round(parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0),
+            chip: ((document.getElementById('mode') || {}).textContent || '').trim() }));
+          check('scroll-padding-clears-the-bar-at-320px-' + mode.toLowerCase(), m.bar > 0 && m.pad >= m.bar,
+                JSON.stringify(m));
+          await fr.evaluate(() => { window.scrollTo(0, 0); if (document.activeElement) document.activeElement.blur(); });
+          await page.locator('#stg-app').click({ position: { x: 5, y: 5 } }).catch(() => {});
+          const focusStop = () => fr.evaluate(() => {
+            const a = document.activeElement;
+            if (!a || a === document.body || !a.closest('.app') || a.closest('.bar')) return null;
+            const bar = document.querySelector('.bar').getBoundingClientRect(), r = a.getBoundingClientRect();
+            return { el: a.tagName.toLowerCase(), text: (a.textContent || '').trim().slice(0, 24), top: Math.round(r.top),
+                     bottom: Math.round(r.bottom), barBottom: Math.round(bar.bottom),
+                     wholly: r.bottom <= bar.bottom + 0.5, partly: r.top < bar.bottom - 0.5 && r.bottom > bar.bottom + 0.5 };
+          });
+          const down = [], up = [];
+          for (let i = 0; i < 40; i++) { await page.keyboard.press('Tab'); const f = await focusStop(); if (f) down.push(f); }
+          for (let i = 0; i < 40; i++) { await page.keyboard.press('Shift+Tab'); const f = await focusStop(); if (f) up.push(f); }
+          const hid = down.concat(up).filter(x => x.wholly || x.partly);
+          check('keyboard-focus-never-under-the-top-bar-at-320px-' + mode.toLowerCase(),
+                down.length >= 10 && up.length >= 10 && !hid.length,
+                JSON.stringify({ stopsDown: down.length, stopsUp: up.length, under: hid.length, first: hid[0] || null }));
+          await fr.evaluate(() => { if (document.activeElement) document.activeElement.blur(); window.scrollTo(0, 0); });
+        }
       } finally {
+        await api(ctx, '/__staging/mode', { mode: 'STAGING' });
         if (vp0) await page.setViewportSize(vp0);
         await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
       }

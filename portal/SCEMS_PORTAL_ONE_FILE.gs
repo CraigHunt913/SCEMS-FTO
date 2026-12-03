@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 389037cb
+ * Build 5519d4ac
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -14885,9 +14885,13 @@ var PORTAL_PAGE_HTML = [
   "html{-webkit-text-size-adjust:100%;}\n",
   "/* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a\n",
   "   control that keyboard focus scrolls to the top edge would sit under it.\n",
-  "   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px\n",
-  "   wide) plus a margin clear above whatever it brings into view. */\n",
-  "html{scroll-padding-top:104px;}\n",
+  "   Scrolling keeps the bar's height plus a margin clear above whatever it\n",
+  "   brings into view. Joint review PJ16: the bar is taller where it wraps (at\n",
+  "   320 px, 114 px in STAGING and 131 px in PRODUCTION), so the page measures\n",
+  "   it and sets --bar-pad to its height plus 12 px (sizeBarPadding_). The\n",
+  "   fixed values (the bar's 92 px on a phone and 83 px from 700 px wide, plus\n",
+  "   a margin) stand until it has. */\n",
+  "html{scroll-padding-top:104px;scroll-padding-top:var(--bar-pad,104px);}\n",
   "html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);\n",
   "  font-family:\"IBM Plex Sans\",system-ui,-apple-system,sans-serif;font-size:16px;line-heigh",
   "t:1.5;\n",
@@ -14896,7 +14900,7 @@ var PORTAL_PAGE_HTML = [
   ".app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;\n",
   "  box-shadow:none;}\n",
   "@media(min-width:700px){\n",
-  "  html{scroll-padding-top:96px;}\n",
+  "  html{scroll-padding-top:96px;scroll-padding-top:var(--bar-pad,96px);}\n",
   "  body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100",
   "%);\n",
   "    background-attachment:fixed;padding:28px 24px 48px;}\n",
@@ -15613,6 +15617,29 @@ var PORTAL_PAGE_HTML = [
   "  chip.style.display = label ? '' : 'none';\n",
   "  el('foot').innerHTML = footHtml_();\n",
   "  showNotice_(stripHtml_());\n",
+  "  sizeBarPadding_();   // the chip's text sets how far the bar wraps\n",
+  "}\n",
+  "\n",
+  "/* Joint review PJ16 (PJ2-320PX-BAR-TALLER-THAN-PADDING): the scroll padding\n",
+  "   follows the bar's measured height, so a control that keyboard focus brings\n",
+  "   into view is never under the bar, however far the bar wraps. Measured on\n",
+  "   load, when the mode chip is painted, on resize, and whenever the bar\n",
+  "   changes size where the browser has a ResizeObserver. */\n",
+  "function sizeBarPadding_(){\n",
+  "  try {\n",
+  "    var bar = document.querySelector('.bar');\n",
+  "    var h = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;\n",
+  "    if (h > 0) document.documentElement.style.setProperty('--bar-pad', (h + 12) + 'px');\n",
+  "  } catch (e) {}\n",
+  "}\n",
+  "function watchBarPadding_(){\n",
+  "  try {\n",
+  "    sizeBarPadding_();\n",
+  "    if (window.addEventListener) window.addEventListener('resize', sizeBarPadding_);\n",
+  "    var bar = document.querySelector('.bar');\n",
+  "    if (bar && typeof ResizeObserver === 'function') new ResizeObserver(function(){ sizeBa",
+  "rPadding_(); }).observe(bar);\n",
+  "  } catch (e) {}\n",
   "}\n",
   "\n",
   "/* The strip under the bar, outside the screen itself: filling it never\n",
@@ -19191,6 +19218,7 @@ var PORTAL_PAGE_HTML = [
   "    .refreshV1();\n",
   "}\n",
   "\n",
+  "watchBarPadding_();\n",
   "try {\n",
   "  if (BOOT.deferred) startLine();\n",
   "  else render();\n",
@@ -19220,7 +19248,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '389037cb';
+var PORTAL_BUILD = '5519d4ac';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

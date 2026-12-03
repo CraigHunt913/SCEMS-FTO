@@ -52,9 +52,13 @@
 html{-webkit-text-size-adjust:100%;}
 /* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a
    control that keyboard focus scrolls to the top edge would sit under it.
-   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px
-   wide) plus a margin clear above whatever it brings into view. */
-html{scroll-padding-top:104px;}
+   Scrolling keeps the bar's height plus a margin clear above whatever it
+   brings into view. Joint review PJ16: the bar is taller where it wraps (at
+   320 px, 114 px in STAGING and 131 px in PRODUCTION), so the page measures
+   it and sets --bar-pad to its height plus 12 px (sizeBarPadding_). The
+   fixed values (the bar's 92 px on a phone and 83 px from 700 px wide, plus
+   a margin) stand until it has. */
+html{scroll-padding-top:104px;scroll-padding-top:var(--bar-pad,104px);}
 html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
   font-family:"IBM Plex Sans",system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.5;
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
@@ -62,7 +66,7 @@ html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
 .app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;
   box-shadow:none;}
 @media(min-width:700px){
-  html{scroll-padding-top:96px;}
+  html{scroll-padding-top:96px;scroll-padding-top:var(--bar-pad,96px);}
   body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100%);
     background-attachment:fixed;padding:28px 24px 48px;}
   /* PR4: clip, not a scroll container, so the sticky .bar sticks to the screen;
@@ -651,6 +655,28 @@ function paintChrome_(){
   chip.style.display = label ? '' : 'none';
   el('foot').innerHTML = footHtml_();
   showNotice_(stripHtml_());
+  sizeBarPadding_();   // the chip's text sets how far the bar wraps
+}
+
+/* Joint review PJ16 (PJ2-320PX-BAR-TALLER-THAN-PADDING): the scroll padding
+   follows the bar's measured height, so a control that keyboard focus brings
+   into view is never under the bar, however far the bar wraps. Measured on
+   load, when the mode chip is painted, on resize, and whenever the bar
+   changes size where the browser has a ResizeObserver. */
+function sizeBarPadding_(){
+  try {
+    var bar = document.querySelector('.bar');
+    var h = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;
+    if (h > 0) document.documentElement.style.setProperty('--bar-pad', (h + 12) + 'px');
+  } catch (e) {}
+}
+function watchBarPadding_(){
+  try {
+    sizeBarPadding_();
+    if (window.addEventListener) window.addEventListener('resize', sizeBarPadding_);
+    var bar = document.querySelector('.bar');
+    if (bar && typeof ResizeObserver === 'function') new ResizeObserver(function(){ sizeBarPadding_(); }).observe(bar);
+  } catch (e) {}
 }
 
 /* The strip under the bar, outside the screen itself: filling it never
@@ -3804,6 +3830,7 @@ function startLine(){
     .refreshV1();
 }
 
+watchBarPadding_();
 try {
   if (BOOT.deferred) startLine();
   else render();
