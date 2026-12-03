@@ -56,6 +56,12 @@
 //         space, trimmed, lower case): 'SK 1' here and 'SK  1' or 'SK'+NBSP+'1'
 //         in the other book are one item, shown once, off Settle, present in
 //         the plan.
+//   JI12  another book's master is also left out when it keeps a column
+//         this portal knows as the status column ('Set Status', 'Program
+//         status' in any spelling HEADER_ALIASES_BY_TAB_V1 maps) that does
+//         not line up with a column status is read from here - an empty
+//         'Program status' beside the real 'Set Status' no longer lets every
+//         row read as active.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1121,6 +1127,92 @@ section('JI11  a twin row whose SKILL ID differs only in inner whitespace is the
        'control, \'' + idH + '\' / \'' + idO + '\': two items - shown from both books, unflagged, the plan adds it (' +
        J({ where: r.where, flagged: r.flagged, plan: r.plan }) + ')');
   });
+}
+
+/* ---------------- JI12 and after: another book's master, row 4 chosen per case ---------------- */
+const PRETTY_M = { 'ENTRY PROFILE': 'How they came in', 'ASSIGNED FTO': 'Training officer', 'START DATE': 'Started',
+  'SET STATUS': 'Program status', 'TRAINEE EMAIL': 'Email address', 'PHASE START DATE': 'Phase started' };
+const TWIN_M = { 'ENTRY PROFILE': 'Entry Profile', 'ASSIGNED FTO': 'Assigned FTO', 'START DATE': 'Start Date',
+  'SET STATUS': 'Set Status', 'TRAINEE EMAIL': 'Trainee Email', 'PHASE START DATE': 'PHASE START DATE' };
+const nyDM = (y, m, d) => new GE.RealDate(GE.zonedToUtc(y, m, d, 12, 0, 0, GE.DEFAULT_TZ));
+// Morgan Tally: archived here (archive fixture), cleared in the other book. Indigo Marsh: active, only in the other book.
+const PEOPLE_M = [
+  { 'TRAINEE': 'Morgan Tally', 'EMPLOYEE ID': 'STG-M-1', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'ASSIGNED FTO': 'Dana Whitlock',
+    'START DATE': nyDM(2026, 1, 5), 'CURRENT PHASE': 'Phase 4', 'SET STATUS': 'Cleared to Independent Practice',
+    'TRAINEE EMAIL': 'morgan.tally@example.invalid', 'PHASE START DATE': nyDM(2026, 4, 1), 'SHIFT': 'A' },
+  { 'TRAINEE': 'Indigo Marsh', 'EMPLOYEE ID': 'STG-M-2', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'ASSIGNED FTO': 'Dana Whitlock',
+    'START DATE': nyDM(2026, 7, 6), 'CURRENT PHASE': 'Phase 2', 'SET STATUS': 'Active',
+    'TRAINEE EMAIL': 'indigo.marsh@example.invalid', 'PHASE START DATE': nyDM(2026, 8, 3), 'SHIFT': 'A' }];
+/** opts.here: 'canonical' (as seeded) | 'pretty' (the live book's plain English) | 'both' (SET STATUS plus an empty
+ *  'Program status' at the end) | 'pretty+set' (plain English plus an empty 'SET STATUS' at the end);
+ *  opts.other: H -> the other book's label for the column the tracker calls H (null: no other master);
+ *  opts.statusIn: which of the other book's columns holds the status values ('main' by default, or the extra's label);
+ *  opts.extra: [[label]] more columns on the other book's row 4, empty unless statusIn names one. */
+function masterWorld(opts) {
+  const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+  PR.seedStaging(rt, { clock: T0, fixtures: ['other-book', 'archive'] });
+  const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS, other = st.books[otherId];
+  const M = tab(rt, '01 TRAINEE MASTER'), MH = M.grid[3].map(h => String(h).trim().toUpperCase());
+  const pad = label => { M.grid[3] = M.grid[3].concat([label]); for (let i = 4; i < M.grid.length; i++) if (M.grid[i]) M.grid[i] = M.grid[i].concat(['']); };
+  if (opts.here === 'pretty' || opts.here === 'pretty+set') M.grid[3] = MH.map(h => PRETTY_M[h] || h);
+  if (opts.here === 'both') pad('Program status');
+  if (opts.here === 'pretty+set') pad('SET STATUS');
+  if (opts.other) {
+    const statusIn = opts.statusIn || 'main';
+    const OH = MH.map(h => opts.other(h)).concat((opts.extra || []).map(x => x[0]));
+    const rows = PEOPLE_M.map(o => MH.map(h => (h === 'SET STATUS' && statusIn !== 'main') ? '' : (o[h] === undefined ? '' : o[h]))
+      .concat((opts.extra || []).map(x => (x[0] === statusIn ? o['SET STATUS'] : ''))));
+    other.sheets.push({ sheetId: 7401, name: '01 TRAINEE MASTER', grid: [['STAGING - invented data. Not a personnel record.'], [], [], OH].concat(rows),
+      maxRows: 1000, maxCols: 40, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} });
+  }
+  return { rt, otherId, bookName: other.name };
+}
+const MW_SUPA = PR.identityByKey('supervisor').email;
+/** What the Division sees of the two: names with status, and the lines about a left-out master. */
+function lookM(rt) {
+  const d = val(call(rt, DIV, 'refreshV1'), 'division').data;
+  const arch = (d.archived || []).filter(a => a.name === 'Morgan Tally')[0] || {};
+  return { people: (d.people || []).filter(p => /Morgan|Indigo/.test(p.name)).map(p => p.name + ':' + (p.status || '')).sort(),
+           warn: (d.warnings || []).filter(w => /01 TRAINEE MASTER/.test(w)), archivedOnMaster: !!arch.onMaster };
+}
+
+/* ================================================================== */
+section('JI12  a status column of the other book that does not line up leaves its master out, even beside one that does');
+/* ================================================================== */
+{
+  const twin = h => TWIN_M[h] || h, pretty = h => PRETTY_M[h] || h;
+  const LEFT_OUT = /left out\./;
+  // The reviewer's shape: the status values under 'Set Status', and an empty 'Program status' added beside it.
+  {
+    const { rt } = masterWorld({ here: 'pretty', other: twin, extra: [['Program status']] });
+    const v = lookM(rt);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && /"Set Status"/.test(v.warn[0]) && /"Program status"/.test(v.warn[0]) && LEFT_OUT.test(v.warn[0]),
+       '\'Set Status\' holds the values, an empty \'Program status\' beside it: left out, and the warning names both (' + J({ people: v.people, warn: v.warn.map(w => w.slice(0, 150)) }) + ')');
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(sup.indexOf('Morgan Tally') < 0 && !v.archivedOnMaster, 'the cleared trainee is not on the A-shift desk, and the archive does not call them "also on the trainee master"');
+    const b0 = bookSnap(rt);
+    const co = call(rt, DIV, 'createCoachingV1', ['Morgan Tally', 'Synthetic probe: a coaching note for the cleared trainee.']);
+    ok(!co.ok && /No active trainee named "Morgan Tally"/.test(co.error.message) && bookSnap(rt) === b0,
+       'coaching for the cleared trainee is refused, nothing written (' + errOf(co).slice(0, 80) + ')');
+  }
+  // Other spellings the tracker's alias table knows, holding the values beside a lined-up empty column.
+  [['\'SET-STATUS\' holds the values, an empty \'Program status\' beside it', { here: 'pretty', other: pretty, statusIn: 'SET-STATUS', extra: [['SET-STATUS']] }],
+   ['this book says SET STATUS; the other book\'s \'Program status\' holds the values beside an empty \'SET STATUS\'',
+    { here: 'canonical', other: h => h, statusIn: 'Program status', extra: [['Program status']] }]].forEach(([label, o]) => {
+    const v = lookM(masterWorld(o).rt);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && LEFT_OUT.test(v.warn[0]), label + ': left out, and said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  });
+  // The rule reads labels, not cells: a stray empty status column beside the one that lines up is left out too (fail closed).
+  {
+    const v = lookM(masterWorld({ here: 'pretty', other: pretty, extra: [['Set Status']] }).rt);
+    ok(J(v.people) === J([]) && v.warn.length === 1, 'an empty \'Set Status\' beside the lined-up \'Program status\': left out, and said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  }
+  // Controls, read as before: one status column that lines up, in either spelling.
+  [['both books in plain English', { here: 'pretty', other: pretty }], ['this book SET STATUS, the other \'Set Status\'', { here: 'canonical', other: twin }]]
+    .forEach(([label, o]) => {
+      const v = lookM(masterWorld(o).rt);
+      ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0, 'control, ' + label + ': read as before, nothing said (' + J(v) + ')');
+    });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
