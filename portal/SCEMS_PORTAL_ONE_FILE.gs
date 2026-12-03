@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 00722654
+ * Build a80dfd82
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -10951,7 +10951,11 @@ function FIX_THE_FTO_DROPDOWN() { requireOwnerRunV1_('FIX_THE_FTO_DROPDOWN'); re
  *  the tracker recognises it. Its answers go to 16 DECISIONS RAW. When the
  *  form collects email addresses, Google adds "Email Address" at column B; the
  *  tab used to pass the Email Address test above, and every filing on it
- *  showed as a waiting response on the Division Inbox. */
+ *  showed as a waiting response on the Division Inbox.
+ *
+ *  PR6 (review ID-2): only a tab the tracker itself would call the Decision
+ *  Record is skipped (responseTabClassV1_, in the tracker's order). A skills
+ *  tab that happens to ask "Filed by" is still a skills tab and is listed. */
 function formResponseTabsV1_() {
   var out = [];
   var book = targetBookV1_();
@@ -11397,20 +11401,64 @@ function reviewFormResponseUnlockedV1_(tabName, sheetRow, reason) {
 }
 
 /** Phase 3b I8. The Training Decision Record's response tab, by header, as
- *  the tracker reads it (classifySheetEventV20_1_ / decisionColsV20_8_ since
- *  T-N2): a "Filed by" question on row 1, found by name wherever it sits,
- *  compared trimmed, upper-cased and with inner whitespace collapsed. Its
- *  live header is Timestamp, Filed by, Your role, Trainee, Item type,
- *  Decision, Rationale, Effective date; with email collection on, Email
- *  Address sits at B and Filed by at C. No other form asks "Filed by". */
+ *  the tracker reads it. Its live header is Timestamp, Filed by, Your role,
+ *  Trainee, Item type, Decision, Rationale, Effective date; with email
+ *  collection on, Email Address sits at B and Filed by at C.
+ *  PR6 (review ID-2): it used to be any tab with a "Filed by" header,
+ *  tested before anything else, so a skills tab carrying that question
+ *  vanished from every waiting count. It is now the tracker's own answer. */
 function decisionResponseTabV1_(tab) {
-  return (tab.headers || []).some(function (h) {
-    return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase() === 'FILED BY';
+  return responseTabClassV1_(tab.headers) === 'decision';
+}
+
+/** PR6 (review ID-2). What the tracker calls a form-response tab, in the
+ *  tracker's order (classifySheetEventV20_1_):
+ *    'skill-combined'  skills-shaped (skillsResponseHeadersV20_8_): an
+ *                      'Attestation' column and a skills question;
+ *    'eval' / 'reflect' / 'urgent'  column B is 'FTO name' / 'Trainee' /
+ *                      starts 'Have you called';
+ *    'decision'        (tracker TR12) 'Filed by' at column B, or at C when B
+ *                      is 'Email Address'; these two compared trimmed,
+ *                      upper-cased, inner whitespace collapsed, as the
+ *                      tracker's decision reader compares them;
+ *    ''                anything else.
+ *  The other headers are compared trimmed, as the tracker compares them.
+ *  test/fixtures/response-tab-classes.json holds the header rows and classes
+ *  both sides are tested against. */
+var PORTAL_LAB_GRID_TITLE_V1 = 'Classroom or skills lab';   // tracker LAB_GRID_TITLE_V20
+var PORTAL_REPS_SUFFIX_V1 = ' : repetitions';              // tracker REPS_SUFFIX_V20
+function responseTabClassV1_(headers) {
+  var hs = (headers || []).map(function (h) { return String(h == null ? '' : h).trim(); });
+  var up = function (h) { return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase(); };
+  var h2 = hs[1] || '';
+  if (skillsResponseHeadersV1_(hs)) return 'skill-combined';
+  if (h2 === 'FTO name') return 'eval';
+  if (h2 === 'Trainee') return 'reflect';
+  if (h2.indexOf('Have you called') === 0) return 'urgent';
+  if (up(hs[1]) === 'FILED BY' || (up(hs[1]) === 'EMAIL ADDRESS' && up(hs[2]) === 'FILED BY')) return 'decision';
+  return '';
+}
+
+/** The tracker's skillsResponseHeadersV20_8_: every version of the Skills
+ *  Quick Log ends with 'Attestation', and carries a skills question (the v19
+ *  'Skill' column, a 'Category [Skill]' grid column, a '... : repetitions'
+ *  answer or the unsafe-outcome question). */
+function skillsResponseHeadersV1_(headers) {
+  var hs = (headers || []).map(function (h) { return String(h == null ? '' : h).trim(); });
+  if (hs.indexOf('Attestation') < 0) return false;
+  return hs.some(function (h) {
+    return h === 'Skill' || h === 'Any skill above unsuccessful or unsafe' ||
+      h.indexOf(PORTAL_LAB_GRID_TITLE_V1 + ' [') === 0 ||
+      (h.length > PORTAL_REPS_SUFFIX_V1.length && h.slice(-PORTAL_REPS_SUFFIX_V1.length) === PORTAL_REPS_SUFFIX_V1) ||
+      /^[^\[\]]+ \[[^\[\]]+\]$/.test(h);
   });
 }
 
-/** Skills-grid response tabs tend to carry many skill/stage columns. */
+/** Skills-grid response tabs tend to carry many skill/stage columns. A tab
+ *  the tracker reads as a skills log (Attestation plus a skills question,
+ *  PR6 / review ID-2) is one too, whatever else it asks. */
 function skillsResponseTabV1_(tab) {
+  if (skillsResponseHeadersV1_(tab.headers)) return true;
   var n = 0;
   (tab.headers || []).forEach(function (h) {
     if (/skill|stage|independent|assisted|successful|unsuccessful|rep\b|grid/i.test(h)) n++;
@@ -18094,7 +18142,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '00722654';
+var PORTAL_BUILD = 'a80dfd82';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
