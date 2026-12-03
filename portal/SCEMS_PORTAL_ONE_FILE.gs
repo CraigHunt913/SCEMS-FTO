@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b79af671
+ * Build 4afc6180
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -2717,7 +2717,8 @@ function openUrgentConcernsV1_(keepUnnamed) {
  *  { read, list: [{ trainee, when, ref, note }], total, why }. Read only.
  *  JI18 (review JI15-READ-FAILURE-PATHS): with no column naming the trainee
  *  on 04 no row can be matched to a name, so read is false and why is
- *  openUrgentConcernsV1_'s own warning. archiveNote (archive.note: 17 TRAINEE
+ *  openUrgentConcernsV1_'s own warning (JI25: only while a concern is open;
+ *  with none open the list is known to be empty). archiveNote (archive.note: 17 TRAINEE
  *  ARCHIVE could not be read) is passed back: the list then also holds names
  *  that may be on the archive, and the page says so. */
 function urgentOnNoMasterV1_(masterRows, archiveList, archiveNote) {
@@ -2728,7 +2729,10 @@ function urgentOnNoMasterV1_(masterRows, archiveList, archiveNote) {
   // JI21: the Division desk's own words when 04 is missing (the Medical
   // Director's screen keeps "so nothing can be shown here").
   if (!open.ok) return { read: false, list: [], total: 0, why: PORTAL.TAB.URGENT + ' is not in this spreadsheet, so it could not be read.' };
-  if (open.whoMissing) return { read: false, list: [], total: 0, why: open.whoMissing };
+  // JI25 (review JI21-NOT-KNOWN-WHEN-NOTHING-OPEN): with no trainee column
+  // every open row is in open.cases, so when there is none it is known that
+  // none is open: an empty list, as the Medical Director's total of 0.
+  if (open.whoMissing && open.cases.length) return { read: false, list: [], total: 0, why: open.whoMissing };
   var list = open.cases.filter(function (c) { return c.named && c.norm && !known[c.norm]; }).map(function (c) {
     return { trainee: c.trainee, when: c.when,
              ref: PORTAL.TAB.URGENT + (c.srcRow ? ' row ' + c.srcRow : ', row not known') + (c.book ? ' in ' + c.book : ''),
@@ -19521,7 +19525,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b79af671';
+var PORTAL_BUILD = '4afc6180';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

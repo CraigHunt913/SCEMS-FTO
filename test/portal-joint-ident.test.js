@@ -112,6 +112,9 @@
 //         or is not, that book's programme status, filled in for every row.
 //   JI24  the status-label rule reads a label in one pass: a 50,000-character
 //         header gives the right answer and the desk still reads the book.
+//   JI25  with no trainee column on 04 but no urgent concern open at all, it
+//         is known that none is open: the Division reads the list as empty
+//         ("Nothing waiting"), the same 0 as the Medical Director's total.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1853,6 +1856,50 @@ section('JI24  a very long row-4 label: the status-label rule gives the right an
     const v = lookM(w.rt);
     ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
        'a 50,000-character header on the other book\'s master: read as before, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI25  no trainee column on 04 and nothing open: known to be none, so "Nothing waiting", as the Medical Director\'s 0');
+/* ================================================================== */
+{
+  const UTAB = '04 URGENT CONCERNS RAW', TITLE = 'Open urgent concern for a name on no trainee master';
+  const MDE25 = PR.identityByKey('medical').email;
+  const MD_WHO = '04 URGENT CONCERNS RAW has no column naming the trainee, so nothing on this screen can be attributed to a person. Nothing is being guessed at.';
+  const DIV_WHO = '04 URGENT CONCERNS RAW has no column naming the trainee, so it is not known whether an open urgent concern names someone on no trainee master.';
+  const UBASE = { 'CALLED?': 'Yes', 'YOUR NAME': 'Dana Whitlock', 'WHAT HAPPENED': 'STAGING (invented): JI25 urgent concern probe.',
+                  'OWNER': 'Division Chief of Training' };
+  /** No sign-off or decision waiting; 04's trainee column relabelled and its rows replaced by `rows`; the desk and the MD. */
+  function desk25(rows) {
+    const { rt } = masterWorld({ here: 'pretty', other: h => PRETTY_M[h] || h });
+    ['20 SKILL VALIDATION QUEUE', '12 DECISION QUEUE'].forEach(n => { const q = tab(rt, n); if (q) q.grid = q.grid.slice(0, 4); });
+    const U = tab(rt, UTAB), H = hdr(U);
+    U.grid = U.grid.slice(0, 4);
+    rows.forEach(o => U.grid.push(H.map(h => o[h] === undefined ? '' : o[h])));
+    U.grid[3][H.indexOf('TRAINEE INVOLVED')] = 'PERSON';
+    const b0 = bookSnap(rt);
+    const desk = val(call(rt, DIV, 'refreshV1'), 'division');
+    const html = bootPage(desk).html(), pane = html.slice(html.indexOf('<div class="pane">'));
+    const tabM = html.match(/role="tab"[^>]*>Decide(<span class="ct">(\d+)<\/span>)?/);
+    const md = val(call(rt, MDE25, 'refreshV1'), 'medical').data;
+    return { u: desk.data.urgentNoMaster || {}, pane, badge: tabM ? Number(tabM[2] || 0) : -1,
+             headline: (pane.match(/<b>(Nothing waiting|No sign-off waiting|Not known)<\/b>/) || [])[1] || '', md, unchanged: bookSnap(rt) === b0 };
+  }
+  const row = (o) => Object.assign({ 'TIMESTAMP': nyDM(2026, 8, 12), 'TRAINEE INVOLVED': 'Alex Bramblee' }, UBASE, o);
+  // The reviewer's ji21empty.js: no rows at all; and a row whose resolution is recorded (closed), so nothing is open.
+  [['no rows on 04', []], ['one row, its resolution recorded', [row({ 'RESOLUTION (TCO)': 'Resolved: STAGING (invented).' })]]].forEach(([what, rows]) => {
+    const v = desk25(rows);
+    ok(v.u.read === true && v.u.total === 0 && !v.u.why && v.headline === 'Nothing waiting' && v.pane.indexOf(TITLE) < 0 && v.badge === 0 &&
+       v.pane.indexOf('Not known') < 0 && v.md.total === 0 && (v.md.warnings || []).indexOf(MD_WHO) >= 0 && v.unchanged,
+       'no trainee column, ' + what + ': none is open, so "Nothing waiting", no section, 0, as the Medical Director\'s 0 (whose warning stands) (' +
+       J({ read: v.u.read, total: v.u.total, headline: v.headline, badge: v.badge, mdTotal: v.md.total }) + ')');
+  });
+  // Control: one open row. It cannot be matched to a name, so "Not known", with the Division's sentence (JI21).
+  {
+    const v = desk25([row({})]);
+    ok(v.u.read === false && v.u.why === DIV_WHO && v.headline === 'Not known' && v.badge === 0 && v.md.total === 1,
+       'control, one open row: "Not known", with the Division\'s reason; the Medical Director\'s total is 1 (' +
+       J({ read: v.u.read, headline: v.headline, mdTotal: v.md.total }) + ')');
   }
 }
 
