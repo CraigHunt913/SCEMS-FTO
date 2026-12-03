@@ -184,7 +184,9 @@ function traineeStatusCards(e) {
  *  recorded'). Two roster rows for one officer that disagree read as
  *  unknown: a digest is never sent to a guessed supervisor.
  * ---------------------------------------------------------------- */
-function shiftKeyV20_8_(v) { return normaliseUrgentTextV20_8_(v).toUpperCase(); }
+// v20.8 round 8b (F5): also collapses internal whitespace, so 'A', 'a ' and ' a'
+// (and 'A  Shift' / 'a shift') are one shift everywhere the key is used.
+function shiftKeyV20_8_(v) { return normaliseUrgentTextV20_8_(v).replace(/\s+/g, ' ').toUpperCase(); }
 
 /** Returns lookup(norm, fallbackFto) -> { shift, why }. Read-only. */
 function traineeShiftsV20_8_() {
@@ -195,19 +197,31 @@ function traineeShiftsV20_8_() {
     if (!(f.norm in ftoShift)) ftoShift[f.norm] = sh;
     else if (shiftKeyV20_8_(ftoShift[f.norm]) !== shiftKeyV20_8_(sh)) ftoShift[f.norm] = null;   // conflicting rows
   });
-  var master = {};
+  // v20.8 round 8b (F2, the shared rule K1 idea): two master rows with one
+  // name (an old cleared row and an active one) are read from the single
+  // active row. It took the first row, which could be the cleared one. Not
+  // exactly one active row among them: the shift is unknown (fail closed).
+  var master = {}, byNorm = {};
   var t = readTableV20_1_(TAB.MASTER, 4);
   if (t.ok) {
-    var cT = t.col['TRAINEE'], cF = t.col['ASSIGNED FTO'], cS = t.col['SHIFT'];
+    var cT = t.col['TRAINEE'], cF = t.col['ASSIGNED FTO'], cS = t.col['SHIFT'], cSt = t.col['SET STATUS'];
     t.rows.forEach(function (r) {
       var norm = normalizeNameV20_1_(cT === undefined ? '' : r[cT]);
-      if (!norm || master[norm]) return;
-      master[norm] = { shift: cS === undefined ? '' : normaliseUrgentTextV20_8_(r[cS]),
-                       fto: cF === undefined ? '' : cleanNameV20_1_(r[cF]) };
+      if (!norm) return;
+      (byNorm[norm] = byNorm[norm] || []).push({ shift: cS === undefined ? '' : normaliseUrgentTextV20_8_(r[cS]),
+        fto: cF === undefined ? '' : cleanNameV20_1_(r[cF]),
+        closed: cSt === undefined ? false : INACTIVE_STATUS_RE_V20_8.test(String(r[cSt] || '')) });
     });
   }
+  Object.keys(byNorm).forEach(function (norm) {
+    var rs = byNorm[norm];
+    if (rs.length === 1) { master[norm] = rs[0]; return; }
+    var act = rs.filter(function (x) { return !x.closed; });
+    master[norm] = act.length === 1 ? act[0] : { dup: true };
+  });
   return function (norm, fallbackFto) {
     var m = master[norm] || { shift: '', fto: '' };
+    if (m.dup) return { shift: '', why: 'more than one trainee row on ' + TAB.MASTER + ' matches this name' };
     if (m.shift) return { shift: m.shift, why: '' };
     var fto = m.fto || cleanNameV20_1_(fallbackFto || '');
     if (!fto) return { shift: '', why: 'no training officer recorded' };
@@ -235,7 +249,9 @@ function supervisorDigest(e) {
 
   var sup = ctl.getRange(5, 13, 4, 3).getValues();
   var supByShift = {};
-  sup.forEach(function (r) { if (r[0]) supByShift[shiftKeyV20_8_(r[0])] = { name: r[1], email: r[2] }; });
+  sup.forEach(function (r) {
+    if (r[0]) supByShift[shiftKeyV20_8_(r[0])] = { name: r[1], email: r[2], label: normaliseUrgentTextV20_8_(r[0]) };
+  });
 
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
   var extras = {};
@@ -260,14 +276,19 @@ function supervisorDigest(e) {
   // supervisor on the control tab, go to the Training Division only, in one
   // copy, each labelled; a shift supervisor is told how many, never who.
   var TCO_COPY = 'TRAINING DIVISION COPY';
-  var byShift = {}, tcoLabel = {}, notRecorded = 0, noSupervisor = 0;
+  // v20.8 round 8b (F5): one bucket per shift KEY (case and spaces ignored),
+  // shown with one label: the control tab's text when the shift has a
+  // supervisor, else the first text seen. 'A' and 'a' sent one supervisor two
+  // partial digests.
+  var byShift = {}, shiftLabel = {}, tcoLabel = {}, notRecorded = 0, noSupervisor = 0;
   engineRows_().forEach(function (r) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
     var norm = normalizeNameV20_1_(name);
     if (!activeNames[norm]) return; // Cleared / Closed stay off the Monday digest
     var s8 = shiftOf(norm, r[3]);
-    var key = s8.shift;
+    var key = shiftKeyV20_8_(s8.shift);
+    if (key && !shiftLabel[key]) shiftLabel[key] = supByShift[key] ? (supByShift[key].label || s8.shift) : s8.shift;
     if (!s8.shift) {
       notRecorded++; key = TCO_COPY; tcoLabel[name] = 'shift not recorded (' + s8.why + ')';
     } else if (!supByShift[shiftKeyV20_8_(s8.shift)]) {
@@ -282,7 +303,7 @@ function supervisorDigest(e) {
   var digestSent = 0, digestUnsent = [];
   Object.keys(byShift).forEach(function (shift) {
     if (!mailBudgetOkV20_2_('Supervisor digest', digestSent + 1)) {
-      digestUnsent.push(shift + ' shift');
+      digestUnsent.push((shift === TCO_COPY ? TCO_COPY : shiftLabel[shift] || shift) + ' shift');
       return;
     }
     var cards = [], textBlocks = [];
@@ -317,7 +338,7 @@ function supervisorDigest(e) {
     });
     var unknownLine = (shift !== TCO_COPY && notRecorded)
       ? notRecorded + ' active trainee(s) have no recorded shift; the Division Chief of Training has the list.' : '';
-    var heading = shift === TCO_COPY ? TCO_COPY : shift + ' SHIFT';
+    var heading = shift === TCO_COPY ? TCO_COPY : (shiftLabel[shift] || shift) + ' SHIFT';
     var tcoParts = [];
     if (notRecorded) tcoParts.push(notRecorded + ' active trainee(s) with shift not recorded (no SHIFT on 01 TRAINEE MASTER or on their training officer\'s 22 FTO ROSTER row)');
     if (noSupervisor) tcoParts.push(noSupervisor + ' on a shift with no supervisor on 00 README - CONTROL (M5:O8)');
@@ -326,7 +347,7 @@ function supervisorDigest(e) {
     '<div style="max-width:640px;margin:0 auto;background:#f4f1ea;font-family:Arial,Helvetica,sans-serif;padding-bottom:8px;">' +
       '<div style="background:#1d1b18;padding:22px 22px 18px 22px;border-bottom:4px solid #c9a227;">' +
         '<div style="color:#c9a227;font-size:12px;font-weight:bold;letter-spacing:2px;">SUMTER COUNTY EMS</div>' +
-        '<div style="color:#f7f3ea;font-size:22px;font-weight:bold;margin-top:4px;">' + heading + '; FIELD TRAINING SNAPSHOT</div>' +
+        '<div style="color:#f7f3ea;font-size:22px;font-weight:bold;margin-top:4px;">' + escHtmlV19_(heading) + '; FIELD TRAINING SNAPSHOT</div>' +
         '<div style="color:#b4ac9c;font-size:12px;margin-top:4px;">Week of ' + week + ' &nbsp;&middot;&nbsp; ' +
           (shift === TCO_COPY ? tcoParts.join('; ') : byShift[shift].length + ' trainee(s) on your shift') + '</div>' +
       '</div>' +
@@ -342,12 +363,12 @@ function supervisorDigest(e) {
     var text = heading + '; FIELD TRAINING SNAPSHOT : Week of ' + week + '\n\n' +
       (shift === TCO_COPY ? tcoParts.join('\n') + '\n\n' : '') + textBlocks.join('\n\n') +
       (unknownLine ? '\n\n' + unknownLine : '');
-    var target = shift === TCO_COPY ? null : supByShift[shiftKeyV20_8_(shift)];
+    var target = shift === TCO_COPY ? null : supByShift[shift];
     if (!target) {
       sendHtmlMail_(CONFIG.TCO_EMAIL, 'Supervisor Snapshot : ' + [notRecorded ? notRecorded + ' with shift not recorded' : '',
         noSupervisor ? noSupervisor + ' on a shift with no supervisor' : ''].filter(String).join(', '), text, html);
     } else {
-      sendHtmlMail_(String(target.email), shift + ' Shift; Field Training Snapshot : ' + week, text, html);
+      sendHtmlMail_(String(target.email), (shiftLabel[shift] || shift) + ' Shift; Field Training Snapshot : ' + week, text, html);
     }
     digestSent++;
   });
@@ -456,12 +477,19 @@ function monthlySnapshot(e) {
  *  active-trainee definition (closedTraineeNormsV20_8_). The matrix keeps a
  *  row for a Cleared or Closed trainee, so HOME NEEDS ACTION and the daily
  *  flag count listed people already out of training. A name not on the
- *  master is kept: a FLAG is never hidden for want of a match. */
+ *  master is kept: a FLAG is never hidden for want of a match.
+ *  v20.8 round 8b (F2, the shared rule K1 idea): when two master rows share a
+ *  name, one cleared and one active, the active row decides. A row is dropped
+ *  only when its name is closed AND no master row of that name is active. */
 function activeAuditRowsV20_8_(au) {
   if (!au) return [];
-  var closed = closedTraineeNormsV20_8_();
+  var closed = {}, open = {};
+  try {
+    masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) closed[m.norm] = true; else open[m.norm] = true; });
+  } catch (e) {}
   return viewRowsV20_8_(au, 7).filter(function (r) {
-    return !closed[normalizeNameV20_1_(r[0])];
+    var norm = normalizeNameV20_1_(r[0]);
+    return !closed[norm] || !!open[norm];
   });
 }
 
@@ -1391,6 +1419,10 @@ function computeAnalyticsV20_1_() {
 var URGENT_MARKED_CLOSED_NOTE_V20_8 = 'Marked closed, but no resolution is recorded';
 /** STATUS words that read as "closed". They only add the note; they never close a row. */
 var URGENT_CLOSING_WORD_RE_V20_8 = /\b(closed?|resolved|complete|completed|no action|done)\b/i;
+/** v20.8 round 8b (F7). A STATUS that negates closing ('Not closed', 'Open',
+ *  'Reopened', 'Not resolved') does not read as "closed", so it gets no note.
+ *  ('No action' is a closing word, so 'no' alone is not a negation.) */
+var URGENT_NOT_CLOSED_RE_V20_8 = /\b(not|never|open|opened|re-?open(ed)?|pending)\b|n't\b/i;
 
 /** Normalise (rule U). */
 function normaliseUrgentTextV20_8_(v) {
@@ -1418,7 +1450,8 @@ function urgentColsV20_8_(t) {
 /** Rule U for one row: { open, note }. */
 function urgentConcernStateV20_8_(r, cols) {
   var open = urgentConcernOpenV20_8_(cols.resolution === undefined ? '' : r[cols.resolution]);
-  var marked = (cols.status !== undefined && URGENT_CLOSING_WORD_RE_V20_8.test(normaliseUrgentTextV20_8_(r[cols.status]))) ||
+  var st = cols.status === undefined ? '' : normaliseUrgentTextV20_8_(r[cols.status]);
+  var marked = (URGENT_CLOSING_WORD_RE_V20_8.test(st) && !URGENT_NOT_CLOSED_RE_V20_8.test(st)) ||
     (cols.dateClosed !== undefined && normaliseUrgentTextV20_8_(r[cols.dateClosed]) !== '');
   return { open: open, note: open && marked ? URGENT_MARKED_CLOSED_NOTE_V20_8 : '' };
 }

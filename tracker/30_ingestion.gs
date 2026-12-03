@@ -301,13 +301,12 @@ function onHubFormSubmit(e) {
       // Do NOT erase the record that the mirror already happened; that is what
       // made a retry duplicate the row. See LEDGER_WROTE_ALREADY_V20_2.
       var wrote = alreadyMirrored || mirroredThisAttempt;
-      // v20.8 (round 8): a refused (too wide) urgent row still raises its alert,
-      // as the LOCK BUSY path does: a safety report never waits for a replay.
+      // v20.8 (round 8; round 8b F1): a refused (too wide) row of any kind still
+      // runs the safety path, as the LOCK BUSY path does: its alerts and Decision
+      // Queue items (read from the response by question title; a decision is not
+      // applied) and an ACTION REQUIRED notice to the Division Chief of Training.
       var alertNote = '';
-      if (err && err.rawWidthRefused && kind === 'urgent') {
-        try { urgentAlerts_(vals); alertNote = ' [The urgent alert WAS sent; a later replay sends it again.]'; }
-        catch (eUA) { alertNote = ' [The urgent alert also failed: ' + eUA + ']'; }
-      }
+      if (err && err.rawWidthRefused) alertNote = hubWidthRefusedV20_8_(e, key, kind, formInfo.title, err);
       if (haveLedger) {
         ledgerSetV20_1_(ledgerRow, wrote ? 'FAILED_AFTER_WRITE' : 'FAILED',
           (wrote ? '[' + kind + ' IS mirrored; the routing/alert step failed. Do not replay ' +
@@ -442,9 +441,171 @@ function rawRowWithinHeaderV20_8_(sh, tabName, vals) {
       '-column header of "' + tabName + '" (row 4). Nothing was appended and the tab was not widened. ' +
       'Check which form this response tab belongs to before any replay.');
     err.rawWidthRefused = true;
+    err.rawTab = tabName; err.rawUsed = used; err.rawHeaderWidth = width;
     throw err;
   }
   return v.length > width ? v.slice(0, width) : v;
+}
+
+/** v20.8 (round 8b, F1). The question titles of each hub form, in the order of
+ *  the RAW tab columns they are copied to: the positions evalAlerts_,
+ *  reflectAlerts_ and urgentAlerts_ read. Used only for a response the width
+ *  guard refused, to read its answers by question title (a form that gained a
+ *  question may have moved its other answers). Titles as the production forms
+ *  have them; the RAW tab's own row-4 header name is accepted as well. */
+var HUB_FORM_TITLES_V20_8 = {
+  eval: ['Timestamp', 'FTO name', 'Trainee', 'Certification level', 'Entry profile', 'Current phase', 'Shift date',
+    'Shift', 'Unit / station', 'Calls run this shift', 'Trainee role on calls', 'Focus area this shift', 'Assessment',
+    'Treatment', 'Communication', 'Documentation', 'Scene Leadership', 'Professionalism', 'Any domain scored 1 or 5?',
+    'Documented Situation narrative', 'Call number(s)', 'One clear strength', 'One thing to improve', 'Next shift focus',
+    'Skill Quick Log reminder', 'Red flag this shift?', 'Red flag detail', 'Controlled-substance issue?',
+    'Documentation issue?', 'Not Responding to Training?', 'Prior coaching and remediation provided',
+    'What is still not improving', 'Request advancement review?', 'Division Chief of Training review needed?',
+    'Clinical disagreement to the Medical Director?'],
+  reflect: ['Timestamp', 'Trainee', 'Shift date', 'Current phase', 'What went well', 'What was hard',
+    'What I want to work on', 'Am I progressing?', 'Confidence this week', 'Feedback on your training and your FTO',
+    'Concern for the Division Chief of Training directly?', 'Concern detail'],
+  urgent: ['Timestamp', 'Have you called or texted the Division Chief of Training?', 'Your name', 'Your role',
+    'Trainee involved', 'Date', 'Shift', 'Category', 'What happened', 'Immediate action taken']
+};
+
+/** v20.8 (round 8b, F1). READ-ONLY. A refused response's answers laid out in
+ *  the RAW tab's column order, each found on the response tab (row 1) by its
+ *  question title or the RAW header name (normalised). A column whose title is
+ *  not found is read at its own position, as the normal path reads every
+ *  column, unless that position holds another known question. Returns
+ *  { values, byPosition: [RAW header], missing: [RAW header] }. */
+function refusedResponseValuesV20_8_(e, kind, rawTab) {
+  var vals = (e && e.values) || [];
+  var respH = [], rawH = [];
+  try {
+    var rg = e.range, sh = rg.getSheet();
+    respH = sh.getRange(1, rg.getColumn(), 1, rg.getNumColumns()).getValues()[0];
+  } catch (eH) {}
+  try {
+    var raw = getSheetOrNullV20_1_(rawTab);
+    if (raw) rawH = raw.getRange(4, 1, 1, Math.max(raw.getLastColumn(), 1)).getValues()[0];
+  } catch (eR) {}
+  var titles = HUB_FORM_TITLES_V20_8[kind] || [];
+  var n = Math.max(titles.length, rawH.length);
+  var at = {};
+  respH.forEach(function (h, j) {
+    var k = normalizeNameV20_1_(h);
+    if (k) (at[k] = at[k] || []).push(j);
+  });
+  var cell = function (j) { return vals[j] === undefined || vals[j] === null ? '' : vals[j]; };
+  var found = [], claimed = {};
+  for (var i = 0; i < n; i++) {
+    var cols = [];
+    [titles[i], rawH[i]].forEach(function (name) {
+      (at[normalizeNameV20_1_(name)] || []).forEach(function (j) { if (cols.indexOf(j) < 0) cols.push(j); });
+    });
+    // one title on two columns: the first that holds an answer
+    var hit = -1;
+    cols.forEach(function (j) { if (hit < 0 && String(cell(j)).trim() !== '') hit = j; });
+    if (hit < 0 && cols.length) hit = cols[0];
+    found.push(hit);
+    if (hit >= 0) claimed[hit] = true;
+  }
+  var out = { values: [], byPosition: [], missing: [] };
+  for (var c = 0; c < n; c++) {
+    var label = String(rawH[c] || titles[c] || ('column ' + (c + 1))).trim();
+    if (found[c] >= 0) { out.values.push(cell(found[c])); continue; }
+    if (c < vals.length && !claimed[c]) { out.values.push(cell(c)); out.byPosition.push(label); continue; }
+    out.values.push(''); out.missing.push(label);
+  }
+  return out;
+}
+
+/** v20.8 (round 8b, F1). The safety path for a response the width guard
+ *  refused (the form has more questions than its RAW tab has columns). Runs
+ *  inside onHubFormSubmit's lock, before its ledger update; best-effort: no
+ *  step stops the next. Nothing is appended and no tab is widened.
+ *    - eval / reflect / urgent: the alerts and Decision Queue items the
+ *      response raises are run now from its answers read by question title
+ *      (a safety report never waits for a replay);
+ *    - decision: NOT applied. decisionAlerts_ stamps the phase onto the newest
+ *      16 DECISIONS RAW row naming the trainee (an earlier filing, since this
+ *      one is not there), closes the matching 12 DECISION QUEUE item and counts
+ *      release keys from 16. Without the row on 16 each of those would be wrong,
+ *      so the item stays open and its 72-hour clock keeps running;
+ *    - an ACTION REQUIRED notice to the Division Chief of Training through
+ *      sendMail_ (the test inbox in TEST mode), worded like the LOCK BUSY one.
+ *  Returns the note for the ledger DETAIL. */
+function hubWidthRefusedV20_8_(e, key, kind, title, err) {
+  var sheetName = '', row = 0;
+  try { sheetName = e.range.getSheet().getName(); } catch (e1) {}
+  try { row = e.range.getRow(); } catch (e2) {}
+  var where = '"' + sheetName + '" row ' + (row || '?');
+  var rawTab = (err && err.rawTab) || '';
+  var label = { eval: 'shift evaluation', reflect: 'self-reflection', urgent: 'urgent concern',
+                decision: 'Training Decision Record' }[kind] || (kind || 'form');
+
+  var ran = false, alertErr = '', read = null;
+  if (kind === 'eval' || kind === 'reflect' || kind === 'urgent') {
+    try {
+      read = refusedResponseValuesV20_8_(e, kind, rawTab);
+      if (kind === 'eval') evalAlerts_(read.values);
+      else if (kind === 'reflect') reflectAlerts_(read.values);
+      else urgentAlerts_(read.values);
+      ran = true;
+    } catch (eA) {
+      alertErr = String(eA && eA.message ? eA.message : eA);
+      systemLog_('ERROR', 'REFUSED RESPONSE : ALERTS FAILED', kind + ' | ' + where + ' | ' + key + ' | ' + alertErr);
+    }
+  }
+
+  var note;
+  if (kind === 'decision') {
+    note = ' [Decision NOT applied: no queue item closed, no phase stamped, no release key counted.';
+  } else if (ran) {
+    note = kind === 'urgent'
+      ? ' [The urgent alert WAS sent (read by question title); a later replay sends it again.'
+      : ' [The ' + label + ' alerts WERE run (read by question title); a later replay runs them again.';
+  } else {
+    note = ' [The ' + label + ' alerts also failed: ' + alertErr + '.';
+  }
+
+  var alertsPara;
+  if (kind === 'decision') {
+    alertsPara = 'This is a Training Decision Record. It has NOT been applied: no Decision Queue item was closed, ' +
+      'no phase was stamped and no release key was counted, because each of those reads or writes ' +
+      TAB.DECISIONS + ', which does not hold this filing. A matching Decision Queue item stays open and its ' +
+      '72-hour clock keeps running. Read the decision on ' + where + '.';
+  } else if (ran) {
+    alertsPara = 'The alerts and Decision Queue items this ' + label + ' raises HAVE been sent / added now, from its ' +
+      'answers read by question title (a safety report never waits for a replay). Reprocessing it later sends them ' +
+      'again and adds any Decision Queue item again; the repeat is expected.' +
+      (read && read.byPosition.length ? '\nRead by position (question title not found): ' + read.byPosition.join(', ') + '.' : '') +
+      (read && read.missing.length ? '\nNot found on the response (read as blank): ' + read.missing.join(', ') + '.' : '');
+  } else {
+    alertsPara = 'The alerts this ' + label + ' raises could NOT all be run (' + alertErr + '). ' +
+      'Read the response on ' + where + ' by hand now.';
+  }
+
+  try {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (title || label) + ' : Form Has More Questions Than ' +
+        (rawTab || 'Its Tracker Tab'),
+      'A form submission could not be copied to the tracker: the form has more questions than the tracker tab ' +
+      'it is copied to.\n\n' +
+      'Form        : ' + (title || '(unknown)') + '  [' + (kind || 'unclassified') + ']\n' +
+      'Response    : ' + where + '\n' +
+      'Tracker tab : ' + (rawTab || '(unknown)') + '  (row-4 header: ' + (err && err.rawHeaderWidth) +
+        ' columns; this response: ' + (err && err.rawUsed) + ' answers)\n' +
+      'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
+      'Nothing was copied to ' + (rawTab || 'the tracker tab') + ' and the tab was not widened.\n\n' +
+      alertsPara + '\n\n' +
+      'Check which question was added to the form, or which form this response tab belongs to. The response stays ' +
+      'on ' + where + ' and in the form\'s own responses. Reprocessing it with backfillHubTabV20_1("' + sheetName +
+      '") is refused the same way for as long as the response is wider than the header of ' +
+      (rawTab || 'the tracker tab') + '.');
+    note += ' ACTION REQUIRED notice sent.]';
+  } catch (eN) {
+    systemLog_('ERROR', 'WIDTH-REFUSAL NOTICE NOT SENT', where + ' | ' + key + ' | ' + eN);
+    note += ' The ACTION REQUIRED notice was NOT sent: ' + eN + ']';
+  }
+  return note;
 }
 
 /* ---------------------------------------------------------------- *

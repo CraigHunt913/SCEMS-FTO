@@ -127,7 +127,8 @@ const isg = find(m, 'Syn Trainee Alpha', 'SYN-02'); const sgDate = m.g[isg][17];
 d = skillMatrixDiffV20_8_();
 ok(d.signoffsKept === 1 && d.detailsFilled === 1 && !d.notKept.length && d.fields['SIGNED DATE'] === 1,
   'a sign-off with a blank SIGNED DATE is kept, and counted as filled in from the sign-off log');
-ok(/filled in from 17 SKILL SIGN-OFF LOG: 1 row\(s\)/.test(previewSkillMatrixRebuildV20_8()), 'and the preview says so');
+// round 8b (F3): the sign-off log is 21 SKILL SIGN-OFF LOG; this assertion read '17' (17 is TRAINEE ARCHIVE).
+ok(/filled in from 21 SKILL SIGN-OFF LOG: 1 row\(s\)/.test(previewSkillMatrixRebuildV20_8()), 'and the preview says so');
 m.g[isg][17] = sgDate;
 
 // A sign-off on the matrix that 21 SKILL SIGN-OFF LOG does not hold would be lost: say so.
@@ -149,7 +150,7 @@ ok(snapshot() === snap2, 'and nothing is written');
 S.ACTIVE = 'chief@example.org'; S.UI = true;
 
 // ---------------------------------------------------------------- //
-section('dailyChecks reports drift and never rebuilds');
+section('dailyChecks reports drift (log only) and never rebuilds');
 // ---------------------------------------------------------------- //
 const ctl = tab(TAB.CONTROL, ['x'], []); ctl.g[4] = ['Overdue days', 5];
 prodTab(TAB.ENGINE, []); prodTab(TAB.EVAL, []); prodTab(TAB.DECISIONS, []); prodTab(TAB.URGENT, []);
@@ -158,12 +159,16 @@ S.UI = false; S.ACTIVE = '';
 const matrixBefore = JSON.stringify(m.g);
 Object.keys(S.SHEETS).forEach(k => { S.SHEETS[k] = lenient(S.SHEETS[k]); });
 dailyChecks({ triggerUid: 'T-daily' });
+// round 8b (F4): log-only. These assertions required one daily mail to the Division Chief of
+// Training; that mail was new behaviour beyond the listed item and is gone.
 const dm = S.SENT.filter(x => /Skills Matrix Out of Date/.test(x.subject));
-ok(dm.length === 1 && /: 5 Row\(s\)$/.test(dm[0].subject) && dm[0].to === CONFIG.TEST_INBOX,
-  'one mail, "Skills Matrix Out of Date : 5 Row(s)", to the test inbox in TEST mode');
-ok(/governed step/.test(dm[0].body) && /previewSkillMatrixRebuildV20_8/.test(dm[0].body) && !/Syn Trainee/.test(dm[0].body),
-  'it points at the preview, says the rebuild is governed, and names nobody');
-ok(S.SYSLOG.some(l => l.lvl === 'WARN' && l.kind === 'SKILL MATRIX OUT OF DATE'), 'and 18 SYSTEM LOG has a WARN');
+ok(dm.length === 0, 'no "Skills Matrix Out of Date" mail (log-only)');
+const dl = S.SYSLOG.filter(l => l.lvl === 'WARN' && l.kind === 'SKILL MATRIX OUT OF DATE');
+ok(dl.length === 1 && /add 3 .* change 2 /.test(dl[0].detail) && !/Syn Trainee/.test(dl[0].detail),
+  'one WARN on 18 SYSTEM LOG with the counts (5 rows: add 3, change 2), naming nobody');
+const hi = skillMatrixHealthItemsV20_8_();
+ok(hi.length === 1 && /governed step/.test(hi[0].headline) && hi[0].run === 'previewSkillMatrixRebuildV20_8' && !/Syn Trainee/.test(hi[0].headline),
+  'the health-check line points at the preview, says the rebuild is governed, and names nobody');
 ok(JSON.stringify(m.g) === matrixBefore, 'the matrix itself is untouched: no automatic rebuild');
 
 // ---------------------------------------------------------------- //

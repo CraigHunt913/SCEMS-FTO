@@ -944,6 +944,9 @@ function healthCheckV20_2() {
     if (open) add('INFO', open + ' skill request(s) waiting on you.', 'workMyQueueV20_1');
   });
 
+  // v20.8 round 8b (F4): skills-matrix drift is reported here, not mailed daily.
+  guard(function () { skillMatrixHealthItemsV20_8_().forEach(function (it) { items.push(it); }); });
+
   guard(function () {
     var sh = getSheetOrNullV20_1_(TAB.AUDIT);
     var f = burningFlagsV20_2_();

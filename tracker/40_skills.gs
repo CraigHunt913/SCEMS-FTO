@@ -61,7 +61,7 @@ function evidenceTraineePersonIdsV20_8_(evidence, count) {
 
 /** v20.8 round 8 (check 6). The rows rebuildSkillMatrixV19_ would write, in
  *  sheet order, computed from 01 TRAINEE MASTER, 15 SKILL CATALOG (ACTIVE),
- *  ACCEPTED rows on 19 SKILL EVIDENCE LOG and 17 SKILL SIGN-OFF LOG. READ-ONLY:
+ *  ACCEPTED rows on 19 SKILL EVIDENCE LOG and 21 SKILL SIGN-OFF LOG. READ-ONLY:
  *  the rebuild and previewSkillMatrixRebuildV20_8 share it, so the preview
  *  reports exactly what the rebuild would write. */
 function computeSkillMatrixV20_8_() {
@@ -273,12 +273,13 @@ function skillMatrixDiffV20_8_() {
   var keyOf = function (r) { return normalizeNameV20_1_(r[0]) + '||' + cell(r[9]); };
   // A hold or sign-off is KEPT when READINESS and SIGN-OFF read the same after
   // the rebuild and SIGNED BY / SIGNED DATE / EXPIRATION are unchanged or were
-  // blank and are filled in from 17 SKILL SIGN-OFF LOG.
+  // blank and are filled in from 21 SKILL SIGN-OFF LOG.
   var SAME_COLS = [6, 7], DETAIL_COLS = [16, 17, 18];
   var d = {
     rowsNow: 0, rowsAfter: comp.output.length, add: 0, change: 0, leave: 0, remove: 0, duplicateNow: 0,
     fields: {}, transitions: {}, traineesWithNoRows: 0, rowsForTraineesWithNoRows: 0,
     holdsNow: 0, holdsKept: 0, signoffsNow: 0, signoffsKept: 0, detailsFilled: 0, notKept: [],
+    duplicateHolds: 0, duplicateSignoffs: 0, duplicateHeld: [],
     readyNow: 0, readyAfter: 0, queueWouldOpen: 0, queueWouldCancel: 0,
     trainees: Object.keys(comp.trainees).length, activeSkills: comp.catalog.length
   };
@@ -287,7 +288,19 @@ function skillMatrixDiffV20_8_() {
     if (!cell(r[0]) && !cell(r[9])) return;
     d.rowsNow++;
     var k = keyOf(r);
-    if (cur[k]) { d.duplicateNow++; return; }
+    if (cur[k]) {
+      // v20.8 round 8b (F6): the rebuild writes one row per trainee and SKILL
+      // ID. A hold or sign-off on a second row is not in the kept counts below,
+      // so it is counted and listed here instead of passing as 'ALL KEPT'.
+      d.duplicateNow++;
+      var dr6 = cell(r[6]), ds7 = cell(r[7]);
+      var dHold = SKILL_HOLD_STATES_V20_8.indexOf(dr6) >= 0;
+      var dSigned = dr6 === 'SIGNED OFF' || ds7 === 'SIGNED OFF' || ds7 === 'EXPIRED';
+      if (dHold) d.duplicateHolds++;
+      if (dSigned) d.duplicateSignoffs++;
+      if (dHold || dSigned) d.duplicateHeld.push('row ' + (5 + i) + ' ' + cell(r[9]) + ' (' + (dr6 || ds7) + ')');
+      return;
+    }
     cur[k] = { r: r, row: 5 + i };
     curTrainees[normalizeNameV20_1_(r[0])] = true;
     if (String(r[6]) === 'READY FOR VALIDATION') d.readyNow++;
@@ -353,11 +366,10 @@ function skillMatrixDiffV20_8_() {
   return d;
 }
 
-/** Daily (from dailyChecks): when 05 SKILLS PROGRESS differs from what a
- *  rebuild would write, log it and tell the Division Chief of Training, in
- *  counts. Never rebuilds. Returns the diff, or null when they agree or the
- *  skills sheets are not installed. */
-function skillMatrixDriftCheckV20_8_() {
+/** READ-ONLY. When 05 SKILLS PROGRESS differs from what a rebuild would
+ *  write: { d, off, summary } in counts. null when they agree or the skills
+ *  sheets are not installed. */
+function skillMatrixDriftV20_8_() {
   var S = ss();
   if (!S.getSheetByName(TAB.SKILLS) || !S.getSheetByName(TAB.SKILL_EVIDENCE) || !S.getSheetByName(TAB.SKILL_SIGNOFF)) return null;
   var d = skillMatrixDiffV20_8_();
@@ -366,13 +378,31 @@ function skillMatrixDriftCheckV20_8_() {
   var summary = 'add ' + d.add + ' (' + d.traineesWithNoRows + ' trainee(s) with no rows) / change ' + d.change +
     ' / remove ' + d.remove + ' / leave ' + d.leave + ' | holds kept ' + d.holdsKept + ' of ' + d.holdsNow +
     ' | sign-offs kept ' + d.signoffsKept + ' of ' + d.signoffsNow;
-  systemLog_('WARN', 'SKILL MATRIX OUT OF DATE', summary);
-  sendMail_(CONFIG.TCO_EMAIL, 'Skills Matrix Out of Date : ' + off + ' Row(s)',
-    '05 SKILLS PROGRESS does not match what a rebuild from the evidence and sign-off logs would write:\n\n  ' +
-    summary.split(' | ').join('\n  ') + '\n\n' +
-    'Nothing was changed. Run previewSkillMatrixRebuildV20_8 from the script editor for the detail. ' +
-    'Rebuilding the matrix on production is a governed step: it needs the owner\'s approval and a backup copy first.');
-  return d;
+  return { d: d, off: off, summary: summary };
+}
+
+/** Daily (from dailyChecks): when 05 SKILLS PROGRESS differs from what a
+ *  rebuild would write, one WARN row on 18 SYSTEM LOG, in counts. Never
+ *  rebuilds. Returns the diff, or null when they agree or the skills sheets
+ *  are not installed.
+ *  v20.8 round 8b (F4): log-only. It also mailed the Division Chief of
+ *  Training every day, which is new behaviour beyond the listed item and spent
+ *  mail quota held for safety alerts; the health check carries the line. */
+function skillMatrixDriftCheckV20_8_() {
+  var dr = skillMatrixDriftV20_8_();
+  if (!dr) return null;
+  systemLog_('WARN', 'SKILL MATRIX OUT OF DATE', dr.summary);
+  return dr.d;
+}
+
+/** v20.8 round 8b (F4). The health check's line for skills-matrix drift:
+ *  [] when the matrix matches a rebuild. Counts only; writes nothing. */
+function skillMatrixHealthItemsV20_8_() {
+  var dr = skillMatrixDriftV20_8_();
+  if (!dr) return [];
+  return [{ sev: 'WARN', headline: TAB.SKILLS + ' does not match what a rebuild from the evidence and sign-off logs ' +
+    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. Rebuilding it on production is a ' +
+    'governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
 }
 
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
@@ -393,7 +423,7 @@ function previewSkillMatrixRebuildV20_8() {
     return ks.length ? ks.map(function (k) { return k + ' ' + o[k]; }).join('; ') : 'none';
   };
   L.push('Computed from 01 TRAINEE MASTER (' + d.trainees + ' trainee(s)), 15 SKILL CATALOG (' + d.activeSkills +
-    ' ACTIVE skill(s)), ACCEPTED rows on 19 SKILL EVIDENCE LOG and 17 SKILL SIGN-OFF LOG.');
+    ' ACTIVE skill(s)), ACCEPTED rows on ' + TAB.SKILL_EVIDENCE + ' and ' + TAB.SKILL_SIGNOFF + '.');
   L.push('');
   L.push('1. ROWS : ' + d.rowsNow + ' on 05 SKILLS PROGRESS now, ' + d.rowsAfter + ' after a rebuild.');
   L.push('      add ' + d.add + ' (' + d.rowsForTraineesWithNoRows + ' of them for ' + d.traineesWithNoRows +
@@ -406,12 +436,19 @@ function previewSkillMatrixRebuildV20_8() {
   L.push('2. HOLDS AND SIGN-OFFS : ' + (allKept ? 'ALL KEPT. ' : 'NOT ALL KEPT. ') +
     d.holdsKept + ' of ' + d.holdsNow + ' hold(s) and ' + d.signoffsKept + ' of ' + d.signoffsNow +
     ' sign-off(s) on the matrix now would read the same after a rebuild (readiness and sign-off unchanged; signed by,' +
-    ' signed date and expiration unchanged or, where blank now, filled in from 17 SKILL SIGN-OFF LOG: ' + d.detailsFilled + ' row(s)).');
+    ' signed date and expiration unchanged or, where blank now, filled in from ' + TAB.SKILL_SIGNOFF + ': ' + d.detailsFilled + ' row(s)).');
   if (d.notKept.length) {
-    L.push('      Would change (tab row and SKILL ID; review each against 17 SKILL SIGN-OFF LOG before any rebuild): ' +
+    L.push('      Would change (tab row and SKILL ID; review each against ' + TAB.SKILL_SIGNOFF + ' before any rebuild): ' +
       d.notKept.slice(0, 25).join('; ') + (d.notKept.length > 25 ? '; ... (' + d.notKept.length + ' in all)' : '') + '.');
   }
-  L.push('      A hold or sign-off comes from 17 SKILL SIGN-OFF LOG; the rebuild reads it and writes nothing to it.');
+  if (d.duplicateHeld.length) {
+    L.push('      ' + d.duplicateHolds + ' hold(s) and ' + d.duplicateSignoffs + ' sign-off(s) sit on ' + d.duplicateHeld.length +
+      ' duplicate row(s) (a second row for the same trainee and SKILL ID; a rebuild writes one row for each) and are ' +
+      (allKept ? 'not covered by "ALL KEPT" above' : 'not in the counts above') + '. Review each against ' +
+      TAB.SKILL_SIGNOFF + ' before any rebuild: ' + d.duplicateHeld.slice(0, 25).join('; ') +
+      (d.duplicateHeld.length > 25 ? '; ... (' + d.duplicateHeld.length + ' in all)' : '') + '.');
+  }
+  L.push('      A hold or sign-off comes from ' + TAB.SKILL_SIGNOFF + '; the rebuild reads it and writes nothing to it.');
   L.push('');
   L.push('3. VALIDATION QUEUE : READY FOR VALIDATION ' + d.readyNow + ' now, ' + d.readyAfter + ' after. The queue refresh that');
   L.push('      follows a rebuild would open ' + d.queueWouldOpen + ' row(s) on 20 SKILL VALIDATION QUEUE and find ' +
