@@ -110,10 +110,61 @@ function traineeRowsV1_() {
       phaseStart: phaseStart,
       phaseStartCell: phaseStartCell,
       status: status,
-      closed: /closed|released|cleared|independent|withdraw|archiv/i.test(status),
+      closed: masterStatusClosedV1_(status),
       setupComplete: !!(level && phase && fto && started)
     };
   }).filter(Boolean);
+}
+
+/** The portal's one reading of SET STATUS / PROGRAM STATUS (round 8b F4):
+ *  closed when the cell, as it reads, holds one of these words. */
+function masterStatusClosedV1_(status) {
+  return /closed|released|cleared|independent|withdraw|archiv/i.test(String(status == null ? '' : status));
+}
+
+/* ---------------- rule K1: which master row a name means (Phase 3b I1) ----------------
+ *
+ * Everywhere a name picks ONE 01 TRAINEE MASTER row (traineesV1_: this book's
+ * rows win by name):
+ *   - exactly one ACTIVE row of the name: that row, whatever cleared or
+ *     closed rows of the name sit above or below it;
+ *   - no active row: as before (each caller keeps its own pick);
+ *   - MORE THAN ONE active row: fail closed. Two people are enrolled under one
+ *     name and every record joined by name belongs to either. A write keyed by
+ *     the name refuses with K1_WRITE_REFUSAL_V1 and writes nothing; the trainee,
+ *     an FTO and a supervisor get K1_NOTICE_V1 and nothing of either row; the
+ *     Training Division and the Medical Director get the record under the
+ *     caution (k1CautionV1_). Nothing is merged. */
+var K1_WRITE_REFUSAL_V1 = 'More than one active trainee row matches this name. The Training Division must correct ' +
+  '01 TRAINEE MASTER first. Nothing was written.';
+var K1_NOTICE_V1 = 'This record shares its name with another active enrolment on 01 TRAINEE MASTER, so it cannot be ' +
+  'shown: the records filed under the name cannot be told apart. The Training Division must correct the master ' +
+  'first. Nothing from either enrolment is shown here.';
+
+/** { norm, rows, active, rec, ambiguous, noActive } for a name. rows: every
+ *  traineesV1_ row of the name, in sheet order; active: those not closed; rec:
+ *  the one active row, or null. */
+function traineeK1V1_(name) {
+  var norm = normNameV1_(name);
+  var rows = norm ? traineesV1_().filter(function (t) { return t.norm === norm; }) : [];
+  var active = rows.filter(function (t) { return !t.closed; });
+  return { norm: norm, rows: rows, active: active, rec: active.length === 1 ? active[0] : null,
+           ambiguous: active.length > 1, noActive: !active.length };
+}
+
+/** The caution the Training Division and the Medical Director read above a
+ *  record whose name is on more than one active row ('' when it is not). */
+function k1CautionV1_(k) {
+  if (!k || !k.ambiguous) return '';
+  var rows = k.active.map(function (t) { return t.row + (t.from ? ' (in ' + t.from + ')' : ''); });
+  return 'Caution: ' + k.active.length + ' active enrolments on 01 TRAINEE MASTER share this name (rows ' +
+    rows.join(', ') + '). The records below are joined by name, so they cannot be told apart: any of them may ' +
+    'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
+}
+
+/** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
+function refuseIfTraineeAmbiguousV1_(name) {
+  if (traineeK1V1_(name).ambiguous) throw new Error(K1_WRITE_REFUSAL_V1);
 }
 
 /** Catalog threshold helpers — four convictions that make a skill ready. */
@@ -1129,7 +1180,13 @@ function coachingForV1_(norm) {
 /* ---------------- role payloads ---------------- */
 
 function traineePayloadV1_(viewer) {
-  var me = traineesV1_().filter(function (t) { return t.norm === normNameV1_(viewer.traineeName); })[0];
+  // Rule K1: the one active row of the name; with none, the first row as before.
+  var k = traineeK1V1_(viewer.traineeName);
+  if (k.ambiguous) {
+    return { product: PORTAL.PRODUCT, name: k.rows[0].name, ambiguous: true, notice: K1_NOTICE_V1,
+             warnings: [], forms: [] };
+  }
+  var me = k.rec || k.rows[0];
   if (!me) return { error: 'No training record found for ' + viewer.email + '.' };
   var skills = skillsForV1_(me.norm);
   var signed = skills.filter(function (s) { return s.signed; }).length;
@@ -1165,11 +1222,18 @@ function traineePayloadV1_(viewer) {
 function ftoPayloadV1_(viewer) {
   var mine = traineesV1_().filter(function (t) {
     return !t.closed && sameNameV1_(t.fto, viewer.name); });
+  // Rule K1: a name on more than one active row is one notice, nothing of either row.
+  var noticed = Object.create(null);   // no prototype (P11)
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
     name: viewer.name,
     trainees: mine.map(function (t) {
+      if (traineeK1V1_(t.name).ambiguous) {
+        if (noticed[t.norm]) return null;
+        noticed[t.norm] = true;
+        return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '' };
+      }
       var heat = evalHeatForV1_(t.norm);
       var waiting = openQueueV1_().filter(function (q) { return q.norm === t.norm && !q.decision; });
       var urgency = '';
@@ -1190,7 +1254,7 @@ function ftoPayloadV1_(viewer) {
         freshness: null,
         detailLoaded: false
       };
-    }),
+    }).filter(Boolean),
     forms: safeFormsV1_(function () {
       return generalFormsForV1_(PORTAL.ROLE.FTO, { fto: viewer.name });
     })
@@ -1256,8 +1320,9 @@ function divisionPayloadV1_() {
   var acks = safeFormsV1_(function () { return ackRowsV1_(); }) || [];
 
   var seen = Object.create(null), dupes = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  var seenTwice = Object.create(null);
   active.forEach(function (t) {
-    if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
+    if (seen[t.norm]) { dupes.push(t.name); seenTwice[t.norm] = true; } else seen[t.norm] = true;
   });
 
   // Rule S: the shift each person is on, and who has none recorded.
@@ -1291,7 +1356,10 @@ function divisionPayloadV1_() {
                           warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
     var shiftNow = traineeShiftV1_(t, rosterShift);
+    // Rule K1: a name on more than one active row is shown, under the caution.
+    var caution = seenTwice[t.norm] ? k1CautionV1_(traineeK1V1_(t.name)) : '';
     return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
+             ambiguous: !!caution, caution: caution,
              fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
              nextPhase: next,
@@ -1487,15 +1555,23 @@ function personDetailV1(traineeName) {
   var who = String(traineeName || '').trim();
   var want = normNameV1_(who);
   if (!want) throw new Error('No name was given.');
-  var rec = null;
-  traineesV1_().forEach(function (t) { if (t.norm === want) rec = t; });
+  // Rule K1 (I1, I2): the one active row of the name; with none, the last row
+  // as before. An FTO reaches the record only through that row.
+  var k = traineeK1V1_(who);
+  var rec = k.rec || (k.ambiguous ? k.active[0] : k.rows[k.rows.length - 1]) || null;
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
-  if (viewer.role === PORTAL.ROLE.FTO && !sameNameV1_(rec.fto, viewer.name)) {
+  var mineVia = k.ambiguous ? k.active : [rec];
+  if (viewer.role === PORTAL.ROLE.FTO && !mineVia.some(function (t) { return sameNameV1_(t.fto, viewer.name); })) {
     throw new Error('That trainee is not assigned to you.');
+  }
+  if (k.ambiguous && viewer.role !== PORTAL.ROLE.DIVISION) {
+    return { name: rec.name, ambiguous: true, notice: K1_NOTICE_V1, skills: [], forms: [], freshness: [],
+             warnings: otherBookWarningsV1_(), detailLoaded: true };
   }
   var clear = clearanceAssessmentV1_(rec);
   return {
     name: rec.name,
+    ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
@@ -1569,12 +1645,29 @@ function supervisorPayloadV1_(viewer) {
   // invisible characters) sees nobody: that used to be "All shifts", every
   // active trainee by name, which nothing documents. Fail closed, and say why.
   var noShift = 0;
+  // Rule K1: a name on more than one active row is one notice on each shift
+  // any of its rows is on, and counted shiftless only when none of them has a
+  // shift; nothing of either row is shown.
+  var k1Rows = Object.create(null);   // no prototype (P11)
+  active.forEach(function (t) { (k1Rows[t.norm] = k1Rows[t.norm] || []).push(t); });
+  var k1Done = Object.create(null);
   var mine = active.filter(function (t) {
+    if (k1Rows[t.norm].length > 1) {
+      if (k1Done[t.norm]) return false;
+      k1Done[t.norm] = true;
+      var shifts = k1Rows[t.norm].map(function (x) { return traineeShiftV1_(x, rosterShift).shift; })
+        .filter(function (x) { return !!x; });
+      if (!shifts.length) { noShift++; return false; }
+      return !!shift && shifts.some(function (x) { return normNameV1_(x) === shift; });
+    }
     var sh = traineeShiftV1_(t, rosterShift).shift;
     if (!sh) { noShift++; return false; }
     return !!shift && normNameV1_(sh) === shift;
   });
   var trainees = mine.map(function (t) {
+    if (k1Rows[t.norm].length > 1) {
+      return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '', why: '' };
+    }
     var heat = evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
@@ -1714,11 +1807,25 @@ function medicalPayloadV1_(viewer) {
   // "(nobody is named on this row)", and marked named:false so the page does
   // not offer a record for nobody.
   var open = openUrgentConcernsV1_(true);
+  // Rule K1: a concern about a name on more than one active row carries the caution.
+  var k1Memo = Object.create(null);   // no prototype (P11)
+  var cautionFor = function (name) {
+    var n = normNameV1_(name);
+    if (!n) return '';
+    if (!(n in k1Memo)) k1Memo[n] = k1CautionV1_(traineeK1V1_(name));
+    return k1Memo[n];
+  };
   var cases = open.cases.map(function (c) {
+    var caution = c.named ? cautionFor(c.trainee) : '';
     return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
-             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '' };
+             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '',
+             ambiguous: !!caution, caution: caution };
   });
   var dq = medicalDecisionsV1_(viewer);
+  dq.decisions.forEach(function (d) {
+    d.caution = cautionFor(d.trainee);
+    d.ambiguous = !!d.caution;
+  });
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
   return {

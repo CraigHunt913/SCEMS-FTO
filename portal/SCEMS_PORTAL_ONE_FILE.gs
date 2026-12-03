@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b824e1ba
+ * Build f2791292
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1657,10 +1657,61 @@ function traineeRowsV1_() {
       phaseStart: phaseStart,
       phaseStartCell: phaseStartCell,
       status: status,
-      closed: /closed|released|cleared|independent|withdraw|archiv/i.test(status),
+      closed: masterStatusClosedV1_(status),
       setupComplete: !!(level && phase && fto && started)
     };
   }).filter(Boolean);
+}
+
+/** The portal's one reading of SET STATUS / PROGRAM STATUS (round 8b F4):
+ *  closed when the cell, as it reads, holds one of these words. */
+function masterStatusClosedV1_(status) {
+  return /closed|released|cleared|independent|withdraw|archiv/i.test(String(status == null ? '' : status));
+}
+
+/* ---------------- rule K1: which master row a name means (Phase 3b I1) ----------------
+ *
+ * Everywhere a name picks ONE 01 TRAINEE MASTER row (traineesV1_: this book's
+ * rows win by name):
+ *   - exactly one ACTIVE row of the name: that row, whatever cleared or
+ *     closed rows of the name sit above or below it;
+ *   - no active row: as before (each caller keeps its own pick);
+ *   - MORE THAN ONE active row: fail closed. Two people are enrolled under one
+ *     name and every record joined by name belongs to either. A write keyed by
+ *     the name refuses with K1_WRITE_REFUSAL_V1 and writes nothing; the trainee,
+ *     an FTO and a supervisor get K1_NOTICE_V1 and nothing of either row; the
+ *     Training Division and the Medical Director get the record under the
+ *     caution (k1CautionV1_). Nothing is merged. */
+var K1_WRITE_REFUSAL_V1 = 'More than one active trainee row matches this name. The Training Division must correct ' +
+  '01 TRAINEE MASTER first. Nothing was written.';
+var K1_NOTICE_V1 = 'This record shares its name with another active enrolment on 01 TRAINEE MASTER, so it cannot be ' +
+  'shown: the records filed under the name cannot be told apart. The Training Division must correct the master ' +
+  'first. Nothing from either enrolment is shown here.';
+
+/** { norm, rows, active, rec, ambiguous, noActive } for a name. rows: every
+ *  traineesV1_ row of the name, in sheet order; active: those not closed; rec:
+ *  the one active row, or null. */
+function traineeK1V1_(name) {
+  var norm = normNameV1_(name);
+  var rows = norm ? traineesV1_().filter(function (t) { return t.norm === norm; }) : [];
+  var active = rows.filter(function (t) { return !t.closed; });
+  return { norm: norm, rows: rows, active: active, rec: active.length === 1 ? active[0] : null,
+           ambiguous: active.length > 1, noActive: !active.length };
+}
+
+/** The caution the Training Division and the Medical Director read above a
+ *  record whose name is on more than one active row ('' when it is not). */
+function k1CautionV1_(k) {
+  if (!k || !k.ambiguous) return '';
+  var rows = k.active.map(function (t) { return t.row + (t.from ? ' (in ' + t.from + ')' : ''); });
+  return 'Caution: ' + k.active.length + ' active enrolments on 01 TRAINEE MASTER share this name (rows ' +
+    rows.join(', ') + '). The records below are joined by name, so they cannot be told apart: any of them may ' +
+    'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
+}
+
+/** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
+function refuseIfTraineeAmbiguousV1_(name) {
+  if (traineeK1V1_(name).ambiguous) throw new Error(K1_WRITE_REFUSAL_V1);
 }
 
 /** Catalog threshold helpers — four convictions that make a skill ready. */
@@ -2676,7 +2727,13 @@ function coachingForV1_(norm) {
 /* ---------------- role payloads ---------------- */
 
 function traineePayloadV1_(viewer) {
-  var me = traineesV1_().filter(function (t) { return t.norm === normNameV1_(viewer.traineeName); })[0];
+  // Rule K1: the one active row of the name; with none, the first row as before.
+  var k = traineeK1V1_(viewer.traineeName);
+  if (k.ambiguous) {
+    return { product: PORTAL.PRODUCT, name: k.rows[0].name, ambiguous: true, notice: K1_NOTICE_V1,
+             warnings: [], forms: [] };
+  }
+  var me = k.rec || k.rows[0];
   if (!me) return { error: 'No training record found for ' + viewer.email + '.' };
   var skills = skillsForV1_(me.norm);
   var signed = skills.filter(function (s) { return s.signed; }).length;
@@ -2712,11 +2769,18 @@ function traineePayloadV1_(viewer) {
 function ftoPayloadV1_(viewer) {
   var mine = traineesV1_().filter(function (t) {
     return !t.closed && sameNameV1_(t.fto, viewer.name); });
+  // Rule K1: a name on more than one active row is one notice, nothing of either row.
+  var noticed = Object.create(null);   // no prototype (P11)
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
     name: viewer.name,
     trainees: mine.map(function (t) {
+      if (traineeK1V1_(t.name).ambiguous) {
+        if (noticed[t.norm]) return null;
+        noticed[t.norm] = true;
+        return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '' };
+      }
       var heat = evalHeatForV1_(t.norm);
       var waiting = openQueueV1_().filter(function (q) { return q.norm === t.norm && !q.decision; });
       var urgency = '';
@@ -2737,7 +2801,7 @@ function ftoPayloadV1_(viewer) {
         freshness: null,
         detailLoaded: false
       };
-    }),
+    }).filter(Boolean),
     forms: safeFormsV1_(function () {
       return generalFormsForV1_(PORTAL.ROLE.FTO, { fto: viewer.name });
     })
@@ -2803,8 +2867,9 @@ function divisionPayloadV1_() {
   var acks = safeFormsV1_(function () { return ackRowsV1_(); }) || [];
 
   var seen = Object.create(null), dupes = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  var seenTwice = Object.create(null);
   active.forEach(function (t) {
-    if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
+    if (seen[t.norm]) { dupes.push(t.name); seenTwice[t.norm] = true; } else seen[t.norm] = true;
   });
 
   // Rule S: the shift each person is on, and who has none recorded.
@@ -2838,7 +2903,10 @@ function divisionPayloadV1_() {
                           warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
     var shiftNow = traineeShiftV1_(t, rosterShift);
+    // Rule K1: a name on more than one active row is shown, under the caution.
+    var caution = seenTwice[t.norm] ? k1CautionV1_(traineeK1V1_(t.name)) : '';
     return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
+             ambiguous: !!caution, caution: caution,
              fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
              nextPhase: next,
@@ -3034,15 +3102,23 @@ function personDetailV1(traineeName) {
   var who = String(traineeName || '').trim();
   var want = normNameV1_(who);
   if (!want) throw new Error('No name was given.');
-  var rec = null;
-  traineesV1_().forEach(function (t) { if (t.norm === want) rec = t; });
+  // Rule K1 (I1, I2): the one active row of the name; with none, the last row
+  // as before. An FTO reaches the record only through that row.
+  var k = traineeK1V1_(who);
+  var rec = k.rec || (k.ambiguous ? k.active[0] : k.rows[k.rows.length - 1]) || null;
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
-  if (viewer.role === PORTAL.ROLE.FTO && !sameNameV1_(rec.fto, viewer.name)) {
+  var mineVia = k.ambiguous ? k.active : [rec];
+  if (viewer.role === PORTAL.ROLE.FTO && !mineVia.some(function (t) { return sameNameV1_(t.fto, viewer.name); })) {
     throw new Error('That trainee is not assigned to you.');
+  }
+  if (k.ambiguous && viewer.role !== PORTAL.ROLE.DIVISION) {
+    return { name: rec.name, ambiguous: true, notice: K1_NOTICE_V1, skills: [], forms: [], freshness: [],
+             warnings: otherBookWarningsV1_(), detailLoaded: true };
   }
   var clear = clearanceAssessmentV1_(rec);
   return {
     name: rec.name,
+    ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
@@ -3116,12 +3192,29 @@ function supervisorPayloadV1_(viewer) {
   // invisible characters) sees nobody: that used to be "All shifts", every
   // active trainee by name, which nothing documents. Fail closed, and say why.
   var noShift = 0;
+  // Rule K1: a name on more than one active row is one notice on each shift
+  // any of its rows is on, and counted shiftless only when none of them has a
+  // shift; nothing of either row is shown.
+  var k1Rows = Object.create(null);   // no prototype (P11)
+  active.forEach(function (t) { (k1Rows[t.norm] = k1Rows[t.norm] || []).push(t); });
+  var k1Done = Object.create(null);
   var mine = active.filter(function (t) {
+    if (k1Rows[t.norm].length > 1) {
+      if (k1Done[t.norm]) return false;
+      k1Done[t.norm] = true;
+      var shifts = k1Rows[t.norm].map(function (x) { return traineeShiftV1_(x, rosterShift).shift; })
+        .filter(function (x) { return !!x; });
+      if (!shifts.length) { noShift++; return false; }
+      return !!shift && shifts.some(function (x) { return normNameV1_(x) === shift; });
+    }
     var sh = traineeShiftV1_(t, rosterShift).shift;
     if (!sh) { noShift++; return false; }
     return !!shift && normNameV1_(sh) === shift;
   });
   var trainees = mine.map(function (t) {
+    if (k1Rows[t.norm].length > 1) {
+      return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '', why: '' };
+    }
     var heat = evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
@@ -3261,11 +3354,25 @@ function medicalPayloadV1_(viewer) {
   // "(nobody is named on this row)", and marked named:false so the page does
   // not offer a record for nobody.
   var open = openUrgentConcernsV1_(true);
+  // Rule K1: a concern about a name on more than one active row carries the caution.
+  var k1Memo = Object.create(null);   // no prototype (P11)
+  var cautionFor = function (name) {
+    var n = normNameV1_(name);
+    if (!n) return '';
+    if (!(n in k1Memo)) k1Memo[n] = k1CautionV1_(traineeK1V1_(name));
+    return k1Memo[n];
+  };
   var cases = open.cases.map(function (c) {
+    var caution = c.named ? cautionFor(c.trainee) : '';
     return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
-             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '' };
+             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '',
+             ambiguous: !!caution, caution: caution };
   });
   var dq = medicalDecisionsV1_(viewer);
+  dq.decisions.forEach(function (d) {
+    d.caution = cautionFor(d.trainee);
+    d.ambiguous = !!d.caution;
+  });
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
   return {
@@ -3701,15 +3808,27 @@ function requireLocalRowV1_(t, row, what) {
 
 /** Trainee acknowledges a coaching note. */
 function ackCoachingV1(row) {
+  // Phase 3b I4: under the portal lock, so the "already acknowledged?" check
+  // and the write are one step (a second tab or a retry writes nothing).
+  return withPortalWriteLockV1_(function () { return ackCoachingUnlockedV1_(row); });
+}
+
+function ackCoachingUnlockedV1_(row) {
   requireWritableV1_('acknowledge a coaching note');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only the trainee may acknowledge their own coaching.');
+  refuseIfTraineeAmbiguousV1_(viewer.traineeName);     // rule K1
   var t = readTabV1_(PORTAL.TAB.COACHING);
   if (!t.ok) throw new Error('No coaching log.');
   var r = requireLocalRowV1_(t, row, 'acknowledge that coaching note');
   var idx = r - t.firstDataRow;
   if (normNameV1_(t.rows[idx][t.col['TRAINEE']]) !== normNameV1_(viewer.traineeName)) {
     throw new Error('That coaching note belongs to someone else.');
+  }
+  // Rule W: acknowledged already (a retry, a second tab): nothing is written.
+  if (t.col['ACKNOWLEDGED'] !== undefined &&
+      String(t.rows[idx][t.col['ACKNOWLEDGED']] == null ? '' : t.rows[idx][t.col['ACKNOWLEDGED']]).trim().toUpperCase() === 'YES') {
+    return alreadySavedV1_('That acknowledgement');
   }
   t.sheet.getRange(r, t.col['ACKNOWLEDGED'] + 1).setValue('YES');
   forgetTabsV1_();
@@ -3745,6 +3864,7 @@ function submitReflectionUnlockedV1_(answers, writeId) {
   requireStagingV1_('file a reflection from inside the portal');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only a trainee may file a reflection.');
+  refuseIfTraineeAmbiguousV1_(viewer.traineeName);     // rule K1
 
   var a = answers || {};
   // A reflection with nothing in it is not a reflection (C's D10). Refused
@@ -3902,6 +4022,7 @@ function acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId) {
     throw new Error('Say what you are doing about it. It goes on the record in your name, ' +
       'and an acknowledgment with nothing in it is how a problem gets buried.');
   }
+  refuseIfTraineeAmbiguousV1_(who);     // rule K1
 
   var made = ensureAckLogV1_();
   if (!made) {
@@ -3976,10 +4097,22 @@ function recordV1(traineeName) {
   var scope = recordScopeV1_(viewer, name);
   if (!scope) throw new Error('You are not able to open that record.');
 
+  // Rule K1 (Phase 3b I1): a name on more than one active master row. The
+  // trainee and an FTO get the notice and nothing joined by the name; the
+  // Training Division and the Medical Director get the record, under the caution.
+  var k = traineeK1V1_(name);
+  if (k.ambiguous && viewer.role !== PORTAL.ROLE.DIVISION && viewer.role !== PORTAL.ROLE.MEDICAL) {
+    auditV1_('RECORD OPENED', viewer.email, name + ' | K1 notice only');
+    return { name: name, ambiguous: true, notice: K1_NOTICE_V1, sections: [], timeline: [], total: 0,
+             duplicates: 0, partial: true, scopeNote: '', warnings: otherBookWarningsV1_() };
+  }
+
   var rec = recordForV1_(name, scope);
   rec.partial = scope.length < PORTAL_SOURCES.length;
   rec.scopeNote = rec.partial
     ? 'You are seeing only the parts of this record your role covers.' : '';
+  rec.ambiguous = k.ambiguous;
+  rec.caution = k1CautionV1_(k);
   // A listed other spreadsheet that was left out (trashed, cannot be opened,
   // a tab that failed to read) is said on this screen too, never by file id.
   rec.warnings = otherBookWarningsV1_();
@@ -4318,15 +4451,18 @@ function formLinksLiveV1_() {
 
 /** The published URL, cached. Falls back to the document URL, which resolves
  *  for anyone in the county domain, so a forms-scope failure costs prefill
- *  but never costs the link. */
+ *  but never costs the link. Only a published URL read from the form is
+ *  cached (v6 N2): the fallback is answered, not written to script
+ *  properties, so a moment when FormApp could not read the form is not
+ *  remembered as the answer. */
 function formUrlV1_(entry) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_URL_' + entry.key;
   var hit = props.getProperty(cacheKey);
   if (hit) return hit;
   var url = '';
-  try { url = FormApp.openById(entry.id).getPublishedUrl(); } catch (e) { url = ''; }
-  if (!url) url = 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
+  try { url = String(FormApp.openById(entry.id).getPublishedUrl() || '').trim(); } catch (e) { url = ''; }
+  if (!url) return 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
   try { props.setProperty(cacheKey, url); } catch (e) {}
   return url;
 }
@@ -4334,8 +4470,16 @@ function formUrlV1_(entry) {
 /** entry.NNN ids for the fields this portal knows how to prefill, cached.
  *  Discovery reads the form and builds an unsubmitted response to see which
  *  parameter carries which item. It never calls submit(). recheck (round 8b,
- *  warmFormCache): look again for the fields cached as null (not found, or the
- *  form could not be read then), keeping the ids already found. */
+ *  warmFormCache): look again for the fields cached as null (not found),
+ *  keeping the ids already found.
+ *
+ *  What is written to script properties (v6 N2): only a lookup that read the
+ *  form and found at least one id. A field the readable form has no item for
+ *  is kept as null beside them (so a page load does not open the form again
+ *  for it; warmFormCache looks again). A lookup that could not read the form,
+ *  a field whose matching item could not be probed, and a lookup that found
+ *  nothing at all are answered (as null) but not written, so the next load
+ *  looks again. */
 function formFieldsV1_(entry, recheck) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_FIELDS_' + entry.key;
@@ -4345,37 +4489,51 @@ function formFieldsV1_(entry, recheck) {
   var wanted = entry.prefill || {};
   // Round 8: a cache written before a field was added to entry.prefill is
   // topped up once for that field; the ids already cached are kept. A field
-  // looked for and not found is cached as null, so a page load does not look
-  // for it again; warmFormCache (recheck) does.
+  // looked for on a readable form and not found is cached as null, so a page
+  // load does not look for it again; warmFormCache (recheck) does.
   var todo = Object.keys(wanted).filter(function (field) {
     return !cached || !(field in cached) || (recheck && !cached[field]);
   });
   if (cached && !todo.length) return cached;
 
-  var map = cached || {};
+  var map = {};
+  if (cached) Object.keys(cached).forEach(function (k) { map[k] = cached[k]; });
+  var read = false;
   try {
     var form = FormApp.openById(entry.id);
     var items = form.getItems();
+    read = true;
     todo.forEach(function (field) {
-      var re = wanted[field];
+      var re = wanted[field], why = { failed: false }, found = null;
       for (var i = 0; i < items.length; i++) {
-        var found = probeItemV1_(form, items[i], re);
-        if (found) { map[field] = found; break; }
+        found = probeItemV1_(form, items[i], re, why);
+        if (found) break;
       }
+      if (found) map[field] = found;
+      else if (!why.failed) map[field] = null;     // the readable form has no such item
     });
-  } catch (e) { if (!cached) map = {}; }
-  todo.forEach(function (field) { if (!(field in map)) map[field] = null; });
+  } catch (e) { read = false; }
 
-  try { props.setProperty(cacheKey, JSON.stringify(map)); } catch (e) {}
-  return map;
+  if (read) {
+    var anyId = Object.keys(map).some(function (k) { return !!map[k]; });
+    var json = JSON.stringify(map);
+    if (anyId && json !== hit) {
+      try { props.setProperty(cacheKey, json); } catch (e) {}
+    }
+  }
+  var out = {};
+  Object.keys(map).forEach(function (k) { out[k] = map[k]; });
+  todo.forEach(function (field) { if (!(field in out)) out[field] = null; });
+  return out;
 }
 
 /** One item: does its title match, and if so what is its entry id?
  *  Text items prefill with anything. Choice items prefill only with a value
  *  the form already offers, so the choices come back with the id. */
-function probeItemV1_(form, item, re) {
+function probeItemV1_(form, item, re, why) {
+  var fail = function () { if (why) why.failed = true; return null; };   // v6 N2: not "not found"
   var title = '';
-  try { title = String(item.getTitle() || ''); } catch (e) { return null; }
+  try { title = String(item.getTitle() || ''); } catch (e) { return fail(); }
   if (!re.test(title)) return null;
 
   var type = String(item.getType());
@@ -4396,12 +4554,12 @@ function probeItemV1_(form, item, re) {
     } else {
       return null;
     }
-  } catch (e) { return null; }
+  } catch (e) { return fail(); }
 
   var url = '';
-  try { url = form.createResponse().withItemResponse(response).toPrefilledUrl(); } catch (e) { return null; }
+  try { url = String(form.createResponse().withItemResponse(response).toPrefilledUrl() || ''); } catch (e) { return fail(); }
   var m = url.match(/[?&](entry\.[0-9]+(?:_sentinel)?)=/);
-  if (!m) return null;
+  if (!m) return fail();
   return { id: m[1], type: type, choices: choices, title: title };
 }
 
@@ -5416,10 +5574,24 @@ function submissionsFromV1_(source, norm) {
   var whenIdx = colIndexV1_(t, source.when);
   var byIdx   = colIndexV1_(t, source.by);
   var grpIdx  = colIndexV1_(t, source.groupBy);
+  // Phase 3b I3: a 19 SKILL EVIDENCE LOG row belongs to the person the tracker
+  // counts it for (computeSkillMatrixV20_8_): the 90 PERSON REGISTRY TRAINEE
+  // whose PERSON ID it carries (TYPE exactly 'TRAINEE', with a name, active or
+  // not), else the name in its TRAINEE cell.
+  var pidIdx = -1, byPid = null;
+  if (source.key === 'EVIDENCE') {
+    t.headers.forEach(function (h, ci) { if (pidIdx < 0 && /^person\s+id$/i.test(String(h || '').trim())) pidIdx = ci; });
+    if (pidIdx >= 0) byPid = evidenceTraineeByPersonIdV1_();
+  }
 
   var out = [];
   t.rows.forEach(function (r, i) {
-    if (normNameV1_(r[whoIdx]) !== norm) return;
+    var owner = normNameV1_(r[whoIdx]);
+    if (byPid) {
+      var pid = String(r[pidIdx] == null ? '' : r[pidIdx]).trim();
+      if (pid && byPid[pid]) owner = byPid[pid];
+    }
+    if (owner !== norm) return;
     var fields = [];
     t.headers.forEach(function (h, ci) {
       if (!h) return;
@@ -5462,6 +5634,13 @@ function submissionsFromV1_(source, norm) {
  *  the same submission only when that id matches. Two different submissions
  *  are two different events however alike they look.
  *
+ *  Phase 3b I7: one response id is not one row. The tracker writes a combined
+ *  skills log (40_skills.gs writeSkillEventsBatchV20_1_) as one 19 row per
+ *  skill tapped, per grid, times the reps typed, in one batch: each row has
+ *  its own EVENT ID and TIMESTAMP and the same SOURCE RESPONSE ID. So the key
+ *  is the response id AND the skill, and markCurrentV1_ raises a group only
+ *  when its rows came from more than one write (responseWritesV1_).
+ *
  *  Only where there is no id to go on does it fall back to content: same
  *  author, same day, every field identical. */
 function dupKeyV1_(s, oncePerDay) {
@@ -5474,13 +5653,8 @@ function dupKeyV1_(s, oncePerDay) {
     if (!day) return 'DAY:UNDATED:' + String(s.row);
     return 'DAY:' + (s.group || '') + '|' + day;
   }
-  var id = '';
-  (s.fields || []).forEach(function (f) {
-    if (!id && /^(source\s+)?response\s+id$/i.test(String(f.label))) {
-      id = String(f.value == null ? '' : f.value).trim();
-    }
-  });
-  if (id) return 'ID:' + id;
+  var id = responseIdOfV1_(s);
+  if (id) return 'ID:' + id + '|' + responseItemOfV1_(s);
 
   var parts = (s.fields || []).map(function (f) {
     return String(f.label).toLowerCase() + '=' +
@@ -5490,19 +5664,93 @@ function dupKeyV1_(s, oncePerDay) {
   return 'C:' + String(s.by || '').toLowerCase() + '|' + dayKeyV1_(s.when) + '|' + parts.join('|');
 }
 
+/** The value of the first field whose label matches, trimmed ('' if none). */
+function fieldValueOfV1_(s, re) {
+  var out = '';
+  (s.fields || []).forEach(function (f) {
+    if (!out && re.test(String(f.label))) out = String(f.value == null ? '' : f.value).trim();
+  });
+  return out;
+}
+/** The id of the form response a row was written from ('' if it has none). */
+function responseIdOfV1_(s) {
+  return fieldValueOfV1_(s, /^(source\s+)?response\s+id$/i);
+}
+/** Which item of a response a row is: its SKILL ID, else its skill (the
+ *  group), lower case. Two rows of one response with different items are two
+ *  parts of it, not two copies (I7). */
+function responseItemOfV1_(s) {
+  var id = fieldValueOfV1_(s, /^skill\s+id$/i);
+  return String(id || s.group || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Phase 3b I7: rows written in ONE batch are this close together. The
+ *  tracker builds every row of a response in one pass with no I/O between
+ *  rows; on the production export the largest gap between consecutive rows of
+ *  one response is 13 ms (the largest whole-response spread 21 ms). */
+var PORTAL_ONE_WRITE_GAP_MS_V1 = 1000;
+
+/** How many separate writes a group of rows with one response id and one
+ *  item came from. Reps of a skill on one response are one write: many rows,
+ *  their own EVENT IDs, TIMESTAMPs milliseconds apart. A second write of the
+ *  same response is seen as (a) a gap of more than a second between
+ *  consecutive TIMESTAMPs, or (b) one EVENT ID on two rows (a row copied).
+ *  Rows with no TIMESTAMP add no write of their own. */
+function responseWritesV1_(rows) {
+  var seenId = Object.create(null), copied = false;
+  rows.forEach(function (s) {
+    var e = fieldValueOfV1_(s, /^event\s+id$/i);
+    if (!e) return;
+    if (seenId[e]) copied = true;
+    seenId[e] = true;
+  });
+  var times = rows.map(function (s) {
+    return (s.when instanceof Date && !isNaN(s.when.getTime())) ? s.when.getTime() : null;
+  }).filter(function (t) { return t !== null; }).sort(function (a, b) { return a - b; });
+  var writes = times.length ? 1 : 0;
+  for (var i = 1; i < times.length; i++) {
+    if (times[i] - times[i - 1] > PORTAL_ONE_WRITE_GAP_MS_V1) writes++;
+  }
+  if (!writes && rows.length) writes = 1;
+  return copied ? Math.max(writes, 2) : writes;
+}
+
 /** Marks the newest of each group as current, everything else as earlier, and
  *  true duplicates as duplicates. Nothing is removed. */
 function markCurrentV1_(list, grouped, oncePerDay) {
-  var seen = {}, byKey = {};
+  var seen = Object.create(null), byKey = Object.create(null);
   list.forEach(function (s) {
     var g = grouped ? (s.group || '(unnamed)') : '*';
     s.current = !seen[g];
     seen[g] = true;
     s.dupKey = dupKeyV1_(s, oncePerDay);
-    byKey[s.dupKey] = (byKey[s.dupKey] || 0) + 1;
+    // A settlement filed before I7 is keyed by the response id alone; it still
+    // speaks for every row of that response (recordForV1_, duplicateSubmissionsV1_).
+    var rid = oncePerDay ? '' : responseIdOfV1_(s);
+    s.legacyDupKey = rid ? 'ID:' + rid : '';
+    (byKey[s.dupKey] = byKey[s.dupKey] || []).push(s);
   });
-  list.forEach(function (s) { s.possibleDuplicate = byKey[s.dupKey] > 1; });
+  Object.keys(byKey).forEach(function (k) {
+    var rows = byKey[k];
+    var dup = rows.length > 1 && (k.indexOf('ID:') !== 0 || responseWritesV1_(rows) > 1);
+    rows.forEach(function (s) { s.possibleDuplicate = dup; });
+  });
   return list;
+}
+
+/** Whether a flagged row's pair has been settled: under its key, or (I7)
+ *  under the response-id-only key a settlement before I7 was filed with. */
+function settledForV1_(settled, name, tab, s) {
+  if (settled[settlementIdV1_(name, tab, s.dupKey)]) return true;
+  return !!(s.legacyDupKey && settled[settlementIdV1_(name, tab, s.legacyDupKey)]);
+}
+
+/** Why Settle raises a key, in the words the Division reads. */
+function dupWhyV1_(key) {
+  var k = String(key);
+  if (k.indexOf('ID:') === 0) return 'the SAME form response, written twice';
+  if (k.indexOf('DAY:') === 0) return 'two of these for one day, and there should be one';
+  return 'identical in every field, same author, same day';
 }
 
 function whenTextV1_(d) {
@@ -5525,7 +5773,7 @@ function recordForV1_(name, only) {
 
     list.forEach(function (s) {
       if (!s.possibleDuplicate) return;
-      if (settled[settlementIdV1_(name, src.tab, s.dupKey)]) {
+      if (settledForV1_(settled, name, src.tab, s)) {
         s.possibleDuplicate = false;
         s.settledDuplicate = true;
       }
@@ -5605,8 +5853,13 @@ function recordScopeV1_(viewer, name) {
     return normNameV1_(viewer.traineeName) === norm ? all : null;
   }
   if (viewer.role === PORTAL.ROLE.FTO) {
-    var mine = traineesV1_().filter(function (t) {
-      return sameNameV1_(t.fto, viewer.name) && t.norm === norm; });
+    // Phase 3b I2: only through the row rule K1 picks. With one active row of
+    // the name, a cleared or closed row naming this officer grants nothing;
+    // with none, any row of the name (as before); with more than one, any
+    // active row (and the record is then the K1 notice only, recordV1).
+    var k = traineeK1V1_(name);
+    var through = k.ambiguous ? k.active : (k.rec ? [k.rec] : k.rows);
+    var mine = through.filter(function (t) { return sameNameV1_(t.fto, viewer.name); });
     return mine.length ? all : null;
   }
   if (viewer.role === PORTAL.ROLE.MEDICAL) {
@@ -5635,26 +5888,27 @@ function recordScopeV1_(viewer, name) {
 function duplicateSubmissionsV1_() {
   var settled = settledDuplicateKeysV1_();
   var out = [];
+  // One name, one look: a name on two active rows (K1) is read once, not once
+  // per row - its records cannot be told apart, so listing them twice adds nothing.
+  var done = Object.create(null);
   traineesV1_().filter(function (t) { return !t.closed; }).forEach(function (t) {
+    if (done[t.norm]) return;
+    done[t.norm] = true;
     PORTAL_SOURCES.forEach(function (src) {
       var list = markCurrentV1_(submissionsFromV1_(src, t.norm), !!src.groupBy, !!src.oncePerDay);
-      var byDay = {};
+      var byKey = Object.create(null);
       list.forEach(function (s) {
         if (!s.possibleDuplicate) return;
+        if (settledForV1_(settled, t.name, src.tab, s)) return;
         var k = s.dupKey;
-        (byDay[k] = byDay[k] || []).push(s);
+        (byKey[k] = byKey[k] || []).push(s);
       });
-      Object.keys(byDay).forEach(function (k) {
-        if (settled[settlementIdV1_(t.name, src.tab, k)]) return;
-        var pair = byDay[k];
+      Object.keys(byKey).forEach(function (k) {
+        var pair = byKey[k];
         out.push({
           trainee: t.name, source: src.title, tab: src.tab, dupKey: k,
           group: pair[0].group || '', when: whenTextV1_(pair[0].when),
-          why: String(k).indexOf('ID:') === 0
-            ? 'the SAME form response, written twice'
-            : (String(k).indexOf('DAY:') === 0
-                ? 'two of these for one day, and there should be one'
-                : 'identical in every field, same author, same day'),
+          why: dupWhyV1_(k),
           count: pair.length, rows: pair.map(function (s) { return s.row; })
         });
       });
@@ -7009,6 +7263,15 @@ function settledDuplicateKeysV1_() {
  * @param {number=} keepRow required when KEEP_ROW
  */
 function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+  // Phase 3b I4: under the portal lock, like every other write, so the
+  // "already settled?" check and the append are one step: a second Division
+  // tab cannot pass the check while the first is still writing.
+  return withPortalWriteLockV1_(function () {
+    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle);
+  });
+}
+
+function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
   requireWritableV1_('settle a duplicate submission');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -7026,6 +7289,10 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   if (why.length < 8) {
     throw new Error('Type why. It goes on the permanent record in your name.');
   }
+
+  // Rule K1: a name on two active master rows cannot be settled until the
+  // Training Division corrects 01 TRAINEE MASTER.
+  refuseIfTraineeAmbiguousV1_(trainee);
 
   var id = settlementIdV1_(trainee, tab, key);
   if (settledDuplicateKeysV1_()[id]) {
@@ -7112,7 +7379,9 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
   if (!src) throw new Error('Unknown source tab ' + tab);
 
   var list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
-  var sides = list.filter(function (s) { return s.dupKey === key; });
+  // Only a group still raised is a pair: the rows of one combined response
+  // share a response id and are not one (I7).
+  var sides = list.filter(function (s) { return s.dupKey === key && s.possibleDuplicate; });
   if (sides.length < 2) {
     throw new Error('That pair is no longer flagged. Reload Settle.');
   }
@@ -7122,11 +7391,7 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
     tab: tab,
     source: src.title,
     dupKey: key,
-    why: String(key).indexOf('ID:') === 0
-      ? 'the SAME form response, written twice'
-      : (String(key).indexOf('DAY:') === 0
-          ? 'two of these for one day, and there should be one'
-          : 'identical in every field, same author, same day'),
+    why: dupWhyV1_(key),
     sides: sides.map(function (s) {
       return {
         row: s.row,
@@ -7165,10 +7430,10 @@ function traineeReportHtmlV1(traineeName) {
   var name = String(traineeName || '').trim();
   if (!normNameV1_(name)) throw new Error('Pick a trainee.');
 
-  var person = null;
-  traineesV1_().forEach(function (t) {
-    if (!person && normNameV1_(t.name) === normNameV1_(name)) person = t;
-  });
+  // Rule K1 (Phase 3b I1): the one active row of the name; with none, the
+  // first row as before; with more than one, the report says so (caution).
+  var k1 = traineeK1V1_(name);
+  var person = k1.rec || (k1.ambiguous ? k1.active[0] : k1.rows[0]) || null;
   if (!person) throw new Error('No trainee named "' + name + '" on the master.');
 
   var rec = recordForV1_(person.name);
@@ -7312,6 +7577,10 @@ function traineeReportHtmlV1(traineeName) {
   otherLines.notes.forEach(function (w) {
     bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
+  if (k1.ambiguous) {
+    bits.push('<p class="pulled" data-k1="caution" style="color:var(--stop);margin-top:8px;font-weight:600">' +
+      esc(k1CautionV1_(k1)) + ' Status, level, phase and officer below are row ' + esc(String(person.row)) + '\'s.</p>');
+  }
   bits.push('</div>');
 
   bits.push('<div class="status-strip">');
@@ -7802,6 +8071,7 @@ function flushPortalWritesV1_() {
  *  shared rule V): { trainee, skill, skillId, requestId, requested }. */
 function approveSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfQueueTraineeAmbiguousV1_(row, requestId);   // rule K1 (Phase 3b I1)
     return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);
   });
 }
@@ -7809,8 +8079,29 @@ function approveSignoffV1(row, reason, requestId, expect) {
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfQueueTraineeAmbiguousV1_(row, requestId);   // rule K1 (Phase 3b I1)
     return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);
   });
+}
+
+/** Rule K1 for a sign-off decision: the trainee named on the open queue row
+ *  (by REQUEST ID, else by row) is on more than one active master row. Only
+ *  for the Training Division: anyone else is refused by the decision path in
+ *  its own words. A request not found here is left to the decision path. */
+function refuseIfQueueTraineeAmbiguousV1_(row, requestId) {
+  if (resolveViewerV1_(whoIsVisitingV1_()).role !== PORTAL.ROLE.DIVISION) return;
+  var rid = String(requestId == null ? '' : requestId).trim(), n = Number(row), hit = null;
+  openQueueV1_().forEach(function (q) {
+    if (!hit && !q.from && rid && q.requestId === rid) hit = q;
+  });
+  if (!hit) openQueueV1_().forEach(function (q) { if (!hit && !q.from && q.row === n) hit = q; });
+  if (hit) refuseIfTraineeAmbiguousV1_(hit.trainee);
+}
+
+/** Rule K1 for a write keyed by a trainee name, for the Training Division. */
+function refuseIfDivisionTraineeAmbiguousV1_(name) {
+  if (resolveViewerV1_(whoIsVisitingV1_()).role !== PORTAL.ROLE.DIVISION) return;
+  refuseIfTraineeAmbiguousV1_(name);
 }
 
 /* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
@@ -8179,6 +8470,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  *  Approve as override; an older page sends nothing (signoffGateIntentV1_). */
 function acceptSkillV1(traineeName, skillId, skillName, reason, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfDivisionTraineeAmbiguousV1_(traineeName);   // rule K1 (Phase 3b I1)
     return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect);
   });
 }
@@ -8856,6 +9148,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   if (text.length < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
+  refuseIfTraineeAmbiguousV1_(who);     // rule K1: two active rows of the name, nothing is written
 
   var rec = null;
   try {
@@ -8973,6 +9266,8 @@ function assignFtoUnlockedV1_(traineeName, ftoName) {
   var fto = String(ftoName || '').trim();
   if (!trainee) throw new Error('Pick a trainee.');
   if (!fto) throw new Error('Pick a training officer.');
+  // Rule K1, before anything is written (the plan property included).
+  refuseIfTraineeAmbiguousV1_(trainee);
 
   PropertiesService.getScriptProperties()
     .setProperty(PORTAL_ASSIGN_PROPERTY, trainee + ' -> ' + fto);
@@ -9524,6 +9819,27 @@ function refuseIfStatusInDoubtV1_(rec, action, viewer) {
     'refusal: ' + fail + '.)' : ''));
 }
 
+/** Rule K1 (Phase 3b I1) for advance, release and close: a name on more than
+ *  one active 01 TRAINEE MASTER row is refused with the K1 words, before
+ *  anything else is read against the row, and nothing is written. The P8a
+ *  write hold keeps precedence: when it applies to the name, its own reason
+ *  and audit row follow (refuseIfStatusInDoubtV1_). `detail` (optional) adds
+ *  a second paragraph after the K1 words. */
+function refuseIfLifecycleAmbiguousV1_(rec, detail) {
+  var k = traineeK1V1_(rec.name);
+  if (!k.ambiguous || lifecycleWriteHoldV1_(rec)) return;
+  throw new Error(K1_WRITE_REFUSAL_V1 + (detail ? '\n\n' + detail(k) : ''));
+}
+/** The release's second paragraph for a K1 refusal: which rows, and that no
+ *  two authorisations on file can count for either enrolment. */
+function releaseK1DetailV1_(rec) {
+  return function (k) {
+    var note = dualReleaseDupNoteV1_(dualReleaseTraineeV1_(rec)) || DUAL_RELEASE_DUP_PHRASE_V1;
+    return rec.name + ': ' + note + ', and ' + k.active.length + ' of them are active, so no row can be ' +
+      'cleared and no two authorisations on file can count for either enrolment.';
+  };
+}
+
 /** Round 8b (hard guard). '' when `dual` (dualAuthForV1_) was read from the
  *  very master row a release would write, else why not. A release clears
  *  exactly the row its two keys were judged on, or nothing. */
@@ -9585,6 +9901,7 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfLifecycleAmbiguousV1_(rec);
   refuseIfStaleV1_(rec, 'phase', rec.phase, expectedPhase);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
@@ -9678,6 +9995,7 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfLifecycleAmbiguousV1_(rec, releaseK1DetailV1_(rec));
   refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
@@ -9797,6 +10115,7 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfLifecycleAmbiguousV1_(rec);
   refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
@@ -10254,14 +10573,22 @@ function assignPlanV1_() {
     t.rows.forEach(function (r, i) {
       if (normNameV1_(r[t.col['TRAINEE']]) === tn) {
         rows.push({ row: realRowV1_(t, i),
-                    now: String(r[t.col[c.header]] == null ? '' : r[t.col[c.header]]).trim() });
+                    now: String(r[t.col[c.header]] == null ? '' : r[t.col[c.header]]).trim(),
+                    closed: masterStatusClosedV1_(pickV1_(t, r, ['SET STATUS', 'PROGRAM STATUS'])) });
       }
     });
     if (!rows.length) { plan.noTrainee.push(req); return; }
+    // Rule K1 (Phase 3b I1): of several rows of the name, exactly one active
+    // row is the trainee (a re-enrolment beside a cleared row). None, or more
+    // than one, is refused as before.
     if (rows.length > 1) {
-      plan.twoRows.push({ name: req.trainee,
-        rows: rows.map(function (x) { return x.row; }) });
-      return;
+      var live = rows.filter(function (x) { return !x.closed; });
+      if (live.length !== 1) {
+        plan.twoRows.push({ name: req.trainee,
+          rows: rows.map(function (x) { return x.row; }) });
+        return;
+      }
+      rows = live;
     }
 
     // The officer has to be somebody who works here. Writing a name the
@@ -10528,7 +10855,14 @@ function FIX_THE_FTO_DROPDOWN() { requireOwnerRunV1_('FIX_THE_FTO_DROPDOWN'); re
  *  urgent concern, decision record) do not collect addresses either, but
  *  their answers go to 02/03/04/16, never to the skill evidence log, so a
  *  response-id match could never mark them processed and every one of them
- *  would show as waiting on the Division desk. */
+ *  would show as waiting on the Division desk.
+ *
+ *  Phase 3b I8 (tracker T-N2): the Training Decision Record's response tab is
+ *  never one of these, recognised by header (decisionResponseTabV1_) the way
+ *  the tracker recognises it. Its answers go to 16 DECISIONS RAW. When the
+ *  form collects email addresses, Google adds "Email Address" at column B; the
+ *  tab used to pass the Email Address test above, and every filing on it
+ *  showed as a waiting response on the Division Inbox. */
 function formResponseTabsV1_() {
   var out = [];
   var book = targetBookV1_();
@@ -10547,6 +10881,7 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
+    if (decisionResponseTabV1_({ name: name, headers: headers })) return;   // I8: with or without Email Address
     var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
     if (!hasEmail && !skillsResponseTabV1_({ name: name, headers: headers })) return;
 
@@ -10755,6 +11090,14 @@ function ensureFormReviewsLogV1_() {
  * The Form Responses tab is untouched. Tracker ingest remains separate.
  */
 function reviewFormResponseV1(tabName, sheetRow, reason) {
+  // Phase 3b I4: under the portal lock, so the "already cleared?" check and
+  // the append are one step (a second tab cannot write a second review row).
+  return withPortalWriteLockV1_(function () {
+    return reviewFormResponseUnlockedV1_(tabName, sheetRow, reason);
+  });
+}
+
+function reviewFormResponseUnlockedV1_(tabName, sheetRow, reason) {
   requireWritableV1_('review a form response');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -10795,6 +11138,19 @@ function reviewFormResponseV1(tabName, sheetRow, reason) {
   auditRequiredV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100),
     'The review of ' + tab + ' row ' + row + ' was recorded.');
   return { ok: true, message: 'Cleared from Waiting on you. The form-response tab is unchanged.' };
+}
+
+/** Phase 3b I8. The Training Decision Record's response tab, by header, as
+ *  the tracker reads it (classifySheetEventV20_1_ / decisionColsV20_8_ since
+ *  T-N2): a "Filed by" question on row 1, found by name wherever it sits,
+ *  compared trimmed, upper-cased and with inner whitespace collapsed. Its
+ *  live header is Timestamp, Filed by, Your role, Trainee, Item type,
+ *  Decision, Rationale, Effective date; with email collection on, Email
+ *  Address sits at B and Filed by at C. No other form asks "Filed by". */
+function decisionResponseTabV1_(tab) {
+  return (tab.headers || []).some(function (h) {
+    return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase() === 'FILED BY';
+  });
 }
 
 /** Skills-grid response tabs tend to carry many skill/stage columns. */
@@ -14347,9 +14703,24 @@ var PORTAL_PAGE_HTML = [
   "/span></div></div>';\n",
   "}\n",
   "\n",
+  "/* Rule K1 (Phase 3b I1): a name on more than one active 01 TRAINEE MASTER\n",
+  "   row. The trainee, an FTO and a supervisor see the notice and nothing of\n",
+  "   either enrolment; the Training Division and the Medical Director see the\n",
+  "   record under the caution. Both are the server's own words, in a red note. */\n",
+  "function k1NoticeHtml_(text, name){\n",
+  "  return '<div class=\"note n-stop\" data-k1=\"notice\" role=\"alert\"><b>'+\n",
+  "    (name ? esc(name)+' &middot; ' : '')+'Record held back</b>'+esc(text||'')+'</div>';\n",
+  "}\n",
+  "function k1CautionHtml_(text){\n",
+  "  return text ? '<div class=\"note n-stop\" data-k1=\"caution\" role=\"alert\"><b>Two people, on",
+  "e name</b>'+\n",
+  "    esc(text)+'</div>' : '';\n",
+  "}\n",
   "function paintTrainee(d){\n",
   "  if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+\n",
   "    '<div class=\"note n-stop\"><b>Not found</b>'+esc(d.error)+'</div>');\n",
+  "  if (d.ambiguous) return paint(hero('My Line', d.name, '')+noticeRow(d.warnings)+k1Notice",
+  "Html_(d.notice));\n",
   "  var h = hero('My Line', d.name,\n",
   "    lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));\n",
   "  h += noticeRow(d.warnings);\n",
@@ -14645,6 +15016,7 @@ var PORTAL_PAGE_HTML = [
   "  }\n",
   "  list.forEach(function(t){\n",
   "    var i = d.trainees.indexOf(t);\n",
+  "    if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }\n",
   "    var chip = t.urgency==='due'\n",
   "      ? '<span class=\"chip c-stop\">'+(t.daysSinceEval<0?'Never evaluated':(t.daysSinceEval",
   "+'d silent'))+'</span>'\n",
@@ -14717,6 +15089,8 @@ var PORTAL_PAGE_HTML = [
   "        p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;\n",
   "        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];\n",
   "        if (d.clearance) p.clearance = d.clearance;\n",
+  "        if (d.caution != null) p.caution = d.caution;\n",
+  "        if (d.ambiguous) { p.ambiguous = true; p.notice = d.notice || p.notice; }\n",
   "        if (d.releaseReady != null) p.releaseReady = d.releaseReady;\n",
   "        if (d.phase4 != null) p.phase4 = d.phase4;\n",
   "        p.detailError = '';\n",
@@ -14747,6 +15121,9 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "function paintTraineeSheet(){\n",
   "  var t = S.ctx || {};\n",
+  "  if (t.ambiguous) return paint(hero('Tonight', t.name, '')+\n",
+  "    '<button class=\"back\" onclick=\"S.screen=\\'main\\';render()\">&larr; Back to Tonight</but",
+  "ton>'+k1NoticeHtml_(t.notice));\n",
   "  var h = hero('Tonight', t.name,\n",
   "    lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+\n",
   "    '<button class=\"back\" onclick=\"S.screen=\\'main\\';render()\">&larr; Back to Tonight</but",
@@ -15469,6 +15846,7 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero('Trainee record', t.name,\n",
   "    lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+\n",
   "    '<button class=\"back\" onclick=\"S.screen=\\'main\\';render()\">&larr; Back</button>';\n",
+  "  h += k1CautionHtml_(t.caution);\n",
   "\n",
   "  if (!t.detailLoaded){\n",
   "    h += t.detailError ? detailErrorHtml(t)\n",
@@ -16549,6 +16927,8 @@ var PORTAL_PAGE_HTML = [
   "t move.</p>';\n",
   "    h += '<div class=\"strip\">';\n",
   "    d.trainees.forEach(function(t){\n",
+  "      if (t.ambiguous) return;                       // rule K1: the notice below, not a t",
+  "ile\n",
   "      h += '<div class=\"tile '+(t.urgency||'')+'\">'+\n",
   "           '<div class=\"h\">'+esc(t.name)+'</div>'+\n",
   "           '<div class=\"m\">'+esc(t.phase||'')+' &middot; '+esc(short(t.fto,18)||'no FTO')+",
@@ -16561,6 +16941,7 @@ var PORTAL_PAGE_HTML = [
   "    h += '</div>';\n",
   "    h += sec('Everyone', d.trainees.length);\n",
   "    d.trainees.forEach(function(t){\n",
+  "      if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }\n",
   "      h += '<div class=\"card\"'+spine(t.urgency||'')+'>'+\n",
   "        '<div class=\"hd\"><span class=\"h\">'+esc(t.name)+'</span>'+lvlChip(t.levelKey,t.leve",
   "l)+'</div>'+\n",
@@ -16636,6 +17017,8 @@ var PORTAL_PAGE_HTML = [
   "      : '<div class=\"note n-ok\"><b>None open</b>No urgent concern is open.</div>';\n",
   "  }\n",
   "  cases.forEach(function(c){\n",
+  "    h += k1CautionHtml_(c.caution);                  // rule K1: above the concern it is a",
+  "bout\n",
   "    var inner = '<span class=\"bd\">'+\n",
   "      '<span class=\"hd\"><span class=\"h\">'+esc(c.trainee)+'</span>'+\n",
   "      (c.category ? '<span class=\"chip c-pmd\">'+esc(c.category)+'</span>' : '')+'</span>'+",
@@ -16683,7 +17066,8 @@ var PORTAL_PAGE_HTML = [
   "/span>'\n",
   "                    : '<span class=\"chip c-mute\">No due date</span>');\n",
   "  // Red only when the window has passed, amber inside its last day.\n",
-  "  var h = '<div class=\"card\"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+\n",
+  "  var h = k1CautionHtml_(x.caution)+'<div class=\"card\"'+spine(over ? 'due' : (soon ? 'soon",
+  "' : ''))+'>'+\n",
   "    '<div class=\"hd\"><span class=\"h\">'+esc(x.trainee)+'</span>'+clock+'</div>'+\n",
   "    '<div class=\"m\" style=\"color:var(--ink);font-weight:600;margin-top:5px\">'+esc(x.item)+",
   "'</div>'+\n",
@@ -17123,9 +17507,15 @@ var PORTAL_PAGE_HTML = [
   "back);\n",
   "\n",
   "  var r = c.rec;\n",
+  "  // Rule K1: the notice and nothing else - no count, no \"Nothing on file\".\n",
+  "  if (r.ambiguous && !r.sections.length && r.notice){\n",
+  "    return paint(hero('The whole record', r.name, '')+back+warningsHtml_(r.warnings)+k1Not",
+  "iceHtml_(r.notice));\n",
+  "  }\n",
   "  var h = hero('The whole record', r.name,\n",
   "    r.total+(r.total===1?' submission on file':' submissions on file')+\n",
   "    '. Nothing has been removed.') + back;\n",
+  "  h += k1CautionHtml_(r.caution);\n",
   "\n",
   "  if (r.partial) h += '<div class=\"note n-info\"><b>Part of the record</b>'+esc(r.scopeNote",
   ")+'</div>';\n",
@@ -17434,7 +17824,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b824e1ba';
+var PORTAL_BUILD = 'f2791292';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

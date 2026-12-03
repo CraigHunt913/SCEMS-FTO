@@ -162,15 +162,18 @@ function formLinksLiveV1_() {
 
 /** The published URL, cached. Falls back to the document URL, which resolves
  *  for anyone in the county domain, so a forms-scope failure costs prefill
- *  but never costs the link. */
+ *  but never costs the link. Only a published URL read from the form is
+ *  cached (v6 N2): the fallback is answered, not written to script
+ *  properties, so a moment when FormApp could not read the form is not
+ *  remembered as the answer. */
 function formUrlV1_(entry) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_URL_' + entry.key;
   var hit = props.getProperty(cacheKey);
   if (hit) return hit;
   var url = '';
-  try { url = FormApp.openById(entry.id).getPublishedUrl(); } catch (e) { url = ''; }
-  if (!url) url = 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
+  try { url = String(FormApp.openById(entry.id).getPublishedUrl() || '').trim(); } catch (e) { url = ''; }
+  if (!url) return 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
   try { props.setProperty(cacheKey, url); } catch (e) {}
   return url;
 }
@@ -178,8 +181,16 @@ function formUrlV1_(entry) {
 /** entry.NNN ids for the fields this portal knows how to prefill, cached.
  *  Discovery reads the form and builds an unsubmitted response to see which
  *  parameter carries which item. It never calls submit(). recheck (round 8b,
- *  warmFormCache): look again for the fields cached as null (not found, or the
- *  form could not be read then), keeping the ids already found. */
+ *  warmFormCache): look again for the fields cached as null (not found),
+ *  keeping the ids already found.
+ *
+ *  What is written to script properties (v6 N2): only a lookup that read the
+ *  form and found at least one id. A field the readable form has no item for
+ *  is kept as null beside them (so a page load does not open the form again
+ *  for it; warmFormCache looks again). A lookup that could not read the form,
+ *  a field whose matching item could not be probed, and a lookup that found
+ *  nothing at all are answered (as null) but not written, so the next load
+ *  looks again. */
 function formFieldsV1_(entry, recheck) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_FIELDS_' + entry.key;
@@ -189,37 +200,51 @@ function formFieldsV1_(entry, recheck) {
   var wanted = entry.prefill || {};
   // Round 8: a cache written before a field was added to entry.prefill is
   // topped up once for that field; the ids already cached are kept. A field
-  // looked for and not found is cached as null, so a page load does not look
-  // for it again; warmFormCache (recheck) does.
+  // looked for on a readable form and not found is cached as null, so a page
+  // load does not look for it again; warmFormCache (recheck) does.
   var todo = Object.keys(wanted).filter(function (field) {
     return !cached || !(field in cached) || (recheck && !cached[field]);
   });
   if (cached && !todo.length) return cached;
 
-  var map = cached || {};
+  var map = {};
+  if (cached) Object.keys(cached).forEach(function (k) { map[k] = cached[k]; });
+  var read = false;
   try {
     var form = FormApp.openById(entry.id);
     var items = form.getItems();
+    read = true;
     todo.forEach(function (field) {
-      var re = wanted[field];
+      var re = wanted[field], why = { failed: false }, found = null;
       for (var i = 0; i < items.length; i++) {
-        var found = probeItemV1_(form, items[i], re);
-        if (found) { map[field] = found; break; }
+        found = probeItemV1_(form, items[i], re, why);
+        if (found) break;
       }
+      if (found) map[field] = found;
+      else if (!why.failed) map[field] = null;     // the readable form has no such item
     });
-  } catch (e) { if (!cached) map = {}; }
-  todo.forEach(function (field) { if (!(field in map)) map[field] = null; });
+  } catch (e) { read = false; }
 
-  try { props.setProperty(cacheKey, JSON.stringify(map)); } catch (e) {}
-  return map;
+  if (read) {
+    var anyId = Object.keys(map).some(function (k) { return !!map[k]; });
+    var json = JSON.stringify(map);
+    if (anyId && json !== hit) {
+      try { props.setProperty(cacheKey, json); } catch (e) {}
+    }
+  }
+  var out = {};
+  Object.keys(map).forEach(function (k) { out[k] = map[k]; });
+  todo.forEach(function (field) { if (!(field in out)) out[field] = null; });
+  return out;
 }
 
 /** One item: does its title match, and if so what is its entry id?
  *  Text items prefill with anything. Choice items prefill only with a value
  *  the form already offers, so the choices come back with the id. */
-function probeItemV1_(form, item, re) {
+function probeItemV1_(form, item, re, why) {
+  var fail = function () { if (why) why.failed = true; return null; };   // v6 N2: not "not found"
   var title = '';
-  try { title = String(item.getTitle() || ''); } catch (e) { return null; }
+  try { title = String(item.getTitle() || ''); } catch (e) { return fail(); }
   if (!re.test(title)) return null;
 
   var type = String(item.getType());
@@ -240,12 +265,12 @@ function probeItemV1_(form, item, re) {
     } else {
       return null;
     }
-  } catch (e) { return null; }
+  } catch (e) { return fail(); }
 
   var url = '';
-  try { url = form.createResponse().withItemResponse(response).toPrefilledUrl(); } catch (e) { return null; }
+  try { url = String(form.createResponse().withItemResponse(response).toPrefilledUrl() || ''); } catch (e) { return fail(); }
   var m = url.match(/[?&](entry\.[0-9]+(?:_sentinel)?)=/);
-  if (!m) return null;
+  if (!m) return fail();
   return { id: m[1], type: type, choices: choices, title: title };
 }
 

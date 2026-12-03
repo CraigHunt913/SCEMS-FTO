@@ -30,7 +30,14 @@
  *  urgent concern, decision record) do not collect addresses either, but
  *  their answers go to 02/03/04/16, never to the skill evidence log, so a
  *  response-id match could never mark them processed and every one of them
- *  would show as waiting on the Division desk. */
+ *  would show as waiting on the Division desk.
+ *
+ *  Phase 3b I8 (tracker T-N2): the Training Decision Record's response tab is
+ *  never one of these, recognised by header (decisionResponseTabV1_) the way
+ *  the tracker recognises it. Its answers go to 16 DECISIONS RAW. When the
+ *  form collects email addresses, Google adds "Email Address" at column B; the
+ *  tab used to pass the Email Address test above, and every filing on it
+ *  showed as a waiting response on the Division Inbox. */
 function formResponseTabsV1_() {
   var out = [];
   var book = targetBookV1_();
@@ -49,6 +56,7 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
+    if (decisionResponseTabV1_({ name: name, headers: headers })) return;   // I8: with or without Email Address
     var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
     if (!hasEmail && !skillsResponseTabV1_({ name: name, headers: headers })) return;
 
@@ -257,6 +265,14 @@ function ensureFormReviewsLogV1_() {
  * The Form Responses tab is untouched. Tracker ingest remains separate.
  */
 function reviewFormResponseV1(tabName, sheetRow, reason) {
+  // Phase 3b I4: under the portal lock, so the "already cleared?" check and
+  // the append are one step (a second tab cannot write a second review row).
+  return withPortalWriteLockV1_(function () {
+    return reviewFormResponseUnlockedV1_(tabName, sheetRow, reason);
+  });
+}
+
+function reviewFormResponseUnlockedV1_(tabName, sheetRow, reason) {
   requireWritableV1_('review a form response');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -297,6 +313,19 @@ function reviewFormResponseV1(tabName, sheetRow, reason) {
   auditRequiredV1_('FORM RESPONSE REVIEWED', viewer.email, tab + ' | row ' + row + ' | ' + why.slice(0, 100),
     'The review of ' + tab + ' row ' + row + ' was recorded.');
   return { ok: true, message: 'Cleared from Waiting on you. The form-response tab is unchanged.' };
+}
+
+/** Phase 3b I8. The Training Decision Record's response tab, by header, as
+ *  the tracker reads it (classifySheetEventV20_1_ / decisionColsV20_8_ since
+ *  T-N2): a "Filed by" question on row 1, found by name wherever it sits,
+ *  compared trimmed, upper-cased and with inner whitespace collapsed. Its
+ *  live header is Timestamp, Filed by, Your role, Trainee, Item type,
+ *  Decision, Rationale, Effective date; with email collection on, Email
+ *  Address sits at B and Filed by at C. No other form asks "Filed by". */
+function decisionResponseTabV1_(tab) {
+  return (tab.headers || []).some(function (h) {
+    return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase() === 'FILED BY';
+  });
 }
 
 /** Skills-grid response tabs tend to carry many skill/stage columns. */

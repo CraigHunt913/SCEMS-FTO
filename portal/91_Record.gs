@@ -38,6 +38,7 @@ function flushPortalWritesV1_() {
  *  shared rule V): { trainee, skill, skillId, requestId, requested }. */
 function approveSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfQueueTraineeAmbiguousV1_(row, requestId);   // rule K1 (Phase 3b I1)
     return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);
   });
 }
@@ -45,8 +46,29 @@ function approveSignoffV1(row, reason, requestId, expect) {
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfQueueTraineeAmbiguousV1_(row, requestId);   // rule K1 (Phase 3b I1)
     return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);
   });
+}
+
+/** Rule K1 for a sign-off decision: the trainee named on the open queue row
+ *  (by REQUEST ID, else by row) is on more than one active master row. Only
+ *  for the Training Division: anyone else is refused by the decision path in
+ *  its own words. A request not found here is left to the decision path. */
+function refuseIfQueueTraineeAmbiguousV1_(row, requestId) {
+  if (resolveViewerV1_(whoIsVisitingV1_()).role !== PORTAL.ROLE.DIVISION) return;
+  var rid = String(requestId == null ? '' : requestId).trim(), n = Number(row), hit = null;
+  openQueueV1_().forEach(function (q) {
+    if (!hit && !q.from && rid && q.requestId === rid) hit = q;
+  });
+  if (!hit) openQueueV1_().forEach(function (q) { if (!hit && !q.from && q.row === n) hit = q; });
+  if (hit) refuseIfTraineeAmbiguousV1_(hit.trainee);
+}
+
+/** Rule K1 for a write keyed by a trainee name, for the Training Division. */
+function refuseIfDivisionTraineeAmbiguousV1_(name) {
+  if (resolveViewerV1_(whoIsVisitingV1_()).role !== PORTAL.ROLE.DIVISION) return;
+  refuseIfTraineeAmbiguousV1_(name);
 }
 
 /* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
@@ -415,6 +437,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  *  Approve as override; an older page sends nothing (signoffGateIntentV1_). */
 function acceptSkillV1(traineeName, skillId, skillName, reason, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfDivisionTraineeAmbiguousV1_(traineeName);   // rule K1 (Phase 3b I1)
     return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect);
   });
 }
@@ -1092,6 +1115,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   if (text.length < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
+  refuseIfTraineeAmbiguousV1_(who);     // rule K1: two active rows of the name, nothing is written
 
   var rec = null;
   try {
@@ -1209,6 +1233,8 @@ function assignFtoUnlockedV1_(traineeName, ftoName) {
   var fto = String(ftoName || '').trim();
   if (!trainee) throw new Error('Pick a trainee.');
   if (!fto) throw new Error('Pick a training officer.');
+  // Rule K1, before anything is written (the plan property included).
+  refuseIfTraineeAmbiguousV1_(trainee);
 
   PropertiesService.getScriptProperties()
     .setProperty(PORTAL_ASSIGN_PROPERTY, trainee + ' -> ' + fto);

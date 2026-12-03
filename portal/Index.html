@@ -795,9 +795,22 @@ function clockHtml(hoursLeft, pct){
     '<div class="nums"><b style="color:'+color+'">'+esc(String(hoursLeft))+'</b><span>hrs</span></div></div>';
 }
 
+/* Rule K1 (Phase 3b I1): a name on more than one active 01 TRAINEE MASTER
+   row. The trainee, an FTO and a supervisor see the notice and nothing of
+   either enrolment; the Training Division and the Medical Director see the
+   record under the caution. Both are the server's own words, in a red note. */
+function k1NoticeHtml_(text, name){
+  return '<div class="note n-stop" data-k1="notice" role="alert"><b>'+
+    (name ? esc(name)+' &middot; ' : '')+'Record held back</b>'+esc(text||'')+'</div>';
+}
+function k1CautionHtml_(text){
+  return text ? '<div class="note n-stop" data-k1="caution" role="alert"><b>Two people, one name</b>'+
+    esc(text)+'</div>' : '';
+}
 function paintTrainee(d){
   if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+
     '<div class="note n-stop"><b>Not found</b>'+esc(d.error)+'</div>');
+  if (d.ambiguous) return paint(hero('My Line', d.name, '')+noticeRow(d.warnings)+k1NoticeHtml_(d.notice));
   var h = hero('My Line', d.name,
     lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));
   h += noticeRow(d.warnings);
@@ -1058,6 +1071,7 @@ function paintFto(d){
   }
   list.forEach(function(t){
     var i = d.trainees.indexOf(t);
+    if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }
     var chip = t.urgency==='due'
       ? '<span class="chip c-stop">'+(t.daysSinceEval<0?'Never evaluated':(t.daysSinceEval+'d silent'))+'</span>'
       : (t.urgency==='soon' ? '<span class="chip c-warn">Due soon</span>' : '');
@@ -1122,6 +1136,8 @@ function loadPersonDetail_(name, screen){
         p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
         p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];
         if (d.clearance) p.clearance = d.clearance;
+        if (d.caution != null) p.caution = d.caution;
+        if (d.ambiguous) { p.ambiguous = true; p.notice = d.notice || p.notice; }
         if (d.releaseReady != null) p.releaseReady = d.releaseReady;
         if (d.phase4 != null) p.phase4 = d.phase4;
         p.detailError = '';
@@ -1151,6 +1167,8 @@ function detailErrorHtml(t){
 }
 function paintTraineeSheet(){
   var t = S.ctx || {};
+  if (t.ambiguous) return paint(hero('Tonight', t.name, '')+
+    '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back to Tonight</button>'+k1NoticeHtml_(t.notice));
   var h = hero('Tonight', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back to Tonight</button>';
@@ -1788,6 +1806,7 @@ function paintPersonSheet(){
   var h = hero('Trainee record', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
+  h += k1CautionHtml_(t.caution);
 
   if (!t.detailLoaded){
     h += t.detailError ? detailErrorHtml(t)
@@ -2751,6 +2770,7 @@ function paintSupervisor(d){
     h += '<p class="sub">Swipe the strip. Red wants a look tonight. Tap a name for the next move.</p>';
     h += '<div class="strip">';
     d.trainees.forEach(function(t){
+      if (t.ambiguous) return;                       // rule K1: the notice below, not a tile
       h += '<div class="tile '+(t.urgency||'')+'">'+
            '<div class="h">'+esc(t.name)+'</div>'+
            '<div class="m">'+esc(t.phase||'')+' &middot; '+esc(short(t.fto,18)||'no FTO')+'</div>'+
@@ -2761,6 +2781,7 @@ function paintSupervisor(d){
     h += '</div>';
     h += sec('Everyone', d.trainees.length);
     d.trainees.forEach(function(t){
+      if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }
       h += '<div class="card"'+spine(t.urgency||'')+'>'+
         '<div class="hd"><span class="h">'+esc(t.name)+'</span>'+lvlChip(t.levelKey,t.level)+'</div>'+
         '<div class="m">'+esc(t.phase)+' &middot; '+esc(t.fto||'no FTO')+
@@ -2823,6 +2844,7 @@ function paintMedical(d){
       : '<div class="note n-ok"><b>None open</b>No urgent concern is open.</div>';
   }
   cases.forEach(function(c){
+    h += k1CautionHtml_(c.caution);                  // rule K1: above the concern it is about
     var inner = '<span class="bd">'+
       '<span class="hd"><span class="h">'+esc(c.trainee)+'</span>'+
       (c.category ? '<span class="chip c-pmd">'+esc(c.category)+'</span>' : '')+'</span>'+
@@ -2860,7 +2882,7 @@ function mdDecisionCard(x){
     : (hrs !== null ? '<span class="chip '+(soon ? 'c-warn' : 'c-mute')+'">'+hrs+' h left</span>'
                     : '<span class="chip c-mute">No due date</span>');
   // Red only when the window has passed, amber inside its last day.
-  var h = '<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
+  var h = k1CautionHtml_(x.caution)+'<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
     '<div class="hd"><span class="h">'+esc(x.trainee)+'</span>'+clock+'</div>'+
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
     '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>';
@@ -3252,9 +3274,14 @@ function paintRecord(){
   if (!c.rec) return paint(hero('The whole record', c.name, 'Reading the record&hellip;')+back);
 
   var r = c.rec;
+  // Rule K1: the notice and nothing else - no count, no "Nothing on file".
+  if (r.ambiguous && !r.sections.length && r.notice){
+    return paint(hero('The whole record', r.name, '')+back+warningsHtml_(r.warnings)+k1NoticeHtml_(r.notice));
+  }
   var h = hero('The whole record', r.name,
     r.total+(r.total===1?' submission on file':' submissions on file')+
     '. Nothing has been removed.') + back;
+  h += k1CautionHtml_(r.caution);
 
   if (r.partial) h += '<div class="note n-info"><b>Part of the record</b>'+esc(r.scopeNote)+'</div>';
   // A listed other spreadsheet left out of this record (D11) is said here too.

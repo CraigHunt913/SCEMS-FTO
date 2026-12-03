@@ -147,15 +147,27 @@ function requireLocalRowV1_(t, row, what) {
 
 /** Trainee acknowledges a coaching note. */
 function ackCoachingV1(row) {
+  // Phase 3b I4: under the portal lock, so the "already acknowledged?" check
+  // and the write are one step (a second tab or a retry writes nothing).
+  return withPortalWriteLockV1_(function () { return ackCoachingUnlockedV1_(row); });
+}
+
+function ackCoachingUnlockedV1_(row) {
   requireWritableV1_('acknowledge a coaching note');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only the trainee may acknowledge their own coaching.');
+  refuseIfTraineeAmbiguousV1_(viewer.traineeName);     // rule K1
   var t = readTabV1_(PORTAL.TAB.COACHING);
   if (!t.ok) throw new Error('No coaching log.');
   var r = requireLocalRowV1_(t, row, 'acknowledge that coaching note');
   var idx = r - t.firstDataRow;
   if (normNameV1_(t.rows[idx][t.col['TRAINEE']]) !== normNameV1_(viewer.traineeName)) {
     throw new Error('That coaching note belongs to someone else.');
+  }
+  // Rule W: acknowledged already (a retry, a second tab): nothing is written.
+  if (t.col['ACKNOWLEDGED'] !== undefined &&
+      String(t.rows[idx][t.col['ACKNOWLEDGED']] == null ? '' : t.rows[idx][t.col['ACKNOWLEDGED']]).trim().toUpperCase() === 'YES') {
+    return alreadySavedV1_('That acknowledgement');
   }
   t.sheet.getRange(r, t.col['ACKNOWLEDGED'] + 1).setValue('YES');
   forgetTabsV1_();
@@ -191,6 +203,7 @@ function submitReflectionUnlockedV1_(answers, writeId) {
   requireStagingV1_('file a reflection from inside the portal');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only a trainee may file a reflection.');
+  refuseIfTraineeAmbiguousV1_(viewer.traineeName);     // rule K1
 
   var a = answers || {};
   // A reflection with nothing in it is not a reflection (C's D10). Refused
@@ -348,6 +361,7 @@ function acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId) {
     throw new Error('Say what you are doing about it. It goes on the record in your name, ' +
       'and an acknowledgment with nothing in it is how a problem gets buried.');
   }
+  refuseIfTraineeAmbiguousV1_(who);     // rule K1
 
   var made = ensureAckLogV1_();
   if (!made) {
@@ -422,10 +436,22 @@ function recordV1(traineeName) {
   var scope = recordScopeV1_(viewer, name);
   if (!scope) throw new Error('You are not able to open that record.');
 
+  // Rule K1 (Phase 3b I1): a name on more than one active master row. The
+  // trainee and an FTO get the notice and nothing joined by the name; the
+  // Training Division and the Medical Director get the record, under the caution.
+  var k = traineeK1V1_(name);
+  if (k.ambiguous && viewer.role !== PORTAL.ROLE.DIVISION && viewer.role !== PORTAL.ROLE.MEDICAL) {
+    auditV1_('RECORD OPENED', viewer.email, name + ' | K1 notice only');
+    return { name: name, ambiguous: true, notice: K1_NOTICE_V1, sections: [], timeline: [], total: 0,
+             duplicates: 0, partial: true, scopeNote: '', warnings: otherBookWarningsV1_() };
+  }
+
   var rec = recordForV1_(name, scope);
   rec.partial = scope.length < PORTAL_SOURCES.length;
   rec.scopeNote = rec.partial
     ? 'You are seeing only the parts of this record your role covers.' : '';
+  rec.ambiguous = k.ambiguous;
+  rec.caution = k1CautionV1_(k);
   // A listed other spreadsheet that was left out (trashed, cannot be opened,
   // a tab that failed to read) is said on this screen too, never by file id.
   rec.warnings = otherBookWarningsV1_();

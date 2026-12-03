@@ -21,6 +21,11 @@
  *                                                           # READY FOR VALIDATION (counts met): approval only as an override
  *   node staging/server.js --fresh --fixtures signoff-expired  # Intubation READY FOR VALIDATION with SIGN-OFF EXPIRED
  *                                                           # (a revalidation: the plain approval)
+ *   node staging/server.js --fresh --fixtures dup-names     # one name on two ACTIVE 01 rows (Kai Fern: the notice /
+ *                                                           # the caution, rule K1), a re-enrolment (Alex Bramble's
+ *                                                           # cleared row above the active one), a 19 row carrying
+ *                                                           # another trainee's PERSON ID, and a combined skills-log
+ *                                                           # response next to one written twice (Settle)
  *   POST /__staging/reset {fixtures:[..., 'gate-not-ready-now']}  # Intubation IN PROGRESS under an open page:
  *                                                           # a plain approval prepared there is refused as changed
  *   POST /__staging/queue {action:'insert-top'}             # a decided row at the top of 20 SKILL VALIDATION QUEUE:

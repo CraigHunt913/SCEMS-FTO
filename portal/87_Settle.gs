@@ -71,6 +71,15 @@ function settledDuplicateKeysV1_() {
  * @param {number=} keepRow required when KEEP_ROW
  */
 function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+  // Phase 3b I4: under the portal lock, like every other write, so the
+  // "already settled?" check and the append are one step: a second Division
+  // tab cannot pass the check while the first is still writing.
+  return withPortalWriteLockV1_(function () {
+    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle);
+  });
+}
+
+function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
   requireWritableV1_('settle a duplicate submission');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -88,6 +97,10 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   if (why.length < 8) {
     throw new Error('Type why. It goes on the permanent record in your name.');
   }
+
+  // Rule K1: a name on two active master rows cannot be settled until the
+  // Training Division corrects 01 TRAINEE MASTER.
+  refuseIfTraineeAmbiguousV1_(trainee);
 
   var id = settlementIdV1_(trainee, tab, key);
   if (settledDuplicateKeysV1_()[id]) {
@@ -174,7 +187,9 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
   if (!src) throw new Error('Unknown source tab ' + tab);
 
   var list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
-  var sides = list.filter(function (s) { return s.dupKey === key; });
+  // Only a group still raised is a pair: the rows of one combined response
+  // share a response id and are not one (I7).
+  var sides = list.filter(function (s) { return s.dupKey === key && s.possibleDuplicate; });
   if (sides.length < 2) {
     throw new Error('That pair is no longer flagged. Reload Settle.');
   }
@@ -184,11 +199,7 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
     tab: tab,
     source: src.title,
     dupKey: key,
-    why: String(key).indexOf('ID:') === 0
-      ? 'the SAME form response, written twice'
-      : (String(key).indexOf('DAY:') === 0
-          ? 'two of these for one day, and there should be one'
-          : 'identical in every field, same author, same day'),
+    why: dupWhyV1_(key),
     sides: sides.map(function (s) {
       return {
         row: s.row,

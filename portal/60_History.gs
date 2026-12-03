@@ -118,10 +118,24 @@ function submissionsFromV1_(source, norm) {
   var whenIdx = colIndexV1_(t, source.when);
   var byIdx   = colIndexV1_(t, source.by);
   var grpIdx  = colIndexV1_(t, source.groupBy);
+  // Phase 3b I3: a 19 SKILL EVIDENCE LOG row belongs to the person the tracker
+  // counts it for (computeSkillMatrixV20_8_): the 90 PERSON REGISTRY TRAINEE
+  // whose PERSON ID it carries (TYPE exactly 'TRAINEE', with a name, active or
+  // not), else the name in its TRAINEE cell.
+  var pidIdx = -1, byPid = null;
+  if (source.key === 'EVIDENCE') {
+    t.headers.forEach(function (h, ci) { if (pidIdx < 0 && /^person\s+id$/i.test(String(h || '').trim())) pidIdx = ci; });
+    if (pidIdx >= 0) byPid = evidenceTraineeByPersonIdV1_();
+  }
 
   var out = [];
   t.rows.forEach(function (r, i) {
-    if (normNameV1_(r[whoIdx]) !== norm) return;
+    var owner = normNameV1_(r[whoIdx]);
+    if (byPid) {
+      var pid = String(r[pidIdx] == null ? '' : r[pidIdx]).trim();
+      if (pid && byPid[pid]) owner = byPid[pid];
+    }
+    if (owner !== norm) return;
     var fields = [];
     t.headers.forEach(function (h, ci) {
       if (!h) return;
@@ -164,6 +178,13 @@ function submissionsFromV1_(source, norm) {
  *  the same submission only when that id matches. Two different submissions
  *  are two different events however alike they look.
  *
+ *  Phase 3b I7: one response id is not one row. The tracker writes a combined
+ *  skills log (40_skills.gs writeSkillEventsBatchV20_1_) as one 19 row per
+ *  skill tapped, per grid, times the reps typed, in one batch: each row has
+ *  its own EVENT ID and TIMESTAMP and the same SOURCE RESPONSE ID. So the key
+ *  is the response id AND the skill, and markCurrentV1_ raises a group only
+ *  when its rows came from more than one write (responseWritesV1_).
+ *
  *  Only where there is no id to go on does it fall back to content: same
  *  author, same day, every field identical. */
 function dupKeyV1_(s, oncePerDay) {
@@ -176,13 +197,8 @@ function dupKeyV1_(s, oncePerDay) {
     if (!day) return 'DAY:UNDATED:' + String(s.row);
     return 'DAY:' + (s.group || '') + '|' + day;
   }
-  var id = '';
-  (s.fields || []).forEach(function (f) {
-    if (!id && /^(source\s+)?response\s+id$/i.test(String(f.label))) {
-      id = String(f.value == null ? '' : f.value).trim();
-    }
-  });
-  if (id) return 'ID:' + id;
+  var id = responseIdOfV1_(s);
+  if (id) return 'ID:' + id + '|' + responseItemOfV1_(s);
 
   var parts = (s.fields || []).map(function (f) {
     return String(f.label).toLowerCase() + '=' +
@@ -192,19 +208,93 @@ function dupKeyV1_(s, oncePerDay) {
   return 'C:' + String(s.by || '').toLowerCase() + '|' + dayKeyV1_(s.when) + '|' + parts.join('|');
 }
 
+/** The value of the first field whose label matches, trimmed ('' if none). */
+function fieldValueOfV1_(s, re) {
+  var out = '';
+  (s.fields || []).forEach(function (f) {
+    if (!out && re.test(String(f.label))) out = String(f.value == null ? '' : f.value).trim();
+  });
+  return out;
+}
+/** The id of the form response a row was written from ('' if it has none). */
+function responseIdOfV1_(s) {
+  return fieldValueOfV1_(s, /^(source\s+)?response\s+id$/i);
+}
+/** Which item of a response a row is: its SKILL ID, else its skill (the
+ *  group), lower case. Two rows of one response with different items are two
+ *  parts of it, not two copies (I7). */
+function responseItemOfV1_(s) {
+  var id = fieldValueOfV1_(s, /^skill\s+id$/i);
+  return String(id || s.group || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Phase 3b I7: rows written in ONE batch are this close together. The
+ *  tracker builds every row of a response in one pass with no I/O between
+ *  rows; on the production export the largest gap between consecutive rows of
+ *  one response is 13 ms (the largest whole-response spread 21 ms). */
+var PORTAL_ONE_WRITE_GAP_MS_V1 = 1000;
+
+/** How many separate writes a group of rows with one response id and one
+ *  item came from. Reps of a skill on one response are one write: many rows,
+ *  their own EVENT IDs, TIMESTAMPs milliseconds apart. A second write of the
+ *  same response is seen as (a) a gap of more than a second between
+ *  consecutive TIMESTAMPs, or (b) one EVENT ID on two rows (a row copied).
+ *  Rows with no TIMESTAMP add no write of their own. */
+function responseWritesV1_(rows) {
+  var seenId = Object.create(null), copied = false;
+  rows.forEach(function (s) {
+    var e = fieldValueOfV1_(s, /^event\s+id$/i);
+    if (!e) return;
+    if (seenId[e]) copied = true;
+    seenId[e] = true;
+  });
+  var times = rows.map(function (s) {
+    return (s.when instanceof Date && !isNaN(s.when.getTime())) ? s.when.getTime() : null;
+  }).filter(function (t) { return t !== null; }).sort(function (a, b) { return a - b; });
+  var writes = times.length ? 1 : 0;
+  for (var i = 1; i < times.length; i++) {
+    if (times[i] - times[i - 1] > PORTAL_ONE_WRITE_GAP_MS_V1) writes++;
+  }
+  if (!writes && rows.length) writes = 1;
+  return copied ? Math.max(writes, 2) : writes;
+}
+
 /** Marks the newest of each group as current, everything else as earlier, and
  *  true duplicates as duplicates. Nothing is removed. */
 function markCurrentV1_(list, grouped, oncePerDay) {
-  var seen = {}, byKey = {};
+  var seen = Object.create(null), byKey = Object.create(null);
   list.forEach(function (s) {
     var g = grouped ? (s.group || '(unnamed)') : '*';
     s.current = !seen[g];
     seen[g] = true;
     s.dupKey = dupKeyV1_(s, oncePerDay);
-    byKey[s.dupKey] = (byKey[s.dupKey] || 0) + 1;
+    // A settlement filed before I7 is keyed by the response id alone; it still
+    // speaks for every row of that response (recordForV1_, duplicateSubmissionsV1_).
+    var rid = oncePerDay ? '' : responseIdOfV1_(s);
+    s.legacyDupKey = rid ? 'ID:' + rid : '';
+    (byKey[s.dupKey] = byKey[s.dupKey] || []).push(s);
   });
-  list.forEach(function (s) { s.possibleDuplicate = byKey[s.dupKey] > 1; });
+  Object.keys(byKey).forEach(function (k) {
+    var rows = byKey[k];
+    var dup = rows.length > 1 && (k.indexOf('ID:') !== 0 || responseWritesV1_(rows) > 1);
+    rows.forEach(function (s) { s.possibleDuplicate = dup; });
+  });
   return list;
+}
+
+/** Whether a flagged row's pair has been settled: under its key, or (I7)
+ *  under the response-id-only key a settlement before I7 was filed with. */
+function settledForV1_(settled, name, tab, s) {
+  if (settled[settlementIdV1_(name, tab, s.dupKey)]) return true;
+  return !!(s.legacyDupKey && settled[settlementIdV1_(name, tab, s.legacyDupKey)]);
+}
+
+/** Why Settle raises a key, in the words the Division reads. */
+function dupWhyV1_(key) {
+  var k = String(key);
+  if (k.indexOf('ID:') === 0) return 'the SAME form response, written twice';
+  if (k.indexOf('DAY:') === 0) return 'two of these for one day, and there should be one';
+  return 'identical in every field, same author, same day';
 }
 
 function whenTextV1_(d) {
@@ -227,7 +317,7 @@ function recordForV1_(name, only) {
 
     list.forEach(function (s) {
       if (!s.possibleDuplicate) return;
-      if (settled[settlementIdV1_(name, src.tab, s.dupKey)]) {
+      if (settledForV1_(settled, name, src.tab, s)) {
         s.possibleDuplicate = false;
         s.settledDuplicate = true;
       }
@@ -307,8 +397,13 @@ function recordScopeV1_(viewer, name) {
     return normNameV1_(viewer.traineeName) === norm ? all : null;
   }
   if (viewer.role === PORTAL.ROLE.FTO) {
-    var mine = traineesV1_().filter(function (t) {
-      return sameNameV1_(t.fto, viewer.name) && t.norm === norm; });
+    // Phase 3b I2: only through the row rule K1 picks. With one active row of
+    // the name, a cleared or closed row naming this officer grants nothing;
+    // with none, any row of the name (as before); with more than one, any
+    // active row (and the record is then the K1 notice only, recordV1).
+    var k = traineeK1V1_(name);
+    var through = k.ambiguous ? k.active : (k.rec ? [k.rec] : k.rows);
+    var mine = through.filter(function (t) { return sameNameV1_(t.fto, viewer.name); });
     return mine.length ? all : null;
   }
   if (viewer.role === PORTAL.ROLE.MEDICAL) {
@@ -337,26 +432,27 @@ function recordScopeV1_(viewer, name) {
 function duplicateSubmissionsV1_() {
   var settled = settledDuplicateKeysV1_();
   var out = [];
+  // One name, one look: a name on two active rows (K1) is read once, not once
+  // per row - its records cannot be told apart, so listing them twice adds nothing.
+  var done = Object.create(null);
   traineesV1_().filter(function (t) { return !t.closed; }).forEach(function (t) {
+    if (done[t.norm]) return;
+    done[t.norm] = true;
     PORTAL_SOURCES.forEach(function (src) {
       var list = markCurrentV1_(submissionsFromV1_(src, t.norm), !!src.groupBy, !!src.oncePerDay);
-      var byDay = {};
+      var byKey = Object.create(null);
       list.forEach(function (s) {
         if (!s.possibleDuplicate) return;
+        if (settledForV1_(settled, t.name, src.tab, s)) return;
         var k = s.dupKey;
-        (byDay[k] = byDay[k] || []).push(s);
+        (byKey[k] = byKey[k] || []).push(s);
       });
-      Object.keys(byDay).forEach(function (k) {
-        if (settled[settlementIdV1_(t.name, src.tab, k)]) return;
-        var pair = byDay[k];
+      Object.keys(byKey).forEach(function (k) {
+        var pair = byKey[k];
         out.push({
           trainee: t.name, source: src.title, tab: src.tab, dupKey: k,
           group: pair[0].group || '', when: whenTextV1_(pair[0].when),
-          why: String(k).indexOf('ID:') === 0
-            ? 'the SAME form response, written twice'
-            : (String(k).indexOf('DAY:') === 0
-                ? 'two of these for one day, and there should be one'
-                : 'identical in every field, same author, same day'),
+          why: dupWhyV1_(k),
           count: pair.length, rows: pair.map(function (s) { return s.row; })
         });
       });

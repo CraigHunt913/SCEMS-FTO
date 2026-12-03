@@ -38,6 +38,7 @@ node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00 --fixtures prod
 node staging/server.js --fresh --fixtures prod-shift               # no SHIFT on 01; each FTO's SHIFT on 22 (rule S)
 node staging/server.js --fresh --fixtures archive                  # 17 TRAINEE ARCHIVE for the Division's Archived list
 node staging/server.js --fresh --fixtures other-book               # a second synthetic book in PORTAL_OTHER_SPREADSHEET_IDS
+node staging/server.js --fresh --fixtures dup-names                # two people, one name; a re-enrolment; PERSON ID on 19
 node staging/server.js --fresh --book trashed                       # the tracker in the Drive trash
 node staging/server.js --source onefile   # run portal/SCEMS_PORTAL_ONE_FILE.gs instead of the split files
 
@@ -128,6 +129,27 @@ synthetic book, and nothing else:
      after his Advancement review was raised) and closes that review on 12,
      so a two-key release can be walked to the end. The walkthrough also
      clears Priya Okafor, an Advanced EMT, on the Division key alone.
+   - `dup-names` is a name that picks more than one row of `01 TRAINEE
+     MASTER` (post-3b addendum, rule K1). Alex Bramble is re-enrolled: a
+     Cleared / Independent row (Marcus Vane, Phase 4, shift B) sits ABOVE his
+     active row, and every screen and write uses the one active row (Dana
+     Whitlock, Phase 3, shift A); Marcus Vane is not his officer through the
+     cleared row. Kai Fern is two people on two ACTIVE rows (an EMT with Dana
+     Whitlock on A shift, `kai.fern.one@staging.invalid`; a Paramedic with
+     Marcus Vane on B shift, `kai.fern.two@staging.invalid`), with a record
+     under the shared name on `02` (one evaluation from each officer, the same
+     day), `03`, `04` and `PORTAL COACHING`. Both Kai Ferns, both officers and
+     both supervisors get a red "Record held back" notice and nothing of
+     either enrolment; the Training Division and the Medical Director get the
+     record under a red "Two people, one name" caution; every write keyed by
+     the name is refused ("More than one active trainee row matches this
+     name. ...") and writes nothing. `19 SKILL EVIDENCE LOG` gains a `PERSON
+     ID` column and `90 PERSON REGISTRY` two TRAINEE rows: one 19 row says
+     TRAINEE Jamie Rivers but carries Theo Marsh's PERSON ID, and it is
+     Theo's, as the tracker counts it. On 19, one combined skills-log
+     response (three skills for Alex Bramble written in one batch) is not on
+     the Inbox Settle list, and one response written twice (the same
+     Tourniquet row again ten minutes later) is.
 
 ### Test identities
 
@@ -139,6 +161,7 @@ synthetic book, and nothing else:
 | Supervisor (A shift) | `supervisor.a@staging.invalid` | SUPERVISOR |
 | Medical Director | `medical.director@staging.invalid` | MEDICAL_DIRECTOR |
 | Trainee — Alex Bramble / Sam Ledger, FTO — Marcus Vane, Supervisor (B shift) | `…@staging.invalid` | as named |
+| Trainee — Kai Fern #1 / #2 (dup-names fixture) | `kai.fern.one@staging.invalid`, `kai.fern.two@staging.invalid` | TRAINEE under `dup-names`; NONE without it |
 | Unrecognised account | `stranger@staging.invalid` | NONE |
 | Google does not name the visitor | (empty) | NONE |
 
