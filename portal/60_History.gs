@@ -187,7 +187,7 @@ function submissionsFromV1_(source, norm) {
  *
  *  Only where there is no id to go on does it fall back to content: same
  *  author, same day, every field identical. */
-function dupKeyV1_(s, oncePerDay) {
+function dupKeyV1_(s, oncePerDay, byName) {
   // Some things happen once. An evaluation covers a shift, so two of them for
   // one shift is a correction and worth raising whatever they say. Skill
   // evidence is the opposite: three reps across one shift is three events.
@@ -198,7 +198,7 @@ function dupKeyV1_(s, oncePerDay) {
     return 'DAY:' + (s.group || '') + '|' + day;
   }
   var id = responseIdOfV1_(s);
-  if (id) return 'ID:' + id + '|' + responseItemOfV1_(s);
+  if (id) return 'ID:' + id + '|' + (byName ? responseSkillNameOfV1_(s) : responseItemOfV1_(s));
 
   var parts = (s.fields || []).map(function (f) {
     return String(f.label).toLowerCase() + '=' +
@@ -227,6 +227,13 @@ function responseItemOfV1_(s) {
   var id = fieldValueOfV1_(s, /^skill\s+id$/i);
   return String(id || s.group || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
+/** The skill a row records, by name (normNameV1_), for a response whose rows
+ *  of that skill do not all carry a SKILL ID (PR6, review RV3BI-L2): keyed by
+ *  id on one side and by name on the other, one skill was two keys and a
+ *  second write of it was never raised. */
+function responseSkillNameOfV1_(s) {
+  return normNameV1_(s.group || '');
+}
 
 /** Phase 3b I7: rows written in ONE batch are this close together. The
  *  tracker builds every row of a response in one pass with no I/O between
@@ -241,6 +248,11 @@ var PORTAL_ONE_WRITE_GAP_MS_V1 = 1000;
  *  consecutive TIMESTAMPs, or (b) one EVENT ID on two rows (a row copied).
  *  Rows with no TIMESTAMP add no write of their own. */
 function responseWritesV1_(rows) {
+  // PR6 (review RV3BI-L2): time tells writes apart only when every row has a
+  // TIMESTAMP. A group with an undated row cannot be told from reps of one
+  // write, so it is raised, as it was before I7.
+  var undated = rows.some(function (s) { return !(s.when instanceof Date && !isNaN(s.when.getTime())); });
+  if (rows.length > 1 && undated) return 2;
   var seenId = Object.create(null), copied = false;
   rows.forEach(function (s) {
     var e = fieldValueOfV1_(s, /^event\s+id$/i);
@@ -263,11 +275,25 @@ function responseWritesV1_(rows) {
  *  true duplicates as duplicates. Nothing is removed. */
 function markCurrentV1_(list, grouped, oncePerDay) {
   var seen = Object.create(null), byKey = Object.create(null);
+  // PR6 (review RV3BI-L2): the skills (by name) of each response that have a
+  // row with no SKILL ID; every row of such a skill in that response is keyed
+  // by the skill's name, so one skill is one key.
+  var blankId = Object.create(null);   // no prototype (P11)
+  if (!oncePerDay) {
+    list.forEach(function (s) {
+      var rid = responseIdOfV1_(s);
+      if (rid && !fieldValueOfV1_(s, /^skill\s+id$/i)) blankId[rid + '|' + responseSkillNameOfV1_(s)] = true;
+    });
+  }
   list.forEach(function (s) {
     var g = grouped ? (s.group || '(unnamed)') : '*';
     s.current = !seen[g];
     seen[g] = true;
-    s.dupKey = dupKeyV1_(s, oncePerDay);
+    var rid0 = oncePerDay ? '' : responseIdOfV1_(s);
+    var byName = !!(rid0 && blankId[rid0 + '|' + responseSkillNameOfV1_(s)]);
+    s.dupKey = dupKeyV1_(s, oncePerDay, byName);
+    // A settlement filed under the key this row had before (by SKILL ID) still counts.
+    s.altDupKey = byName ? dupKeyV1_(s, oncePerDay, false) : '';
     // A settlement filed before I7 is keyed by the response id alone; it still
     // speaks for every row of that response (recordForV1_, duplicateSubmissionsV1_).
     var rid = oncePerDay ? '' : responseIdOfV1_(s);
@@ -286,6 +312,7 @@ function markCurrentV1_(list, grouped, oncePerDay) {
  *  under the response-id-only key a settlement before I7 was filed with. */
 function settledForV1_(settled, name, tab, s) {
   if (settled[settlementIdV1_(name, tab, s.dupKey)]) return true;
+  if (s.altDupKey && s.altDupKey !== s.dupKey && settled[settlementIdV1_(name, tab, s.altDupKey)]) return true;
   return !!(s.legacyDupKey && settled[settlementIdV1_(name, tab, s.legacyDupKey)]);
 }
 

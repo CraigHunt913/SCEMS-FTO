@@ -9,6 +9,10 @@
 //   L1    for a name on two active rows, the Division person sheet reads
 //         clearance, Phase 4, release readiness and forms from the row it was
 //         opened from, and says which row ("... below are row N's").
+//   L2    (conservative part) a group of one response and one skill with an
+//         undated row is raised as before I7; a skill whose rows do not all
+//         carry a SKILL ID is keyed by its name. The 1 s window is unchanged
+//         (policy question P64).
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -51,6 +55,7 @@ const PAGE = BUILD === 'onefile'
   ? new Function(fs.readFileSync(ONE, 'utf8') + '\nreturn PORTAL_PAGE_HTML;')()
   : fs.readFileSync(path.join(PORTAL_DIR, 'Index.html'), 'utf8');
 
+const GE = require(path.join(ROOT, 'staging/core/gas-emulator.js'));
 const T0 = '2026-08-19T10:00:00-04:00';
 const DIV = PR.identityByKey('division').email;
 const REASON = 'Synthetic probe: program requirements reviewed with the officer.';
@@ -290,6 +295,101 @@ section('L1  two active rows: the Division person sheet is the row it was opened
   ok(!/Not ready for the truck yet/.test(h9) && /Phase 2/.test(h9) && hasNote(h9, R9),
      'its sheet: no Phase 4 block, and its own row note');
   ok(p.api.BOOT.data.people[e10.i].phase4 === true, 'and the Phase 4 entry still reads Phase 4');
+}
+
+/* ---------------- 19 SKILL EVIDENCE LOG with the tracker's header, probe rows only ---------------- */
+const EV_TAB = '19 SKILL EVIDENCE LOG';
+const H19 = ['EVENT ID', 'TIMESTAMP', 'SHIFT DATE', 'TRAINEE', 'LEVEL AT EVENT', 'PHASE', 'FTO', 'SKILL ID', 'DOMAIN', 'SKILL',
+  'CONTEXT', 'STAGE', 'OUTCOME', 'PROMPTING', 'CALL / SCENARIO REF', 'EVIDENCE NOTE', 'SOURCE FORM', 'SOURCE ROW',
+  'VALIDATION RESULT', 'ATTESTATION', 'SOURCE FORM ID', 'SOURCE RESPONSE ID', 'WRITER VERSION', 'PERSON ID', 'ASSIGNMENT ID'];
+const AT = (hh, mm, ss, ms) => new GE.RealDate(+GE.zonedToUtc(2026, 8, 17, hh, mm, ss || 0, GE.DEFAULT_TZ) + (ms || 0));
+let evSeq = 0;
+function evWorld() {
+  const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+  PR.seedStaging(rt, { clock: T0, fixtures: [] });
+  const ev = tab(rt, EV_TAB);
+  ev.grid = ev.grid.slice(0, 3).concat([H19.slice()]);
+  return rt;
+}
+function write19(rt, o) {
+  const r = Object.assign({ 'EVENT ID': 'STG-SE-' + (++evSeq), 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock',
+    'CONTEXT': 'Skills lab', 'STAGE': 'P', 'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED',
+    'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+  const ev = tab(rt, EV_TAB);
+  ev.grid.push(H19.map(h => (r[h] === undefined ? '' : r[h])));
+  return ev.grid.length;
+}
+const evItems = rt => (val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || []).filter(d => d.tab === EV_TAB);
+function evFlagged(rt, rid) {
+  const rec = val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+  const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+  return sec.current.concat(sec.earlier).filter(x => x.possibleDuplicate &&
+    (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid)).map(x => x.row).sort((a, b) => a - b);
+}
+const ofRid = (items, rid) => items.filter(d => d.dupKey.indexOf(rid) >= 0);
+
+/* ================================================================== */
+section('L2  one response, one skill: an undated row is raised; a blank SKILL ID does not split the skill');
+/* ================================================================== */
+{
+  const CASES = [
+    ['D two rows with no TIMESTAMP, their own EVENT IDs', 'R-D', rt => [
+      write19(rt, { 'TIMESTAMP': '', 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-D' }),
+      write19(rt, { 'TIMESTAMP': '', 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-D' })], true],
+    ['E two identical rows with no TIMESTAMP and no EVENT ID', 'R-E', rt => [
+      write19(rt, { 'EVENT ID': '', 'TIMESTAMP': '', 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-E' }),
+      write19(rt, { 'EVENT ID': '', 'TIMESTAMP': '', 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-E' })], true],
+    ['F one dated row and one undated', 'R-F', rt => [
+      write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-F' }),
+      write19(rt, { 'TIMESTAMP': '', 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-F' })], true],
+    ['I the same skill written an hour apart, SKILL ID blank on one write', 'R-I', rt => [
+      write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': '', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-I' }),
+      write19(rt, { 'TIMESTAMP': AT(22, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': ' intubation ', 'SOURCE RESPONSE ID': 'R-I' })], true],
+    // Controls, unchanged.
+    ['A control: a double write ten minutes apart', 'R-A', rt => [
+      write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-A' }),
+      write19(rt, { 'TIMESTAMP': AT(21, 10, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-A' })], true],
+    ['B control: one EVENT ID on two rows', 'R-B', rt => [
+      write19(rt, { 'EVENT ID': 'STG-SE-X', 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-B' }),
+      write19(rt, { 'EVENT ID': 'STG-SE-X', 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-B' })], true],
+    ['H control: one combined response, three skills milliseconds apart', 'R-H', rt => (
+      ['SK-1', 'SK-2', 'SK-3'].forEach((k, i) => write19(rt, { 'TIMESTAMP': AT(21, 0, 0, i * 4), 'SKILL ID': k,
+        'SKILL': 'Skill ' + k, 'SOURCE RESPONSE ID': 'R-H' })), []), false],
+    ['H2 control: reps of one skill in one write, SKILL ID blank on every row', 'R-H2', rt => (
+      [0, 3].forEach(ms => write19(rt, { 'TIMESTAMP': AT(21, 0, 0, ms), 'SKILL ID': '', 'SKILL': 'Intubation',
+        'SOURCE RESPONSE ID': 'R-H2' })), []), false],
+    ['C the 1 s window is unchanged (P64): a second write 400 ms later is not raised', 'R-C', rt => (
+      [0, 400].forEach(ms => write19(rt, { 'TIMESTAMP': AT(21, 0, 0, ms), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation',
+        'SOURCE RESPONSE ID': 'R-C' })), []), false]
+  ];
+  CASES.forEach(([what, rid, make, raised]) => {
+    const rt = evWorld();
+    const rows = make(rt).sort((a, b) => a - b);
+    const items = ofRid(evItems(rt), rid);
+    const flagged = evFlagged(rt, rid);
+    if (raised) {
+      ok(items.length === 1 && items[0].count === 2 && J(items[0].rows.slice().sort((a, b) => a - b)) === J(rows) &&
+         J(flagged) === J(rows),
+         what + ': one Settle item with both rows, both flagged on the record (' +
+         J(items.map(d => [d.dupKey, d.count, d.rows])) + ' | flagged ' + J(flagged) + ')');
+    } else {
+      ok(items.length === 0 && flagged.length === 0, what + ': no Settle item, nothing flagged (' +
+         J(items.map(d => [d.dupKey, d.count])) + ' | flagged ' + J(flagged) + ')');
+    }
+  });
+  // Case I settles on its one key, and Settle stops raising it.
+  {
+    const rt = evWorld();
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': '', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-I' });
+    write19(rt, { 'TIMESTAMP': AT(22, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-I' });
+    const it = ofRid(evItems(rt), 'R-I')[0];
+    const det = it ? call(rt, DIV, 'duplicatePairDetailV1', ['Alex Bramble', EV_TAB, it.dupKey]) : { ok: false, error: { message: 'no item' } };
+    ok(det.ok && det.value.sides.length === 2, 'case I: the pair opens with both sides (' + (det.ok ? det.value.sides.length : errOf(det)) + ')');
+    const st = it ? call(rt, DIV, 'settleDuplicateV1', ['Alex Bramble', EV_TAB, it.dupKey, 'BOTH_STAND', REASON, '', 'Skill logged'])
+                  : { ok: false, error: { message: 'no item' } };
+    ok(st.ok && ofRid(evItems(rt), 'R-I').length === 0 && evFlagged(rt, 'R-I').length === 0,
+       'case I: settled once, off Settle and off the record flags (' + (st.ok ? st.value.message : errOf(st)) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
