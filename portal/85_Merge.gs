@@ -173,7 +173,8 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  book's programme status, or stop listing the book.
  *  JI23 (review JI10-REMEDY-STEERS-STALE-OR-EMPTY-COLUMN): when nothing lines
  *  up, "renames ... (do not add a new column)" only when that book's first
- *  status-like column (gap.like) is a known status label that holds values.
+ *  status-like column (gap.like) is a known status label that holds values
+ *  (JI28: gap.like is the first known one that holds values, if any).
  *  An empty one, or one only JI17's rule calls a status ('Status' holding
  *  employment values, 'STATUS (old)'), may not be the programme status, so
  *  the line names it and gives both cases. The label is a header, not a
@@ -293,7 +294,10 @@ function masterStatusLikeLabelV1_(h) {
  *  (masterStatusLabelV1_), not only JI17's rule.
  *  JI23: when nothing lines up, like is that book's first status-like label,
  *  likeKnown whether the portal knows it, and likeEmpty (with srcRows)
- *  whether its column holds nothing in any row.
+ *  whether its column holds nothing in any row. JI28 (review
+ *  JI23-FIRST-LABEL-HIDES-KNOWN-COLUMN): like is the first known status
+ *  label that holds values, wherever it stands; the first status-like label
+ *  only when there is none, so the column order does not change the advice.
  *  JI27 (review DUP-LINED-STATUS-LAST-WINS): when no stray is found, two of
  *  that book's columns that line up with the same status column here and
  *  both hold values give { stray: '', dup: [label, label], dupTarget }:
@@ -323,6 +327,11 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
     }
   });
   if (!lined) {
+    (srcHeaders || []).some(function (h, ci) {
+      if (!h || !masterStatusLabelV1_(h) || emptyAt(ci)) return false;
+      like = String(h).trim(); likeAt = ci; likeKnown = true;
+      return true;
+    });
     return { stray: '', statusLike: statusLike, like: like, likeKnown: likeKnown, likeEmpty: likeAt >= 0 && emptyAt(likeAt) };
   }
   if (!stray) {

@@ -123,6 +123,10 @@
 //         column here and both hold values ('Program status' with 'PROGRAM
 //         STATUS', '(Program status)' or 'Program status:'): its master is
 //         left out, the line names both, and the owner keeps one.
+//   JI28  when nothing lines up, the column the line goes by is the first
+//         known status label that holds values, wherever it stands; an
+//         empty 'Status' before 'Set Status' no longer turns "renames" into
+//         "adds".
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1981,6 +1985,25 @@ section('JI27  two columns of the other book lined up with one status column her
     ok(J(b.people) === J(['Indigo Marsh:Active']) && b.warn.length === 0,
        'control, this book has both; the other\'s \'Program status\' and \'SET STATUS\' each line up with one: read, nothing said (' + J(b) + ')');
   }
+}
+
+/* ================================================================== */
+section('JI28  with nothing lined up, a known status column that holds values is the one the line goes by, wherever it stands');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, none = h => h === 'SET STATUS' ? '' : pretty(h), CL = 'Cleared to Independent Practice';
+  const RENAME = 'The owner renames that book\'s existing status column in row 4 to "Program status" (do not add a new column), ' +
+    'or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  // The reviewer's W6 (w6.js), a variant with an empty 'Program status (mirror)' first, and W6r, the columns swapped (control).
+  [['W6, an empty \'Status\' then \'Set Status\' holding the values', { 'Status': ['', ''], 'Set Status': [CL, 'Active'] }],
+   ['an empty \'Program status (mirror)\' then \'Set Status\' holding the values', { 'Program status (mirror)': ['', ''], 'Set Status': [CL, 'Active'] }],
+   ['control, W6r: \'Set Status\' holding the values, then an empty \'Status\'', { 'Set Status': [CL, 'Active'], 'Status': ['', ''] }]].forEach(([what, fills]) => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: none }, fills);
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(RENAME) && w.indexOf('adds a status column') < 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w),
+       what + ': left out, and "renames ... (do not add a new column)" (' + J(w.slice(-120)) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
