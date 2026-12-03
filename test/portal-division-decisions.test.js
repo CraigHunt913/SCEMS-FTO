@@ -47,6 +47,11 @@
 //       to fetch the link (decisionRecordLinkV1, the Division's own items only),
 //       and the page shows it once fetched. A cached link is used as before.
 //       A failed lookup never caches {trainee:null, filedBy:null}.
+//   D10 "Breached" only when column E holds a real Date (joint review
+//       PR3-BREACHED-NONDATE-DUE): with E blank or text the due time is
+//       estimated (raised + 72 h), past it the item is "overdue", the card
+//       says the due date is estimated from the raised date, and it never
+//       says the tracker's daily check reports it (that check reads E only).
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -643,6 +648,39 @@ function pageRec(rt, email) {
      show(got.ok ? got.value.url.replace(/[?].*$/, '') : got.error.message) + ')');
 }
 FORM_MODE = '';
+
+/* ================================================================== */
+section('D10 "Breached" only when the due cell holds a date');
+/* ================================================================== */
+{
+  const CLK = '2026-08-22T04:30:00Z';             // 00:30 on the 22nd, script zone
+  const rt = fresh(['md-decisions'], CLK);
+  const g = sheet(rt, QTAB).grid;
+  g[7][4] = '';                                    // Sam Ledger: no due date (raised the 18th, 09:00)
+  g[5][4] = 'Fri Aug 21';                          // Alex Bramble: the due date typed as text
+  const d = divData(rt), t = tracker(rt, CLK);
+  const sam = find(d, 'Sam Ledger'), alex = find(d, 'Alex Bramble'), jamie = find(d, 'Jamie Rivers');
+  ok(!!sam && sam.deadline === 'overdue' && sam.dueEstimated === true && sam.overdue === true,
+     'E blank, estimated due time passed before today: "overdue", not "breached", and marked estimated (' +
+     show(sam && { deadline: sam.deadline, est: sam.dueEstimated }) + ')');
+  ok(!!alex && alex.deadline === 'overdue' && alex.dueEstimated === true,
+     'E holding text: the same (' + show(alex && { deadline: alex.deadline, est: alex.dueEstimated }) + ')');
+  ok(!!jamie && jamie.deadline === 'breached' && jamie.dueEstimated === false,
+     'E holding a date due before today: "breached", as before (' + show(jamie && { deadline: jamie.deadline, est: jamie.dueEstimated }) + ')');
+  const sev = who => (t.home.find(h => h.who === who) || {}).sev;
+  ok(sev('Sam Ledger') !== undefined && sev('Jamie Rivers') === 'BREACHED',
+     'the tracker\'s HOME on the same grid: Jamie Rivers ' + sev('Jamie Rivers') + ', Sam Ledger ' + sev('Sam Ledger') +
+     ', Alex Bramble ' + sev('Alex Bramble'));
+  const h = pageAs(rt, DIV).html(), dd = part(h, 'Decisions due');
+  const samCard = unhtml(cardOf(dd, 'Sam Ledger')), alexCard = unhtml(cardOf(dd, 'Alex Bramble')), jamieCard = unhtml(cardOf(dd, 'Jamie Rivers'));
+  ok(/Overdue \u00b7 \d+ h past due/.test(samCard) && !/Breached/i.test(samCard) && /due date estimated from the raised date/i.test(samCard) &&
+     !/daily check/i.test(samCard),
+     'Sam Ledger\'s card: Overdue, the due date said to be estimated, no daily-check claim (' + show(samCard.slice(0, 200)) + ')');
+  ok(/due date estimated from the raised date/i.test(alexCard) && !/daily check/i.test(alexCard) && !/Breached/i.test(alexCard),
+     'Alex Bramble\'s card: the same');
+  ok(/Breached/i.test(jamieCard) && /daily check/i.test(jamieCard) && !/estimated/i.test(jamieCard),
+     'Jamie Rivers\'s card: Breached, with the daily-check sentence, and no estimate');
+}
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

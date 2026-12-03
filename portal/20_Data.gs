@@ -1977,8 +1977,10 @@ function decisionQueueOpenV1_() {
       ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
     var dueCell = r[DQ_POS_V1.due];
     // The tracker's own formula is =A+3; when the cell has no date, that.
-    var due = dueCell instanceof Date && !isNaN(dueCell.getTime()) ? dueCell
-            : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
+    // dueEstimated (joint review PR3-BREACHED-NONDATE-DUE): the due time was
+    // worked out here, not read from E, so it is never called "breached".
+    var dueReal = dueCell instanceof Date && !isNaN(dueCell.getTime());
+    var due = dueReal ? dueCell : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
     var ms = due ? due.getTime() - now.getTime() : null;
     out.items.push({
       row: realRowV1_(t, i),
@@ -1990,6 +1992,7 @@ function decisionQueueOpenV1_() {
       status: status,
       raisedAt: raised,
       dueAt: due,
+      dueEstimated: !!due && !dueReal,
       hoursLeft: ms === null ? null : Math.floor(ms / 3600000),
       overdue: ms !== null && ms < 0
     });
@@ -2192,6 +2195,7 @@ function decisionCardV1_(it, url) {
     hoursLeft: it.hoursLeft,
     overdue: !!it.overdue,
     deadline: decisionDeadlineV1_(it),
+    dueEstimated: !!it.dueEstimated,
     status: awaiting || it.status || 'OPEN',
     owner: it.owner,
     evidence: decisionEvidenceV1_(it, !!caution).concat(releaseKeysEvidenceV1_(it)),
@@ -2205,10 +2209,13 @@ function decisionCardV1_(it, url) {
  *  passed (the tracker's STATUS formula and HOME's DUE list read BREACHED from
  *  then); 'breached' when it was due before today, the rule of the tracker's
  *  daily check (dailyChecks), which mails it as a missed 72-hour window;
- *  'none' when the row has no date to count from. */
+ *  'none' when the row has no date to count from. A due time estimated from
+ *  the raised date (column E holds no Date) is never 'breached': the daily
+ *  check reads only a Date in E (joint review PR3-BREACHED-NONDATE-DUE). */
 function decisionDeadlineV1_(it) {
   if (!it.dueAt) return 'none';
   if (!it.overdue) return 'due';
+  if (it.dueEstimated) return 'overdue';
   var today = new Date(); today.setHours(0, 0, 0, 0);
   return it.dueAt.getTime() < today.getTime() ? 'breached' : 'overdue';
 }

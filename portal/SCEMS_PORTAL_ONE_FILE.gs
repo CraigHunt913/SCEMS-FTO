@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 92739c0a
+ * Build 50042967
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3624,8 +3624,10 @@ function decisionQueueOpenV1_() {
       ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
     var dueCell = r[DQ_POS_V1.due];
     // The tracker's own formula is =A+3; when the cell has no date, that.
-    var due = dueCell instanceof Date && !isNaN(dueCell.getTime()) ? dueCell
-            : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
+    // dueEstimated (joint review PR3-BREACHED-NONDATE-DUE): the due time was
+    // worked out here, not read from E, so it is never called "breached".
+    var dueReal = dueCell instanceof Date && !isNaN(dueCell.getTime());
+    var due = dueReal ? dueCell : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
     var ms = due ? due.getTime() - now.getTime() : null;
     out.items.push({
       row: realRowV1_(t, i),
@@ -3637,6 +3639,7 @@ function decisionQueueOpenV1_() {
       status: status,
       raisedAt: raised,
       dueAt: due,
+      dueEstimated: !!due && !dueReal,
       hoursLeft: ms === null ? null : Math.floor(ms / 3600000),
       overdue: ms !== null && ms < 0
     });
@@ -3839,6 +3842,7 @@ function decisionCardV1_(it, url) {
     hoursLeft: it.hoursLeft,
     overdue: !!it.overdue,
     deadline: decisionDeadlineV1_(it),
+    dueEstimated: !!it.dueEstimated,
     status: awaiting || it.status || 'OPEN',
     owner: it.owner,
     evidence: decisionEvidenceV1_(it, !!caution).concat(releaseKeysEvidenceV1_(it)),
@@ -3852,10 +3856,13 @@ function decisionCardV1_(it, url) {
  *  passed (the tracker's STATUS formula and HOME's DUE list read BREACHED from
  *  then); 'breached' when it was due before today, the rule of the tracker's
  *  daily check (dailyChecks), which mails it as a missed 72-hour window;
- *  'none' when the row has no date to count from. */
+ *  'none' when the row has no date to count from. A due time estimated from
+ *  the raised date (column E holds no Date) is never 'breached': the daily
+ *  check reads only a Date in E (joint review PR3-BREACHED-NONDATE-DUE). */
 function decisionDeadlineV1_(it) {
   if (!it.dueAt) return 'none';
   if (!it.overdue) return 'due';
+  if (it.dueEstimated) return 'overdue';
   var today = new Date(); today.setHours(0, 0, 0, 0);
   return it.dueAt.getTime() < today.getTime() ? 'breached' : 'overdue';
 }
@@ -18155,7 +18162,12 @@ var PORTAL_PAGE_HTML = [
   "    '<div class=\"m\" style=\"color:var(--ink);font-weight:600;margin-top:5px\">'+esc(x.item)+",
   "'</div>'+\n",
   "    '<div class=\"m\">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no ",
-  "date')+'</div>';\n",
+  "date')+'</div>'+\n",
+  "    // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is rais",
+  "ed + 72 hours.\n",
+  "    (x.dueEstimated ? '<div class=\"m\">Due date estimated from the raised date: this row on",
+  " 12 DECISION QUEUE '+\n",
+  "                      'has no due date.</div>' : '');\n",
   "  if (over) h += '<div class=\"flag\" style=\"--accent:var(--stop)\">OVERDUE: the 72-hour wind",
   "ow has passed.'+\n",
   "    (dl === 'breached' ? ' It was due before today, so the tracker\\u2019s daily check repo",
@@ -18987,7 +18999,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '92739c0a';
+var PORTAL_BUILD = '50042967';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

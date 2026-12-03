@@ -3000,7 +3000,10 @@ function mdDecisionCard(x, desk){
     '<div class="hd"><span class="h">'+esc(x.trainee)+'</span>'+clock+'</div>'+
     (theirs ? '<div class="m"><span class="chip c-mute">Waiting on the Medical Director</span></div>' : '')+
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
-    '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>';
+    '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>'+
+    // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is raised + 72 hours.
+    (x.dueEstimated ? '<div class="m">Due date estimated from the raised date: this row on 12 DECISION QUEUE '+
+                      'has no due date.</div>' : '');
   if (over) h += '<div class="flag" style="--accent:var(--stop)">OVERDUE: the 72-hour window has passed.'+
     (dl === 'breached' ? ' It was due before today, so the tracker\u2019s daily check reports it as a missed window.' : '')+
     '</div>';
