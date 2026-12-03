@@ -235,8 +235,15 @@ function decisionColsV20_8_(headers) {
  *      used: the response's width up to its last answer }.
  *  An address typed by the responder (collection type 'Responder input') is
  *  not an identity: rule K2 compares it with the Medical Director's EMAIL, so
- *  it is not used and the caller says so. */
-function decisionResponseV20_8_(sheet, vals, formInfo) {
+ *  it is not used and the caller says so.
+ *  v20.8 (Phase 3b TR11): `live` is true only for the live submit event (the
+ *  platform's own form-submit trigger, onHubFormSubmitIsLiveV20_8_). On every
+ *  other path (backfillHubTabV20_1, a hand run, any replay) the form's
+ *  collection type TODAY says nothing about how this response was collected
+ *  (a form switched to VERIFIED after a typed address was sent), so the
+ *  Email Address answer is not used there: email is '', notLive is true,
+ *  rule K2 reads FILED BY and 16 gets no address. */
+function decisionResponseV20_8_(sheet, vals, formInfo, live) {
   var v = vals || [];
   var headers = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getDisplayValues()[0]
     .map(function (h) { return String(h == null ? '' : h).trim(); });
@@ -253,8 +260,17 @@ function decisionResponseV20_8_(sheet, vals, formInfo) {
   }
   var collection = String((formInfo && formInfo.emailCollection) || '').toUpperCase();
   var raw = String(at(cols.email)).trim();
-  return { values: cols.fields.map(at), email: raw && collection === 'VERIFIED' ? normalizeNameV20_1_(raw) : '',
-           emailSeen: !!raw, emailCollection: collection, unplaced: unplaced, used: used };
+  return { values: cols.fields.map(at), email: raw && live === true && collection === 'VERIFIED' ? normalizeNameV20_1_(raw) : '',
+           emailSeen: !!raw, emailCollection: collection, notLive: live !== true, unplaced: unplaced, used: used };
+}
+
+/** v20.8 (Phase 3b TR11). True only for the live submit: an event the
+ *  platform delivered to onHubFormSubmit through one of this project's
+ *  installable triggers (its triggerUid is that trigger's id,
+ *  triggerEventIsGenuineV20_8_). backfillHubTabV20_1's event, a hand run from
+ *  the script editor and any other replay carry no such id. */
+function onHubFormSubmitIsLiveV20_8_(e) {
+  try { return triggerEventIsGenuineV20_8_('onHubFormSubmit', e); } catch (err) { return false; }
 }
 
 /** v20.8 (Phase 3b T-N2). Appends a Decision Record to 16 DECISIONS RAW by
@@ -414,12 +430,16 @@ function onHubFormSubmit(e) {
         urgentAlerts_(vals);
       } else if (kind === 'decision') {
         // v20.8 (Phase 3b T-N2): read by question title and written to 16 by header
-        var dresp = decisionResponseV20_8_(sheet, vals, formInfo);
+        // v20.8 (Phase 3b TR11): the Email Address counts only on the live submit.
+        var dresp = decisionResponseV20_8_(sheet, vals, formInfo, onHubFormSubmitIsLiveV20_8_(e));
         if (dresp.emailSeen && !dresp.email) {
           systemLog_('WARN', 'DECISION EMAIL NOT VERIFIED : NOT USED',
-            sheet.getName() + ' | ' + key + ' | the form\'s email collection is ' +
-            (dresp.emailCollection ? '"' + dresp.emailCollection + '"' : 'unreadable') + ', not VERIFIED, so the ' +
-            'Email Address answer is not an identity: it is not written to ' + TAB.DECISIONS + ' and rule K2 reads FILED BY');
+            sheet.getName() + ' | ' + key + ' | ' + (dresp.notLive
+              ? 'this is not the live form submission (backfillHubTabV20_1, a hand run or another replay), and the form\'s ' +
+                'email collection type today does not show how this response was collected'
+              : 'the form\'s email collection is ' +
+                (dresp.emailCollection ? '"' + dresp.emailCollection + '"' : 'unreadable') + ', not VERIFIED') +
+            ', so the Email Address answer is not an identity: it is not written to ' + TAB.DECISIONS + ' and rule K2 reads FILED BY');
         }
         if (!alreadyMirrored) { mirrorDecisionV20_8_(dresp); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
         decisionAlerts_(dresp.values, dresp.email);

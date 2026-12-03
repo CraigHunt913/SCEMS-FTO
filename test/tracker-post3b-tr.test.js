@@ -27,6 +27,9 @@
 //        two-key release's DECIDED BY 'Training + Medical Director'
 //   TR9  one 93 ACCESS LOG grant row per top-level editor-only action (nested
 //        guarded calls add none); every refusal keeps its own row
+//   TR11 off the live submit event (backfillHubTabV20_1, a hand run, any
+//        replay) the Email Address answer is not used for rule K2 (FILED BY
+//        decides, with the existing WARN) and 16 EMAIL ADDRESS is not written
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -550,5 +553,97 @@ function tr9OuterThenRefused() {
 world9(); const r9c = String(tr9OuterThenRefused());
 ok(/^REFUSED/.test(r9c) && EO9_YES().length === 1 && EO9_NO().length === 1 && fnOf9(EO9_NO()[0]) === 'checkAllFormsV19',
    'control: a refusal inside a granted action still writes its NO row');
+
+// ================================================================= //
+section('TR11  off the live submit (backfill, hand run, replay) the Email Address is not used and not written to 16');
+// ================================================================= //
+const MD11 = 'Syn Medical Director', MDE11 = 'syn.md@example.invalid', HUB11 = 'SYN-HUB-11';
+const RESP11_H = ['Timestamp', 'Email Address', 'Filed by', 'Your role', 'Trainee', 'Item type', 'Decision', 'Rationale', 'Effective date'];
+const D16_11 = F.PROD_HEADERS['16 DECISIONS RAW'];
+let coll11 = 'VERIFIED';
+const openByUrl11 = FormApp.openByUrl;
+function world11(h16) {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid'; coll11 = 'VERIFIED';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  tab(TAB.DECISIONS, h16 || D16_11, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [[new Date(Date.now() - 86400000), 'Syn Trainee Alpha',
+    'Clinical disagreement : Medical Director review', 'Medical Director', '', '', '', '', '', '']]);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MD11, 'NORMALIZED NAME': 'syn medical director',
+    'EMAIL': MDE11, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+  const resp = tab('Form Responses 29', RESP11_H, [], 1);
+  resp.getFormUrl = () => 'https://forms.example.invalid/d/SYN-11/edit';
+  FormApp.openByUrl = () => ({ getId: () => 'SYN-11', getTitle: () => 'SCEMS Training Decision Record', getEmailCollectionType: () => coll11 });
+  return resp;
+}
+const open11 = () => !decisionQueueRowClosedV20_8_(S.SHEETS[TAB.QUEUE].g[4]);
+const rows16 = () => S.SHEETS[TAB.DECISIONS].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+const email16 = r => { const i = S.SHEETS[TAB.DECISIONS].g[3].indexOf('EMAIL ADDRESS'); return i < 0 ? '(no column)' : r[i]; };
+const warn11 = () => S.SYSLOG.filter(l => l.kind === 'DECISION EMAIL NOT VERIFIED : NOT USED');
+const filing11 = (email, by) => [new Date(Date.now() - 600000), email, by, 'Medical Director', 'Syn Trainee Alpha', 'Clinical disagreement',
+  'Reviewed : No Action', 'SYNTHETIC', ''];
+/** Delivers row `row` of the response tab to onHubFormSubmit; `uid` is the event's triggerUid ('' for none), and the
+ *  project's triggers are `triggers` ([handler, uid] pairs). */
+function deliver11(resp, row, uid, triggers) {
+  const real = ScriptApp.getProjectTriggers;
+  ScriptApp.getProjectTriggers = () => (triggers || []).map(t => ({ getHandlerFunction: () => t[0], getUniqueId: () => t[1] }));
+  const ev = { range: resp.getRange(row, 1, 1, RESP11_H.length), values: resp.getRange(row, 1, 1, RESP11_H.length).getDisplayValues()[0] };
+  if (uid) ev.triggerUid = uid;
+  let threw = '';
+  try { onHubFormSubmit(ev); } catch (e) { threw = String(e.message || e); } finally { ScriptApp.getProjectTriggers = real; }
+  return threw;
+}
+// Control: the live submit (the platform's own trigger) under VERIFIED: the address decides K2 and is written to 16.
+let resp11 = world11();
+resp11.g.push(filing11(MDE11, 'Somebody Typed This'));
+deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+ok(!open11() && rows16().length === 1 && email16(rows16()[0]) === MDE11 && warn11().length === 0,
+   'control: the live submit with the Medical Director\'s verified address closes the item, and 16 holds the address');
+// The race: a typed address sent while the form collected RESPONDER_INPUT, not processed (the lock was busy),
+// then the form is switched to VERIFIED and the owner runs backfillHubTabV20_1.
+resp11 = world11(); coll11 = 'RESPONDER_INPUT';
+resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+S.LOCK_FREE = false; deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]); S.LOCK_FREE = true;
+const busy11 = rows16().length;
+coll11 = 'VERIFIED';
+S.UI = true; S.ACTIVE = 'owner@example.invalid';
+const bf11 = String(backfillHubTabV20_1('Form Responses 29'));
+ok(busy11 === 0 && /Processed : 1/.test(bf11) && rows16().length === 1, 'the busy submission wrote nothing; the backfill processes it (one 16 row)');
+ok(open11(), 'backfill: the typed Medical Director address does not close the item (FILED BY "Syn Not The MD" decides)');
+ok(email16(rows16()[0]) === '(no column)' && S.SHEETS[TAB.DECISIONS].g[3].filter(Boolean).length === D16_11.length,
+   'backfill: no EMAIL ADDRESS is written to 16, and 16 is not widened for it');
+ok(warn11().length === 1 && warn11()[0].lvl === 'WARN' && /not the live form submission/.test(warn11()[0].detail) &&
+   warn11()[0].detail.indexOf('@') < 0,
+   'backfill: one WARN (the existing DECISION EMAIL NOT VERIFIED : NOT USED) says why, and logs no address');
+// The other direction: FILED BY names the Medical Director on record, the address is someone else's.
+resp11 = world11();
+resp11.g.push(filing11('someone.else@example.invalid', MD11));
+S.UI = true; S.ACTIVE = 'owner@example.invalid';
+backfillHubTabV20_1('Form Responses 29');
+ok(!open11(), 'backfill: FILED BY decides, so the Medical Director on record by name closes it (the address is not read)');
+// With EMAIL ADDRESS already on 16, a replay leaves it blank.
+resp11 = world11(D16_11.concat(['EMAIL ADDRESS']));
+resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+S.UI = true; S.ACTIVE = 'owner@example.invalid';
+backfillHubTabV20_1('Form Responses 29');
+ok(rows16().length === 1 && email16(rows16()[0]) === '' && open11(), 'backfill onto 16 with an EMAIL ADDRESS column: the cell stays blank, the item open');
+// A hand run of onHubFormSubmit (no triggerUid) and a forged triggerUid (another job's trigger, or none of this project's).
+[['a hand run from the script editor (no triggerUid)', '', [['onHubFormSubmit', HUB11]]],
+ ['a triggerUid of another handler\'s trigger', 'SYN-OTHER', [['onHubFormSubmit', HUB11], ['dailyChecks', 'SYN-OTHER']]],
+ ['a triggerUid that is no trigger of this project', 'SYN-NONE', [['onHubFormSubmit', HUB11]]]].forEach(([what, uid, trg]) => {
+  resp11 = world11();
+  resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+  S.UI = true; S.ACTIVE = 'owner@example.invalid';
+  deliver11(resp11, 2, uid, trg);
+  ok(rows16().length === 1 && open11() && email16(rows16()[0]) === '(no column)' && warn11().length === 1,
+     what + ': not the live submit, so the address is neither used nor written');
+});
+// Control: on the live submit a RESPONDER_INPUT form still gets the WARN naming the collection type.
+resp11 = world11(); coll11 = 'RESPONDER_INPUT';
+resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+ok(open11() && warn11().length === 1 && warn11()[0].detail.indexOf('"RESPONDER_INPUT"') >= 0 && !/not the live/.test(warn11()[0].detail),
+   'control: the live submit of a RESPONDER_INPUT form: the WARN names the collection type, as before');
+FormApp.openByUrl = openByUrl11;
 
 F.done();

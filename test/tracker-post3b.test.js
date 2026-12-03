@@ -170,15 +170,22 @@ function linkForm(sheet, collection) {
       getEmailCollectionType: () => { if (collection === null) throw new Error('not supported'); return collection; } };
   };
 }
-/** One response on 'Form Responses 29' (created with header H on first use), delivered through onHubFormSubmit. */
+/** One response on 'Form Responses 29' (created with header H on first use), delivered through onHubFormSubmit
+ *  as the live submit: Phase 3b TR11 uses the Email Address only on an event whose triggerUid is this project's
+ *  onHubFormSubmit trigger, as the platform's own delivery is. (Harness change only; no assertion changed.) */
+const HUB_TRIGGER_UID = 'SYN-HUB-TRIGGER';
 function submitTo(H, v, collection) {
   const resp = S.SHEETS['Form Responses 29'] || tab('Form Responses 29', H, [], 1);
   if (collection !== undefined) linkForm(resp, collection); else resp.getFormUrl = () => '';
   resp.g.push(v);
   const row = resp.g.length;
   let threw = '';
-  try { onHubFormSubmit({ range: resp.getRange(row, 1, 1, v.length), values: resp.getRange(row, 1, 1, v.length).getDisplayValues()[0] }); }
+  const realTriggers = ScriptApp.getProjectTriggers;
+  ScriptApp.getProjectTriggers = () => [{ getUniqueId: () => HUB_TRIGGER_UID, getHandlerFunction: () => 'onHubFormSubmit' }];
+  try { onHubFormSubmit({ range: resp.getRange(row, 1, 1, v.length), values: resp.getRange(row, 1, 1, v.length).getDisplayValues()[0],
+    triggerUid: HUB_TRIGGER_UID }); }
   catch (e) { threw = e.message; }
+  finally { ScriptApp.getProjectTriggers = realTriggers; }
   return { threw, row };
 }
 const hdr16 = () => S.SHEETS[TAB.DECISIONS].g[3].map(h => String(h == null ? '' : h).trim()).filter(Boolean);
@@ -339,9 +346,12 @@ ok(rkT.division && !rkT.medical && rkT.filings[DUAL_ROLE_MEDICAL_V19].email === 
   ok(/Processed : 1/.test(out) && /Already mirrored \(skipped\) : 2/.test(out) && dataRows(TAB.DECISIONS).length === 3 &&
      out.indexOf('@') < 0,
      layout + ': backfill processes exactly that row (and names the filer, not the address)');
+  // Phase 3b TR11 (changed assertion, declared): a backfill is not the live submit, so the row is written by
+  // header but its EMAIL ADDRESS stays blank (16 EMAIL ADDRESS is written only from a live submit). It expected
+  // the response's address there.
   ok(at16(dataRows(TAB.DECISIONS)[2], 'FILED BY') === 'Syn Division Chief' &&
-     at16(dataRows(TAB.DECISIONS)[2], 'EMAIL ADDRESS') === 'syn.division@example.invalid',
-     layout + ': the backfilled row is written by header too');
+     at16(dataRows(TAB.DECISIONS)[2], 'EMAIL ADDRESS') === '',
+     layout + ': the backfilled row is written by header too (no address: a backfill is not the live submit, TR11)');
   ok(/No missing downstream responses detected/.test(reconcileIngestionV20_1()), layout + ': after which reconcile is clean');
   // duplicates and closed-item checks of the reconciliation preview
   const d = (dataRows(TAB.DECISIONS)[0] || h16.map(() => "")).slice();
