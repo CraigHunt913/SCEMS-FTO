@@ -62,6 +62,9 @@
 //         not line up with a column status is read from here - an empty
 //         'Program status' beside the real 'Set Status' no longer lets every
 //         row read as active.
+//   JI13  a book with both SET STATUS and 'Program status' reads another
+//         book's master lined up with either (every column pickV1_ reads
+//         status from), not only the first.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1213,6 +1216,42 @@ section('JI12  a status column of the other book that does not line up leaves it
       const v = lookM(masterWorld(o).rt);
       ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0, 'control, ' + label + ': read as before, nothing said (' + J(v) + ')');
     });
+}
+
+/* ================================================================== */
+section('JI13  a book with two status columns reads another book lined up with either');
+/* ================================================================== */
+{
+  const twin = h => TWIN_M[h] || h, pretty = h => PRETTY_M[h] || h;
+  // The reviewer's scenario J: this book has SET STATUS and an empty 'Program status'; the other book says 'Program status'.
+  {
+    const { rt } = masterWorld({ here: 'both', other: pretty });
+    const v = lookM(rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'this book SET STATUS plus \'Program status\', the other book \'Program status\': read, nothing said (' + J(v) + ')');
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(sup.indexOf('Indigo Marsh') >= 0 && sup.indexOf('Morgan Tally') < 0, 'the A-shift desk shows the active trainee of the other book, not the cleared one (' + J(sup.filter(n => /Indigo|Morgan/.test(n))) + ')');
+  }
+  // The same the other way round: this book in plain English with an empty SET STATUS added at the end.
+  {
+    const v = lookM(masterWorld({ here: 'pretty+set', other: pretty }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'this book \'Program status\' plus an empty SET STATUS, the other book \'Program status\': read, nothing said (' + J(v) + ')');
+  }
+  // Each of the other book's two status columns lines up with one here: nothing is stray.
+  {
+    const v = lookM(masterWorld({ here: 'both', other: twin, extra: [['Program status']] }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'this book has both; the other\'s \'Set Status\' holds the values beside an empty \'Program status\': read, nothing said (' + J(v) + ')');
+  }
+  // Controls, the same before and after: lined up with the first column; nothing lined up at all.
+  {
+    const v = lookM(masterWorld({ here: 'both', other: h => h }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0, 'control, this book has both, the other SET STATUS: read, nothing said (' + J(v) + ')');
+    const w = lookM(masterWorld({ here: 'both', other: h => h === 'SET STATUS' ? 'Program status (current)' : h }).rt);
+    ok(J(w.people) === J([]) && w.warn.length === 1 && /left out\./.test(w.warn[0]),
+       'control, this book has both, the other \'Program status (current)\': left out, and said (' + J({ people: w.people, warn: w.warn.length }) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

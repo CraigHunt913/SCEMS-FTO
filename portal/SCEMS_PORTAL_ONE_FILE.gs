@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build e20f9cc8
+ * Build 65153605
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1604,13 +1604,19 @@ function readTabAllV1_(tabName) {
   // officer. Such a master is left out, as a tab that cannot be read is, and
   // every screen says so (otherBookMasterStatusUnreadV1_). This book's own
   // master is read as before.
-  // JI12: a status column of that book which lines up with none of these is
-  // left out too, even beside one that does (otherMasterStatusGapV1_).
+  // JI12: a status column of that book which lines up with no status column
+  // here is left out too, even beside one that does (otherMasterStatusGapV1_).
+  // JI13: "a status column here" is any column traineeRowsV1_ reads status
+  // from (pickV1_ over SET STATUS, then PROGRAM STATUS), not only the first,
+  // so a book that has both reads another book lined up with either.
   var statusH = '', statusCols = [];
   if (tabName === PORTAL.TAB.MASTER) {
     var si = headerIndexV1_(here, ['SET STATUS', 'PROGRAM STATUS']);
     statusH = si < 0 ? '' : here.headers[si];
-    if (statusH) statusCols = [statusH];
+    ['SET STATUS', 'PROGRAM STATUS'].forEach(function (k) {
+      var ci = here.col[k];
+      if (ci !== undefined && here.headers[ci] && statusCols.indexOf(here.headers[ci]) < 0) statusCols.push(here.headers[ci]);
+    });
   }
   here.rows.forEach(function (r) {
     rows.push(r);
@@ -19288,7 +19294,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'e20f9cc8';
+var PORTAL_BUILD = '65153605';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
