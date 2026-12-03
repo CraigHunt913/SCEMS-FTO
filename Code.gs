@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build af021d57
+ * Build dac1841e
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -9635,7 +9635,9 @@ function onSheetEdit(e) {
       }
       if (col === QUEUE_RECORD_COL_V20_1 && String(e.value) === 'TRUE') {
         e.range.setValue(false);
-        var result = recordDecisionForRowV20_1_(row);
+        // v20.8 (round 6 TR35): the request as ticked, read now, before the script lock. The single writer finds
+        // it again by its REQUEST ID under the lock and records nothing if it changed in between.
+        var result = recordDecisionForRowV20_1_(row, queueTickedRequestV20_8_(row));
         try { ss().toast(result.slice(0, 190), 'SCEMS', 8); } catch (t2) {}
         return;
       }
@@ -9784,28 +9786,45 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  re-sorted the queue. When the request is not found, no longer names the
  *  same trainee and skill, or its DECISION is not the one the decider chose,
  *  nothing is recorded and the reason is returned (and logged as SKILL
- *  DECISION BLOCKED). Callers without `expect` (the RECORD checkbox,
- *  recordPending, the stranded migration, a witnessed skill) are unchanged.
+ *  DECISION BLOCKED). Callers without `expect` (recordPending, the
+ *  stranded migration, a witnessed skill) are unchanged.
  *
  *  v20.8 (round 6 TR34): the guided loops also pass `decidedBy` and
  *  `rationale`, the DECIDED BY and reason their draft wrote. When given, the
  *  row's DECIDED BY and reason must still be exactly those, so the single
  *  writer records only this session's own draft, never a draft another
- *  decider (or a hand edit) put on the row in between. */
+ *  decider (or a hand edit) put on the row in between.
+ *
+ *  v20.8 (round 6 TR35): the RECORD checkbox passes the request as it was
+ *  ticked (queueTickedRequestV20_8_, `via` 'tick'): its REQUEST ID, trainee,
+ *  SKILL ID, SKILL, DECISION, DECIDED BY and reason, read when the edit event
+ *  is handled. It is found again by REQUEST ID as above, and nothing is
+ *  recorded when it is gone or names another trainee or skill, or when its
+ *  DECISION, DECIDED BY or reason changed after the tick. A ticked row with no
+ *  REQUEST ID (a new row before a guided loop or a record gives it one) is
+ *  still found by the ticked row number, as before, but only while that row
+ *  names the trainee, SKILL ID and SKILL that were ticked
+ *  (queueTickedRowV20_8_). */
 function recordDecisionForRowV20_1_(row, expect) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) return 'Queue not found.';
     if (expect) {
-      var hit = queueRequestRowV20_8_(t, expect);
-      var why = !hit ? QUEUE_REQUEST_MOVED_V20_8.replace(/ Nothing was written for this row\.$/, '')
+      var tick8 = expect.via === 'tick';
+      var hit = tick8 && !String(expect.requestId || '').trim() ? queueTickedRowV20_8_(t, row, expect)
+        : queueRequestRowV20_8_(t, expect);
+      var why = !hit ? (tick8 ? 'it is gone or changed since you ticked RECORD'
+          : QUEUE_REQUEST_MOVED_V20_8.replace(/ Nothing was written for this row\.$/, ''))
         : (t.col['DECISION'] === undefined || String(hit.r[t.col['DECISION']] || '').trim() !== String(expect.decision || ''))
-          ? 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose'
+          ? (tick8 ? 'its DECISION changed after you ticked RECORD'
+            : 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose')
           : !queueDraftIsTheSessionsV20_8_(t, hit.r, expect)
-            ? 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft' : '';
+            ? (tick8 ? 'its DECIDED BY or reason changed after you ticked RECORD'
+              : 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft') : '';
       if (why) {
         var gone = 'Request ' + (String(expect.requestId || '').trim() || '(no REQUEST ID)') + ' (' +
-          expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.';
+          expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.' +
+          (tick8 ? ' Check the row, then tick RECORD again.' : '');
         systemLog_('WARN', 'SKILL DECISION BLOCKED', String(expect.requestId || '') + ' | ' + gone);
         return gone;
       }
@@ -9931,6 +9950,34 @@ function recordDecisionForRowV20_1_(row, expect) {
     }
     return 'Recorded ' + decisionId + ' : ' + trainee + ' / ' + skill + ' / ' + decision + '.';
   });
+}
+
+/** v20.8 (round 6 TR35). The request on queue row `row` as a RECORD tick
+ *  sees it, read when the edit event is handled, before the script lock, as
+ *  the `expect` of recordDecisionForRowV20_1_: { via: 'tick', requestId,
+ *  trainee, skillId, skill (the first 40 characters, as queueRequestRowV20_8_
+ *  compares it), decision, decidedBy, rationale }. Blank values when the queue
+ *  or the row cannot be read (the single writer then reports that). READ-ONLY. */
+function queueTickedRequestV20_8_(row) {
+  var t = queueTableV20_1_();
+  var r = (t.ok && t.rows[row - t.firstDataRow]) || [];
+  var cell = function (h) { var v = t.ok && t.col[h] !== undefined ? r[t.col[h]] : ''; return v == null ? '' : v; };
+  return { via: 'tick', requestId: String(cell('REQUEST ID')).trim(), trainee: cleanNameV20_1_(cell('TRAINEE')),
+           skillId: String(cell('SKILL ID')).trim(), skill: String(cell('SKILL')).slice(0, 40),
+           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE') };
+}
+
+/** v20.8 (round 6 TR35). For a RECORD tick on a row with no REQUEST ID: the
+ *  ticked row of a queue table just read under the lock, as { row, r }, only
+ *  while it still names the ticked trainee (normalised), SKILL ID and SKILL
+ *  (the first 40 characters); otherwise null. */
+function queueTickedRowV20_8_(t, row, expect) {
+  var r = t.rows[row - t.firstDataRow] || [];
+  var cell = function (h) { return t.col[h] === undefined || r[t.col[h]] == null ? '' : r[t.col[h]]; };
+  if (normalizeNameV20_1_(cleanNameV20_1_(cell('TRAINEE'))) !== normalizeNameV20_1_(expect.trainee)) return null;
+  if (String(cell('SKILL ID')).trim() !== String(expect.skillId || '').trim()) return null;
+  if (t.col['SKILL'] !== undefined && String(cell('SKILL')).slice(0, 40) !== String(expect.skill || '')) return null;
+  return { row: row, r: r };
 }
 
 /** v20.8 (round 6 TR34). True unless `expect` names the DECIDED BY or the
@@ -19990,4 +20037,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'af021d57';
+var SCEMS_BUILD = 'dac1841e';

@@ -1427,4 +1427,116 @@ const MOVED34 = 'Syn Bob — Synthetic SYN-A SKIPPED: ' + QUEUE_REQUEST_MOVED_V2
      'control: A\'s own draft with a "-" reason, read back as Sheets keeps it (no apostrophe), is recorded');
 }
 
+section('TR35 a RECORD tick records the request that was ticked, found again by its REQUEST ID under the lock');
+// ================================================================= //
+// Round 6 (RV3BTR5-DEC-2). The RECORD checkbox passed only the ticked row number, and the single writer recorded
+// whatever request was on that row once it had the lock. A double tick (the box resets at once) whose second handler
+// waited while the first one's rebuild re-sorted the queue, and a guided session drafted the request that slid into
+// that row, recorded that other request under the ticking decider. The tick now reads the row's REQUEST ID, trainee,
+// SKILL ID, SKILL, DECISION, DECIDED BY and reason when the edit event is handled, and the single writer finds the
+// request again by REQUEST ID under the lock. A row with no REQUEST ID keeps the row number, but only while it still
+// names the ticked trainee, SKILL ID and SKILL. Session A is the configured Training Division address and B the
+// configured command address (a decider role is given only by CONFIG); neither is printed. Their registry rows are synthetic.
+const UB35 = String(CONFIG.CHIEF_EMAIL);
+function reg35() {
+  prodTab(TAB.REGISTRY, [
+    { 'PERSON ID': 'P-SYN-A', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Ay', 'EMAIL': String(CONFIG.TCO_EMAIL), 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' },
+    { 'PERSON ID': 'P-SYN-B', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Bee', 'EMAIL': UB35, 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' }]);
+}
+const draft35 = (id, by, why, decision) => { const x = find27(id); x.r[c27('DECISION')] = decision || 'Approve sign-off'; x.r[c27('DECIDED BY')] = by;
+  x.r[c27('DECISION DATE')] = daysAgo(0); x.r[c27('Reason for the decision')] = why; return x.n; };
+const tick35 = n => onSheetEdit({ range: S.SHEETS[Q27].getRange(n, QUEUE_RECORD_COL_V20_1), value: 'TRUE', triggerUid: 'synthetic', authMode: 'FULL' });
+const swap35 = (a, b) => { const q = S.SHEETS[Q27].g, x = q[a - 1]; q[a - 1] = q[b - 1]; q[b - 1] = x; };
+// Runs fn with: the rebuild that re-sorts (finishRebuild27 and a real sort), every single-writer result collected, and
+// before[label] run once just before the lock of that label is asked for (the other writer gets it first).
+function ticks35(o, fn) {
+  world27(o.rows); reg35(); o.prep && o.prep();
+  const unsort = sortOn27(), realRebuild = rebuildSkillMatrixV19_, realRec = recordDecisionForRowV20_1_, realW = withScriptLockV20_1_;
+  const out = [], before = Object.assign({}, o.before || {});
+  rebuildSkillMatrixV19_ = () => finishRebuild27();
+  recordDecisionForRowV20_1_ = function (row, expect) { const r = String(realRec(row, expect)); out.push(r); return r; };
+  withScriptLockV20_1_ = function (label, ms, f) { const b = before[label]; if (b) { delete before[label]; b(); } return realW(label, ms, f); };
+  try { fn(); }
+  finally { rebuildSkillMatrixV19_ = realRebuild; recordDecisionForRowV20_1_ = realRec; withScriptLockV20_1_ = realW; unsort(); asLeader(); }
+  return out;
+}
+const B_WHY35 = 'Synthetic: B rationale written for Cal';
+const bDrafts35 = () => { S.ACTIVE = UB35; S.EFFECTIVE = UB35;
+  const said = writeQueueDecisionIfOpenV20_8_({ requestId: 'REQ-CAL', trainee: 'Syn Cal', skillId: 'SYN-A', skill: 'Synthetic SYN-A' }, 'Approve sign-off', UB35, new Date(), B_WHY35);
+  asLeader(); return said; };
+const bRecords35 = () => { S.ACTIVE = UB35; S.EFFECTIVE = UB35;
+  const said = String(recordDecisionForRowV20_1_(0, { requestId: 'REQ-CAL', trainee: 'Syn Cal', skillId: 'SYN-A', skill: 'Synthetic SYN-A',
+    decision: 'Approve sign-off', decidedBy: UB35, rationale: B_WHY35 }));
+  asLeader(); return said; };
+const A_BOB35 = 'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: A reason for Bob|P-SYN-A';
+const B_CAL35 = 'REQ-CAL|Syn Cal|SYN-A|Approve sign-off|' + B_WHY35 + '|P-SYN-B';
+{ // X2 (reviewer's double tick): tick 2's handler reads the row while tick 1 still holds the lock
+  let bSaid = '', calRow = 0, fired = false;
+  const out = ticks35({ rows: ROWS27, prep: () => draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob') }, () => {
+    withScriptLockV20_1_ = (w => function (label, ms, f) {       // the first recordDecision lock is tick 2's
+      if (label === 'recordDecision' && !fired) { fired = true; tick35(6); calRow = find27('REQ-CAL').n; bSaid = bDrafts35() || 'wrote'; }
+      return w(label, ms, f);
+    })(withScriptLockV20_1_);
+    tick35(6);
+  });
+  const bRec = bRecords35();
+  ok(UB35.toLowerCase() !== LEADER() && calRow === 6 && bSaid === 'wrote', 'X2: setup, B is another decider; tick 1 recorded REQ-BOB and its rebuild sorted REQ-CAL into row 6, where B then drafted it');
+  ok(out.length === 2 && /^Recorded SD-/.test(out[0]) && out[1] === 'Row 7 is RECORDED, not OPEN. Nothing recorded.',
+     'X2 (reviewer): tick 2 finds REQ-BOB, the request it ticked, already RECORDED and records nothing (before TR35 it recorded REQ-CAL)');
+  ok(JSON.stringify(r21of34()) === JSON.stringify([A_BOB35, B_CAL35]) && /^Recorded SD-/.test(bRec),
+     'X2: 21 holds REQ-BOB under A and REQ-CAL under B, with B\'s rationale (before TR35 REQ-CAL was recorded under A)');
+}
+{ // X2 in the order the reviewer's probe ran it: tick 2's handler reads row 6 after tick 1, before B's draft
+  let bSaid = '', fired = false;
+  const out = ticks35({ rows: ROWS27, prep: () => draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob') }, () => {
+    tick35(6);
+    withScriptLockV20_1_ = (w => function (label, ms, f) {
+      if (label === 'recordDecision' && !fired) { fired = true; bSaid = bDrafts35() || 'wrote'; }
+      return w(label, ms, f);
+    })(withScriptLockV20_1_);
+    tick35(6);
+  });
+  const bRec = bRecords35();
+  ok(out.length === 2 && out[1] === 'Request REQ-CAL (Syn Cal / Synthetic SYN-A) NOT recorded: its DECISION changed after you ticked RECORD. Check the row, then tick RECORD again.' &&
+     JSON.stringify(r21of34()) === JSON.stringify([A_BOB35, B_CAL35]) && /^Recorded SD-/.test(bRec),
+     'X2 (probe order): tick 2 ticked REQ-CAL with no decision; B drafted it before tick 2 got the lock: nothing recorded by A, B records it (before TR35 A recorded it)');
+}
+{ // a writer holding the lock re-sorts between the tick and the lock: the ticked request is recorded where it now is
+  const out = ticks35({ rows: ROWS27, prep: () => { draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'); draft35('REQ-CAL', UB35, B_WHY35); },
+    before: { recordDecision: () => swap35(6, 7) } }, () => tick35(6));
+  const cal = find27('REQ-CAL');
+  ok(out.length === 1 && /^Recorded SD-.*Syn Bob/.test(out[0]) && JSON.stringify(r21of34()) === JSON.stringify([A_BOB35]) &&
+     cal.r[c27('RECORD STATUS')] === 'OPEN' && cal.r[c27('DECIDED BY')] === UB35,
+     'REQ-BOB ticked on row 6, then REQ-CAL (B\'s draft) sorted into row 6: REQ-BOB is recorded, REQ-CAL keeps B\'s draft, OPEN (before TR35 REQ-CAL was recorded under A)');
+}
+{ // the ticked request changed between the tick and the lock
+  const other = QUEUE_DECISIONS_V19.filter(d => d !== 'Approve sign-off')[0];
+  let out = ticks35({ rows: ROWS27, prep: () => draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'),
+    before: { recordDecision: () => { find27('REQ-BOB').r[c27('DECISION')] = other; } } }, () => tick35(6));
+  ok(out.length === 1 && out[0] === 'Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECISION changed after you ticked RECORD. Check the row, then tick RECORD again.' &&
+     r21of34().length === 0 && S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && /^REQ-BOB \| Request REQ-BOB .*after you ticked RECORD/.test(l.detail)),
+     'DECISION changed after the tick: nothing on 21, the reason is logged (before TR35 the changed decision was recorded)');
+  out = ticks35({ rows: ROWS27, prep: () => draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'),
+    before: { recordDecision: () => { const b = find27('REQ-BOB'); b.r[c27('DECIDED BY')] = UB35; b.r[c27('Reason for the decision')] = 'Synthetic: B reason typed over'; } } }, () => tick35(6));
+  ok(out.length === 1 && out[0] === 'Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECIDED BY or reason changed after you ticked RECORD. Check the row, then tick RECORD again.' &&
+     r21of34().length === 0, 'DECIDED BY and reason typed over after the tick: nothing on 21 (before TR35 B\'s reason was recorded under A)');
+}
+// No REQUEST ID on the ticked row (a new row before a loop or a record gives it one; production has none): the row
+// number, as before, while it still names the ticked trainee, SKILL ID and SKILL; otherwise nothing is recorded.
+const NOID35 = [['Syn Amy', 'SYN-A', ''], ['Syn Bob', 'SYN-A', ''], ['Syn Cal', 'SYN-A', '']];
+const rowOf35 = name => { const q = S.SHEETS[Q27].g; for (let i = 4; i < q.length; i++) if (q[i] && q[i][1] === name) return { r: q[i], n: i + 1 }; return null; };
+const noIdDraft35 = (name, by, why) => () => { const x = rowOf35(name); x.r[c27('DECISION')] = 'Approve sign-off'; x.r[c27('DECIDED BY')] = by;
+  x.r[c27('DECISION DATE')] = daysAgo(0); x.r[c27('Reason for the decision')] = why; };
+{
+  let out = ticks35({ rows: NOID35, prep: noIdDraft35('Syn Bob', LEADER(), 'Synthetic: A reason for Bob') }, () => tick35(6));
+  const r21 = dataRows(TAB.SKILL_SIGNOFF);
+  ok(out.length === 1 && /^Recorded SD-.*Syn Bob/.test(out[0]) && r21.length === 1 && r21[0][s27('TRAINEE')] === 'Syn Bob' &&
+     String(r21[0][s27('REQUEST ID')] || '').trim() !== '', 'no REQUEST ID, nothing changed: the ticked row is recorded as before, and gets a REQUEST ID');
+  out = ticks35({ rows: NOID35, prep: () => { noIdDraft35('Syn Bob', LEADER(), 'Synthetic: A reason for Bob')(); noIdDraft35('Syn Cal', UB35, B_WHY35)(); },
+    before: { recordDecision: () => swap35(6, 7) } }, () => tick35(6));
+  ok(out.length === 1 && out[0] === 'Request (no REQUEST ID) (Syn Bob / Synthetic SYN-A) NOT recorded: it is gone or changed since you ticked RECORD. Check the row, then tick RECORD again.' &&
+     dataRows(TAB.SKILL_SIGNOFF).length === 0 && rowOf35('Syn Cal').r[c27('RECORD STATUS')] === 'OPEN' && rowOf35('Syn Bob').r[c27('RECORD STATUS')] === 'OPEN',
+     'no REQUEST ID, and another trainee\'s drafted row is now at the ticked row number: nothing recorded (before TR35 Syn Cal was recorded under A)');
+}
+
 F.done();
