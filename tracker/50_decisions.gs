@@ -795,7 +795,14 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  REQUEST ID by the row number only while that row names the same trainee,
  *  SKILL ID and SKILL; nothing is recorded when it moved out of reach or its
  *  DECISION, DECIDED BY or reason changed, and the refusal ends "Run this
- *  again." */
+ *  again."
+ *
+ *  v20.8 (round 6b TR44): the tick and recordPending also pass the DECISION
+ *  DATE and EXPIRATION they read (`decisionDate`, `expiration`), and nothing is
+ *  recorded when either changed after that read (queueDatesUnchangedV20_8_:
+ *  compared as dates by getTime(), a blank equal only to a blank). The record
+ *  then holds the five decision cells the tick or the run saw. The guided
+ *  loops pass no dates (their own draft wrote today's), so they are unchanged. */
 function recordDecisionForRowV20_1_(row, expect) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
@@ -822,7 +829,12 @@ function recordDecisionForRowV20_1_(row, expect) {
           : !queueDraftIsTheSessionsV20_8_(t, hit.r, expect)
             ? (tick8 ? 'its DECIDED BY or reason changed after you ticked RECORD'
               : pend8 ? 'its DECIDED BY or reason changed after this run read the queue'
-              : 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft') : '';
+              : 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft')
+          // round 6b TR44: the dates the tick or the run read, too
+          : !queueDatesUnchangedV20_8_(t, hit.r, expect)
+            ? (tick8 ? 'its DECISION DATE or EXPIRATION changed after you ticked RECORD'
+              : pend8 ? 'its DECISION DATE or EXPIRATION changed after this run read the queue'
+              : 'its DECISION DATE or EXPIRATION on ' + TAB.SKILL_VALIDATION + ' is no longer your draft') : '';
       if (why) {
         var gone = 'Request ' + (String(expect.requestId || '').trim() || '(no REQUEST ID)') + ' (' +
           expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.' +
@@ -959,14 +971,16 @@ function recordDecisionForRowV20_1_(row, expect) {
  *  the `expect` of recordDecisionForRowV20_1_: { via: 'tick', requestId,
  *  trainee, skillId, skill (the first 40 characters, as queueRequestRowV20_8_
  *  compares it), decision, decidedBy, rationale }. Blank values when the queue
- *  or the row cannot be read (the single writer then reports that). READ-ONLY. */
+ *  or the row cannot be read (the single writer then reports that). READ-ONLY.
+ *  Round 6b TR44: also decisionDate and expiration, the cells as read. */
 function queueTickedRequestV20_8_(row) {
   var t = queueTableV20_1_();
   var r = (t.ok && t.rows[row - t.firstDataRow]) || [];
   var cell = function (h) { var v = t.ok && t.col[h] !== undefined ? r[t.col[h]] : ''; return v == null ? '' : v; };
   return { via: 'tick', requestId: String(cell('REQUEST ID')).trim(), trainee: cleanNameV20_1_(cell('TRAINEE')),
            skillId: String(cell('SKILL ID')).trim(), skill: String(cell('SKILL')).slice(0, 40),
-           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE') };
+           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE'),
+           decisionDate: cell('DECISION DATE'), expiration: cell('EXPIRATION') };
 }
 
 /** v20.8 (round 6 TR35). For a RECORD tick on a row with no REQUEST ID: the
@@ -985,13 +999,14 @@ function queueTickedRowV20_8_(t, row, expect) {
 /** v20.8 (round 6b TR40). Row `r` of queue table `t`, as the caller's read
  *  saw it, as the `expect` of recordDecisionForRowV20_1_: { via, requestId,
  *  trainee, skillId, skill (the first 40 characters), decision, decidedBy,
- *  rationale }, the fields queueTickedRequestV20_8_ gives for a tick.
- *  READ-ONLY. */
+ *  rationale, decisionDate, expiration (round 6b TR44) }, the fields
+ *  queueTickedRequestV20_8_ gives for a tick. READ-ONLY. */
 function queueReadRequestV20_8_(t, r, via) {
   var cell = function (h) { var v = t.col[h] !== undefined ? r[t.col[h]] : ''; return v == null ? '' : v; };
   return { via: via, requestId: String(cell('REQUEST ID')).trim(), trainee: cleanNameV20_1_(cell('TRAINEE')),
            skillId: String(cell('SKILL ID')).trim(), skill: String(cell('SKILL')).slice(0, 40),
-           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE') };
+           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE'),
+           decisionDate: cell('DECISION DATE'), expiration: cell('EXPIRATION') };
 }
 
 /** v20.8 (round 6 TR34). True unless `expect` names the DECIDED BY or the
@@ -1004,6 +1019,24 @@ function queueDraftIsTheSessionsV20_8_(t, r, expect) {
   var cell = function (h) { return t.col[h] === undefined ? '' : text(r[t.col[h]]); };
   if (expect.decidedBy !== undefined && cell('DECIDED BY') !== text(expect.decidedBy)) return false;
   if (expect.rationale !== undefined && cell('RATIONALE') !== text(expect.rationale)) return false;
+  return true;
+}
+
+/** v20.8 (round 6b TR44). True unless `expect` carries the DECISION DATE or
+ *  EXPIRATION its read saw (expect.decisionDate, expect.expiration) and the
+ *  queue row `r` (of table `t`) now holds another. Compared as the single
+ *  writer reads them (parseDateSafeV20_1_), by getTime(); a blank cell equals
+ *  only a blank one, and a cell that does not read as a date is compared as
+ *  its text. */
+function queueDatesUnchangedV20_8_(t, r, expect) {
+  var key = function (v) {
+    if (v == null || String(v).trim() === '') return '';
+    var d = parseDateSafeV20_1_(v);
+    return d ? 't' + d.getTime() : 's' + String(v).trim();
+  };
+  var cell = function (h) { return t.col[h] === undefined ? '' : r[t.col[h]]; };
+  if (expect.decisionDate !== undefined && key(cell('DECISION DATE')) !== key(expect.decisionDate)) return false;
+  if (expect.expiration !== undefined && key(cell('EXPIRATION')) !== key(expect.expiration)) return false;
   return true;
 }
 
@@ -1020,7 +1053,8 @@ function statusForDecisionV20_1_(decision) {
  *  row, and each record rebuilds the matrix, which re-sorts the queue, so the
  *  row numbers of this one read go stale. Each row is therefore handed over
  *  as this read saw it (REQUEST ID, trainee, SKILL ID, SKILL, DECISION,
- *  DECIDED BY, reason; queueReadRequestV20_8_), and the single writer finds it
+ *  DECIDED BY, reason, and from round 6b TR44 DECISION DATE and EXPIRATION;
+ *  queueReadRequestV20_8_), and the single writer finds it
  *  again by REQUEST ID under its lock. Only drafts this read saw are recorded;
  *  one that moved out of reach or changed is not, and its line ends "Run this
  *  again." Who is recorded as deciding is unchanged: the single writer's

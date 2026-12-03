@@ -1671,4 +1671,34 @@ const bDraftsDee40 = () => asB40(() => writeQueueDecisionIfOpenV20_8_({ requestI
      'whose identity: a pending draft whose DECIDED BY names B is recorded under A, who ran recordPending, with B\'s typed name kept beside it (unchanged)');
 }
 
+section('TR44 the tick and recordPending also refuse a DECISION DATE or EXPIRATION changed after their read');
+// ================================================================= //
+// Round 6b (RV40-L1). The tick (TR35) and recordPending (TR40) compared DECISION, DECIDED BY and reason, but the single
+// writer read DECISION DATE and EXPIRATION from the live row under its lock: dates changed after the read went to 21
+// under the account that ticked or ran it. Both are now passed as read and compared as dates (getTime(); a blank equals
+// only a blank). A is the configured Training Division address, B the configured command address; neither is printed.
+const sameDate44 = v => new Date(v.getTime());   // the same date read again: another Date object, the same time
+{ // tick: DECISION DATE changed between the tick and the lock
+  const out = ticks35({ rows: ROWS27, prep: () => draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'),
+    before: { recordDecision: () => { find27('REQ-BOB').r[c27('DECISION DATE')] = daysAgo(3); } } }, () => tick35(6));
+  ok(c27('EXPIRATION') >= 0 && out.length === 1 &&
+     out[0] === 'Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECISION DATE or EXPIRATION changed after you ticked RECORD. Check the row, then tick RECORD again.' &&
+     r21of34().length === 0 && S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && l.detail === 'REQ-BOB | ' + out[0]),
+     'TR44 tick: DECISION DATE changed after the tick: nothing on 21, the reason is logged (before TR44 the new date was recorded under A)');
+  const same = ticks35({ rows: ROWS27, prep: () => draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'),
+    before: { recordDecision: () => { const b = find27('REQ-BOB'); b.r[c27('DECISION DATE')] = sameDate44(b.r[c27('DECISION DATE')]); } } }, () => tick35(6));
+  ok(same.length === 1 && /^Recorded SD-.*Syn Bob/.test(same[0]) && JSON.stringify(r21of34()) === JSON.stringify([A_BOB35]),
+     'TR44 tick, control: the same DECISION DATE written again (another Date, the same time), EXPIRATION blank as read: recorded, as before');
+}
+{ // recordPending: EXPIRATION set on a read draft before its record
+  const p = pending40({ rows: ROWS27, prep: aDrafts40, second: () => { find27('REQ-BOB').r[c27('EXPIRATION')] = daysAgo(-365); } });
+  ok(p.out.length === 2 && p.out[1] === 'Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECISION DATE or EXPIRATION changed after this run read the queue. Run this again.' &&
+     JSON.stringify(r21of34()) === JSON.stringify([A_AMY40]) && p.said.indexOf(p.out[1]) >= 0,
+     'TR44 recordPending: EXPIRATION set after the read (blank when read): REQ-BOB is not recorded, the summary says why (before TR44 it was recorded with that EXPIRATION)');
+  const q = pending40({ rows: ROWS27, prep: () => { aDrafts40(); find27('REQ-BOB').r[c27('EXPIRATION')] = daysAgo(-365); },
+    second: () => { const b = find27('REQ-BOB'); b.r[c27('EXPIRATION')] = sameDate44(b.r[c27('EXPIRATION')]); b.r[c27('DECISION DATE')] = sameDate44(b.r[c27('DECISION DATE')]); } });
+  ok(q.out.length === 2 && /^Recorded SD-.*Syn Bob/.test(q.out[1]) && JSON.stringify(r21of34()) === JSON.stringify([A_AMY40, A_BOB35]),
+     'TR44 recordPending, control: both dates written again unchanged (other Date objects, the same times): both drafts recorded, as before');
+}
+
 F.done();
