@@ -172,6 +172,17 @@ section('PJ23: the wait conditions themselves, run against a shell and its app f
   });
   ok(runIn(settleP[0] || 'null', shellDoc({ 'data-stg-inflight': '0' }, { 'data-stg-sent': '1', 'data-stg-answered': '1' }, 'Opening…')) === false,
      'PJ23 control: settle() also keeps waiting while the page still says it is opening');
+  // Joint review PJ30 (PJ23-AWAIT-NOT-CHECKED): a wait condition waits only when its call is awaited. Without
+  // await, idle() or settle() returns at once and the walkthrough reads the page while a call is still out:
+  // the race PJ11 closed. Every page.waitForFunction( in idle() and in settle() is called with await.
+  for (const [name, re] of [['idle()', /async function idle\(page\) \{[\s\S]*?\n  \}/],
+                            ['settle()', /async function settle\(page, timeout\) \{[\s\S]*?\n  \}/]]) {
+    const src = body(re);
+    const calls = src.split('page.waitForFunction(').length - 1;
+    const awaited = (src.match(/await\s+page\.waitForFunction\(/g) || []).length;
+    ok(calls > 0 && awaited === calls,
+       'PJ30: every page.waitForFunction in ' + name + ' is awaited (' + awaited + ' of ' + calls + ' call(s))');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
