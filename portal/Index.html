@@ -829,7 +829,8 @@ function paintTrainee(d){
     moves.forEach(function(m){
       var cls = m.urgency==='due'?'due':(m.urgency==='ok'?'ok':'');
       h += '<div class="move '+cls+'"><div class="bd"><div class="h">'+esc(m.title)+'</div>'+
-           '<div class="m">'+esc(m.blurb||'')+'</div></div>';
+           '<div class="m">'+esc(m.blurb||'')+'</div>'+
+           (m.action==='ack' && !canWrite() ? '<div class="m">'+esc(readOnlyWhy_('acknowledge it here'))+'</div>' : '')+'</div>';
       if (m.action==='ack' && canWrite() && m.row){
         ackOffered[String(m.row)] = true;
         h += '<button class="go-btn" onclick="ack('+Number(m.row)+',this)">Got it</button>';
@@ -1056,7 +1057,8 @@ function paintFto(d){
          '<span class="h" style="font-size:1.35rem">'+esc(lead.name)+'</span>'+
          '<span class="m">'+esc(lead.phase||'')+
          (lead.daysSinceEval<0?' · never evaluated':' · '+lead.daysSinceEval+'d since last eval')+
-         '</span><span class="m">Opens eval and skills with both names filled.</span></span>'+
+         '</span><span class="m">'+(d.formLinks === true ? 'Opens eval and skills with both names filled.'
+                                                       : 'Opens their sheet.')+'</span></span>'+
          '<span class="go">&rsaquo;</span></button>';
     list = list.slice(1);
     if (list.length) h += sec('Also on your line', list.length);
@@ -1486,7 +1488,9 @@ function paintDivMoves_(flagged, seen, missingBy){
   }
   if (flagged.length){
     h += sec('Next moves', flagged.length);
-    h += '<p class="sub" style="margin-bottom:9px">Open each one — assign an FTO, fix the record, or hold it with your words.</p>';
+    h += '<p class="sub" style="margin-bottom:9px">'+(canWrite()
+      ? 'Open each one — assign an FTO, fix the record, or hold it with your words.'
+      : 'Open each one to read it. '+esc(readOnlyWhy_('assign an FTO or hold a move here')))+'</p>';
     flagged.forEach(function(p){ h += personCard(p.t, p.i, missingBy[p.t.name]); });
   }
   if (seen.length){
@@ -3045,13 +3049,19 @@ function paintFormWait(){
   var h = hero(p.kind === 'skills' ? 'Skills log response' : 'Form response',
     p.trainee || 'Unnamed trainee',
     (p.when || p.stamp || 'no date')+(p.by ? ' · '+esc(p.by) : ''))+back;
+  // U4-a: read only, nothing here can be cleared and Sync is not offered
+  // (it is on the Menu tab, for a portal that writes).
+  var roWhy = canWrite() ? '' : esc(readOnlyWhy_('clear it from this desk'));
   if (p.inLog){
-    h += '<div class="note n-ok"><b>Matched in the evidence log</b>This response id is already on file. You can still clear it from the desk.</div>';
+    h += '<div class="note n-ok"><b>Matched in the evidence log</b>This response id is already on file. '+
+         (roWhy || 'You can still clear it from the desk.')+'</div>';
   } else if (p.dayHint){
-    h += '<div class="note n-warn"><b>Same day has evidence</b>Something for this trainee is on the log that day, but this response id is not linked. Clear from the desk, or Sync matrix from evidence on Home if skills are stuck.</div>';
+    h += '<div class="note n-warn"><b>Same day has evidence</b>Something for this trainee is on the log that day, but this response id is not linked. '+
+         (roWhy || 'Clear from the desk, or Sync matrix from evidence on the Menu tab if skills are stuck.')+'</div>';
   } else {
     h += '<div class="note n-warn"><b>Waiting on ingest</b>Still only on the form-response tab. '+
-         'Clear it here, or run <b>catchUpUnprocessed</b> in the tracker if ingest never fired.</div>';
+         (roWhy ? roWhy+' In the tracker, run <b>catchUpUnprocessed</b> if ingest never fired.'
+                : 'Clear it here, or run <b>catchUpUnprocessed</b> in the tracker if ingest never fired.')+'</div>';
   }
   h += '<div class="panel"><div class="lab">Tab</div><div style="font-size:.93rem">'+esc(p.tab)+
        ' · row '+esc(String(p.row))+'</div></div>';

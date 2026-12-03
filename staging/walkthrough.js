@@ -155,7 +155,12 @@ async function main() {
         await pop.waitForTimeout(400);
         const file = name('popup-' + (CUR.step || 'report'));
         await pop.screenshot({ path: file, fullPage: true });
-        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file });
+        // U3-a: the report's own controls (Print / Save as PDF), measured.
+        const controls = await pop.locator('.noprint button').evaluateAll(bs => bs.map(b => {
+          const r = b.getBoundingClientRect();
+          return { t: b.innerText.trim(), h: Math.round(r.height * 10) / 10, w: Math.round(r.width) };
+        })).catch(() => []);
+        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file, controls });
         report.screenshots.push(file);
         await pop.close();
       } catch (e) { note('popup error ' + e.message); }
@@ -817,6 +822,9 @@ async function main() {
       await idle(page);
       await page.waitForTimeout(1200);
       check('report-opens-popup', report.popups.length > np, '');
+      const pc = (report.popups[report.popups.length - 1] || {}).controls || [];
+      check('report-print-button-at-least-44px', report.popups.length > np && pc.length === 1 && pc[0].h >= 44,
+            JSON.stringify(pc));
       // Owner decision D-2: Priya is an Advanced EMT in Phase 4, released on
       // the Training Division key alone - the release is offered, with no
       // two-key panel. (Walked to the end in 'aemt-one-key-release'.)

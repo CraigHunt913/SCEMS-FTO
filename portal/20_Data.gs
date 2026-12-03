@@ -198,7 +198,13 @@ function skillsForV1_(norm) {
     });
     var readiness = String(r[t.col['READINESS']] || '').trim();
     var signoff = String(r[t.col['SIGN-OFF']] || '').trim();
-    var signed = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
+    // U1-b (P11+ round 2): signed off in any case or spacing ('Signed off',
+    // 'Signed Off', a no-break space), read as the gate reads it
+    // (signoffMatchNormV1_), so a screen or report counts and marks every row
+    // it shows as signed off. signedExact is the tracker's own reading
+    // (exactly SIGNED OFF), which the release gate keeps.
+    var signed = signoffMatchNormV1_(signoff) === 'signed off' || signoffMatchNormV1_(readiness) === 'signed off';
+    var signedExact = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
     var known = BAR_LABELS_V1.every(function (k) { return need[k] !== null; });
     var row = {
       skill: String(r[t.col['SKILL']] || '').trim(),
@@ -209,6 +215,7 @@ function skillsForV1_(norm) {
       signoff: signoff,
       gateReady: false,
       signed: signed,
+      signedExact: signedExact,
       successful: successful,
       independent: independent,
       distinctDates: dates,
@@ -929,15 +936,20 @@ function clearanceAssessmentV1_(trainee) {
   var skills = [];
   try { skills = skillsForV1_(trainee.norm); } catch (e) { skills = []; }
   out.total = skills.length;
-  out.signed = skills.filter(function (s) { return s.signed; }).length;
+  // The release gate counts what the tracker counts: exactly SIGNED OFF
+  // (signedExact). A row that reads 'Signed off' in another case is shown as
+  // signed off elsewhere (U1-b) but does not clear a trainee for the truck.
+  out.signed = skills.filter(function (s) { return s.signedExact; }).length;
 
   if (!skills.length) {
     out.gaps.push('No skills on the matrix yet. Log skills and rebuild before clearing.');
   } else {
-    var openSkills = skills.filter(function (s) { return !s.signed; });
+    var openSkills = skills.filter(function (s) { return !s.signedExact; });
     openSkills.slice(0, 6).forEach(function (s) {
-      out.gaps.push(s.skill +
-        (s.readiness ? ' — ' + s.readiness : ' — not signed off'));
+      out.gaps.push(s.skill + (s.signed
+        ? ' — reads "' + (signoffMatchNormV1_(s.readiness) === 'signed off' ? s.readiness : s.signoff) +
+          '", not SIGNED OFF as the tracker writes it'
+        : (s.readiness ? ' — ' + s.readiness : ' — not signed off')));
     });
     if (openSkills.length > 6) {
       out.gaps.push('…and ' + (openSkills.length - 6) + ' more skills still open');
@@ -1193,7 +1205,10 @@ function ftoPayloadV1_(viewer) {
     }),
     forms: safeFormsV1_(function () {
       return generalFormsForV1_(PORTAL.ROLE.FTO, { fto: viewer.name });
-    })
+    }),
+    // U4-d: whether form links are live, so the "File tonight" card promises
+    // pre-filled forms only when they are (otherwise it opens their sheet).
+    formLinks: safeBoolV1_(function () { return formLinksLiveV1_(); })
   };
 }
 

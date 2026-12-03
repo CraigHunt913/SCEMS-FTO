@@ -6,6 +6,13 @@
 //       05 SKILLS PROGRESS: signed off / all), in every phase. It came from
 //       clearanceAssessmentV1_, which counts nothing before Phase 4 or for a
 //       closed trainee, so it read 0 / 0 above a table with signed skills.
+//       P11+ round 2: U1-a when 05 SKILLS PROGRESS, or its TRAINEE column,
+//       cannot be read, the header says "Not read" and a "Not in this
+//       report:" line says why - never "None on the matrix", which claims an
+//       empty matrix it never read. U1-b a row whose READINESS or SIGN-OFF
+//       reads signed off in another case or spacing ('Signed off', 'Signed
+//       Off') is counted and marked as the table shows it; the release gate
+//       keeps the tracker's exact reading.
 //   U2  When Drive cannot confirm that the TRACKER itself is not in the trash,
 //       the report says so under the neutral "Note:", in the desk's words
 //       (it said nothing; P7b did this for another book only).
@@ -19,6 +26,11 @@
 //       says tap / click / pick ... a name must sit beside something that
 //       opens; the Division's "Pick a name" is not said over an empty list; a
 //       read-only portal does not offer to clear a form or settle a pair.
+//       P11+ round 2: U4-a the Inbox response screen, read only, offers no
+//       clear and no Sync (Sync is on the Menu tab, not Home); U4-b the Moves
+//       line, read only; U4-c the trainee's "Waiting on you", read only, says
+//       an acknowledgement cannot be made here; U4-d the FTO's "File tonight"
+//       card promises pre-filled forms only when form links are live.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -157,6 +169,80 @@ function headerMatchesTable(rt, name, label) {
 }
 
 /* ================================================================== */
+section('U1-a  05 SKILLS PROGRESS or its TRAINEE column not read: "Not read", and a "Not in this report:" line');
+/* ================================================================== */
+function matrixLeftOut(html) { return leftOutLines(html).filter(w => /05 SKILLS PROGRESS/.test(w)); }
+[['the tab renamed', rt => { sheet(rt, '05 SKILLS PROGRESS').name = '05 SKILLS PROGRESS (old)'; }, /could not be read/],
+ ['the TRAINEE header renamed', rt => { const sh = sheet(rt, '05 SKILLS PROGRESS'); sh.grid[3][col(sh, 'TRAINEE')] = 'TRAINEE NAME'; }, /TRAINEE/]
+].forEach(function ([label, breakIt, why]) {
+  ['Jamie Rivers', 'Sam Ledger'].forEach(function (who) {
+    const rt = fresh();
+    breakIt(rt);
+    const html = report(rt, who);
+    const c = counts(html);
+    const lines = matrixLeftOut(html);
+    ok(c.head === 'Not read', 'U1-a ' + label + ', ' + who + ': the header says "Not read" (' + show(c.head) + ')');
+    ok(lines.length === 1 && why.test(lines[0]), 'U1-a ' + label + ', ' + who + ': "Not in this report:" says why (' + show(lines).slice(0, 160) + ')');
+    ok(!/None on the matrix/.test(html), 'U1-a ' + label + ', ' + who + ': never "None on the matrix"');
+  });
+});
+{
+  // Control: the tab read, and this trainee has no rows on it: that is said, with no "Not in this report" line.
+  const rt = fresh();
+  const html = report(rt, 'Sam Ledger');
+  const c = counts(html);
+  ok(c.head === 'None on the matrix' && matrixLeftOut(html).length === 0,
+     'U1-a control, the matrix read, no rows for this trainee: "None on the matrix", nothing left out (' + show(c.head) + ')');
+}
+
+/* ================================================================== */
+section('U1-b  READINESS or SIGN-OFF reads signed off in another case or spacing: counted and marked as the table shows it');
+/* ================================================================== */
+function setCell(rt, trainee, skillId, h, v) {
+  const sh = sheet(rt, '05 SKILLS PROGRESS'), it = col(sh, 'TRAINEE'), ik = col(sh, 'SKILL ID'), ic = col(sh, h);
+  sh.grid.forEach((r, i) => { if (i > 3 && r && String(r[it]).trim() === trainee && String(r[ik]).trim() === skillId) r[ic] = v; });
+}
+[['READINESS "Signed off"', 'READINESS', 'Signed off'], ['SIGN-OFF "Signed Off"', 'SIGN-OFF', 'Signed Off'],
+ ['SIGN-OFF "signed' + ' ' + 'off" with a no-break space', 'SIGN-OFF', 'signed' + String.fromCharCode(0xA0) + 'off'],
+ ['READINESS " SIGNED  OFF "', 'READINESS', ' SIGNED  OFF ']].forEach(function ([label, h, v]) {
+  const rt = fresh();
+  const c0 = counts(report(rt, 'Jamie Rivers'));
+  setCell(rt, 'Jamie Rivers', 'SK-2', h, v);
+  const c = headerMatchesTable(rt, 'Jamie Rivers', 'U1-b ' + label);
+  ok(c.signed === c0.signed + 1 && c.hSigned === c0.hSigned + 1,
+     'U1-b ' + label + ': counted in the header and marked in the table (' + show(c0.head) + ' -> ' + show(c.head) + ')');
+});
+{
+  // Control: other words are not signed off.
+  const rt = fresh();
+  const c0 = counts(report(rt, 'Jamie Rivers'));
+  setCell(rt, 'Jamie Rivers', 'SK-2', 'READINESS', 'Signed off pending review');
+  const c = counts(report(rt, 'Jamie Rivers'));
+  ok(c.signed === c0.signed && c.hSigned === c0.hSigned, 'U1-b control, READINESS "Signed off pending review": not counted (' + show(c.head) + ')');
+}
+{
+  // The release gate keeps the tracker's exact reading (SIGNED OFF): a row
+  // that reads 'Signed off' is counted on the report, but is not enough to
+  // clear the trainee for the truck. Priya Okafor (Phase 4, one skill,
+  // release-ready as seeded).
+  const rt = fresh();
+  const ready0 = rt.rpc(DIV, 'refreshV1', []).value.data.releaseReady.some(x => x.name === 'Priya Okafor');
+  const sh = sheet(rt, '05 SKILLS PROGRESS'), it = col(sh, 'TRAINEE'), ir = col(sh, 'READINESS'), is = col(sh, 'SIGN-OFF');
+  sh.grid.forEach((r, i) => { if (i > 3 && r && String(r[it]).trim() === 'Priya Okafor') { r[ir] = 'Signed off'; r[is] = ''; } });
+  const c = counts(report(rt, 'Priya Okafor'));
+  const ready1 = rt.rpc(DIV, 'refreshV1', []).value.data.releaseReady.some(x => x.name === 'Priya Okafor');
+  ok(ready0 && c.hSigned === c.hTotal && c.hTotal >= 1 && !ready1,
+     'U1-b the release gate is unchanged: "Signed off" is counted on the report (' + show(c.head) + ') but does not clear for the truck (release-ready ' +
+     ready0 + ' -> ' + ready1 + ')');
+  const snap = JSON.stringify(book(rt).sheets.filter(x => x.name !== 'PORTAL AUDIT').map(x => [x.name, x.grid]));
+  const rel = rt.rpc(DIV, 'releaseTraineeV1', ['Priya Okafor', 'Synthetic probe: program requirements reviewed with the officer.', 'ACTIVE']);
+  ok(!rel.ok && /reads "Signed off", not SIGNED OFF as the tracker writes it/.test(rel.error.message) &&
+     JSON.stringify(book(rt).sheets.filter(x => x.name !== 'PORTAL AUDIT').map(x => [x.name, x.grid])) === snap,
+     'U1-b release refused, the gap says the cell is not SIGNED OFF as the tracker writes it, nothing written (' +
+     show(rel.ok ? 'RELEASED' : rel.error.message).slice(0, 140) + ')');
+}
+
+/* ================================================================== */
 section('U2  Drive cannot confirm the tracker is out of the trash: the report says so under "Note:", as the desk does');
 /* ================================================================== */
 function noteLines(html) { return (html.match(/<b>Note:<\/b>[\s\S]*?<\/p>/g) || []).map(s => unhtml(s.replace(/<b>Note:<\/b>/, ''))); }
@@ -235,6 +321,17 @@ function rulesFor(cssIn, selector) {
   const base = tabs.filter(r => !r.cond);
   ok(base.length === 1 && !/min-height|height\s*:/.test(base[0].body),
      'the desktop .tabs button rule is the one it was (no height of its own)');
+}
+{
+  // U3-a (P11+ round 2): the report's only control, Print / Save as PDF, is a
+  // 44 px target whatever font loads (it measured 36.5 px on iPad and iPhone 13).
+  const html = report(fresh(), 'Jamie Rivers');
+  const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+  const btn = rulesFor(css, '.noprint button');
+  ok(btn.some(r => !r.cond && /min-height\s*:\s*44px/.test(r.body)),
+     'U3-a the report\'s .noprint button has min-height 44px (' + show(btn.map(r => r.body)).slice(0, 160) + ')');
+  ok(/<div class="noprint"><button type="button" onclick="window.print\(\)">Print \/ Save as PDF<\/button>/.test(html),
+     'U3-a the button is the report\'s Print / Save as PDF control');
 }
 
 /* ================================================================== */
@@ -320,6 +417,76 @@ function opener(html) {
   const settle2 = p2.api.run('housekeeping({ duplicateSubs: [{ trainee: "Jamie Rivers", source: "02 FTO SHIFT EVAL RAW", group: "1 Aug", dupKey: "k" }], duplicates: [] })');
   ok(/clear from this desk/i.test(unhtml(inbox2)) && /say how it stands/i.test(unhtml(settle2)),
      'a portal that writes: the Inbox and Settle still say what can be done');
+}
+
+/* ================================================================== */
+section('U4-a..d  (P11+ round 2) read-only and form-link wording on the screens a list opens');
+/* ================================================================== */
+const RO_CLEAR = /clear it here|clear from the desk|you can still clear|sync matrix/i;
+{
+  // U4-a: the Inbox response screen, read only: no offer to clear, no Sync;
+  // readOnlyWhy_('clear it from this desk'); the tracker route stays.
+  const rt = fresh();
+  const p = pageAs(rt, DIV, b => { b.mayWrite = false; });
+  const why = p.api.run('readOnlyWhy_("clear it from this desk")');
+  [['matched in the evidence log', { inLog: true }], ['same day has evidence', { dayHint: true }], ['waiting on ingest', {}]].forEach(function ([label, f]) {
+    const form = Object.assign({ kind: 'skills', trainee: 'Jamie Rivers', when: '1 Aug', tab: 'Form Responses 1', row: 2, fields: [], note: 'Synthetic.' }, f);
+    p.api.run('S.ctx=' + JSON.stringify({ formMeta: { trainee: 'Jamie Rivers' }, form: form }) + ';paintFormWait()');
+    const t = unhtml(p.html());
+    ok(!RO_CLEAR.test(t) && t.indexOf(why) >= 0 && !/fw-go|clearFormWait/.test(p.html()),
+       'U4-a read only, Inbox response (' + label + '): no clear or Sync offered, "' + why.slice(0, 40) + '..." shown (' + show(t.slice(0, 200)) + ')');
+    if (!f.inLog && !f.dayHint) ok(/catchUpUnprocessed/.test(t), 'U4-a read only, waiting on ingest: the tracker route (catchUpUnprocessed) is still named');
+  });
+  const w = pageAs(rt, DIV, b => { b.mayWrite = true; });
+  w.api.run('S.ctx=' + JSON.stringify({ formMeta: { trainee: 'Jamie Rivers' }, form: { trainee: 'Jamie Rivers', tab: 'Form Responses 1', row: 2, fields: [], dayHint: true } }) + ';paintFormWait()');
+  const tw = unhtml(w.html());
+  ok(/Clear from the desk/.test(tw) && /Sync matrix from evidence on the Menu tab/.test(tw) && !/on Home/.test(tw) && /clearFormWait/.test(w.html()),
+     'U4-a a portal that writes: clear offered, and Sync is named on the Menu tab, not Home (' + show(tw.slice(0, 200)) + ')');
+}
+{
+  // U4-b: the Moves tab line, read only.
+  const rt = fresh();
+  const p = pageAs(rt, DIV, b => { b.mayWrite = false; });
+  p.api.run('S.divTab="moves";render()');
+  const t = unhtml(p.html());
+  ok(/Next moves/.test(t) && !/assign an FTO, fix the record, or hold it/.test(t) && /Read only/.test(t),
+     'U4-b read only, Moves: no "assign an FTO, fix the record, or hold it", it says read only (' + show(t.slice(t.indexOf('Next moves'), t.indexOf('Next moves') + 180)) + ')');
+  const w = pageAs(rt, DIV, b => { b.mayWrite = true; });
+  w.api.run('S.divTab="moves";render()');
+  ok(/Open each one — assign an FTO, fix the record, or hold it with your words\./.test(unhtml(w.html())), 'U4-b a portal that writes: the Moves line is as it was');
+}
+{
+  // U4-c: the trainee home's "Waiting on you", read only: each acknowledgement says it cannot be done here.
+  const rt = fresh();
+  const TR = PR.identityByKey('trainee').email;
+  const p = pageAs(rt, TR, b => { b.mayWrite = false; });
+  const h = p.html();
+  const why = p.api.run('readOnlyWhy_("acknowledge it here")');
+  const moves = (h.match(/<div class="move[^"]*">[\s\S]*?<\/div><\/div>(?:<button[^>]*>[^<]*<\/button>)?<\/div>/g) || []);
+  const acks = moves.filter(m => /Acknowledge coaching from/.test(m));
+  ok(acks.length >= 1 && acks.every(m => unhtml(m).indexOf(why) >= 0) && !/Got it/.test(h),
+     'U4-c read only, trainee home: ' + acks.length + ' acknowledgement(s) waiting, each says "' + why.slice(0, 40) + '...", no "Got it" (' +
+     show(unhtml(acks[0] || '').slice(0, 160)) + ')');
+  const others = moves.filter(m => !/Acknowledge coaching from/.test(m));
+  ok(others.every(m => unhtml(m).indexOf(why) < 0), 'U4-c read only: other moves carry no acknowledgement line');
+  const w = pageAs(rt, TR, b => { b.mayWrite = true; });
+  ok(/Got it/.test(w.html()) && unhtml(w.html()).indexOf('acknowledge it here') < 0, 'U4-c a portal that writes: "Got it" offered, no read-only line');
+}
+{
+  // U4-d: the FTO's "File tonight" lead card says what it opens: the forms
+  // pre-filled only when form links are live, otherwise their sheet.
+  const FT = PR.identityByKey('fto').email;
+  [['OFF', false], ['ON', true]].forEach(function ([links, live]) {
+    const rt = fresh();
+    rt.setScriptProperty('PORTAL_FORM_LINKS', links);
+    rt.setClock('2026-09-30T14:00:00Z');
+    const p = pageAs(rt, FT);
+    const t = unhtml(p.html());
+    const lead = t.slice(t.indexOf('File tonight'), t.indexOf('File tonight') + 160);
+    ok(/File tonight/.test(t) && (live ? /Opens eval and skills with both names filled\./.test(lead) && !/Opens their sheet/.test(lead)
+                                       : /Opens their sheet\./.test(lead) && !/both names filled/.test(lead)),
+       'U4-d form links ' + links + ': the lead card says ' + (live ? '"Opens eval and skills with both names filled."' : '"Opens their sheet."') + ' (' + show(lead) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

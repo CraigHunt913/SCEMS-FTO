@@ -31,7 +31,21 @@ function traineeReportHtmlV1(traineeName) {
   var otherLines = otherBookReportLinesV1_();
   var leftOut = otherLines.leftOut;
   var skills = [];
-  try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
+  var matrixUnread = '';
+  try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; matrixUnread = 'could not be read'; }
+  // U1-a (P11+ round 2): no rows from 05 SKILLS PROGRESS is not an empty
+  // matrix when the tab, or its TRAINEE column, was never read. The header
+  // then says 'Not read' and a 'Not in this report:' line says why. The read
+  // is the one skillsForV1_ just made (cached).
+  if (!matrixUnread) {
+    var matrixTab = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!matrixTab.ok) matrixUnread = 'could not be read';
+    else if (matrixTab.col['TRAINEE'] === undefined) matrixUnread = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  }
+  if (matrixUnread) {
+    leftOut = leftOut.concat(['Skills: ' + PORTAL.TAB.SKILLS + ' ' + matrixUnread +
+      '. No skill is counted or listed here; this is not a finding that none are signed off.']);
+  }
   // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
   // The book opened and its rows are in this report, so it is a note, in the
   // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.
@@ -84,7 +98,7 @@ function traineeReportHtmlV1(traineeName) {
     'display:flex;gap:12px;align-items:center;flex-wrap:wrap}');
   bits.push('.noprint button{appearance:none;border:0;background:var(--navy);color:#fff;' +
     'font:700 .85rem/1 "Oswald",sans-serif;letter-spacing:.12em;text-transform:uppercase;' +
-    'padding:12px 18px;cursor:pointer}');
+    'padding:12px 18px;min-height:44px;cursor:pointer}');   // U3-a: a 44 px target whatever font loads
   bits.push('.noprint button:hover{background:var(--navy-2)}');
   bits.push('.noprint .hint{color:var(--muted);font-size:.9rem}');
   bits.push('.mast{background:var(--navy);color:#fff;padding:18px 28px 16px;' +
@@ -181,7 +195,7 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<div class="cell"><span class="k">Level</span><span class="v">' + dash(person.level) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Phase</span><span class="v">' + dash(person.phase) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Skills signed</span><span class="v">' +
-    (total
+    (matrixUnread ? 'Not read' : total
       ? esc(String(signed)) + ' / ' + esc(String(total)) +
         ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>'
       : 'None on the matrix') +

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 75443abb
+ * Build e2a9bd65
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1774,7 +1774,13 @@ function skillsForV1_(norm) {
     });
     var readiness = String(r[t.col['READINESS']] || '').trim();
     var signoff = String(r[t.col['SIGN-OFF']] || '').trim();
-    var signed = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
+    // U1-b (P11+ round 2): signed off in any case or spacing ('Signed off',
+    // 'Signed Off', a no-break space), read as the gate reads it
+    // (signoffMatchNormV1_), so a screen or report counts and marks every row
+    // it shows as signed off. signedExact is the tracker's own reading
+    // (exactly SIGNED OFF), which the release gate keeps.
+    var signed = signoffMatchNormV1_(signoff) === 'signed off' || signoffMatchNormV1_(readiness) === 'signed off';
+    var signedExact = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
     var known = BAR_LABELS_V1.every(function (k) { return need[k] !== null; });
     var row = {
       skill: String(r[t.col['SKILL']] || '').trim(),
@@ -1785,6 +1791,7 @@ function skillsForV1_(norm) {
       signoff: signoff,
       gateReady: false,
       signed: signed,
+      signedExact: signedExact,
       successful: successful,
       independent: independent,
       distinctDates: dates,
@@ -2505,15 +2512,20 @@ function clearanceAssessmentV1_(trainee) {
   var skills = [];
   try { skills = skillsForV1_(trainee.norm); } catch (e) { skills = []; }
   out.total = skills.length;
-  out.signed = skills.filter(function (s) { return s.signed; }).length;
+  // The release gate counts what the tracker counts: exactly SIGNED OFF
+  // (signedExact). A row that reads 'Signed off' in another case is shown as
+  // signed off elsewhere (U1-b) but does not clear a trainee for the truck.
+  out.signed = skills.filter(function (s) { return s.signedExact; }).length;
 
   if (!skills.length) {
     out.gaps.push('No skills on the matrix yet. Log skills and rebuild before clearing.');
   } else {
-    var openSkills = skills.filter(function (s) { return !s.signed; });
+    var openSkills = skills.filter(function (s) { return !s.signedExact; });
     openSkills.slice(0, 6).forEach(function (s) {
-      out.gaps.push(s.skill +
-        (s.readiness ? ' — ' + s.readiness : ' — not signed off'));
+      out.gaps.push(s.skill + (s.signed
+        ? ' — reads "' + (signoffMatchNormV1_(s.readiness) === 'signed off' ? s.readiness : s.signoff) +
+          '", not SIGNED OFF as the tracker writes it'
+        : (s.readiness ? ' — ' + s.readiness : ' — not signed off')));
     });
     if (openSkills.length > 6) {
       out.gaps.push('…and ' + (openSkills.length - 6) + ' more skills still open');
@@ -2769,7 +2781,10 @@ function ftoPayloadV1_(viewer) {
     }),
     forms: safeFormsV1_(function () {
       return generalFormsForV1_(PORTAL.ROLE.FTO, { fto: viewer.name });
-    })
+    }),
+    // U4-d: whether form links are live, so the "File tonight" card promises
+    // pre-filled forms only when they are (otherwise it opens their sheet).
+    formLinks: safeBoolV1_(function () { return formLinksLiveV1_(); })
   };
 }
 
@@ -7207,7 +7222,21 @@ function traineeReportHtmlV1(traineeName) {
   var otherLines = otherBookReportLinesV1_();
   var leftOut = otherLines.leftOut;
   var skills = [];
-  try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
+  var matrixUnread = '';
+  try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; matrixUnread = 'could not be read'; }
+  // U1-a (P11+ round 2): no rows from 05 SKILLS PROGRESS is not an empty
+  // matrix when the tab, or its TRAINEE column, was never read. The header
+  // then says 'Not read' and a 'Not in this report:' line says why. The read
+  // is the one skillsForV1_ just made (cached).
+  if (!matrixUnread) {
+    var matrixTab = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!matrixTab.ok) matrixUnread = 'could not be read';
+    else if (matrixTab.col['TRAINEE'] === undefined) matrixUnread = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  }
+  if (matrixUnread) {
+    leftOut = leftOut.concat(['Skills: ' + PORTAL.TAB.SKILLS + ' ' + matrixUnread +
+      '. No skill is counted or listed here; this is not a finding that none are signed off.']);
+  }
   // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
   // The book opened and its rows are in this report, so it is a note, in the
   // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.
@@ -7260,7 +7289,7 @@ function traineeReportHtmlV1(traineeName) {
     'display:flex;gap:12px;align-items:center;flex-wrap:wrap}');
   bits.push('.noprint button{appearance:none;border:0;background:var(--navy);color:#fff;' +
     'font:700 .85rem/1 "Oswald",sans-serif;letter-spacing:.12em;text-transform:uppercase;' +
-    'padding:12px 18px;cursor:pointer}');
+    'padding:12px 18px;min-height:44px;cursor:pointer}');   // U3-a: a 44 px target whatever font loads
   bits.push('.noprint button:hover{background:var(--navy-2)}');
   bits.push('.noprint .hint{color:var(--muted);font-size:.9rem}');
   bits.push('.mast{background:var(--navy);color:#fff;padding:18px 28px 16px;' +
@@ -7357,7 +7386,7 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<div class="cell"><span class="k">Level</span><span class="v">' + dash(person.level) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Phase</span><span class="v">' + dash(person.phase) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Skills signed</span><span class="v">' +
-    (total
+    (matrixUnread ? 'Not read' : total
       ? esc(String(signed)) + ' / ' + esc(String(total)) +
         ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>'
       : 'None on the matrix') +
@@ -14521,7 +14550,9 @@ var PORTAL_PAGE_HTML = [
   "      var cls = m.urgency==='due'?'due':(m.urgency==='ok'?'ok':'');\n",
   "      h += '<div class=\"move '+cls+'\"><div class=\"bd\"><div class=\"h\">'+esc(m.title)+'</div",
   ">'+\n",
-  "           '<div class=\"m\">'+esc(m.blurb||'')+'</div></div>';\n",
+  "           '<div class=\"m\">'+esc(m.blurb||'')+'</div>'+\n",
+  "           (m.action==='ack' && !canWrite() ? '<div class=\"m\">'+esc(readOnlyWhy_('acknowle",
+  "dge it here'))+'</div>' : '')+'</div>';\n",
   "      if (m.action==='ack' && canWrite() && m.row){\n",
   "        ackOffered[String(m.row)] = true;\n",
   "        h += '<button class=\"go-btn\" onclick=\"ack('+Number(m.row)+',this)\">Got it</button>",
@@ -14776,8 +14807,10 @@ var PORTAL_PAGE_HTML = [
   "         '<span class=\"m\">'+esc(lead.phase||'')+\n",
   "         (lead.daysSinceEval<0?' · never evaluated':' · '+lead.daysSinceEval+'d since last",
   " eval')+\n",
-  "         '</span><span class=\"m\">Opens eval and skills with both names filled.</span></spa",
-  "n>'+\n",
+  "         '</span><span class=\"m\">'+(d.formLinks === true ? 'Opens eval and skills with bot",
+  "h names filled.'\n",
+  "                                                       : 'Opens their sheet.')+'</span></s",
+  "pan>'+\n",
   "         '<span class=\"go\">&rsaquo;</span></button>';\n",
   "    list = list.slice(1);\n",
   "    if (list.length) h += sec('Also on your line', list.length);\n",
@@ -15247,8 +15280,10 @@ var PORTAL_PAGE_HTML = [
   "  }\n",
   "  if (flagged.length){\n",
   "    h += sec('Next moves', flagged.length);\n",
-  "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">Open each one — assign an FTO, fix the ",
-  "record, or hold it with your words.</p>';\n",
+  "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+(canWrite()\n",
+  "      ? 'Open each one — assign an FTO, fix the record, or hold it with your words.'\n",
+  "      : 'Open each one to read it. '+esc(readOnlyWhy_('assign an FTO or hold a move here')",
+  "))+'</p>';\n",
   "    flagged.forEach(function(p){ h += personCard(p.t, p.i, missingBy[p.t.name]); });\n",
   "  }\n",
   "  if (seen.length){\n",
@@ -17023,18 +17058,25 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero(p.kind === 'skills' ? 'Skills log response' : 'Form response',\n",
   "    p.trainee || 'Unnamed trainee',\n",
   "    (p.when || p.stamp || 'no date')+(p.by ? ' · '+esc(p.by) : ''))+back;\n",
+  "  // U4-a: read only, nothing here can be cleared and Sync is not offered\n",
+  "  // (it is on the Menu tab, for a portal that writes).\n",
+  "  var roWhy = canWrite() ? '' : esc(readOnlyWhy_('clear it from this desk'));\n",
   "  if (p.inLog){\n",
   "    h += '<div class=\"note n-ok\"><b>Matched in the evidence log</b>This response id is alr",
-  "eady on file. You can still clear it from the desk.</div>';\n",
+  "eady on file. '+\n",
+  "         (roWhy || 'You can still clear it from the desk.')+'</div>';\n",
   "  } else if (p.dayHint){\n",
   "    h += '<div class=\"note n-warn\"><b>Same day has evidence</b>Something for this trainee ",
-  "is on the log that day, but this response id is not linked. Clear from the desk, or Sync m",
-  "atrix from evidence on Home if skills are stuck.</div>';\n",
+  "is on the log that day, but this response id is not linked. '+\n",
+  "         (roWhy || 'Clear from the desk, or Sync matrix from evidence on the Menu tab if s",
+  "kills are stuck.')+'</div>';\n",
   "  } else {\n",
   "    h += '<div class=\"note n-warn\"><b>Waiting on ingest</b>Still only on the form-response",
   " tab. '+\n",
-  "         'Clear it here, or run <b>catchUpUnprocessed</b> in the tracker if ingest never f",
-  "ired.</div>';\n",
+  "         (roWhy ? roWhy+' In the tracker, run <b>catchUpUnprocessed</b> if ingest never fi",
+  "red.'\n",
+  "                : 'Clear it here, or run <b>catchUpUnprocessed</b> in the tracker if inges",
+  "t never fired.')+'</div>';\n",
   "  }\n",
   "  h += '<div class=\"panel\"><div class=\"lab\">Tab</div><div style=\"font-size:.93rem\">'+esc(p",
   ".tab)+\n",
@@ -17591,7 +17633,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '75443abb';
+var PORTAL_BUILD = 'e2a9bd65';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
