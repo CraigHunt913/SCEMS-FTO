@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 65153605
+ * Build 13c00b23
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7288,18 +7288,26 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  read (gap from otherMasterStatusGapV1_; statusH is this book's status
  *  column as it labels it, '' when it has none). Every row of it would read
  *  as active, so its rows are left out (readTabAllV1_), and that is said like
- *  a tab that could not be read. */
+ *  a tab that could not be read.
+ *  JI14: the line ends with what the owner does about it (no file id, no
+ *  personnel value): rename that book's own status column to this book's
+ *  label - not add one, which is what JI12 closes - or stop listing it. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
+  var remedy = statusH
+    ? 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
+      'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
+    : 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
+      'of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
   var line = stray
     ? st.label + ' opened, but its tab ' + tabName + ' has a status column "' + stray + '" that lines up with ' +
       'no status column here (this spreadsheet\'s is "' + statusH + '"), so whether its trainees are still in ' +
-      'training cannot be told, and rows from that tab are left out. Tell the owner of this portal.'
+      'training cannot be told, and rows from that tab are left out. ' + remedy
     : st.label + ' opened, but its tab ' + tabName + ' has no column that lines up with ' +
       (statusH ? 'this spreadsheet\'s "' + statusH + '" column' : 'a status column here (this spreadsheet\'s ' +
         tabName + ' has none)') + ', so whether its trainees are still in training cannot be told, and rows ' +
-      'from that tab are left out. Tell the owner of this portal.';
+      'from that tab are left out. ' + remedy;
   if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
 }
 
@@ -8247,7 +8255,15 @@ function traineeReportHtmlV1(traineeName) {
   // first row as before; with more than one, the report says so (caution).
   var k1 = traineeK1V1_(name);
   var person = k1.rec || (k1.ambiguous ? k1.active[0] : k1.rows[0]) || null;
-  if (!person) throw new Error('No trainee named "' + name + '" on the master.');
+  // JI14: a name that is only on another book's master that was left out
+  // (JI10, JI12) is not "on the master" here, and the refusal says which book
+  // was not searched and what the owner does about it - the left-out lines the
+  // report itself would show (no file id). With none, the refusal is as before.
+  if (!person) {
+    var notSearched = otherBookReportLinesV1_().leftOut;
+    throw new Error('No trainee named "' + name + '" on the master.' +
+      (notSearched.length ? ' Not searched: ' + notSearched.join(' ') : ''));
+  }
 
   var rec = recordForV1_(person.name);
   // A listed other spreadsheet left out of this report is said on it (no file
@@ -19294,7 +19310,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '65153605';
+var PORTAL_BUILD = '13c00b23';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

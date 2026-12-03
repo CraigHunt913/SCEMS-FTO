@@ -157,18 +157,26 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  read (gap from otherMasterStatusGapV1_; statusH is this book's status
  *  column as it labels it, '' when it has none). Every row of it would read
  *  as active, so its rows are left out (readTabAllV1_), and that is said like
- *  a tab that could not be read. */
+ *  a tab that could not be read.
+ *  JI14: the line ends with what the owner does about it (no file id, no
+ *  personnel value): rename that book's own status column to this book's
+ *  label - not add one, which is what JI12 closes - or stop listing it. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
+  var remedy = statusH
+    ? 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
+      'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
+    : 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
+      'of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
   var line = stray
     ? st.label + ' opened, but its tab ' + tabName + ' has a status column "' + stray + '" that lines up with ' +
       'no status column here (this spreadsheet\'s is "' + statusH + '"), so whether its trainees are still in ' +
-      'training cannot be told, and rows from that tab are left out. Tell the owner of this portal.'
+      'training cannot be told, and rows from that tab are left out. ' + remedy
     : st.label + ' opened, but its tab ' + tabName + ' has no column that lines up with ' +
       (statusH ? 'this spreadsheet\'s "' + statusH + '" column' : 'a status column here (this spreadsheet\'s ' +
         tabName + ' has none)') + ', so whether its trainees are still in training cannot be told, and rows ' +
-      'from that tab are left out. Tell the owner of this portal.';
+      'from that tab are left out. ' + remedy;
   if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
 }
 

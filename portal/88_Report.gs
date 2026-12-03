@@ -22,7 +22,15 @@ function traineeReportHtmlV1(traineeName) {
   // first row as before; with more than one, the report says so (caution).
   var k1 = traineeK1V1_(name);
   var person = k1.rec || (k1.ambiguous ? k1.active[0] : k1.rows[0]) || null;
-  if (!person) throw new Error('No trainee named "' + name + '" on the master.');
+  // JI14: a name that is only on another book's master that was left out
+  // (JI10, JI12) is not "on the master" here, and the refusal says which book
+  // was not searched and what the owner does about it - the left-out lines the
+  // report itself would show (no file id). With none, the refusal is as before.
+  if (!person) {
+    var notSearched = otherBookReportLinesV1_().leftOut;
+    throw new Error('No trainee named "' + name + '" on the master.' +
+      (notSearched.length ? ' Not searched: ' + notSearched.join(' ') : ''));
+  }
 
   var rec = recordForV1_(person.name);
   // A listed other spreadsheet left out of this report is said on it (no file

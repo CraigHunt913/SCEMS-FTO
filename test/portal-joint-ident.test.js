@@ -65,6 +65,11 @@
 //   JI13  a book with both SET STATUS and 'Program status' reads another
 //         book's master lined up with either (every column pickV1_ reads
 //         status from), not only the first.
+//   JI14  the left-out master's line ends with what the owner does (rename
+//         that book's existing status column to this book's label - not add
+//         one - or take it out of PORTAL_OTHER_SPREADSHEET_IDS), with no file
+//         id or personnel value; the printable report's refusal for a name on
+//         no master here adds the left-out lines ("Not searched: ...").
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1147,7 +1152,8 @@ const PEOPLE_M = [
     'START DATE': nyDM(2026, 7, 6), 'CURRENT PHASE': 'Phase 2', 'SET STATUS': 'Active',
     'TRAINEE EMAIL': 'indigo.marsh@example.invalid', 'PHASE START DATE': nyDM(2026, 8, 3), 'SHIFT': 'A' }];
 /** opts.here: 'canonical' (as seeded) | 'pretty' (the live book's plain English) | 'both' (SET STATUS plus an empty
- *  'Program status' at the end) | 'pretty+set' (plain English plus an empty 'SET STATUS' at the end);
+ *  'Program status' at the end) | 'pretty+set' (plain English plus an empty 'SET STATUS' at the end) | 'none' (no
+ *  status column: SET STATUS relabelled 'STATUS NOTE');
  *  opts.other: H -> the other book's label for the column the tracker calls H (null: no other master);
  *  opts.statusIn: which of the other book's columns holds the status values ('main' by default, or the extra's label);
  *  opts.extra: [[label]] more columns on the other book's row 4, empty unless statusIn names one. */
@@ -1160,6 +1166,7 @@ function masterWorld(opts) {
   if (opts.here === 'pretty' || opts.here === 'pretty+set') M.grid[3] = MH.map(h => PRETTY_M[h] || h);
   if (opts.here === 'both') pad('Program status');
   if (opts.here === 'pretty+set') pad('SET STATUS');
+  if (opts.here === 'none') M.grid[3] = MH.map(h => h === 'SET STATUS' ? 'STATUS NOTE' : h);
   if (opts.other) {
     const statusIn = opts.statusIn || 'main';
     const OH = MH.map(h => opts.other(h)).concat((opts.extra || []).map(x => x[0]));
@@ -1251,6 +1258,60 @@ section('JI13  a book with two status columns reads another book lined up with e
     const w = lookM(masterWorld({ here: 'both', other: h => h === 'SET STATUS' ? 'Program status (current)' : h }).rt);
     ok(J(w.people) === J([]) && w.warn.length === 1 && /left out\./.test(w.warn[0]),
        'control, this book has both, the other \'Program status (current)\': left out, and said (' + J({ people: w.people, warn: w.warn.length }) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI14  the left-out master\'s warning says what the owner does; the report refusal says what was not searched');
+/* ================================================================== */
+{
+  const twin = h => TWIN_M[h] || h, pretty = h => PRETTY_M[h] || h;
+  const REMEDY = 'The owner renames that book\'s existing status column in row 4 to "Program status" (do not add a new column), or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  const has = (w, sub) => String(w).indexOf(sub) >= 0;
+  const PERSONAL = /Morgan|Indigo|Tally|Marsh|Dana Whitlock|example\.invalid|STG-M-/;
+  const MDE14 = PR.identityByKey('medical').email, FTOE14 = PR.identityByKey('fto').email, TRE14 = PR.identityByKey('trainee').email;
+  function masterLines(rt) {
+    const of = (who, role) => (val(call(rt, who, 'refreshV1'), role).data.warnings || []).filter(w => /01 TRAINEE MASTER/.test(w));
+    return { division: of(DIV, 'division'), supervisor: of(MW_SUPA, 'supervisor'), fto: of(FTOE14, 'fto'), medical: of(MDE14, 'medical'),
+             trainee: of(TRE14, 'trainee'),
+             record: (val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record').warnings || []).filter(w => /01 TRAINEE MASTER/.test(w)) };
+  }
+  // The production shape: this book in plain English, the other in the tracker's own names.
+  const { rt, otherId } = masterWorld({ here: 'pretty', other: twin });
+  {
+    const L = masterLines(rt), counts = {}, all = [];
+    Object.keys(L).forEach(k => { counts[k] = L[k].filter(w => has(w, REMEDY)).length; all.push.apply(all, L[k]); });
+    ok(J(counts) === J({ division: 1, supervisor: 1, fto: 1, medical: 1, trainee: 1, record: 1 }) && all.every(w => w.endsWith(REMEDY)),
+       'every role, and the record, is told what the owner does: rename that book\'s own status column, or stop listing it (' + J(counts) + ')');
+    ok(all.length === 6 && all.every(w => !has(w, otherId) && !PERSONAL.test(w)),
+       'and the line carries no file id and no personnel value (' + J({ lines: all.length }) + ')');
+  }
+  // The JI12 shape (a stray 'Set Status' beside an empty 'Program status'), and a book with no status column here.
+  {
+    const w = lookM(masterWorld({ here: 'pretty', other: twin, extra: [['Program status']] }).rt).warn;
+    ok(w.length === 1 && /"Set Status"/.test(w[0]) && w[0].endsWith(REMEDY), 'the stray-column line ends the same way (' + J(w.map(x => x.slice(-60))) + ')');
+    const n = lookM(masterWorld({ here: 'none', other: h => h }).rt).warn;
+    ok(n.length === 1 && n[0].endsWith('The owner restores this spreadsheet\'s status column in row 4 of 01 TRAINEE MASTER, or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.'),
+       'with no status column here, the owner restores it here, or stops listing the book (' + J(n.map(x => x.slice(-80))) + ')');
+  }
+  // The printable report for a name that is only on the left-out master.
+  {
+    const b0 = bookSnap(rt);
+    const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Indigo Marsh']);
+    const m = rep.ok ? 'BUILT' : rep.error.message;
+    ok(!rep.ok && m.indexOf('No trainee named "Indigo Marsh" on the master. Not searched: ') === 0 &&
+       /its tab 01 TRAINEE MASTER has no column that lines up with this spreadsheet's "Program status" column/.test(m) && has(m, REMEDY) &&
+       !has(m, otherId) && bookSnap(rt) === b0,
+       'a report for a name only on the left-out master is refused, and the refusal says which master was not searched and why (' +
+       J(m.replace(/Indigo Marsh/g, '<name>').slice(0, 110)) + ')');
+  }
+  // Controls: nothing left out, the refusal is as before; the other book is read, so its active trainee has a report.
+  {
+    const r2 = masterWorld({ here: 'pretty', other: pretty }).rt;
+    const none = call(r2, DIV, 'traineeReportHtmlV1', ['Quill Nobody']);
+    ok(!none.ok && none.error.message === 'No trainee named "Quill Nobody" on the master.', 'control, nothing left out: the refusal is as before (' + errOf(none) + ')');
+    const rep2 = call(r2, DIV, 'traineeReportHtmlV1', ['Indigo Marsh']);
+    ok(rep2.ok, 'control, the other book read: its active trainee\'s report is built (' + (rep2.ok ? 'built' : errOf(rep2)) + ')');
   }
 }
 
