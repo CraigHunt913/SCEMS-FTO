@@ -10,7 +10,8 @@
 // and those 5 are checked on both readers: no role, and the refusal logged
 // (one 18 SYSTEM LOG ACCESS REFUSED row, one 93 ACCESS LOG row AUTHORIZED NO).
 // The no-Unicode fallback (no String.prototype.normalize, no u-flag regex) is
-// checked too. The rule K2 reading (blank / y / yes) is not touched.
+// checked too. The rule K2 reading (blank / y / yes) is not touched. The
+// portal's 25 variants (portal-active-cell-rule.test.js) are read the same way.
 //
 // Synthetic people and addresses only; invisible characters are written as
 // escapes.
@@ -114,6 +115,49 @@ section('A3  the no-Unicode fallback (no String.prototype.normalize, no u-flag r
   ok(uRefused > 0 && typeof ''.normalize === 'function', 'the fallback was exercised (' + uRefused + ' u-flag regexes refused) and the runtime is restored');
   ok(differ.length === 0, 'all ' + want.length + ' cases read the same without Unicode support' + (differ.length ? ' -- differ: ' + differ.join(', ') : ''));
   ok(viaFallback.join() === '0,0', 'and the registry and roster readers grant nothing for N+U+2063 / a fullwidth N there');
+}
+
+section('A3  portal parity: the portal\'s 25 variants (test/portal-active-cell-rule.test.js on fix8/post3b-portal)');
+{
+  // Copied as the portal writes them (code points, not literal characters). The portal reads the
+  // cell with activeCellTextV1_ (NFKC, Cf / Mn and the set removed, trimmed); the tracker must agree.
+  const U = c => String.fromCharCode(c);
+  const PORTAL_INACTIVE = [
+    ['N+U+200B', 'N' + U(0x200B)], ['U+200B+N', U(0x200B) + 'N'], ['N+U+200C', 'N' + U(0x200C)],
+    ['N+U+200D', 'N' + U(0x200D)], ['N+U+2060', 'N' + U(0x2060)], ['N+U+FEFF', 'N' + U(0xFEFF)],
+    ['N+U+00AD', 'N' + U(0x00AD)], ['N+U+00C2', 'N' + U(0x00C2)], ['No+U+200B', 'No' + U(0x200B)],
+    ['n+U+00A0', 'n' + U(0x00A0)], ['space N space', ' N '], ['NO', 'NO'], ['N', 'N'],
+    ['N+U+2063', 'N' + U(0x2063)], ['N+U+180E', 'N' + U(0x180E)], ['N+U+034F', 'N' + U(0x034F)],
+    ['N+U+200E', 'N' + U(0x200E)], ['fullwidth N (U+FF2E)', U(0xFF2E)],
+    ['fullwidth No (U+FF2E U+FF4F)', U(0xFF2E) + U(0xFF4F)], ['fullwidth n (U+FF4E)', U(0xFF4E)],
+    ['U+2063+N', U(0x2063) + 'N'], ['N+U+200F', 'N' + U(0x200F)], ['N+U+3000', 'N' + U(0x3000)],
+    ['n+U+2063+o', 'n' + U(0x2063) + 'o'], ['N+U+2063+U+034F+U+200E', 'N' + U(0x2063) + U(0x034F) + U(0x200E)]
+  ];
+  const PORTAL_ACTIVE = [['Y', 'Y'], ['Yes', 'Yes'], ['blank', ''], ['U+2063 only', U(0x2063)]];
+  ok(PORTAL_INACTIVE.length === 25 && PORTAL_ACTIVE.length === 4, 'the portal list: 25 inactive variants and 4 active controls');
+  PORTAL_INACTIVE.forEach(([t, v]) => ok(activeCellIsNoV20_8_(v) === true, 'portal variant ' + t + ': N / No, as the portal reads it'));
+  PORTAL_ACTIVE.forEach(([t, v]) => ok(activeCellIsNoV20_8_(v) === false, 'portal control ' + t + ': active, as the portal reads it'));
+  const agree = PORTAL_INACTIVE.filter(([, v]) => activeCellIsNoV20_8_(v) === true).length +
+    PORTAL_ACTIVE.filter(([, v]) => activeCellIsNoV20_8_(v) === false).length;
+  ok(agree === 29, 'all 25 portal variants and the 4 portal controls agree (' + agree + ' of 29)');
+  // and on the no-Unicode fallback
+  const realNormalize = String.prototype.normalize, RealRegExp = global.RegExp;
+  const NoURegExp = function (src, flags) {
+    if (/u/.test(String(flags || ''))) throw new SyntaxError('Invalid flags supplied to RegExp constructor');
+    return new RealRegExp(src, flags);
+  };
+  NoURegExp.prototype = RealRegExp.prototype;
+  let agreeFb = 0;
+  try {
+    delete String.prototype.normalize;
+    global.RegExp = NoURegExp;
+    agreeFb = PORTAL_INACTIVE.filter(([, v]) => activeCellIsNoV20_8_(v) === true).length +
+      PORTAL_ACTIVE.filter(([, v]) => activeCellIsNoV20_8_(v) === false).length;
+  } finally {
+    global.RegExp = RealRegExp;
+    String.prototype.normalize = realNormalize;     // eslint-disable-line no-extend-native
+  }
+  ok(agreeFb === 29 && typeof ''.normalize === 'function', 'and the same 29 agree on the no-Unicode fallback (' + agreeFb + ' of 29)');
 }
 
 section('A3  rule K2 (the Medical Director on record) keeps its own reading');
