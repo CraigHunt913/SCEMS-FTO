@@ -94,27 +94,95 @@ function attestedTiersAllowedV20_8_() {
  *  Allowed: the owner in the script editor (active user non-empty and equal
  *  to the effective user), a menu click inside the spreadsheet, or a
  *  genuine trigger execution. Refused: everything else, which includes any
- *  web-app visitor calling the function through google.script.run. */
+ *  web-app visitor calling the function through google.script.run.
+ *  v20.8 (Phase 3b A2, R2): a grant is one AUTHORIZED YES row on 93 ACCESS
+ *  LOG too, in the refusal's shape (KIND EDITOR-ONLY ACTION, DETAIL naming
+ *  the function and why it was allowed). No scheduled job or trigger path
+ *  calls this per run: a clock or form job fired by its own trigger passes
+ *  clockTriggerOnlyV20_8_ / eventTriggerOnlyV20_8_ before reaching it, and
+ *  the edit trigger calls the private bodies (refreshDropdownsV20_8_,
+ *  tidyForOperationsV20_8_, buildTraineeConsoleV20_8_,
+ *  buildTraineeFileV20_8_), not the guarded entry points.
+ *  v20.8 (Phase 3b TR9): one grant row per top-level action. A guarded
+ *  function that calls other guarded functions (reviewDeepV20_1 runs ten,
+ *  catchUpUnprocessed one replay per response) writes its own YES row only;
+ *  the calls it makes are granted without a row (editorOnlyDepthV20_8_).
+ *  Every refusal still writes its row. */
 function editorOnlyV20_8_(fnName) {
+  var g = editorOnlyGateV20_8_(fnName);
+  if (g.allowed) {
+    editorOnlyGrantV20_8_(fnName, g);
+    return '';
+  }
+  try {
+    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', g.why);
+  } catch (e3) {}
+  // v20.8 (D13, R2): every denial also goes to 93 ACCESS LOG.
+  accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, false, g.why);
+  Logger.log(g.msg);
+  return g.msg;
+}
+
+/** v20.8 (Phase 3b TR9). The editor-only functions granted so far in this
+ *  execution (name -> true). Apps Script starts every execution (a menu
+ *  click, a Run in the script editor, a web call, a trigger) with fresh
+ *  globals, so this never outlives the action that filled it. */
+var EDITOR_ONLY_GRANTED_V20_8_ = Object.create(null);
+
+/** v20.8 (Phase 3b TR9). Records the grant of editor-only function `fnName`
+ *  (gate result `g`): one AUTHORIZED YES row on 93 ACCESS LOG when it is a
+ *  top-level action (depth 0), none when a granted editor-only function that
+ *  is still running called it. */
+function editorOnlyGrantV20_8_(fnName, g) {
+  var depth = editorOnlyDepthV20_8_(fnName);
+  EDITOR_ONLY_GRANTED_V20_8_[String(fnName)] = true;
+  if (depth === 0) accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, true, g.why);
+}
+
+/** v20.8 (Phase 3b TR9). How many editor-only functions granted in this
+ *  execution are still running beneath the call that is asking for `fnName`:
+ *  0 for a top-level action, 1 or more when one guarded function called
+ *  another. The guards are one line at the top of each function and have no
+ *  exit hook, so the depth is read from the call stack (the frames of
+ *  granted functions other than `fnName` itself) instead of being counted up
+ *  and down. If the stack cannot be read the depth is 0 and the row is
+ *  written: never fewer grant rows than top-level actions. */
+function editorOnlyDepthV20_8_(fnName) {
+  var stack = '', limit;
+  try {
+    limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    stack = String(new Error().stack || '');
+  } catch (e) { stack = ''; }
+  try { Error.stackTraceLimit = limit; } catch (e2) {}
+  var lines = stack.split('\n'), depth = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var m = /^\s*at (?:new )?([A-Za-z_$][\w$]*) \(/.exec(lines[i]);
+    if (m && m[1] !== String(fnName) && EDITOR_ONLY_GRANTED_V20_8_[m[1]] === true) depth++;
+  }
+  return depth;
+}
+
+/** v20.8 (Phase 3b TR1). editorOnlyV20_8_'s decision, with nothing logged:
+ *  { allowed, active, why (the 93 ACCESS LOG DETAIL), msg (the refusal) }.
+ *  editorOnlyV20_8_ and clockTriggerOnlyV20_8_ log it, each in its own way. */
+function editorOnlyGateV20_8_(fnName) {
   var a = '', f = '';
   try { a = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
   try { f = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e2) {}
-  if (a && f && a === f) return '';
-  if (TRIGGER_CONTEXT_V20_8_ || uiContextV20_8_()) return '';
-  var msg = 'REFUSED : ' + fnName + '\n\n' +
-    'This is an editor-only action. Run it from the script editor as the\n' +
-    'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
-    'from the web app or by an unnamed caller. Nothing was changed.';
-  var why = fnName + ' | active ' + (a || '(none)') +
-    ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
-    ' | no spreadsheet UI, no trigger';
-  try {
-    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', why);
-  } catch (e3) {}
-  // v20.8 (D13, R2): every denial also goes to 93 ACCESS LOG.
-  accessLogRowV20_8_('EDITOR-ONLY ACTION', a, false, why);
-  Logger.log(msg);
-  return msg;
+  var basis = (a && f && a === f) ? 'the account the script runs as (the owner in the script editor)'
+    : TRIGGER_CONTEXT_V20_8_ ? 'trigger ' + TRIGGER_CONTEXT_V20_8_
+    : uiContextV20_8_() ? 'spreadsheet menu or dialog' : '';
+  var who = fnName + ' | active ' + (a || '(none)') +
+    ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)');
+  if (basis) return { allowed: true, active: a, why: who + ' | allowed: ' + basis, msg: '' };
+  return {
+    allowed: false, active: a, why: who + ' | no spreadsheet UI, no trigger',
+    msg: 'REFUSED : ' + fnName + '\n\n' +
+      'This is an editor-only action. Run it from the script editor as the\n' +
+      'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
+      'from the web app or by an unnamed caller. Nothing was changed.'
+  };
 }
 
 /** v20.8 (TRK-SEC). True only when `e` is an event the platform delivered to
@@ -141,70 +209,206 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  monthlySnapshot). Returns '' when the job was fired by its own clock
  *  trigger (verified triggerUid), or when editorOnlyV20_8_ allows the caller
  *  (the owner running it from the script editor). Anything else, including
- *  google.script.run with no event or a forged one, gets the logged refusal.
+ *  google.script.run with no event or a forged one, gets the refusal.
  *  It does not set TRIGGER_CONTEXT_V20_8_: everything a job calls is private
  *  (a test proves no guarded function is reachable from a clock or form
- *  trigger), so identity inside a job resolves exactly as it did before. */
+ *  trigger), so identity inside a job resolves exactly as it did before.
+ *
+ *  v20.8 (Phase 3b TR1). A refusal is a WARN "CLOCK JOB CALL REFUSED" with
+ *  its reason (no triggerUid, or a triggerUid that is no trigger of this
+ *  project for the job), never an ERROR and never a BLOCKER: any visitor to
+ *  the web app can send such a call, and it says nothing about whether the
+ *  real trigger ran. 93 ACCESS LOG keeps one row per call (R2); 18 SYSTEM LOG
+ *  keeps at most one row per job every 10 minutes, with a count
+ *  (logClockCallRefusedV20_8_). Whether a job really runs is the liveness
+ *  check (scheduledJobLivenessV20_8_). The triggerUid check is not relaxed. */
 function clockTriggerOnlyV20_8_(handler, e) {
   if (triggerEventIsGenuineV20_8_(handler, e)) return '';
-  var deny = editorOnlyV20_8_(handler);
-  // v20.8 (C3). A refused event that carried a triggerUid looks like a real
-  // time-driven trigger whose id this project does not recognise for this job
-  // (a stale or re-created trigger, or one bound to another handler). If that
-  // ever happens live, every scheduled run of the job is refused, the
-  // heartbeat included, so say so loudly: an ERROR row that the health check
-  // and the HOME status line report as a BLOCKER. The check above is NOT
-  // relaxed, and nothing is mailed from here.
-  if (deny && e && typeof e === 'object' && e.triggerUid !== undefined && e.triggerUid !== null &&
-      String(e.triggerUid) !== '') {
-    var mine = 0, total = 0;
-    try {
-      (ScriptApp.getProjectTriggers() || []).forEach(function (t) {
-        total++;
-        try { if (t.getHandlerFunction() === handler) mine++; } catch (e2) {}
-      });
-    } catch (e3) {}
-    systemLog_('ERROR', CLOCK_JOB_REFUSED_V20_8,
-      handler + ' | refused: its event carried a trigger id that is not one of this project\'s ' + handler +
-      ' triggers (' + mine + ' installed for it, ' + total + ' in all), so the job did not run. ' +
-      CLOCK_REFUSED_ADVICE_V20_8 + '.');
+  var g = editorOnlyGateV20_8_(handler);
+  if (g.allowed) {
+    editorOnlyGrantV20_8_(handler, g);
+    return '';
   }
-  return deny;
+  var why = g.why + ' | ' + CLOCK_CALL_REFUSED_TAG_V20_8 + clockCallRefusalReasonV20_8_(handler, e);
+  logClockCallRefusedV20_8_(handler, why);
+  accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, false, why);
+  Logger.log(g.msg);
+  return g.msg;
 }
 
-/** The 18 SYSTEM LOG event a refused scheduled job writes (C3). */
-var CLOCK_JOB_REFUSED_V20_8 = 'CLOCK JOB REFUSED';
+/** The 18 SYSTEM LOG event (WARN) of a refused call to a scheduled job (TR1). */
+var CLOCK_CALL_REFUSED_V20_8 = 'CLOCK JOB CALL REFUSED';
+/** What the 93 ACCESS LOG DETAIL of such a refusal carries before its reason. */
+var CLOCK_CALL_REFUSED_TAG_V20_8 = 'clock call refused: ';
+/** 18 SYSTEM LOG takes at most one refusal row per job in this window. */
+var CLOCK_CALL_REFUSED_WINDOW_MS_V20_8 = 10 * 60000;
 
-/** v20.8 (C3). What the refusal row, the HOME status line and the health check
- *  tell the operator to do. A refused genuine-looking trigger means this
- *  Code.gs does not recognise the project's own triggers: recreating them
- *  (repairAllTriggersNow, a setup action) does not fix that, so the advice is
- *  to go back to the code that worked and report it. They used to say run
- *  repairAllTriggersNow(). */
-var CLOCK_REFUSED_ADVICE_V20_8 = 'Roll back to the previous Code.gs (see the release notes) and report it';
+/** v20.8 (Phase 3b TR1). Why a call to scheduled job `handler` was not its
+ *  trigger: no triggerUid, a triggerUid of another job's trigger, or one that
+ *  matches no trigger of this project. */
+function clockCallRefusalReasonV20_8_(handler, e) {
+  var uid = e && typeof e === 'object' ? e.triggerUid : undefined;
+  if (uid === undefined || uid === null || String(uid) === '') return 'no triggerUid';
+  var ts = [];
+  try { ts = ScriptApp.getProjectTriggers() || []; }
+  catch (err) { return 'its triggerUid could not be checked (the project triggers could not be read)'; }
+  for (var i = 0; i < ts.length; i++) {
+    try {
+      if (String(ts[i].getUniqueId()) === String(uid)) {
+        return 'its triggerUid is the trigger of ' + ts[i].getHandlerFunction() + ', not of ' + handler;
+      }
+    } catch (e2) {}
+  }
+  return 'its triggerUid matches no trigger of this project';
+}
 
-/** v20.8 (C3). READ-ONLY. CLOCK JOB REFUSED rows on 18 SYSTEM LOG in the last
- *  `hours` (default 48), one entry per job: [{ job, count, last }], newest
- *  first. Reads the log from the bottom up and stops at the first older row. */
-function recentClockRefusalsV20_8_(hours) {
-  var out = [], seen = {};
+/** v20.8 (Phase 3b TR1). Writes a refused clock call to 18 SYSTEM LOG at most
+ *  once per job every 10 minutes, as doGet does for its error page
+ *  (logPortalPageProblemV20_8_): the script cache holds when the job's last
+ *  row was written and how many refusals came after it. Those are counted,
+ *  not written, and the next row gives the count. 93 ACCESS LOG still has one
+ *  row per call. With no cache available it writes every time. Returns true
+ *  when it wrote a row. Never throws. */
+function logClockCallRefusedV20_8_(job, detail) {
+  var cache = null, st = null, key = 'SCEMS_CLOCK_CALL_REFUSED_' + job, now = new Date().getTime();
+  try {
+    cache = CacheService.getScriptCache();
+    var raw = cache ? cache.get(key) : null;
+    st = raw ? JSON.parse(raw) : null;
+  } catch (e) { cache = null; st = null; }
+  if (cache && st && now - Number(st.since) < CLOCK_CALL_REFUSED_WINDOW_MS_V20_8) {
+    st.n = (Number(st.n) || 0) + 1;
+    try { cache.put(key, JSON.stringify(st), 21600); } catch (e2) {}
+    return false;
+  }
+  var held = st ? Number(st.n) || 0 : 0;
+  try {
+    systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
+      (held ? held + ' more refused call(s) to ' + job + ' came within 10 minutes of the previous row and were counted here, not written'
+            : 'further refused calls to ' + job + ' in the next 10 minutes are counted on the next row, not written') +
+      '; 93 ACCESS LOG has one row per call. The job did not run for this call; its scheduled runs are not affected.');
+  } catch (e3) {}
+  try { if (cache) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}
+  return true;
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8 (Phase 3b TR1). Scheduled-job liveness
+ * ---------------------------------------------------------------- */
+
+/** How often each scheduled job must complete from its own trigger
+ *  (installTriggers): daily at 07:00, Mondays (05:00 to 09:00), and the 1st of
+ *  the month. A job is overdue when it has not completed within its interval
+ *  plus the margin. */
+var SCHEDULED_JOBS_V20_8 = [
+  { job: 'dailyChecks', everyHours: 24, marginHours: 6 },
+  { job: 'systemHeartbeat', everyHours: 168, marginHours: 12 },
+  { job: 'weeklyRollup', everyHours: 168, marginHours: 12 },
+  { job: 'traineeStatusCards', everyHours: 168, marginHours: 12 },
+  { job: 'supervisorDigest', everyHours: 168, marginHours: 12 },
+  { job: 'monthlySnapshot', everyHours: 744, marginHours: 48 }
+];
+/** The 18 SYSTEM LOG event (INFO) each scheduled job writes when it completes. */
+var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
+/** Its DETAIL's second part when the job's own trigger fired it. Only those
+ *  rows count for liveness; a run by hand says so and does not count. */
+var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
+/** Written once, the first time the HOME status line finds no completion row
+ *  and no earlier start row: liveness is counted from here, so a new Code.gs
+ *  is not reported overdue before its jobs have had their first chance. */
+var SCHEDULED_JOB_LIVENESS_STARTED_V20_8 = 'SCHEDULED JOB LIVENESS STARTED';
+/** What the HOME status line and the health check tell the operator. */
+var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Open Triggers and Executions in the script editor to see why. ' +
+  'If its trigger is missing, run repairAllTriggersNow(); if its runs fail or are refused, roll back to the ' +
+  'previous Code.gs (see the release notes) and report it';
+
+/** v20.8 (Phase 3b TR1). The last statement of every scheduled job: one INFO
+ *  "SCHEDULED JOB COMPLETED" row on 18 SYSTEM LOG, "<job> | by its trigger"
+ *  when its own clock trigger fired it (triggerEventIsGenuineV20_8_), else
+ *  "<job> | run by hand, not by its trigger". A job that throws or stops
+ *  early writes none. Never throws. */
+function scheduledJobDoneV20_8_(job, e, note) {
+  var how = SCHEDULED_JOB_BY_TRIGGER_V20_8;
+  try { if (!triggerEventIsGenuineV20_8_(job, e)) how = 'run by hand, not by its trigger (not counted for liveness)'; }
+  catch (err) { how = 'run by hand, not by its trigger (not counted for liveness)'; }
+  try { systemLog_('INFO', SCHEDULED_JOB_DONE_V20_8, job + ' | ' + how + (note ? ' | ' + note : '')); } catch (e2) {}
+}
+
+/** v20.8 (Phase 3b TR1). READ-ONLY unless `arm`. Reads 18 SYSTEM LOG from the
+ *  bottom up for each job's latest "SCHEDULED JOB COMPLETED ... by its trigger"
+ *  row. It stops once every job has one; otherwise it reads on to the top for
+ *  the liveness start (the earliest start row or completion row of any job).
+ *  A job is overdue when its last completion by its trigger, or the liveness
+ *  start if it never completed, is older than its interval plus margin.
+ *  Refused calls play no part. With no start found and `arm`, it writes the
+ *  start row (only the HOME status line arms; the health check stays read-only).
+ *  Returns { started, startedAt, justStarted, jobs: [{ job, everyHours,
+ *  marginHours, last, overdue }], overdue: [the overdue entries] }. */
+function scheduledJobLivenessV20_8_(arm) {
+  var now = new Date().getTime();
+  var lastByJob = Object.create(null), found = 0, earliest = null;
+  var jobs = SCHEDULED_JOBS_V20_8.map(function (j) { return j.job; });
   var sh = getSheetOrNullV20_1_(TAB.LOG);
-  if (!sh) return out;
-  var cutoff = new Date().getTime() - (hours || 48) * 3600000;
-  var end = sh.getLastRow();
-  while (end >= 5) {
+  var end = sh ? sh.getLastRow() : 0;
+  while (sh && end >= 5 && found < jobs.length) {
     var start = Math.max(5, end - 499);
     var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
     for (var i = rows.length - 1; i >= 0; i--) {
+      var ev = String(rows[i][2] || '').trim();
+      if (ev !== SCHEDULED_JOB_DONE_V20_8 && ev !== SCHEDULED_JOB_LIVENESS_STARTED_V20_8) continue;
       var when = parseDateSafeV20_1_(rows[i][0]);
-      if (when && when.getTime() < cutoff) return out;
-      if (!when || String(rows[i][2] || '').trim() !== CLOCK_JOB_REFUSED_V20_8) continue;
-      var job = String(rows[i][3] || '').split('|')[0].trim() || '(job not named)';
-      if (!seen[job]) { seen[job] = { job: job, count: 0, last: when }; out.push(seen[job]); }
-      seen[job].count++;
+      if (!when) continue;
+      if (!earliest || when < earliest) earliest = when;
+      if (ev !== SCHEDULED_JOB_DONE_V20_8) continue;
+      var parts = String(rows[i][3] || '').split(' | ');
+      var job = String(parts[0] || '').trim();
+      if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8 || jobs.indexOf(job) < 0) continue;
+      if (!lastByJob[job]) { lastByJob[job] = when; found++; }
     }
     end = start - 1;
   }
+  var justStarted = false;
+  if (!earliest && arm && sh) {
+    try {
+      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, 'No scheduled job has a completion row yet. ' +
+        'From now on each must complete from its own trigger within its interval plus a margin (' +
+        SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
+        '), or the HOME status line and the health check report it.');
+      earliest = new Date(now); justStarted = true;
+    } catch (eW) {}
+  }
+  var out = SCHEDULED_JOBS_V20_8.map(function (j) {
+    var last = lastByJob[j.job] || null;
+    var from = last || earliest;
+    var overdue = !!from && now - from.getTime() > (j.everyHours + j.marginHours) * 3600000;
+    return { job: j.job, everyHours: j.everyHours, marginHours: j.marginHours, last: last, overdue: overdue };
+  });
+  return { started: !!earliest, startedAt: earliest, justStarted: justStarted, jobs: out,
+           overdue: out.filter(function (j) { return j.overdue; }) };
+}
+
+/** v20.8 (Phase 3b TR1). READ-ONLY. Refused calls to scheduled jobs in the
+ *  last `hours` (default 48), from 93 ACCESS LOG (one row per call):
+ *  { total, byJob: [{ job, count }] }. For the health check's information
+ *  section; a refusal never raises a BLOCKER. */
+function recentClockCallRefusalsV20_8_(hours) {
+  var out = { total: 0, byJob: [] }, seen = Object.create(null);
+  var t = readTableV20_1_(TAB.ACCESS, 4);
+  if (!t.ok) return out;
+  var cT = t.col['TIMESTAMP'], cK = t.col['KIND'], cA = t.col['AUTHORIZED'], cD = t.col['DETAIL'];
+  if (cT === undefined || cD === undefined) return out;
+  var cutoff = new Date().getTime() - (hours || 48) * 3600000;
+  t.rows.forEach(function (r) {
+    var d = String(r[cD] || '');
+    if (d.indexOf(' | ' + CLOCK_CALL_REFUSED_TAG_V20_8) < 0) return;
+    if (cK !== undefined && String(r[cK] || '').trim() !== 'EDITOR-ONLY ACTION') return;
+    if (cA !== undefined && String(r[cA] || '').trim().toUpperCase() !== 'NO') return;
+    var when = parseDateSafeV20_1_(r[cT]);
+    if (!when || when.getTime() < cutoff) return;
+    var job = d.split(' | ')[0].trim() || '(job not named)';
+    if (!seen[job]) { seen[job] = { job: job, count: 0 }; out.byJob.push(seen[job]); }
+    seen[job].count++; out.total++;
+  });
   return out;
 }
 
@@ -352,12 +556,14 @@ function homeStatusLineV20_8_(lastForm) {
   var was = lastForm;
   if (was === undefined) { try { was = String(cell.getValue() || ''); } catch (e) { was = ''; } }
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
-  // v20.8 (C3): a scheduled job that refused its own trigger in the last 48
-  // hours leads the line, with the advice (CLOCK_REFUSED_ADVICE_V20_8).
-  var refused = [];
-  try { refused = recentClockRefusalsV20_8_(48).map(function (r) { return r.job; }); } catch (e) {}
-  var line = (refused.length
-      ? 'BLOCKER : SCHEDULED JOB REFUSED ITS TRIGGER (' + refused.join(', ') + ') : ' + CLOCK_REFUSED_ADVICE_V20_8 + '   |   '
+  // v20.8 (Phase 3b TR1): a scheduled job that has not completed from its own
+  // trigger within its interval plus a margin leads the line (liveness). A
+  // refused call to a job never does: anyone can send one. This is the one
+  // caller that may write the liveness start row.
+  var late = [];
+  try { late = scheduledJobLivenessV20_8_(true).overdue.map(function (r) { return r.job; }); } catch (e) {}
+  var line = (late.length
+      ? 'BLOCKER : SCHEDULED JOB NOT COMPLETING (' + late.join(', ') + ') : ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '   |   '
       : '') +
     (isTestMode_() ? 'DELIVERY : TEST MODE (test inbox only)' : 'DELIVERY : LIVE') +
     '   |   ' + (m ? m[0] : 'LAST FORM RECEIVED : none yet');
@@ -878,14 +1084,34 @@ function healthCheckV20_2() {
     }
   });
 
-  // v20.8 (C3): a scheduled job refused its own trigger. Nothing else reports
-  // it, and while it lasts the job never runs.
+  // v20.8 (Phase 3b TR1): liveness. A scheduled job that has not completed
+  // from its own trigger within its interval plus a margin is a BLOCKER: while
+  // it lasts the job is not doing its work. Read-only here (no start row).
   guard(function () {
-    recentClockRefusalsV20_8_(48).forEach(function (r) {
-      add('BLOCKER', 'Scheduled job ' + r.job + ' refused its own trigger ' + r.count + ' time(s) in the ' +
-        'last 48 hours (latest ' + dateKeyV20_1_(r.last) + '), so it did not run: the trigger id it was fired ' +
-        'with is not one this project recognises for ' + r.job + '. ' + CLOCK_REFUSED_ADVICE_V20_8 + '.', '');
+    var lv = scheduledJobLivenessV20_8_(false);
+    if (!lv.started) {
+      add('INFO', 'Scheduled-job liveness has not started yet: no scheduled job has a completion row on ' +
+        TAB.LOG + '. The HOME status line starts it; after that each job must complete from its own trigger ' +
+        'within its interval plus a margin.', '');
+    }
+    lv.overdue.forEach(function (r) {
+      add('BLOCKER', 'Scheduled job ' + r.job + ' has not completed from its own trigger within its interval ' +
+        '(every ' + r.everyHours + ' h, plus ' + r.marginHours + ' h margin): ' +
+        (r.last ? 'last completed ' + dateKeyV20_1_(r.last) : 'no completion since liveness started ' +
+          dateKeyV20_1_(lv.startedAt)) + '. ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
     });
+  });
+
+  // v20.8 (Phase 3b TR1): refused calls are information, never a BLOCKER. A
+  // web visitor can send one; it changes nothing and does not stop the job.
+  guard(function () {
+    var rf = recentClockCallRefusalsV20_8_(48);
+    if (rf.total) {
+      add('INFO', rf.total + ' call(s) to scheduled jobs were refused in the last 48 hours because they did ' +
+        'not come from their trigger (' + rf.byJob.map(function (r) { return r.job + ' ' + r.count; }).join(', ') +
+        '). They changed nothing and do not stop the scheduled runs (see the liveness check). ' +
+        TAB.ACCESS + ' has one row per call.', '');
+    }
   });
 
   guard(function () {

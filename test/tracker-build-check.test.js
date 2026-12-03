@@ -75,7 +75,7 @@ try {
      'an exact copy: exit 0, and nothing written (not even the fixture the write mode creates)');
 
   // one character in the body of Code.gs
-  const at = fresh.indexOf('function decisionAlerts_(v) {');
+  const at = fresh.indexOf('function decisionAlerts_(v, verifiedEmail) {');
   const tampered = fresh.slice(0, at + 9) + 'X' + fresh.slice(at + 10);
   fs.writeFileSync(CODE, tampered);
   snap = snapshot(TMP);

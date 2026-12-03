@@ -28,7 +28,11 @@
 function loadRegistryV20_1_() {
   var t = readTableV20_1_(TAB.REGISTRY, 4);
   var out = {
-    ok: t.ok, byId: {}, byNorm: {}, byEmployeeId: {}, byEmail: {}, rows: []
+    // Phase 3b T-N5 (as R5): no prototype, so a PERSON ID, name, employee id or
+    // email such as '__proto__' or 'constructor' is an ordinary key (byNorm
+    // threw for a row normalised to 'constructor').
+    ok: t.ok, byId: Object.create(null), byNorm: Object.create(null), byEmployeeId: Object.create(null),
+    byEmail: Object.create(null), rows: []
   };
   if (!t.ok) return out;
   t.rows.forEach(function (r) {
@@ -77,11 +81,46 @@ function loadRegistryV20_1_() {
  *  included, is active. The one reading for every ACTIVE cell that grants a
  *  role or names a person: loadRegistryV20_1_, the 22 FTO ROSTER reader
  *  (rosterFtoRecordsV20_1_) and registryPersonIdForEmailV20_8_. Not the K2
- *  Medical Director reading (blank / y / yes), which is stricter on purpose. */
+ *  Medical Director reading (blank / y / yes), which is stricter on purpose.
+ *  v20.8 (Phase 3b A3): the cell is read through activeCellTextV20_8_, so
+ *  every other invisible or look-alike character is removed too ('N' with
+ *  U+2063, U+180E, U+034F or U+200E, and a fullwidth N, read N). */
 function activeCellIsNoV20_8_(v) {
-  return /^(n|no)$/i.test(String(v == null ? '' : v)
-    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
+  return /^(n|no)$/i.test(activeCellTextV20_8_(v));
 }
+
+/** v20.8 (Phase 3b A3). An ACTIVE cell as activeCellIsNoV20_8_ compares it:
+ *  NFKC-normalised (a fullwidth or other compatibility N reads N; U+00A0
+ *  reads as a space); every format (Cf) and non-spacing mark (Mn) character
+ *  removed, with the T9 set (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD);
+ *  then trimmed. Apps Script V8 has String.prototype.normalize and u-flag
+ *  property escapes; where either is missing the fallback below maps the
+ *  fullwidth ASCII block and removes the listed Cf / Mn ranges. */
+function activeCellTextV20_8_(v) {
+  var s = String(v == null ? '' : v);
+  var normalized = false;
+  if (typeof s.normalize === 'function') {
+    try { s = s.normalize('NFKC'); normalized = true; } catch (e) {}
+  }
+  if (!normalized) {
+    s = s.replace(/[\uFF01-\uFF5E]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/\u3000/g, ' ');
+  }
+  var invisible;
+  try { invisible = new RegExp('[\\p{Cf}\\p{Mn}]', 'gu'); } catch (e2) { invisible = null; }
+  s = invisible ? s.replace(invisible, '') : s.replace(ACTIVE_CELL_CF_MN_FALLBACK_V20_8_, '');
+  return s.replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim();
+}
+
+/** v20.8 (Phase 3b A3). activeCellTextV20_8_'s removal set where u-flag
+ *  property escapes are not available: the Cf characters and the combining
+ *  (Mn) blocks an ACTIVE cell can plausibly carry, plus the tag and
+ *  variation-selector supplement planes (as surrogate pairs). */
+var ACTIVE_CELL_CF_MN_FALLBACK_V20_8_ = new RegExp('[' +
+  '\\u00AD\\u0300-\\u036F\\u0483-\\u0489\\u0591-\\u05BD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890\\u0891\\u08E2' +
+  '\\u180B-\\u180F\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F' +
+  '\\u20D0-\\u20F0\\uFE00-\\uFE0F\\uFE20-\\uFE2F\\uFEFF\\uFFF9-\\uFFFB' +
+  ']|\\uD804\\uDCBD|\\uD804\\uDCCD|\\uD80D[\\uDC30-\\uDC3F]|\\uDB40[\\uDC01-\\uDC7F\\uDD00-\\uDDEF]', 'g');
 
 /* ---------------------------------------------------------------- *
  *  Trainee master and FTO roster readers (legacy sheets, read-only)
@@ -141,7 +180,7 @@ var INACTIVE_STATUS_RE_V20_8 = /closed|released|cleared|independent|withdraw|arc
  *  trainee row matches the name. It marked a name closed when ANY row was, so
  *  a re-enrolled trainee dropped off the digest, the overdue mails and HOME. */
 function closedTraineeNormsV20_8_() {
-  var closed = {}, open = {}, out = {};
+  var closed = Object.create(null), open = Object.create(null), out = Object.create(null);   // no prototype: a name such as 'constructor' is an ordinary key
   try {
     masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) closed[m.norm] = true; else open[m.norm] = true; });
   } catch (e) {}
@@ -364,11 +403,13 @@ function masterStatusWriteHoldV20_8_(name) {
  *  is not closed by that rule (the second row reads active as written), so
  *  without the hold it was treated as re-enrolled and written for. READ-ONLY. */
 function writeHoldLookupV20_8_() {
-  var seen = {};
+  // A map with no prototype, so a name that normalises to '__proto__' or
+  // 'constructor' is an ordinary key (review R5).
+  var seen = Object.create(null);
   return function (name) {
     var norm = normalizeNameV20_1_(name);
     if (!norm) return null;
-    if (!seen.hasOwnProperty(norm)) seen[norm] = masterStatusWriteHoldV20_8_(name);
+    if (!(norm in seen)) seen[norm] = masterStatusWriteHoldV20_8_(name);
     return seen[norm];
   };
 }
@@ -514,7 +555,7 @@ function identityIssuesV20_1_() {
                  deciderVariants: [], closedWithOpenWork: [] };
   var trainees = masterTraineeRowsV20_1_();
 
-  var byEmp = {};
+  var byEmp = Object.create(null);                   // Phase 3b T-N5
   trainees.forEach(function (r) {
     if (!r.employeeId) { issues.missingEmployeeIds.push(r.name + ' (row ' + r.row + ')'); return; }
     if (!byEmp[r.employeeId]) byEmp[r.employeeId] = [];
@@ -565,7 +606,7 @@ function identityIssuesV20_1_() {
   }
 
   var so = readTableV20_1_(TAB.SKILL_SIGNOFF, 4);
-  var variants = {};
+  var variants = Object.create(null);                // Phase 3b T-N5
   if (so.ok && so.col['DECIDED BY'] !== undefined) {
     so.rows.forEach(function (r) {
       var raw = String(r[so.col['DECIDED BY']] || '').trim();
@@ -584,7 +625,7 @@ function identityIssuesV20_1_() {
   if (q.ok) {
     // v20.8 round 8b (G2): a name is closed only when EVERY master row with it is
     // inactive (closedTraineeNormsV20_8_); a re-enrolled trainee is not.
-    var allClosed = closedTraineeNormsV20_8_(), closedNorms = {};
+    var allClosed = closedTraineeNormsV20_8_(), closedNorms = Object.create(null);
     trainees.forEach(function (t) { if (allClosed[t.norm]) closedNorms[t.norm] = t.name; });
     q.rows.forEach(function (r, k) {
       var tn = normalizeNameV20_1_(r[q.col['TRAINEE']]);
@@ -613,7 +654,7 @@ function previewIdentityMigrationV20_1() {
   var proposed = [];
   var flagged = [];
 
-  var empSeen = {};
+  var empSeen = Object.create(null);                 // Phase 3b T-N5
   trainees.forEach(function (r) {
     var dupEmp = r.employeeId && empSeen[r.employeeId];
     empSeen[r.employeeId] = true;
@@ -697,7 +738,7 @@ function currentDeciderV19_() {
 
 /* ---- ported from master (effective winner) ---- */
 function masterTraineeMapV19_() {
-  var map = {};
+  var map = Object.create(null);   // Phase 3b T-N5: a trainee named '__proto__' is a row, not the map's prototype
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return map;
   // v20.8 (A-R09): every master row, names cleaned (inner spaces collapsed).

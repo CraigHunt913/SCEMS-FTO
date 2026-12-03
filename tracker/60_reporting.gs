@@ -136,7 +136,10 @@ function handoverCardBodyV19_(traineeName) {
 function traineeStatusCards(e) {
   var deny8 = clockTriggerOnlyV20_8_('traineeStatusCards', e); if (deny8) return deny8;
   var S = ss();
-  var emailByTrainee = {};
+  // v20.8 (Phase 3b TR10): every name-keyed map here has no prototype, so a
+  // trainee named '__proto__' or 'constructor' is an ordinary name (it threw,
+  // and stopped every card of the run).
+  var emailByTrainee = Object.create(null);
   var skipped = [];
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_. r.name is the
   // cleaned master name; the view row holds the raw text.
@@ -147,7 +150,7 @@ function traineeStatusCards(e) {
   // the active row, so a re-enrolled trainee's card is built from the 09
   // TRAINEE VIEW row on that row (the view mirrors 06, which mirrors 01, row
   // for row), not from the old enrolment's row.
-  var activeRowsByNorm = {}, activeRowByNorm = {}, dupNorms = {}, dupNotes = [];
+  var activeRowsByNorm = Object.create(null), activeRowByNorm = Object.create(null), dupNorms = Object.create(null), dupNotes = [];
   activeTraineesV20_1_().forEach(function (r) {
     if (String(r.name).indexOf('EXAMPLE') === 0) return;
     (activeRowsByNorm[r.norm] = activeRowsByNorm[r.norm] || []).push(r);
@@ -165,9 +168,9 @@ function traineeStatusCards(e) {
     else skipped.push(rs[0].name);
   });
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
-  var viewCount = {};
+  var viewCount = Object.create(null);
   view.forEach(function (r) { var n = normalizeNameV20_1_(r[0]); if (n) viewCount[n] = (viewCount[n] || 0) + 1; });
-  var sentN = 0, unsent = [], carded = {}, noViewRow = [];
+  var sentN = 0, unsent = [], carded = Object.create(null), noViewRow = [];
   view.forEach(function (r, vi) {
     // v20.8 round 8b (G5): a name that cleans to '' matches no row (blank, spaces, invisible characters).
     var vNorm = normalizeNameV20_1_(r[0]);
@@ -215,6 +218,8 @@ function traineeStatusCards(e) {
       dupNotes.concat(noViewRow).join('\n') +
       '\n\nCorrect 01 TRAINEE MASTER (one active row per trainee) so they get their Monday card.');
   }
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('traineeStatusCards', e);
 }
 
 /* ---------------------------------------------------------------- *
@@ -232,7 +237,9 @@ function shiftKeyV20_8_(v) { return normaliseUrgentTextV20_8_(v).replace(/\s+/g,
 
 /** Returns lookup(norm, fallbackFto) -> { shift, why }. Read-only. */
 function traineeShiftsV20_8_() {
-  var ftoShift = {};
+  // v20.8 (Phase 3b TR10): no prototype on the name-keyed maps ('__proto__'
+  // or 'constructor' as an officer's or a trainee's name).
+  var ftoShift = Object.create(null);
   rosterFtoRecordsV20_1_().forEach(function (f) {
     if (!f.norm) return;
     var sh = normaliseUrgentTextV20_8_(f.shift);
@@ -243,7 +250,7 @@ function traineeShiftsV20_8_() {
   // name (an old cleared row and an active one) are read from the single
   // active row. It took the first row, which could be the cleared one. Not
   // exactly one active row among them: the shift is unknown (fail closed).
-  var master = {}, byNorm = {};
+  var master = Object.create(null), byNorm = Object.create(null);
   var t = readTableV20_1_(TAB.MASTER, 4);
   if (t.ok) {
     var cT = t.col['TRAINEE'], cF = t.col['ASSIGNED FTO'], cS = t.col['SHIFT'], cSt = t.col['SET STATUS'];
@@ -290,17 +297,20 @@ function supervisorDigest(e) {
   var shiftOf = traineeShiftsV20_8_();
 
   var sup = ctl.getRange(5, 13, 4, 3).getValues();
-  var supByShift = {};
+  // v20.8 (Phase 3b TR10): every name- or shift-keyed map below has no
+  // prototype: a trainee named 'constructor' read as active when closed,
+  // and one named 'toString' lost its week on the card.
+  var supByShift = Object.create(null);
   sup.forEach(function (r) {
     if (r[0]) supByShift[shiftKeyV20_8_(r[0])] = { name: r[1], email: r[2], label: normaliseUrgentTextV20_8_(r[0]) };
   });
 
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
-  var extras = {};
+  var extras = Object.create(null);
   view.forEach(function (r) { if (r[0]) extras[r[0]] = { strength: r[6], focus: r[8] }; });
 
   var ev = S.getSheetByName(TAB.EVAL);
-  var firstEval = {};
+  var firstEval = Object.create(null);
   if (ev.getLastRow() >= 5) {
     ev.getRange(5, 1, ev.getLastRow() - 4, 7).getValues().forEach(function (r) {
       var t = r[2], dt = r[6];
@@ -309,7 +319,7 @@ function supervisorDigest(e) {
     });
   }
 
-  var activeNames = {};
+  var activeNames = Object.create(null);
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_; t.name is the
   // cleaned master name and the engine row holds the raw text.
   activeTraineesV20_1_().forEach(function (t) { activeNames[t.norm] = true; });
@@ -322,7 +332,7 @@ function supervisorDigest(e) {
   // shown with one label: the control tab's text when the shift has a
   // supervisor, else the first text seen. 'A' and 'a' sent one supervisor two
   // partial digests.
-  var byShift = {}, shiftLabel = {}, tcoLabel = {}, notRecorded = 0, noSupervisor = 0;
+  var byShift = Object.create(null), shiftLabel = Object.create(null), tcoLabel = Object.create(null), notRecorded = 0, noSupervisor = 0;
   engineRows_().forEach(function (r) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
@@ -417,6 +427,8 @@ function supervisorDigest(e) {
   reportBulkTruncationV20_2_('Supervisor digest', digestSent, digestUnsent);
   Logger.log('HTML supervisor snapshots sent: ' + digestSent +
     (digestUnsent.length ? ' (' + digestUnsent.length + ' held back for quota)' : '') + '.');
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('supervisorDigest', e);
 }
 
 /* ---- ported from master (effective winner) ---- */
@@ -491,6 +503,8 @@ function systemHeartbeat(e) {
       '\n\nThe system stays silent when healthy; this email only exists because something is broken.');
   }
   Logger.log('Heartbeat: ' + (problems.length ? problems.length + ' problem(s), email sent.' : 'all healthy, silent.'));
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('systemHeartbeat', e);
 }
 
 /* ---- ported from master (effective winner) ---- */
@@ -512,6 +526,8 @@ function monthlySnapshot(e) {
     'SCEMS Tracker Backup Complete : ' + name,
     'Full workbook snapshot saved:\n' + file.getUrl());
   Logger.log('Backup saved: ' + file.getUrl());
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('monthlySnapshot', e);
 }
 
 /** v20.8 round 8 (D15). Rows 5..n of 13 AUDIT - EXCEPTION LOG (A..G) whose
@@ -823,22 +839,29 @@ function progressLineV19_(name) {
 function viewOverviewV19_(sh, name, rec, row) {
   var sk = traineeSkillsV19_(name);
   var events = traineeEventsV19_(name);
+  // Phase 3b T-N7: only ACCEPTED rows count, as on 05 SKILLS PROGRESS.
+  var counted = events.filter(function (e) { return e.accepted; });
+  var notCounted = events.length - counted.length;
 
+  // Phase 3b T-N6: a held skill is its own tile, not NOT STARTED. Five
+  // tiles, one column each (B to F), inside the eight columns
+  // buildTraineeSkillsViewV19 makes; the five add up to 05 for the trainee.
   var counts = [
     ['SIGNED OFF', sk.signed.length, TV.GREEN],
     ['READY', sk.ready.length, TV.GOLD],
     ['IN PROGRESS', sk.progress.length, TV.GOLDD],
+    ['ON HOLD', sk.held.length, TV.RED],
     ['NOT STARTED', sk.notStarted.length, TV.MUTE]
   ];
   counts.forEach(function (c, i) {
-    var col = 2 + i * 2;
-    sh.getRange(row, col, 1, 2).merge().setValue(c[1])
+    var col = 2 + i;
+    sh.getRange(row, col).setValue(c[1])
       .setFontFamily('Oswald').setFontWeight('bold').setFontSize(22)
       .setFontColor(c[2]).setHorizontalAlignment('center')
       .setVerticalAlignment('middle').setBackground('#ffffff')
       .setBorder(true, true, false, true, false, false, TV.HAIR,
                  SpreadsheetApp.BorderStyle.SOLID);
-    sh.getRange(row + 1, col, 1, 2).merge().setValue(c[0])
+    sh.getRange(row + 1, col).setValue(c[0])
       .setFontFamily('Oswald').setFontSize(8).setFontColor(TV.MUTE)
       .setHorizontalAlignment('center').setVerticalAlignment('top')
       .setBackground('#ffffff')
@@ -859,7 +882,12 @@ function viewOverviewV19_(sh, name, rec, row) {
     if (f.focus) facts.push(['Working on', f.focus]);
   } catch (e) {}
   try { facts.push(['Shift progress', progressLineV19_(name)]); } catch (e) {}
-  facts.push(['Skill events logged', String(events.length)]);
+  facts.push(['Skill events logged', String(counted.length)]);
+  if (notCounted) {
+    facts.push(['Not counted', notCounted + ' row(s) on 19 SKILL EVIDENCE LOG are not ACCEPTED. ' +
+      'Recent activity lists them with their result; no count on this page includes them.']);
+  }
+  facts.push(['Skills', traineeSkillTotalsLineV20_8_(sk)]);
 
   facts.forEach(function (f) {
     sh.getRange(row, 3).setValue(f[0])
@@ -879,6 +907,10 @@ function viewOverviewV19_(sh, name, rec, row) {
     next.push(sk.ready.length + ' skill(s) are ready for validation. That is ' +
       'with leadership on tab 20, not with the trainee.');
   }
+  if (sk.held.length) {
+    next.push(sk.held.length + ' skill(s) on hold (' + traineeSkillStateCountsV20_8_(sk.held) +
+      '). Each waits on the review or decision its status names; Skills remaining lists them.');
+  }
   if (sk.progress.length) {
     next.push(sk.progress.length + ' skill(s) in progress. See Skills remaining ' +
       'for how far off each one is.');
@@ -889,6 +921,9 @@ function viewOverviewV19_(sh, name, rec, row) {
   if (!events.length) {
     next.push('No skill events logged at all. If they have been on shift, the ' +
       'Skills Quick Log is not being submitted.');
+  } else if (!counted.length) {
+    next.push('No skill event has been accepted yet. ' + notCounted + ' row(s) were ' +
+      'logged but not accepted; Recent activity shows why.');
   }
   if (!next.length) next.push('Nothing outstanding on skills.');
 
@@ -903,16 +938,23 @@ function viewOverviewV19_(sh, name, rec, row) {
 
 function viewActivityV19_(sh, name, row) {
   var events = traineeEventsV19_(name);
+  var counted = events.filter(function (e) { return e.accepted; }).length;
   var shown = events.slice(0, 60);
 
-  row = tvBandV19_(sh, row, 'SKILL EVENTS   ' + events.length +
-    ' total, showing ' + shown.length + ', newest first', TV.BLUE);
+  // Phase 3b T-N7: every row is listed, so nothing is hidden, and RESULT
+  // says which ones count. Only ACCEPTED rows count, as on 05.
+  row = tvBandV19_(sh, row, 'SKILL EVENTS   ' + counted + ' accepted and counted, ' +
+    (events.length - counted) + ' not accepted and not counted, showing ' +
+    shown.length + ', newest first', TV.BLUE);
 
+  // T-N8: CALL REF is the call / scenario reference (production 'Call
+  // number'), read by header; the FTO's narrative is not shown here.
   row = tvTableV19_(sh, row,
-    ['DATE', 'SKILL', 'STAGE', 'OUTCOME', 'FTO', 'CALL REF'],
+    ['DATE', 'SKILL', 'STAGE / OUTCOME', 'FTO', 'CALL REF', 'RESULT'],
     shown.map(function (e) {
-      return [e.date, e.skill, e.stage, e.outcome, e.fto, e.callRef];
-    }), [2, 2]);
+      return [e.date, e.skill, [e.stage, e.outcome].filter(function (x) { return x; }).join(', '),
+              e.fto, e.callRef, traineeEventResultV20_8_(e)];
+    }), [2, 1]);
 
   if (shown.length) {
     sh.getRange(row - shown.length - 1, 3, shown.length, 1)
@@ -921,25 +963,33 @@ function viewActivityV19_(sh, name, row) {
 
   sh.getRange(row, 2, 1, 7).merge()
     .setValue('The full permanent record is on 19 SKILL EVIDENCE LOG. ' +
-              'This page reads it and never writes to it.')
+              'This page reads it and never writes to it. Only ACCEPTED rows count ' +
+              'toward a skill, as on 05 SKILLS PROGRESS; the others are listed with ' +
+              'their result so nothing is hidden.')
     .setFontFamily('Inter').setFontSize(8).setFontStyle('italic')
-    .setFontColor(TV.MUTE);
+    .setFontColor(TV.MUTE).setWrap(true);
 }
 
 function viewSkillsByPhaseV19_(sh, name, row) {
-  var events = traineeEventsV19_(name);
+  var all = traineeEventsV19_(name);
+  // Phase 3b T-N7: only ACCEPTED rows count, as on 05 SKILLS PROGRESS.
+  var events = all.filter(function (e) { return e.accepted; });
+  var notCounted = all.length - events.length;
   if (!events.length) {
-    sh.getRange(row, 3).setValue('No skill events recorded for this trainee yet.')
+    sh.getRange(row, 3).setValue(all.length
+      ? 'No accepted skill events for this trainee yet. ' + notCounted + ' row(s) on ' +
+        '19 SKILL EVIDENCE LOG are not accepted and are not counted; Recent activity lists them.'
+      : 'No skill events recorded for this trainee yet.')
       .setFontFamily('Inter').setFontSize(10).setFontColor(TV.MUTE);
     return;
   }
 
-  var byPhase = {}, order = [];
+  var byPhase = Object.create(null), order = [];
   events.forEach(function (e) {
     var p = e.phase || 'Phase not recorded';
-    if (!byPhase[p]) { byPhase[p] = {}; order.push(p); }
+    if (!byPhase[p]) { byPhase[p] = Object.create(null); order.push(p); }
     if (!byPhase[p][e.skill]) {
-      byPhase[p][e.skill] = { skill: e.skill, count: 0, stages: {}, last: null, ftos: {} };
+      byPhase[p][e.skill] = { skill: e.skill, count: 0, stages: Object.create(null), last: null, ftos: Object.create(null) };
     }
     var s = byPhase[p][e.skill];
     s.count++;
@@ -968,9 +1018,11 @@ function viewSkillsByPhaseV19_(sh, name, row) {
 
   sh.getRange(row, 2, 1, 7).merge()
     .setValue('Stages: O observed, A assisted, P performed with coaching, ' +
-              'I performed independently.')
+              'I performed independently. Only ACCEPTED rows on 19 SKILL EVIDENCE LOG ' +
+              'are counted' + (notCounted ? '; ' + notCounted + ' other row(s) are listed, ' +
+              'not counted, on Recent activity.' : '.'))
     .setFontFamily('Inter').setFontSize(8).setFontStyle('italic')
-    .setFontColor(TV.MUTE);
+    .setFontColor(TV.MUTE).setWrap(true);
 }
 
 function viewSkillsCompletedV19_(sh, name, row) {
@@ -1001,8 +1053,11 @@ function viewSkillsCompletedV19_(sh, name, row) {
 
   var total = sk.signed.length + sk.ready.length;
   var all = sk.all.length;
+  // Phase 3b T-N6: the footer names every group, so the page reconciles with 05.
   sh.getRange(row, 2, 1, 7).merge()
     .setValue(total + ' of ' + all + ' skill(s) complete or awaiting validation. ' +
+      traineeSkillTotalsLineV20_8_(sk) + ' The others, held skills included, are under ' +
+      'Skills remaining. ' +
       'Meeting the evidence thresholds makes a skill eligible for validation. ' +
       'It does not sign it off. Sign-off is a documented human decision against ' +
       'the approved standard.')
@@ -1036,16 +1091,34 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
       return [s.skill, s.successful, s.independent, s.dates, s.ftos, s.stage];
     }), [1, 4]);
 
+  // Phase 3b T-N6: a held skill is listed as held, with the status the
+  // matrix records, not as NOT STARTED.
+  row = tvBandV19_(sh, row,
+    'ON HOLD   ' + sk.held.length + ' skill(s)', TV.INK);
+  sh.getRange(row, 3, 1, 6).merge()
+    .setValue(sk.held.length
+      ? 'The matrix holds these for a person\'s review or decision. STATUS is what ' +
+        '05 SKILLS PROGRESS records for each one.'
+      : 'Nothing on hold.')
+    .setFontFamily('Inter').setFontSize(10).setWrap(true).setVerticalAlignment('middle');
+  sh.setRowHeight(row, 24);
+  row++;
+  row = tvTableV19_(sh, row,
+    ['SKILL', 'STATUS', 'SIGN-OFF', 'SUCCESSFUL', 'INDEPENDENT', 'STAGE REACHED'],
+    sk.held.map(function (s) {
+      return [s.skill, s.status, s.signoff, s.successful, s.independent, s.stage];
+    }), [3, 2]);
+
   row = tvBandV19_(sh, row,
     'NOT STARTED   ' + sk.notStarted.length + ' skill(s)', TV.RED);
-  row = tvTableV19_(sh, row, ['SKILL', '', '', '', '', ''],
-    sk.notStarted.map(function (s) { return [s.skill, '', '', '', '', '']; }), null);
+  row = tvTableV19_(sh, row, ['SKILL', 'STATUS', '', '', '', ''],
+    sk.notStarted.map(function (s) { return [s.skill, s.status, '', '', '', '']; }), null);
 
-  var left = sk.progress.length + sk.notStarted.length;
+  var left = sk.progress.length + sk.held.length + sk.notStarted.length;
   sh.getRange(row, 2, 1, 7).merge()
-    .setValue(left + ' of ' + sk.all.length + ' skill(s) still to complete. ' +
-      'Anything already sitting with leadership appears under Skills completed, ' +
-      'not here, because the trainee has done their part on those.')
+    .setValue(left + ' of ' + sk.all.length + ' skill(s) are in progress, on hold or ' +
+      'not started. ' + traineeSkillTotalsLineV20_8_(sk) + ' Signed-off skills and skills ' +
+      'ready for validation are under Skills completed.')
     .setFontFamily('Inter').setFontSize(8).setFontStyle('italic')
     .setFontColor(TV.MUTE).setWrap(true);
 }
@@ -1160,6 +1233,31 @@ function medicalDirectorsOnRecordV20_8_() {
   return out;
 }
 
+/** v20.8 (rule K2, R9; Phase 3b T-N1). THE test of whether a filing is by the
+ *  Medical Director on record, for the Paramedic release key
+ *  (signaturesOnFileV19_) and the clinical-disagreement closure
+ *  (decisionAlerts_). A verified email decides when the filing has one (it
+ *  must equal the EMAIL of an active Medical Director row); otherwise FILED BY,
+ *  normalised with one leading title removed, must equal such a row's DISPLAY
+ *  NAME read the same way, and not be empty. `filing` is { by, byKey, email }:
+ *  FILED BY cleaned, releaseFilerKeyV20_8_(FILED BY), and the verified email
+ *  normalised ('' when there is none). `onRecord` is
+ *  medicalDirectorsOnRecordV20_8_(), read here when not passed. READ-ONLY.
+ *  Returns '' for a match, otherwise the detail the K2 reason gives in
+ *  brackets after MD_NOT_ON_RECORD_PHRASE_V20_8. */
+function mdOnRecordMismatchV20_8_(filing, onRecord) {
+  var rec = onRecord || medicalDirectorsOnRecordV20_8_();
+  var f = filing || {};
+  var matched = rec.ok && rec.rows.some(function (p) {
+    return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
+  });
+  if (matched) return '';
+  return !rec.ok ? rec.problem
+    : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
+      : 'FILED BY "' + (f.by || '') + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
+        ' (a leading "Dr" is ignored)');
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
@@ -1222,7 +1320,7 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   out.ok = true;
   var want = normalizeNameV20_1_(trainee);
   if (!want) return out;
-  var roleByNorm = {};
+  var roleByNorm = Object.create(null);           // Phase 3b TR10: a ROLE cell 'constructor' is no role
   roleByNorm[normalizeNameV20_1_(TR)] = TR; roleByNorm[normalizeNameV20_1_(MDR)] = MDR;
   var text = function (r, i) { return i === undefined ? '' : String(r[i] == null ? '' : r[i]).trim(); };
   t.rows.forEach(function (r, i) {
@@ -1280,15 +1378,13 @@ function signaturesOnFileV19_(trainee, sinceMs) {
       // Medical Director on record. A verified email decides when the filing
       // has one; otherwise FILED BY, with one leading title ignored. It used to
       // be any FILED BY at all under the Medical Director role (Phase 3 D6).
+      // Phase 3b T-N1: the test is mdOnRecordMismatchV20_8_, which the
+      // clinical-disagreement closure (decisionAlerts_) uses too.
       if (!onRecord) onRecord = medicalDirectorsOnRecordV20_8_();
-      var matched = onRecord.ok && onRecord.rows.some(function (p) {
-        return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
-      });
-      if (!matched) {
-        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + (!onRecord.ok ? onRecord.problem
-          : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
-            : 'FILED BY "' + f.by + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
-              ' (a leading "Dr" is ignored)')) + '): the Medical Director on record must file the Advancement review, ' +
+      var notOnRecord = mdOnRecordMismatchV20_8_(f, onRecord);
+      if (notOnRecord) {
+        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + notOnRecord +
+          '): the Medical Director on record must file the Advancement review, ' +
           'or ' + TAB.REGISTRY + ' must be corrected');
       }
     }
@@ -1376,26 +1472,91 @@ function shiftProgressV19_(name) {
   };
 }
 
+/** Phase 3b T-N7 / T-N8. The 19 SKILL EVIDENCE LOG columns the 23 TRAINEE
+ *  SKILLS views read, found by header. readTableV20_1_ answers a renamed
+ *  header to its canonical name, so production's 'Call number' is CALL /
+ *  SCENARIO REF (column O; column P, 'What the FTO wrote', is the EVIDENCE
+ *  NOTE narrative) and 'Accepted?' is VALIDATION RESULT. A header the sheet
+ *  does not carry falls back to its place in SKILL_EVIDENCE_HEADERS_V19. */
+var TRAINEE_EVENT_COLS_V20_8 = {
+  date: 'SHIFT DATE', trainee: 'TRAINEE', phase: 'PHASE', fto: 'FTO', skillId: 'SKILL ID',
+  domain: 'DOMAIN', skill: 'SKILL', context: 'CONTEXT', stage: 'STAGE', outcome: 'OUTCOME',
+  callRef: 'CALL / SCENARIO REF', result: 'VALIDATION RESULT'
+};
+
+function traineeEventColsV20_8_(col) {
+  var out = {};
+  Object.keys(TRAINEE_EVENT_COLS_V20_8).forEach(function (k) {
+    var h = TRAINEE_EVENT_COLS_V20_8[k];
+    out[k] = Object.prototype.hasOwnProperty.call(col || {}, h) ? col[h] : SKILL_EVIDENCE_HEADERS_V19.indexOf(h);
+  });
+  return out;
+}
+
+/** Every 19 SKILL EVIDENCE LOG row for the trainee, newest first. Each row
+ *  says whether it counts: `accepted` is true only for VALIDATION RESULT
+ *  exactly 'ACCEPTED', the rows computeSkillMatrixV20_8_ counts (T-N7).
+ *  Rows that are not accepted are returned too, so a view can list them
+ *  with their RESULT instead of hiding them; no view counts them.
+ *  A row is the trainee's when the matrix counts it for them (T-N9,
+ *  evidenceRowOwnersV20_8_): its PERSON ID's registry name, else its
+ *  TRAINEE cell, so a row appears in exactly that person's views. */
 function traineeEventsV19_(name) {
   var out = [];
-  var ev = ss().getSheetByName(TAB.SKILL_EVIDENCE);
-  if (!ev || ev.getLastRow() < 5) return out;
   var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
   if (!key) return out;                  // G5: a blank name matches no row
-  ev.getRange(5, 1, ev.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (normalizeNameV20_1_(r[3]) !== key) return;
+  var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  if (!t.ok || !t.rows.length) return out;
+  var c = traineeEventColsV20_8_(t.col);
+  var cell = function (r, i) { return i < 0 || r[i] === null || r[i] === undefined ? '' : r[i]; };
+  var owners = evidenceRowOwnersV20_8_(t.sheet, t.rows, c.trainee);
+  t.rows.forEach(function (r, i) {
+    if (owners[i] !== key) return;
+    var result = String(cell(r, c.result));
     out.push({
-      date: r[2], phase: String(r[5] || ''), fto: String(r[6] || ''),
-      domain: String(r[7] || ''), skill: String(r[9] || ''),
-      context: String(r[10] || ''), stage: String(r[11] || ''),
-      outcome: String(r[12] || ''), callRef: String(r[15] || '')
+      date: cell(r, c.date), phase: String(cell(r, c.phase)), fto: String(cell(r, c.fto)),
+      skillId: String(cell(r, c.skillId)), domain: String(cell(r, c.domain)),
+      skill: String(cell(r, c.skill)), context: String(cell(r, c.context)),
+      stage: String(cell(r, c.stage)), outcome: String(cell(r, c.outcome)),
+      callRef: String(cell(r, c.callRef)),
+      accepted: result === EV_ACCEPTED_V19,   // exactly as computeSkillMatrixV20_8_ reads it
+      result: result.trim()
     });
   });
   return out.reverse();
 }
 
+/** Phase 3b T-N7. What the RESULT column of Recent activity says for a row. */
+function traineeEventResultV20_8_(e) {
+  if (e.accepted) return EV_ACCEPTED_V19;
+  return 'NOT COUNTED : ' + (e.result || 'no validation result');
+}
+
+/** Phase 3b T-N6. The group a 05 SKILLS PROGRESS row falls in, read from its
+ *  READINESS as the matrix wrote it (skillReadinessV19_) and as the portal
+ *  reads it (PORTAL_READINESS_OPEN_V1, portalReadinessSignedV1_):
+ *   - a READINESS in SKILL_HOLD_STATES_V20_8 is held, even when SIGN-OFF
+ *     reads SIGNED OFF (SIGNED OFF - REVIEW REQUIRED and LEGACY SIGN-OFF
+ *     REVIEW REQUIRED are held for review);
+ *   - READINESS SIGNED OFF, or SIGN-OFF SIGNED OFF, is signed;
+ *   - READY FOR VALIDATION is ready, IN PROGRESS is progress, NOT STARTED or
+ *     blank is notStarted;
+ *   - any other READINESS is held, as the portal reads it: a tracker state
+ *     that is not progress is a hold. No state is invented; the views show
+ *     the READINESS cell itself as the STATUS. */
+function traineeSkillGroupV20_8_(readiness, signoff) {
+  var up = function (v) { return String(v == null ? '' : v).trim().toUpperCase().replace(/\s+/g, ' '); };
+  var r = up(readiness), s = up(signoff);
+  if (SKILL_HOLD_STATES_V20_8.indexOf(r) >= 0) return 'held';
+  if (r === 'SIGNED OFF' || s === 'SIGNED OFF') return 'signed';
+  if (r === 'READY FOR VALIDATION') return 'ready';
+  if (r === 'IN PROGRESS') return 'progress';
+  if (r === 'NOT STARTED' || r === '') return 'notStarted';
+  return 'held';
+}
+
 function traineeSkillsV19_(name) {
-  var out = { signed: [], ready: [], progress: [], notStarted: [], all: [] };
+  var out = { signed: [], ready: [], progress: [], held: [], notStarted: [], all: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
   var want = normalizeNameV20_1_(name);       // v20.8 (A-R09): the same key on both sides
@@ -1407,6 +1568,7 @@ function traineeSkillsV19_(name) {
       stage: String(r[2] || ''),
       readiness: String(r[6] || ''),
       signoff: String(r[7] || ''),
+      status: String(r[6] == null ? '' : r[6]).trim(),   // T-N6: the matrix STATUS as written
       successful: Number(r[10]) || 0,
       independent: Number(r[11]) || 0,
       dates: Number(r[12]) || 0,
@@ -1414,13 +1576,33 @@ function traineeSkillsV19_(name) {
       signedBy: String(r[16] || ''),
       signedOn: r[17] || ''
     };
+    item.group = traineeSkillGroupV20_8_(item.readiness, item.signoff);
     out.all.push(item);
-    if (item.signoff === 'SIGNED OFF') out.signed.push(item);
-    else if (item.readiness === 'READY FOR VALIDATION') out.ready.push(item);
-    else if (item.readiness === 'IN PROGRESS') out.progress.push(item);
-    else out.notStarted.push(item);
+    out[item.group].push(item);
   });
   return out;
+}
+
+/** Phase 3b T-N6. One line that reconciles a view with 05 SKILLS PROGRESS:
+ *  the five groups add up to every row the matrix holds for the trainee. */
+function traineeSkillTotalsLineV20_8_(sk) {
+  return 'Of the ' + sk.all.length + ' skill(s) on 05 SKILLS PROGRESS for this trainee: ' +
+    sk.signed.length + ' signed off, ' + sk.ready.length + ' ready for validation, ' +
+    sk.progress.length + ' in progress, ' + sk.held.length + ' on hold, ' +
+    sk.notStarted.length + ' not started.';
+}
+
+/** Phase 3b T-N6. "NEEDS REVIEW 2, MORE EVIDENCE REQUIRED 1": the matrix
+ *  states of a group, most first. */
+function traineeSkillStateCountsV20_8_(items) {
+  var n = Object.create(null), order = [];
+  items.forEach(function (s) {
+    var k = s.status || 'blank';
+    if (!n[k]) { n[k] = 0; order.push(k); }
+    n[k]++;
+  });
+  return order.sort(function (a, b) { return n[b] - n[a] || (a < b ? -1 : a > b ? 1 : 0); })
+    .map(function (k) { return k + ' ' + n[k]; }).join(', ');
 }
 
 function tvBandV19_(sh, row, text, colour) {
@@ -1509,7 +1691,8 @@ function computeAnalyticsV20_1_() {
   var trainees = masterTraineeRowsV20_1_();
   var active = trainees.filter(function (t) { return !t.closed; });
   var byLevel = { 'EMT': 0, 'Advanced EMT': 0, 'Paramedic': 0 };
-  active.forEach(function (t) { if (byLevel[t.level] !== undefined) byLevel[t.level]++; });
+  // Phase 3b TR10: own keys only, so a Level 'constructor' or 'toString' is no level.
+  active.forEach(function (t) { if (Object.prototype.hasOwnProperty.call(byLevel, t.level)) byLevel[t.level]++; });
   out.byLevel = byLevel;
 
   var eng = readTableV20_1_(TAB.ENGINE, 4);
@@ -1820,7 +2003,9 @@ function ftoScoreboardV20_1() {
   } catch (e0) {}
 
   // --- engine facts per trainee ---
-  var facts = {};
+  // v20.8 (Phase 3b TR10): the name-keyed maps have no prototype, so a
+  // trainee or officer named '__proto__' or 'constructor' is an ordinary name.
+  var facts = Object.create(null);
   engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
     var name = normalizeNameV20_1_(r[0]);
     if (!name) return;                    // G5: an invisible-only name is no one's facts
@@ -1832,7 +2017,7 @@ function ftoScoreboardV20_1() {
   });
 
   // --- audit flags per trainee ---
-  var flags = {};
+  var flags = Object.create(null);
   var au = getSheetOrNullV20_1_(TAB.AUDIT);
   if (au) {
     var labels = ['advancement vs score', 'reflection vs score',
@@ -1848,7 +2033,7 @@ function ftoScoreboardV20_1() {
   }
 
   // --- who has actually filed, from the raw mirror ---
-  var filedBy = {}, filedByDisplay = {}, lastEvalFor = {};
+  var filedBy = Object.create(null), filedByDisplay = Object.create(null), lastEvalFor = Object.create(null);
   var m = getSheetOrNullV20_1_(TAB.EVAL);
   if (m && m.getLastRow() >= 5) {
     m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
@@ -1864,7 +2049,7 @@ function ftoScoreboardV20_1() {
   }
 
   // --- group active trainees by assigned FTO ---
-  var byFto = {}, unassigned = [], totals = { active: 0, never: 0, overdue: 0, current: 0 };
+  var byFto = Object.create(null), unassigned = [], totals = { active: 0, never: 0, overdue: 0, current: 0 };
   masterTraineeRowsV20_1_().forEach(function (t) {
     if (t.closed) return;
     if (String(t.name).indexOf('EXAMPLE') === 0 || String(t.name).indexOf(TEST_PREFIX) === 0) return;
@@ -2071,7 +2256,8 @@ function redoAuditTabV20_1() {
   // ---- 5. pipeline match report (read-only) ----
   var P = [];
   var formulas = sh.getRange(5, 2, 40, 6).getFormulas();
-  var refs = {}, staticCells = 0, formulaCells = 0, emptyCells = 0;
+  // Phase 3b TR10: tab- and name-keyed maps with no prototype.
+  var refs = Object.create(null), staticCells = 0, formulaCells = 0, emptyCells = 0;
   formulas.forEach(function (row, ri) {
     row.forEach(function (f, ci) {
       if (!f) {
@@ -2091,13 +2277,13 @@ function redoAuditTabV20_1() {
   });
   P.push('Matrix cells: ' + formulaCells + ' formula(s), ' + staticCells + ' static value(s), ' + emptyCells + ' empty.');
   if (staticCells) P.push('  ← STATIC CELLS in a formula matrix deserve review: a typed value never clears itself.');
-  var liveTabs = {};
+  var liveTabs = Object.create(null);
   ss().getSheets().forEach(function (s2) { liveTabs[s2.getName()] = true; });
   Object.keys(refs).forEach(function (t) {
     P.push('  pulls from "' + t + '" ×' + refs[t] + (liveTabs[t] ? '' : '   ← TAB DOES NOT EXIST — dead reference'));
   });
   if (!Object.keys(refs).length && formulaCells) P.push('  (formulas reference only this sheet)');
-  var masterNorms = {};
+  var masterNorms = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (t3) { masterNorms[t3.norm] = true; });
   var nameCol = sh.getRange(5, 1, 40, 1).getValues();
   var staleNames = [];

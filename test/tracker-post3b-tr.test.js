@@ -1,0 +1,692 @@
+// SCEMS v20.8 Phase 3b critic findings on fix8/post3b (TR2-TR5). Each section
+// fails on the commit before its fix:
+//   TR2  "Record a skill I witnessed" (and the other menu deciders): a blank
+//        rationale is refused, not filled in; when Google names nobody the
+//        action is refused, never credited to a default person
+//   TR3  a new 21 SKILL SIGN-OFF LOG row names the verified actor (ACTIVE tier),
+//        not the self-typed DECIDED BY cell; a typed name that is someone else
+//        is kept as " (typed: ...)"; attested tiers are unchanged
+//   TR4  a response the ledger holds only as a historical acknowledgement
+//        (HIST-, RECONCILED) with no evidence row carrying its response ID is
+//        listed by the recovery tools for a person to review (a name-and-time
+//        candidate is marked CHECK FIRST, never hidden), and never replayed
+//        automatically
+//   TR5  the texts say what the code does: the matrix rebuild and the queue
+//        re-sort after each accepted submission, recorded decision, new
+//        master name and closure are existing behaviour; only a manual
+//        rebuildSkillMatrix() run and the queue padding cleanup are governed;
+//        the queue sort moves recorded rows too (behaviour unchanged)
+//   TR6  CLOSE TRAINEE leaves open only clinical-disagreement items; every
+//        other item (two-key Advancement reviews included) closes as on
+//        54f36cc; a left-open item is still closed by the Medical Director's
+//        own filing after the trainee is archived
+//   TR7  the comments say rule K2 governs clinical-disagreement items only (the
+//        backfill cleanup's wider predicate is kept and noted); pinned
+//   TR8  reconciliation preview section 5: a Medical Director item's manual
+//        closure is backed only by a K2-valid Medical Director filing, or a
+//        two-key release's DECIDED BY 'Training + Medical Director'
+//   TR9  one 93 ACCESS LOG grant row per top-level editor-only action (nested
+//        guarded calls add none); every refusal keeps its own row
+//   TR11 off the live submit event (backfillHubTabV20_1, a hand run, any
+//        replay) the Email Address answer is not used for rule K2 (FILED BY
+//        decides, with the existing WARN) and 16 EMAIL ADDRESS is not written
+//   TR12 a response tab is a decision tab only in the Decision Record's own
+//        layouts ('Filed by' at B, or at C with B 'Email Address'); another
+//        form with 'Filed by' elsewhere is quarantined
+// Synthetic people and addresses only (@example.invalid). The authorised
+// decider used below is the configured Training Division address, read from
+// CONFIG by reference and never printed.
+//   node test/tracker-post3b-tr.test.js
+process.env.TZ = 'America/New_York';
+const F = require('./tracker-fakes.js');
+const { S, ok, section, tab, prodTab, daysAgo } = F;
+F.install();
+eval(F.code());
+systemLog_ = function (lvl, kind, detail) { S.SYSLOG.push({ lvl, kind, detail: String(detail) }); };
+
+const CAT_H = ['SKILL ID', 'DOMAIN', 'SKILL', 'EMT', 'AEMT', 'PARAMEDIC', 'ACTIVE', 'CONTEXT', 'MIN SUCCESS', 'MIN INDEPENDENT',
+  'MIN DATES', 'MIN FTOS', 'AUTHORITY', 'STANDARD', 'EFFECTIVE', 'RETIRE', 'STATUS'];
+const SKILLS_H = ['TRAINEE', 'SKILL', 'DOMAIN', 'LEVEL', 'EVENTS', 'SUCCESSFUL', 'READINESS', 'SIGN-OFF', 'EXPIRATION', 'SKILL ID',
+  'I REPS', 'LAST EVENT', 'DISTINCT DATES', 'DISTINCT FTOS'];
+const LEADER = () => String(CONFIG.TCO_EMAIL).toLowerCase();
+/** The configured Training Division address, named by Google (ACTIVE tier). */
+function asLeader() { S.ACTIVE = String(CONFIG.TCO_EMAIL); S.EFFECTIVE = String(CONFIG.TCO_EMAIL); S.UI = true; }
+/** A spreadsheet menu where Google names nobody: the gate passes on the script's own account (EFFECTIVE tier). */
+function asUnnamed() { S.ACTIVE = ''; S.EFFECTIVE = String(CONFIG.TCO_EMAIL); S.UI = true; }
+/** A spreadsheet UI that records alerts and prompts and answers prompts from `answers` (then Cancel); every alert says OK. */
+function fakeUi(answers) {
+  const log = { alerts: [], prompts: [] };
+  const q = (answers || []).slice();
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: function () {
+      log.prompts.push(Array.prototype.slice.call(arguments).join(' | '));
+      const a = q.length ? q.shift() : null;
+      return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => (a === null ? '' : a) };
+    }
+  });
+  return log;
+}
+const realGetUi = SpreadsheetApp.getUi;
+const dataRows = name => (S.SHEETS[name] ? S.SHEETS[name].g.slice(4) : []).filter(r => r && r.some(v => v !== '' && v != null));
+const col = (name, h) => F.PROD_HEADERS[name].indexOf(h);
+
+function skillWorld() {
+  F.reset();
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Ok', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active',
+    'Phase started': daysAgo(30) }]);
+  tab(TAB.CATALOG, CAT_H, [['SYN-A', 'Assessment', 'Synthetic Skill A', 'Y', 'Y', 'Y', 'Y', '', 3, 1, 2, 1, '', '', '', '', 'APPROVED']]);
+  prodTab(TAB.SKILL_VALIDATION, []);
+  prodTab(TAB.SKILL_SIGNOFF, []);
+  prodTab(TAB.SKILL_EVIDENCE, []);
+  tab(TAB.SKILLS, SKILLS_H, [['Syn Trainee Ok', 'Synthetic Skill A', 'Assessment', 'EMT', 3, 3, 'READY FOR VALIDATION', '', '',
+    'SYN-A', 1, '', 3, 2]]);
+  // the fakes have no gridline control; the matrix rebuild calls it after writing
+  const proto = Object.getPrototypeOf(S.SHEETS[TAB.SKILLS]);
+  if (!proto.setHiddenGridlines) proto.setHiddenGridlines = function () { return this; };
+}
+
+// ================================================================= //
+section('TR2  "Record a skill I witnessed": the reason is typed and the decider is the person Google names');
+// ================================================================= //
+// Control: named by Google, a typed reason: recorded in that person's name.
+skillWorld(); asLeader();
+let ui = fakeUi(['Syn Trainee Ok', 'SYN-A', '', 'Synthetic: watched the whole assessment']);
+recordSkillDirectV20_1();
+SpreadsheetApp.getUi = realGetUi;
+let v20 = dataRows(TAB.SKILL_VALIDATION), s21 = dataRows(TAB.SKILL_SIGNOFF);
+ok(v20.length === 1 && String(v20[0][col(TAB.SKILL_VALIDATION, 'DECIDED BY')]).toLowerCase().indexOf(LEADER()) === 0 &&
+   /Synthetic: watched the whole assessment \[direct entry\]/.test(v20[0][col(TAB.SKILL_VALIDATION, 'Reason for the decision')]) &&
+   s21.length === 1,
+   'control: a typed reason, named by Google: one request row decided by that address, one 21 sign-off');
+// (a) A blank reason.
+['', '   '].forEach(blank => {
+  skillWorld(); asLeader();
+  ui = fakeUi(['Syn Trainee Ok', 'SYN-A', '', blank]);
+  recordSkillDirectV20_1();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(dataRows(TAB.SKILL_VALIDATION).length === 0 && dataRows(TAB.SKILL_SIGNOFF).length === 0 &&
+     ui.alerts.length === 1 && ui.alerts[0] === 'Type the reason. Nothing was written.',
+     'a ' + (blank ? 'whitespace-only' : 'blank') + ' reason is refused ("Type the reason. Nothing was written.") and nothing is written');
+});
+ok(!/Leave BLANK for: "Directly observed/.test(ui.prompts[3] || '') && /Type the reason \(required\)/.test(ui.prompts[3] || ''),
+   'the 4th question asks for the reason and no longer offers a canned one');
+// (b) Google names nobody (the menu still opens on the script's own account).
+skillWorld(); asUnnamed();
+ok(requireActorV20_2_('RECORD WITNESSED SKILL').ok, 'precondition: the role gate passes on the EFFECTIVE tier (as in production on a consumer account)');
+ui = fakeUi(['Syn Trainee Ok', 'SYN-A', '', 'Synthetic: watched the whole assessment']);
+recordSkillDirectV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(dataRows(TAB.SKILL_VALIDATION).length === 0 && dataRows(TAB.SKILL_SIGNOFF).length === 0 &&
+   ui.alerts.some(a => a === 'Google did not say who you are, so this sign-off was not recorded. Nothing was written.'),
+   'Google names nobody: refused with "Google did not say who you are ..." and no request or sign-off row is written');
+ok(ui.prompts.length === 0, 'and it says so before asking anything');
+
+// ================================================================= //
+section('TR2  no menu decider falls back to a default name');
+// ================================================================= //
+const code = F.code();
+const fallbacks = (code.match(/sessionEmailV20_1_\(\)\s*\|\|\s*['"][^'"]*['"]/g) || []).length;
+ok(fallbacks === 0, 'no "sessionEmailV20_1_() || \'<name>\'" default left in Code.gs (found ' + fallbacks + ')');
+// advanceTraineeNow, workMyQueueV20_1, approveTraineeOnViewV20_1: refused when Google names nobody, nothing written.
+skillWorld(); asUnnamed();
+const masterBefore = JSON.stringify(S.SHEETS[TAB.MASTER].g);
+ui = fakeUi(['Syn Trainee Ok', '', 'Synthetic: phase requirements reviewed']);
+advanceTraineeNow();
+SpreadsheetApp.getUi = realGetUi;
+ok(JSON.stringify(S.SHEETS[TAB.MASTER].g) === masterBefore &&
+   ui.alerts.some(a => a === 'Google did not say who you are, so this advancement was not recorded. Nothing was written.'),
+   '"Advance a trainee": refused when Google names nobody; the master row is unchanged');
+const req = { 'Ready since': daysAgo(9), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-A', 'SKILL': 'Synthetic Skill A',
+  'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-1' };
+skillWorld(); asUnnamed();
+prodTab(TAB.SKILL_VALIDATION, [req]);
+ui = fakeUi(['A', 'Synthetic: thresholds reviewed']);
+workMyQueueV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(dataRows(TAB.SKILL_SIGNOFF).length === 0 && !String(dataRows(TAB.SKILL_VALIDATION)[0][col(TAB.SKILL_VALIDATION, 'DECIDED BY')] || '') &&
+   ui.prompts.length === 0 && ui.alerts.some(a => a === 'Google did not say who you are, so this decision was not recorded. Nothing was written.'),
+   '"Work my queue": refused before the first item when Google names nobody; nothing is decided or signed');
+skillWorld(); asUnnamed();
+prodTab(TAB.SKILL_VALIDATION, [req]);
+tab(TAB.TRAINEE_SKILLS, [], []);
+S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Trainee Ok'];
+ui = fakeUi(['A', 'Synthetic: thresholds reviewed']);
+approveTraineeOnViewV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(dataRows(TAB.SKILL_SIGNOFF).length === 0 && !String(dataRows(TAB.SKILL_VALIDATION)[0][col(TAB.SKILL_VALIDATION, 'DECIDED BY')] || '') &&
+   ui.prompts.length === 0 && ui.alerts.some(a => a === 'Google did not say who you are, so this decision was not recorded. Nothing was written.'),
+   '"Approve on tab 23": refused when Google names nobody; nothing is decided or signed');
+// Control for the queue: named by Google, the item is approved in that person's name.
+skillWorld(); asLeader();
+prodTab(TAB.SKILL_VALIDATION, [req]);
+ui = fakeUi(['A', 'Synthetic: thresholds reviewed']);
+workMyQueueV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(String(dataRows(TAB.SKILL_VALIDATION)[0][col(TAB.SKILL_VALIDATION, 'DECIDED BY')] || '').toLowerCase().indexOf(LEADER()) === 0,
+   'control: "Work my queue" named by Google decides the item in that person\'s name');
+
+// ================================================================= //
+section('TR3  the permanent DECIDED BY is the verified actor, with what was typed when it differs');
+// ================================================================= //
+const QCOL = h => col(TAB.SKILL_VALIDATION, h);
+function decisionWorld(typed, registryRows) {
+  skillWorld();
+  prodTab(TAB.REGISTRY, registryRows === undefined
+    ? [{ 'PERSON ID': 'P-SYN-L1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Lee', 'EMAIL': String(CONFIG.TCO_EMAIL), 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' }]
+    : registryRows);
+  prodTab(TAB.SKILL_VALIDATION, [{ 'Ready since': daysAgo(9), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-A', 'SKILL': 'Synthetic Skill A',
+    'DECISION': 'Approve sign-off', 'DECIDED BY': typed, 'DECISION DATE': daysAgo(1), 'Reason for the decision': 'Synthetic: thresholds reviewed',
+    'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-TR3' }]);
+}
+const signedBy = () => { const r = dataRows(TAB.SKILL_SIGNOFF); return r.length === 1 ? String(r[0][col(TAB.SKILL_SIGNOFF, 'DECIDED BY')]) : '(' + r.length + ' rows)'; };
+const signedPid = () => String((dataRows(TAB.SKILL_SIGNOFF)[0] || [])[col(TAB.SKILL_SIGNOFF, 'DECIDED BY PERSON ID')] || '');
+const matrixSignedBy = () => { const m = S.SHEETS[TAB.SKILLS].g.slice(4).filter(r => r && r[0]); const i = SKILL_MATRIX_HEADERS_V19.indexOf('SIGNED BY');
+  return m.length === 1 && i >= 0 ? String(m[0][i]) : '(no matrix row)'; };
+const record = () => String(recordDecisionForRowV20_1_(5));
+[['Syn Somebody Else', 'Syn Leader Lee (typed: Syn Somebody Else)', 'a typed name of someone else'],
+ ['Dr. Syn Leader Lee', 'Syn Leader Lee', 'the actor\'s registry name with one leading "Dr." title'],
+ ['  syn  LEADER lee ', 'Syn Leader Lee', 'the actor\'s registry name in other case and spacing'],
+ ['Dr. Dr. Syn Leader Lee', 'Syn Leader Lee (typed: Dr. Dr. Syn Leader Lee)', 'two titles (only one is ignored)'],
+ ['Syn Leader', 'Syn Leader Lee (typed: Syn Leader)', 'a partial name']].forEach(([typed, want, what]) => {
+  decisionWorld(typed); asLeader();
+  const out = record();
+  ok(/^Recorded SD-/.test(out) && signedBy() === want, 'ACTIVE tier, ' + what + ': 21 DECIDED BY reads "' + want + '" (got "' + signedBy() + '")');
+});
+decisionWorld('Syn Somebody Else'); asLeader(); record();
+ok(matrixSignedBy() === 'Syn Leader Lee (typed: Syn Somebody Else)' && signedPid() === 'P-SYN-L1',
+   'the matrix SIGNED BY follows the permanent row, and DECIDED BY PERSON ID is still the registry PERSON ID');
+ok(String(dataRows(TAB.SKILL_VALIDATION)[0][QCOL('DECIDED BY')]) === 'Syn Somebody Else', 'the queue cell itself is left as typed');
+decisionWorld(String(CONFIG.TCO_EMAIL).toUpperCase()); asLeader(); record();
+ok(signedBy() === 'Syn Leader Lee', 'ACTIVE tier, the acting email typed (any case): the registry name, no "typed" note');
+// No single active registry row for the email: the email itself.
+const emailRow = { 'PERSON ID': 'P-SYN-L1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Lee', 'EMAIL': String(CONFIG.TCO_EMAIL), 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' };
+[[[], 'no registry row'],
+ [[emailRow, Object.assign({}, emailRow, { 'PERSON ID': 'P-SYN-L2', 'DISPLAY NAME': 'Syn Leader Two' })], 'two active registry rows'],
+ [[Object.assign({}, emailRow, { 'ACTIVE': 'N' })], 'only an inactive registry row']].forEach(([rows, what]) => {
+  decisionWorld('Syn Somebody Else', rows); asLeader(); record();
+  ok(signedBy() === LEADER() + ' (typed: Syn Somebody Else)', 'ACTIVE tier, ' + what + ': the acting email, with the typed name kept');
+  decisionWorld(String(CONFIG.TCO_EMAIL), rows); asLeader(); record();
+  ok(signedBy() === LEADER(), 'ACTIVE tier, ' + what + ', the email typed: the email alone');
+});
+// Attested tiers keep the stamp on the typed text.
+decisionWorld('Syn Somebody Else'); asUnnamed(); record();
+ok(signedBy() === 'Syn Somebody Else [IDENTITY EFFECTIVE, ATTESTED]', 'EFFECTIVE tier: the typed text with the attested stamp, as before');
+// Existing rows are never rewritten.
+decisionWorld('Syn Somebody Else'); asLeader();
+const oldRow = F.prodRow(TAB.SKILL_SIGNOFF, { 'DECISION ID': 'SD-SYN-OLD', 'TIMESTAMP': daysAgo(40), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-B',
+  'SKILL': 'Synthetic Skill B', 'DECISION': 'Approve sign-off', 'DECIDED BY': 'Syn Old Typed Name', 'REQUEST ID': 'REQ-SYN-OLD' });
+S.SHEETS[TAB.SKILL_SIGNOFF].g.push(oldRow.slice());
+record();
+const after = dataRows(TAB.SKILL_SIGNOFF);
+ok(after.length === 2 && JSON.stringify(after[0]) === JSON.stringify(oldRow) &&
+   String(after[1][col(TAB.SKILL_SIGNOFF, 'DECIDED BY')]) === 'Syn Leader Lee (typed: Syn Somebody Else)',
+   'an existing 21 row is left exactly as it was; only the new row names the verified actor');
+
+// ================================================================= //
+section('TR4  historical acknowledgements with no evidence are listed for review, never replayed by the bulk tools');
+// ================================================================= //
+const AW = ['Synthetic airway skill one', 'Synthetic airway skill two'];
+const COMB = FORM_TITLES.SKILLS_COMBINED;
+const skItem = (t, type, v, rows) => ({ getItem: () => ({ getTitle: () => t, getType: () => type, asGridItem: () => ({ getRows: () => rows }) }), getResponse: () => v });
+const skResp = (rid, when, trainee) => ({ getId: () => rid, getRespondentEmail: () => '', getTimestamp: () => when,
+  getItemResponses: () => [skItem('FTO name', 'TEXT', 'Syn Hist Fto'), skItem('Trainee', 'TEXT', trainee || 'Syn Hist Trainee'),
+    skItem('Shift date', 'DATE', when.getFullYear() + '-' + String(when.getMonth() + 1).padStart(2, '0') + '-' + String(when.getDate()).padStart(2, '0')),
+    skItem('Airway / Ventilation', 'GRID', ['Performed with coaching', null], AW), skItem('Attestation', 'CHECKBOX', ['yes'])] });
+const histRow = (rid, extra) => Object.assign({ 'LEDGER KEY': 'HIST-FORMCOMB-' + rid, 'FORM ID': 'FORMCOMB', 'RESPONSE ID': rid, 'FORM TITLE': COMB,
+  'KIND': 'historical', 'STATE': 'RECONCILED', 'DETAIL': 'Pre-v20.1 processing acknowledged; data present via original pipeline.' }, extra || {});
+const EVH = F.PROD_HEADERS[TAB.SKILL_EVIDENCE];
+const evRow = o => F.prodRow(TAB.SKILL_EVIDENCE, Object.assign({ 'EVENT ID': 'EV-SYN-' + Math.random().toString(36).slice(2, 8), 'SKILL ID': 'SYN-AW-0',
+  'SKILL': AW[0], 'FTO': 'Syn Hist Fto', 'TRAINEE': 'Syn Hist Trainee' }, o));
+const D1 = new Date(2026, 6, 1, 12), D2 = new Date(2026, 6, 2, 12), D3 = new Date(2026, 6, 3, 12), D4 = new Date(2026, 6, 4, 12), D5 = new Date(2026, 6, 5, 12);
+function histWorld() {
+  F.reset();
+  S.ACTIVE = 'owner@example.invalid'; S.EFFECTIVE = 'owner@example.invalid'; S.UI = false;
+  prodTab(TAB.LEDGER, [
+    histRow('R-HIST-LOST'),                                                  // historical only, no evidence: listed
+    histRow('R-HIST-RID'),                                                   // historical, evidence by SOURCE RESPONSE ID
+    histRow('R-HIST-NAME'),                                                  // historical, evidence by name and time (no response id)
+    histRow('R-HIST-LATER'),                                                 // historical, then processed by its handler
+    { 'LEDGER KEY': 'FORM-FORMCOMB-R-HIST-LATER', 'FORM ID': 'FORMCOMB', 'RESPONSE ID': 'R-HIST-LATER', 'FORM TITLE': COMB, 'KIND': 'skills', 'STATE': 'PROCESSED' }]);
+  prodTab(TAB.SKILL_EVIDENCE, []);
+  S.SHEETS[TAB.SKILL_EVIDENCE].g.push(evRow({ 'TIMESTAMP': D2, 'SHIFT DATE': D2, 'SOURCE FORM': COMB, 'SOURCE RESPONSE ID': 'R-HIST-RID', 'Accepted?': 'ACCEPTED' }));
+  S.SHEETS[TAB.SKILL_EVIDENCE].g.push(evRow({ 'TIMESTAMP': new Date(D3.getTime() + 5 * 60000), 'SHIFT DATE': D3, 'SOURCE FORM': COMB, 'Accepted?': 'ACCEPTED' }));
+  prodTab(TAB.SKILL_SIGNOFF, []); prodTab(TAB.SKILL_VALIDATION, []); tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, []);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Hist Trainee', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Hist Fto' },
+    { 'Trainee': 'Syn New Trainee', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Hist Fto' }]);
+  prodTab(TAB.FTO_ROSTER, [{ 'FTO NAME': 'Syn Hist Fto', 'TRAINS EMT': 'Y', 'ACTIVE': 'Y' }]);
+  prodTab(TAB.CATALOG, AW.map((sk, i) => ({ 'SKILL ID': 'SYN-AW-' + i, 'DOMAIN': 'Airway / Ventilation', 'SKILL': sk, 'EMT REQUIRED': 'Yes', 'AEMT REQUIRED': 'Yes',
+    'PARAMEDIC REQUIRED': 'Yes', 'ACTIVE': 'Yes', 'MIN SUCCESSFUL REPS': 1, 'MIN INDEPENDENT REPS': 1, 'MIN DISTINCT DATES': 1, 'MIN DISTINCT FTOS': 1, 'APPROVAL STATUS': 'APPROVED' })));
+  const resps = [skResp('R-HIST-LOST', D1), skResp('R-HIST-RID', D2), skResp('R-HIST-NAME', D3), skResp('R-HIST-LATER', D4),
+    skResp('R-NEVER-SEEN', D5, 'Syn New Trainee')];
+  S.FORMS.FORMCOMB = { getId: () => 'FORMCOMB', getTitle: () => COMB, getResponses: () => resps, getResponse: id => resps.find(r => r.getId() === id) || null };
+  S.PROPS.FORM_IDS = JSON.stringify(['FORMCOMB']);
+}
+const evFor = rid => S.SHEETS[TAB.SKILL_EVIDENCE].g.slice(4).filter(r => r && r[EVH.indexOf('SOURCE RESPONSE ID')] === rid).length;
+const lostLine = 'replayResponseV20_1("FORMCOMB","R-HIST-LOST")';
+const line = (txt, rid) => (txt.split('\n').find(l => l.indexOf('replayResponseV20_1("FORMCOMB","' + rid + '")') >= 0) || '');
+// R-HIST-LOST: no evidence at all; R-HIST-NAME: no row with its response ID, but a row by name and time (CHECK FIRST);
+// R-HIST-RID (evidence by response ID) and R-HIST-LATER (a later handler row) are not listed.
+const onlyLost = txt => line(txt, 'R-HIST-LOST') && !/CHECK FIRST/.test(line(txt, 'R-HIST-LOST')) &&
+  /CHECK FIRST/.test(line(txt, 'R-HIST-NAME')) && !line(txt, 'R-HIST-RID') && !line(txt, 'R-HIST-LATER') &&
+  /1 with no evidence found; 1 where no row carries its response ID, but a row for the same trainee and FTO near that time or shift day exists: check it before any replay \(marked CHECK FIRST\):/.test(txt);
+const PHRASE = 'acknowledged as historical, no evidence found — needs a person to review; replay one with replayResponseV20_1 after approval';
+
+histWorld();
+const rec4 = String(reconcileIngestionV20_1());
+ok(onlyLost(rec4) && rec4.indexOf('HISTORICAL RESPONSES (2): ' + PHRASE) >= 0,
+   'reconcileIngestionV20_1 lists the historical responses with no evidence by response ID, with the review wording; a name-and-time candidate is marked CHECK FIRST, never hidden');
+ok(rec4.indexOf('missing downstream: R-NEVER-SEEN') >= 0 && rec4.indexOf('1 response(s) need replay.') >= 0,
+   'and still lists the response never in the ledger as missing (counted apart from the historical one)');
+histWorld();
+const pv4 = String(catchUpUnprocessedPreview());
+ok(onlyLost(pv4) && pv4.indexOf(PHRASE) >= 0 && /1 never processed, 2 acknowledged as historical with no evidence by response ID/.test(pv4) &&
+   /^1 response\(s\) would be replayed/m.test(pv4),
+   'catchUpUnprocessedPreview lists it separately; only the never-processed response would be replayed');
+ok(evFor('R-HIST-LOST') === 0 && evFor('R-NEVER-SEEN') === 0, 'the preview writes nothing');
+histWorld();
+const run4 = String(catchUpUnprocessed());
+ok(evFor('R-HIST-LOST') === 0 && evFor('R-HIST-NAME') === 0 && evFor('R-NEVER-SEEN') > 0 && /^1 of 1 replayed\./m.test(run4) && onlyLost(run4),
+   'catchUpUnprocessed replays only the never-processed response; the historical ones are listed, not replayed');
+histWorld();
+const rm4 = String(replayMissingSinceV20_1_(''));
+ok(evFor('R-HIST-LOST') === 0 && evFor('R-NEVER-SEEN') > 0 && rm4.indexOf('Not replayed, ' + PHRASE + ' : 2') >= 0 &&
+   /Skipped, already in the ledger : 2/.test(rm4) && onlyLost(rm4) && evFor('R-HIST-NAME') === 0,
+   'replayMissingSinceV20_1_ (recover lost submissions) lists them and replays neither; the 2 with response-ID evidence or a later row stay "already in the ledger"');
+histWorld();
+replayResponseV20_1('FORMCOMB', 'R-HIST-LOST');
+ok(evFor('R-HIST-LOST') > 0, 'the documented one-by-one recovery after approval, replayResponseV20_1, still records it');
+const rec4b = String(reconcileIngestionV20_1());
+ok(!line(rec4b, 'R-HIST-LOST'), 'and once it has evidence (and a handler ledger row) it is no longer listed');
+// The handover form is not judged by this rule.
+histWorld();
+ok(typeof historicalAckGapsV20_8_ === 'function' &&
+   historicalAckGapsV20_8_(readTableV20_1_(TAB.LEDGER, 4)).kind(skResp('R-HIST-LOST', D1), FORM_TITLES.HANDOVER) === '',
+   'a historical response of the handover form is not judged by 19 evidence (its record is a 93 ACCESS LOG row)');
+
+// ================================================================= //
+section('TR5  the rebuild-and-sort texts match the code (texts only; the rebuild and the sort are unchanged)');
+// ================================================================= //
+const fs5 = require('fs'), path5 = require('path');
+const src5 = f => fs5.readFileSync(path5.join(__dirname, '..', 'tracker', f), 'utf8');
+const s40 = src5('40_skills.gs'), s35 = src5('35_operations.gs'), s90 = src5('90_recovery.gs');
+const holdCmt = s40.slice(s40.lastIndexOf('/* ----', s40.indexOf('var SKILL_HOLD_STATES_V20_8')), s40.indexOf('var SKILL_HOLD_STATES_V20_8'));
+ok(!/None of them rebuilds: running the rebuild on production is\s+\*\s+a governed step/.test(holdCmt) &&
+   /the rebuild itself is routine, existing behaviour/.test(holdCmt) && /only a MANUAL run of\s+\*\s+rebuildSkillMatrix\(\)/.test(holdCmt) &&
+   /queue\s+\*\s+padding cleanup \(reconciliationPreviewV20_8 item 6\)/.test(holdCmt),
+   'the comment above SKILL_HOLD_STATES_V20_8: the routine rebuild and sort are existing behaviour; a manual run and the padding cleanup are governed');
+const code5 = F.code();
+const item6 = code5.slice(code5.indexOf("L.push('6. CHECKBOX PADDING ON "), code5.indexOf("var sg = p.skillsGaps;"));
+ok(/Queue rows already move without this step/.test(item6) && /re-sorts the whole/.test(item6) &&
+   /Only this padding cleanup and a'\);\s*L\.push\('      manual rebuildSkillMatrix\(\) run are the governed steps; the routine rebuild and sort are not\./.test(item6),
+   'reconciliationPreviewV20_8 item 6 says queue rows already move on every rebuild, and only the cleanup and a manual rebuild are governed');
+ok(!/leaving recorded rows in place/.test(s35) && /Recorded, returned and\s*\/\/ cancelled rows move too; nothing stays in place/.test(s35),
+   'the queue refresh no longer claims recorded rows stay in place');
+const sortDoc = s35.slice(s35.lastIndexOf('/**', s35.indexOf('function sortQueueByTraineeV20_(')), s35.indexOf('function sortQueueByTraineeV20_('));
+ok(/recorded ones included;\s+\*\s+none stays in place/.test(sortDoc), 'the sortQueueByTraineeV20_ description says every row moves, recorded ones included');
+ok(!/the rebuild itself stays a governed, owner-approved step/.test(s35) && /only a manual rebuildSkillMatrix\(\) run on production is\s*\/\/ the governed, owner-approved step/.test(s35),
+   'the dailyChecks drift comment says only a manual rebuild is the governed step');
+const prev4 = code5.slice(code5.indexOf("L.push('4. GOVERNED STEP : "), code5.indexOf("NOTHING WAS CHANGED.", code5.indexOf("L.push('4. GOVERNED STEP : ")));
+ok(/by hand on production/.test(prev4) && /already run on'\);\s*L\.push\('      their own, as existing behaviour, after every accepted skills submission/.test(prev4),
+   'the rebuild preview says the same rebuild and re-sort already run on their own after each accepted submission');
+ok(/rebuilds it anyway \(existing behaviour\); running rebuildSkillMatrix\(\) by hand/.test(s40),
+   'the health-check drift line says the next submission rebuilds it anyway and only a manual run is governed');
+ok(!/every queue or header change is its own governed action/.test(s90), 'the reconciliation preview header no longer calls every queue change governed');
+// Behaviour pin (unchanged): the sort moves a RECORDED row; it does not stay in place.
+F.reset();
+const QH = F.PROD_HEADERS[TAB.SKILL_VALIDATION];
+const qrow = (t, sk, st) => { const r = new Array(QH.length).fill(''); r[1] = t; r[2] = 'SYN-' + sk; r[4] = sk; r[11] = st; return r; };
+tab(TAB.SKILL_VALIDATION, QH, [qrow('Syn Zed', 'Skill Z', 'RECORDED'), qrow('Syn Amy', 'Skill A', 'OPEN'), qrow('Syn Bob', 'Skill B', 'OPEN')]);
+let sorted = false;
+const qs = S.SHEETS[TAB.SKILL_VALIDATION];
+const rangeProto = Object.getPrototypeOf(qs.getRange(5, 1, 1, 1));
+const hadSort = rangeProto.sort;
+rangeProto.sort = function (specs) {   // the fakes' Range has no sort: a multi-key text sort over the range
+  sorted = true;
+  const vals = this.getValues();
+  vals.sort((a, b) => { for (const sp of specs) { const x = String(a[sp.column - 1]), y = String(b[sp.column - 1]); if (x !== y) return (x < y ? -1 : 1) * (sp.ascending ? 1 : -1); } return 0; });
+  this.setValues(vals); return this;
+};
+sortQueueByTraineeV20_(qs);
+rangeProto.sort = hadSort;
+ok(sorted && qs.g[4][1] === 'Syn Amy' && qs.g[5][1] === 'Syn Bob' && qs.g[6][1] === 'Syn Zed' && qs.g[6][11] === 'RECORDED',
+   'behaviour pin: the RECORDED row at row 5 moves to row 7 (the sort covers recorded rows; unchanged by TR5)');
+
+// ================================================================= //
+section('TR6  CLOSE TRAINEE leaves open only clinical-disagreement items, and the Medical Director can still close them');
+// ================================================================= //
+const DAY6 = 86400000;
+function closeUi6(name) {
+  const log = { alerts: [] };
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: () => ({ getSelectedButton: () => 'OK', getResponseText: () => name })
+  });
+  return log;
+}
+const Q6 = (item, owner, decision, decidedBy, who) => [new Date(Date.now() - 2 * DAY6), who || 'Syn Trainee Alpha', item, owner,
+  '', decision || '', decidedBy || '', '', '', ''];
+function closeWorld6(queueRows, level, phase) {
+  F.reset(); S.UI = true;
+  S.ACTIVE = S.EFFECTIVE = String(CONFIG.TCO_EMAIL);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': level || 'EMT', 'Current Phase': phase || 'Phase 2', 'Program status': 'Active', 'Phase started': daysAgo(30) },
+                       { 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Medical Director', 'EMAIL': 'syn.md@example.invalid',
+    'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+  prodTab(TAB.ARCHIVE, []); prodTab(TAB.SKILL_VALIDATION, []); prodTab(TAB.DECISIONS, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], queueRows);
+}
+const qRow6 = n => S.SHEETS[TAB.QUEUE].g[n - 1];
+const close6 = name => { const ui6 = closeUi6(name); const o = String(closeTraineeV20_1()); SpreadsheetApp.getUi = realGetUi; return { out: o, ui: ui6 }; };
+const file6 = (by, role, itemType, decision, trainee) => {
+  const row = [new Date(Date.now() - 60000), by, role, trainee || 'Syn Trainee Alpha', itemType, decision, 'Synthetic rationale', new Date()];
+  S.SHEETS[TAB.DECISIONS].g.push(row.concat(['']));
+  decisionAlerts_(row.slice(), '');
+};
+closeWorld6([
+  Q6('Clinical disagreement : Medical Director review', 'Medical Director'),                    // row 5: stays open
+  Q6('Advancement review', 'Division Chief of Training', '', 'AWAITING MEDICAL DIRECTOR'),      // row 6: closes (as on 54f36cc)
+  Q6('Audit flag review', 'Medical Director'),                                                   // row 7: closes
+  Q6('NRT outcome : extend / reassign / release', 'Medical Director'),                           // row 8: closes
+  Q6('Urgent concern follow-up', 'Division Chief of Training'),                                  // row 9: closes
+  Q6('Advancement review', 'Division Chief of Training', 'Approved', 'Division Chief of Training'), // row 10: already closed
+  Q6('Clinical disagreement : Medical Director review', 'Medical Director', '', '', 'Syn Trainee Bravo')  // row 11: another trainee
+]);
+const b10 = JSON.stringify(qRow6(10)), b11 = JSON.stringify(qRow6(11));
+S.SYSLOG = [];
+let c6 = close6('Syn Trainee Alpha');
+ok(qRow6(5)[5] === '' && qRow6(5)[6] === '' && qRow6(5)[7] === '', 'row 5, the clinical-disagreement item: left OPEN, untouched');
+[6, 7, 8, 9].forEach(n => ok(qRow6(n)[5] === 'Closed : trainee released' && qRow6(n)[6] === 'System' && qRow6(n)[7] instanceof Date,
+  'row ' + n + ' (' + qRow6(n)[2] + ', OWNER ' + qRow6(n)[3] + '): closes exactly as on 54f36cc ("Closed : trainee released", System, dated)'));
+ok(JSON.stringify(qRow6(10)) === b10 && JSON.stringify(qRow6(11)) === b11, 'a closed item and another trainee\'s clinical item are untouched');
+ok(/ 4 decision item\(s\) closed, 1 clinical-disagreement item\(s\) left OPEN for the Medical Director on record \(it closes when the Medical Director on record files the Training Decision Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open\): 12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review\./.test(c6.out) &&
+   !/close only on a Medical Director filing/.test(c6.out) && c6.ui.alerts[0] === c6.out,
+   'the close result counts 4 closed and says how the one clinical item is settled, without promising a filing for anything else');
+ok(S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN' && l.lvl === 'WARN').length === 1 &&
+   S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED' && / 4 decision item\(s\) closed \| 1 clinical-disagreement item\(s\) left OPEN/.test(l.detail)).length === 1 &&
+   !S.SYSLOG.some(l => l.kind === 'TRAINEE CLOSED : MEDICAL DIRECTOR ITEMS LEFT OPEN'),
+   '18 SYSTEM LOG: the TRAINEE CLOSED row and one WARN row name it');
+// The master row is archived and cleared. A filing by someone else leaves it open; the Medical Director on record closes it.
+ok(!masterTraineeRowsV20_1_().some(m => m.norm === normalizeNameV20_1_('Syn Trainee Alpha')), 'precondition: the trainee is no longer on 01 TRAINEE MASTER');
+file6('Syn Somebody Else', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
+ok(qRow6(5)[5] === '', 'after the close, a Medical Director-role filing by someone not on record leaves it open (K2)');
+file6('Syn Medical Director', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
+ok(qRow6(5)[5] === 'Cleared to continue' && qRow6(5)[6] === 'Medical Director' && qRow6(5)[7] instanceof Date && decisionQueueRowClosedV20_8_(qRow6(5)),
+   'after the close and archive, the Medical Director on record\'s filing closes it');
+// The reviewed scenario: a Paramedic Advancement review AWAITING MEDICAL DIRECTOR closes with the trainee, as on 54f36cc.
+closeWorld6([Q6('Advancement review', 'Division Chief of Training')], 'Paramedic', 'Phase 4');
+file6('Syn Division Chief', 'Division Chief of Training', 'Advancement review', 'Approved');
+ok(qRow6(5)[6] === 'AWAITING MEDICAL DIRECTOR' && qRow6(5)[5] === '', 'precondition: after the Division key the Paramedic Advancement review reads AWAITING MEDICAL DIRECTOR');
+c6 = close6('Syn Trainee Alpha');
+ok(qRow6(5)[5] === 'Closed : trainee released' && qRow6(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill request/.test(c6.out) &&
+   !/left OPEN/.test(c6.out),
+   'CLOSE TRAINEE closes it ("Closed : trainee released", System), so it no longer stays open for good');
+
+// ================================================================= //
+section('TR7  rule K2 governs clinical-disagreement items; the comments say so');
+// ================================================================= //
+{
+  const s35b = src5('35_operations.gs'), s90b = src5('90_recovery.gs');
+  const da = s35b.slice(s35b.indexOf('// ---------- clinical disagreement : the Medical Director decides'), s35b.indexOf("if (key === 'Clinical' && qRow > 0)"));
+  ok(/K2 applies to clinical-disagreement items\s*\/\/\s*only/.test(da) && !/the rule the backfill cleanup and\s*\/\/\s*CLOSE TRAINEE use/.test(da) &&
+     /The backfill cleanup keeps the wider predicate/.test(da),
+     'decisionAlerts_: K2 applies to clinical-disagreement items only; other items the predicate selects close on their own key');
+  const qd = s90b.slice(s90b.lastIndexOf('/**', s90b.indexOf('function queueItemForMedicalDirectorV20_8_(')), s90b.indexOf('function queueItemForMedicalDirectorV20_8_('));
+  ok(!/Such an item closes only on a Medical Director filing, never by a System\s+\*\s+cleanup/.test(qd) &&
+     /rule K2 \(only the Medical Director on record closes\s+\*\s+it\) applies to the clinical-disagreement items among them/.test(qd),
+     'queueItemForMedicalDirectorV20_8_ no longer says every item it selects closes only on a Medical Director filing');
+  ok(/this predicate is wider than the items rule\s*\/\/\s*K2 governs/.test(s90b), 'the backfill cleanup notes that its wider predicate is deliberate');
+}
+// Pins (behaviour unchanged by TR7): which filings close which item.
+closeWorld6([Q6('NRT outcome : extend / reassign / release', 'Medical Director'), Q6('Clinical disagreement : Medical Director review', 'Medical Director')]);
+ok(queueItemForMedicalDirectorV20_8_(qRow6(5)) && !clinicalDisagreementItemV20_8_(qRow6(5)) && clinicalDisagreementItemV20_8_(qRow6(6)),
+   'pin: an NRT item owned by the Medical Director is selected by the wide predicate but is not a clinical-disagreement item');
+file6('Syn Somebody Else', 'Division Chief of Training', 'NRT outcome', 'Extend');
+file6('Syn Somebody Else', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
+ok(qRow6(5)[5] === 'Extend' && qRow6(6)[5] === '',
+   'pin: the NRT item closes on its own key\'s filing; the clinical-disagreement item stays open for a filer not on record (K2)');
+
+// ================================================================= //
+section('TR8  section 5: a Medical Director item closed by hand is backed only by the Medical Director\'s own filing');
+// ================================================================= //
+const DEC8_H = F.PROD_HEADERS['16 DECISIONS RAW'].concat(['EMAIL ADDRESS']);
+const MDN = 'Syn Medical Director', MDE = 'syn.md@example.invalid';
+function planWorld8(queueRow, filings) {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  tab(TAB.DECISIONS, DEC8_H, filings.map(f => [new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
+    'Synthetic', '', '', f.email || '']));
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [queueRow]);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MDN, 'EMAIL': MDE, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+}
+const closedQ8 = (item, owner, decision, decidedBy) => [new Date(Date.now() - 86400000), 'Syn Trainee Alpha', item, owner, '', decision, decidedBy, new Date(), '', ''];
+const flagged8 = () => reconciliationPlanV20_8_().unbackedClosures.map(x => x.row).indexOf(5) >= 0;
+const CLIN = closedQ8('Clinical disagreement : Medical Director review', 'Medical Director', 'Reviewed : No Action', 'Medical Director');
+[[[{ by: 'Syn Impostor', role: 'Medical Director', item: 'Clinical disagreement' }], true, 'a filing in the Medical Director role by someone not on record'],
+ [[{ by: MDN, role: 'Division Chief of Training', item: 'Clinical disagreement' }], true, 'a filing by the Medical Director\'s name in another role'],
+ [[{ by: MDN, role: 'Medical Director', item: 'Clinical disagreement', email: 'someone.else@example.invalid' }], true,
+  'a filing naming the Medical Director whose verified email is someone else\'s (the email decides)'],
+ [[], true, 'no filing at all (control)'],
+ [[{ by: 'Dr. ' + MDN, role: 'Medical Director', item: 'Clinical disagreement' }], false, 'the Medical Director on record by FILED BY (one leading "Dr." ignored)'],
+ [[{ by: 'Syn Typed Name', role: 'Medical Director', item: 'Clinical disagreement', email: MDE }], false, 'the Medical Director on record by the verified email on 16']
+].forEach(([filings, want, what]) => {
+  planWorld8(CLIN, filings);
+  ok(flagged8() === want, 'clinical item closed by hand after ' + what + ': ' + (want ? 'flagged as unbacked' : 'backed'));
+});
+// Two-key release: DECIDED BY 'Training + Medical Director' backs it; a hand closure of a Medical Director advancement does not.
+planWorld8(closedQ8('Advancement review', 'Division Chief of Training', 'Approved', 'Training + Medical Director'), []);
+ok(!flagged8(), 'a two-key Advancement review closed by both keys (DECIDED BY "Training + Medical Director") is backed');
+planWorld8(closedQ8('Advancement review', 'Medical Director', 'Approved', 'Division Chief of Training'),
+  [{ by: 'Syn Division Chief', role: 'Division Chief of Training', item: 'Advancement review', decision: 'Approved' }]);
+ok(flagged8(), 'an Advancement review owned by the Medical Director, closed by hand after only a Division filing: flagged');
+// Other items keep the current rule.
+planWorld8(closedQ8('NRT outcome : extend / reassign / release', 'Division Chief of Training', 'Extend', 'Division Chief of Training'),
+  [{ by: 'Syn Anyone', role: 'Division Chief of Training', item: 'NRT outcome', decision: 'Extend' }]);
+ok(!flagged8(), 'control: an item not for the Medical Director is backed by any filing for the trainee and item type, as before');
+
+// ================================================================= //
+section('TR9  one 93 grant row per top-level editor-only action; refusals stay one row each');
+// ================================================================= //
+const OWNER9 = 'owner@example.invalid';
+const AH9 = ACCESS_HEADERS_V20_1;
+function world9() {
+  F.reset(); prodTab(TAB.LOG, []); F.tab(TAB.ACCESS, AH9, []); prodTab('90 PERSON REGISTRY', []); prodTab('22 FTO ROSTER', []);
+  S.ACTIVE = OWNER9; S.EFFECTIVE = OWNER9; S.UI = false;          // the owner in the script editor
+}
+const EO9 = () => S.SHEETS[TAB.ACCESS].g.slice(4).filter(r => r && r[0] && r[AH9.indexOf('KIND')] === 'EDITOR-ONLY ACTION');
+const EO9_YES = () => EO9().filter(r => r[AH9.indexOf('AUTHORIZED')] === 'YES');
+const EO9_NO = () => EO9().filter(r => r[AH9.indexOf('AUTHORIZED')] === 'NO');
+const fnOf9 = r => String(r[AH9.indexOf('DETAIL')]).split(' | ')[0];
+const names9 = rows => rows.map(fnOf9).join(', ');
+function once9(fn) { try { fn(); } catch (e) { /* only the grant rows are under test */ } }
+// Each top-level action that calls other guarded entry points (11, 5, 3 and 2 YES rows on 0565c62).
+[['reviewDeepV20_1', () => reviewDeepV20_1()], ['reviewCoreV20_1', () => reviewCoreV20_1()],
+ ['previewMigrationV20_1', () => previewMigrationV20_1()], ['whichModeV19', () => whichModeV19()]].forEach(([name, run]) => {
+  world9(); once9(run);
+  const y = EO9_YES();
+  ok(y.length === 1 && fnOf9(y[0]) === name && EO9_NO().length === 0 &&
+     String(y[0][AH9.indexOf('DETAIL')]) === name + ' | active ' + OWNER9 + ' | effective set | allowed: the account the script runs as (the owner in the script editor)',
+     name + '() run by the owner: exactly one YES row, its own (got ' + y.length + (y.length > 1 ? ': ' + names9(y) : '') + ')');
+});
+// catchUpUnprocessed replaying 3 never-processed responses through the guarded replayResponseV20_1 (4 rows on 0565c62).
+world9();
+(function () {
+  const resp = id => ({ getId: () => id, getItemResponses: () => [], getTimestamp: () => new Date(), getRespondentEmail: () => '' });
+  const title = FORM_TITLES.HANDOVER;
+  S.FORMS['SYN-FORM-9'] = { getId: () => 'SYN-FORM-9', getTitle: () => title, getResponses: () => [resp('r1'), resp('r2'), resp('r3')],
+    getResponse: id => resp(id), getPublishedUrl: () => '' };
+  const realIds = storedFormIdsV20_1_, realOwned = formTitlesOwnedByFormTriggersV20_1_, realH = onHandoverSubmitV19;
+  let replays = 0;
+  storedFormIdsV20_1_ = () => ['SYN-FORM-9']; formTitlesOwnedByFormTriggersV20_1_ = () => [title]; onHandoverSubmitV19 = () => { replays++; };
+  try { once9(() => catchUpUnprocessed()); } finally {
+    storedFormIdsV20_1_ = realIds; formTitlesOwnedByFormTriggersV20_1_ = realOwned; onHandoverSubmitV19 = realH;
+  }
+  const y = EO9_YES();
+  ok(replays === 3 && y.length === 1 && fnOf9(y[0]) === 'catchUpUnprocessed',
+     'catchUpUnprocessed() replaying 3 responses: exactly one YES row, its own (got ' + y.length + (y.length > 1 ? ': ' + names9(y) : '') +
+     ', replays ' + replays + ')');
+})();
+// A scheduled job run by hand from inside a granted action adds no second grant row (2 on 0565c62).
+function tr9OuterRunsAJob() { var d = editorOnlyV20_8_('tr9OuterRunsAJob'); if (d) return d; return clockTriggerOnlyV20_8_('systemHeartbeat', undefined); }
+world9(); const job9 = tr9OuterRunsAJob();
+ok(job9 === '' && EO9_YES().length === 1 && fnOf9(EO9_YES()[0]) === 'tr9OuterRunsAJob',
+   'a job\'s editor-path grant inside a granted action writes no row of its own (got ' + names9(EO9_YES()) + ')');
+// Controls: separate top-level actions keep one row each, in the same execution too (pass on 0565c62).
+world9(); once9(() => versionReportV20_1()); once9(() => versionReportV20_1());
+ok(EO9_YES().length === 2 && EO9_YES().every(r => fnOf9(r) === 'versionReportV20_1'),
+   'control: the same action run twice, one after the other: two YES rows');
+world9(); once9(() => reviewDeepV20_1());
+const before9 = EO9_YES().length; once9(() => verifyAnalyticsV20_1());
+const added9 = EO9_YES().slice(before9);
+ok(added9.length === 1 && fnOf9(added9[0]) === 'verifyAnalyticsV20_1',
+   'control: a guarded function that ran nested earlier, now run on its own: it writes its own row (' + names9(added9) + ')');
+// Refusals stay one row each.
+world9(); S.ACTIVE = ''; S.EFFECTIVE = OWNER9; S.UI = false;   // a web caller: no spreadsheet UI, no trigger, nobody named
+const r9a = String(reviewDeepV20_1()), r9b = String(reviewDeepV20_1());
+ok(/^REFUSED/.test(r9a) && /^REFUSED/.test(r9b) && EO9_NO().length === 2 && EO9_YES().length === 0,
+   'control: two refused calls from the web: two NO rows, one each');
+function tr9OuterThenRefused() {
+  var d = editorOnlyV20_8_('tr9OuterThenRefused'); if (d) return d;
+  S.ACTIVE = 'someone.else@example.invalid'; S.UI = false;            // the context no longer passes
+  return checkAllFormsV19();
+}
+world9(); const r9c = String(tr9OuterThenRefused());
+ok(/^REFUSED/.test(r9c) && EO9_YES().length === 1 && EO9_NO().length === 1 && fnOf9(EO9_NO()[0]) === 'checkAllFormsV19',
+   'control: a refusal inside a granted action still writes its NO row');
+
+// ================================================================= //
+section('TR11  off the live submit (backfill, hand run, replay) the Email Address is not used and not written to 16');
+// ================================================================= //
+const MD11 = 'Syn Medical Director', MDE11 = 'syn.md@example.invalid', HUB11 = 'SYN-HUB-11';
+const RESP11_H = ['Timestamp', 'Email Address', 'Filed by', 'Your role', 'Trainee', 'Item type', 'Decision', 'Rationale', 'Effective date'];
+const D16_11 = F.PROD_HEADERS['16 DECISIONS RAW'];
+let coll11 = 'VERIFIED';
+const openByUrl11 = FormApp.openByUrl;
+function world11(h16) {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid'; coll11 = 'VERIFIED';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  tab(TAB.DECISIONS, h16 || D16_11, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [[new Date(Date.now() - 86400000), 'Syn Trainee Alpha',
+    'Clinical disagreement : Medical Director review', 'Medical Director', '', '', '', '', '', '']]);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MD11, 'NORMALIZED NAME': 'syn medical director',
+    'EMAIL': MDE11, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+  const resp = tab('Form Responses 29', RESP11_H, [], 1);
+  resp.getFormUrl = () => 'https://forms.example.invalid/d/SYN-11/edit';
+  FormApp.openByUrl = () => ({ getId: () => 'SYN-11', getTitle: () => 'SCEMS Training Decision Record', getEmailCollectionType: () => coll11 });
+  return resp;
+}
+const open11 = () => !decisionQueueRowClosedV20_8_(S.SHEETS[TAB.QUEUE].g[4]);
+const rows16 = () => S.SHEETS[TAB.DECISIONS].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+const email16 = r => { const i = S.SHEETS[TAB.DECISIONS].g[3].indexOf('EMAIL ADDRESS'); return i < 0 ? '(no column)' : r[i]; };
+const warn11 = () => S.SYSLOG.filter(l => l.kind === 'DECISION EMAIL NOT VERIFIED : NOT USED');
+const filing11 = (email, by) => [new Date(Date.now() - 600000), email, by, 'Medical Director', 'Syn Trainee Alpha', 'Clinical disagreement',
+  'Reviewed : No Action', 'SYNTHETIC', ''];
+/** Delivers row `row` of the response tab to onHubFormSubmit; `uid` is the event's triggerUid ('' for none), and the
+ *  project's triggers are `triggers` ([handler, uid] pairs). */
+function deliver11(resp, row, uid, triggers) {
+  const real = ScriptApp.getProjectTriggers;
+  ScriptApp.getProjectTriggers = () => (triggers || []).map(t => ({ getHandlerFunction: () => t[0], getUniqueId: () => t[1] }));
+  const ev = { range: resp.getRange(row, 1, 1, RESP11_H.length), values: resp.getRange(row, 1, 1, RESP11_H.length).getDisplayValues()[0] };
+  if (uid) ev.triggerUid = uid;
+  let threw = '';
+  try { onHubFormSubmit(ev); } catch (e) { threw = String(e.message || e); } finally { ScriptApp.getProjectTriggers = real; }
+  return threw;
+}
+// Control: the live submit (the platform's own trigger) under VERIFIED: the address decides K2 and is written to 16.
+let resp11 = world11();
+resp11.g.push(filing11(MDE11, 'Somebody Typed This'));
+deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+ok(!open11() && rows16().length === 1 && email16(rows16()[0]) === MDE11 && warn11().length === 0,
+   'control: the live submit with the Medical Director\'s verified address closes the item, and 16 holds the address');
+// The race: a typed address sent while the form collected RESPONDER_INPUT, not processed (the lock was busy),
+// then the form is switched to VERIFIED and the owner runs backfillHubTabV20_1.
+resp11 = world11(); coll11 = 'RESPONDER_INPUT';
+resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+S.LOCK_FREE = false; deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]); S.LOCK_FREE = true;
+const busy11 = rows16().length;
+coll11 = 'VERIFIED';
+S.UI = true; S.ACTIVE = 'owner@example.invalid';
+const bf11 = String(backfillHubTabV20_1('Form Responses 29'));
+ok(busy11 === 0 && /Processed : 1/.test(bf11) && rows16().length === 1, 'the busy submission wrote nothing; the backfill processes it (one 16 row)');
+ok(open11(), 'backfill: the typed Medical Director address does not close the item (FILED BY "Syn Not The MD" decides)');
+ok(email16(rows16()[0]) === '(no column)' && S.SHEETS[TAB.DECISIONS].g[3].filter(Boolean).length === D16_11.length,
+   'backfill: no EMAIL ADDRESS is written to 16, and 16 is not widened for it');
+ok(warn11().length === 1 && warn11()[0].lvl === 'WARN' && /not the live form submission/.test(warn11()[0].detail) &&
+   warn11()[0].detail.indexOf('@') < 0,
+   'backfill: one WARN (the existing DECISION EMAIL NOT VERIFIED : NOT USED) says why, and logs no address');
+// The other direction: FILED BY names the Medical Director on record, the address is someone else's.
+resp11 = world11();
+resp11.g.push(filing11('someone.else@example.invalid', MD11));
+S.UI = true; S.ACTIVE = 'owner@example.invalid';
+backfillHubTabV20_1('Form Responses 29');
+ok(!open11(), 'backfill: FILED BY decides, so the Medical Director on record by name closes it (the address is not read)');
+// With EMAIL ADDRESS already on 16, a replay leaves it blank.
+resp11 = world11(D16_11.concat(['EMAIL ADDRESS']));
+resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+S.UI = true; S.ACTIVE = 'owner@example.invalid';
+backfillHubTabV20_1('Form Responses 29');
+ok(rows16().length === 1 && email16(rows16()[0]) === '' && open11(), 'backfill onto 16 with an EMAIL ADDRESS column: the cell stays blank, the item open');
+// A hand run of onHubFormSubmit (no triggerUid) and a forged triggerUid (another job's trigger, or none of this project's).
+[['a hand run from the script editor (no triggerUid)', '', [['onHubFormSubmit', HUB11]]],
+ ['a triggerUid of another handler\'s trigger', 'SYN-OTHER', [['onHubFormSubmit', HUB11], ['dailyChecks', 'SYN-OTHER']]],
+ ['a triggerUid that is no trigger of this project', 'SYN-NONE', [['onHubFormSubmit', HUB11]]]].forEach(([what, uid, trg]) => {
+  resp11 = world11();
+  resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+  S.UI = true; S.ACTIVE = 'owner@example.invalid';
+  deliver11(resp11, 2, uid, trg);
+  ok(rows16().length === 1 && open11() && email16(rows16()[0]) === '(no column)' && warn11().length === 1,
+     what + ': not the live submit, so the address is neither used nor written');
+});
+// Control: on the live submit a RESPONDER_INPUT form still gets the WARN naming the collection type.
+resp11 = world11(); coll11 = 'RESPONDER_INPUT';
+resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+ok(open11() && warn11().length === 1 && warn11()[0].detail.indexOf('"RESPONDER_INPUT"') >= 0 && !/not the live/.test(warn11()[0].detail),
+   'control: the live submit of a RESPONDER_INPUT form: the WARN names the collection type, as before');
+FormApp.openByUrl = openByUrl11;
+
+// ================================================================= //
+section('TR12  a decision tab is only the Decision Record\'s own layout; "Filed by" elsewhere is quarantined');
+// ================================================================= //
+const DEC12 = ['Timestamp', 'Filed by', 'Your role', 'Trainee', 'Item type', 'Decision', 'Rationale', 'Effective date'];
+function world12() {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []); prodTab(TAB.DECISIONS, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], []);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+}
+const cls12 = h => classifySheetEventV20_1_(tab('Form Responses 40', h, [], 1));
+// The Decision Record's own layouts (controls: pass on 5a27890 too).
+ok(cls12(DEC12) === 'decision' && cls12(['Timestamp', 'Email Address'].concat(DEC12.slice(1))) === 'decision' &&
+   cls12(['Timestamp', ' filed  BY ', 'Your role']) === 'decision' && cls12(['Timestamp', 'email  ADDRESS', 'Filed by', 'Your role']) === 'decision' &&
+   cls12(DEC12.concat(['Email Address'])) === 'decision',
+   'control: "Filed by" at B, or at C with B "Email Address" (any case and spacing; an Email Address column further right too) is a decision tab');
+// "Filed by" anywhere else: not a decision tab.
+const ELSEWHERE12 = [
+  ['"Filed by" at D (B "Your name")', ['Timestamp', 'Your name', 'Trainee', 'Filed by', 'Notes'], ['', 'Syn Reporter', 'Syn Trainee Alpha', 'Syn Somebody', 'a note']],
+  ['"Filed by" at C with B "Your role"', ['Timestamp', 'Your role', 'Filed by', 'Trainee', 'Item type', 'Decision'],
+    ['', 'Medical Director', 'Syn Somebody', 'Syn Trainee Alpha', 'Clinical disagreement', 'Reviewed : No Action']],
+  ['"Filed by" at D with B "Email Address"', ['Timestamp', 'Email Address', 'Your name', 'Filed by', 'Trainee'],
+    ['', 'syn.someone@example.invalid', 'Syn Reporter', 'Syn Somebody', 'Syn Trainee Alpha']]];
+ELSEWHERE12.forEach(([what, h, v]) => {
+  ok(cls12(h) === '', what + ': not a decision tab (classified ' + JSON.stringify(cls12(h)) + ')');
+  world12();
+  const resp = tab('Form Responses 40', h, [], 1);
+  const row = [new Date()].concat(v.slice(1));
+  resp.g.push(row);
+  let threw = '';
+  try { onHubFormSubmit({ range: resp.getRange(2, 1, 1, row.length), values: resp.getRange(2, 1, 1, row.length).getDisplayValues()[0] }); }
+  catch (e) { threw = String(e.message || e); }
+  const L = S.SHEETS[TAB.LEDGER].g.slice(4).filter(r => r && r.some(Boolean)).map(r => r[F.PROD_HEADERS[TAB.LEDGER].indexOf('STATE')]);
+  const r16 = S.SHEETS[TAB.DECISIONS].g.slice(4).filter(r => r && r.some(Boolean)).length;
+  ok(!threw && JSON.stringify(L) === '["QUARANTINED"]' && r16 === 0 && S.SENT.length === 0 &&
+     S.SYSLOG.some(l => l.lvl === 'ERROR' && l.kind === 'FORM EVENT UNCLASSIFIED'),
+     what + ': a response is QUARANTINED on the ledger with the ERROR, nothing on 16 DECISIONS RAW, no decision mail' +
+     (threw ? '   threw: ' + threw.slice(0, 80) : '   ledger ' + JSON.stringify(L) + ', 16 rows ' + r16 + ', mails ' + S.SENT.length));
+});
+
+F.done();

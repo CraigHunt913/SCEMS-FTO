@@ -185,8 +185,12 @@ const out = String(goLive());
 const acc = S.SHEETS[TAB.ACCESS].g.slice(4).filter(r => r && r[0]);
 ok(/^REFUSED : CHANGE DELIVERY MODE/.test(out) && S.PROPS[LIVE_FLAG_KEY] === undefined,
    'refused, and the delivery mode is not changed');
-ok(acc.length === 1 && acc[0][2] === 'CHANGE DELIVERY MODE' && acc[0][5] === 'NO' &&
-   /held \[MEDICAL_DIRECTOR\]/.test(acc[0][9]),
-   'one 93 ACCESS LOG denial row, holding MEDICAL_DIRECTOR only');
+// Phase 3b A2: goLive's editor-only guard passes a menu click and logs that grant first (one YES row),
+// then the role gate refuses (one NO row). Exactly two rows.
+ok(acc.length === 2 && acc[0][2] === 'EDITOR-ONLY ACTION' && acc[0][5] === 'YES' && /^goLive \| /.test(acc[0][9]),
+   'two 93 ACCESS LOG rows: first the editor-only guard\'s grant for goLive (AUTHORIZED YES)');
+ok(acc.length === 2 && acc[1][2] === 'CHANGE DELIVERY MODE' && acc[1][5] === 'NO' &&
+   /held \[MEDICAL_DIRECTOR\]/.test(acc[1][9]),
+   'then one denial row, holding MEDICAL_DIRECTOR only');
 
 F.done();

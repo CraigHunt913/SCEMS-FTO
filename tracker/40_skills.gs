@@ -60,6 +60,35 @@ function evidenceTraineePersonIdsV20_8_(evidence, count) {
   } catch (e) { return []; }
 }
 
+/** Phase 3b T-N9. Who owns each 19 SKILL EVIDENCE LOG data row: the key the
+ *  skill matrix counts it under. v20.8 (A-R09): a row that carries a PERSON
+ *  ID of a TRAINEE row on 90 PERSON REGISTRY belongs to that person's
+ *  registry name; every other row belongs to its TRAINEE cell, trimmed,
+ *  inner spaces collapsed and case-folded, so "Syn  Trainee" and
+ *  "syn trainee" are one person. Returns one normalised key per row of
+ *  `evRows` (data row i is sheet row 5 + i), '' for a row that is no one's.
+ *  computeSkillMatrixV20_8_ and the 23 TRAINEE SKILLS views
+ *  (traineeEventsV19_) both use it, so a row appears in exactly the views
+ *  of the person whose matrix counts it. `traineeCol` is the TRAINEE
+ *  column in `evRows` (default 3). */
+function evidenceRowOwnersV20_8_(evidence, evRows, traineeCol) {
+  var tc = traineeCol === undefined || traineeCol < 0 ? 3 : traineeCol;
+  var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
+  // Phase 3b T-N5 (as R5): no prototype, so a PERSON ID such as
+  // '__proto__' or 'constructor' is an ordinary key.
+  var normByPid = Object.create(null);
+  try {
+    var reg = loadRegistryV20_1_();
+    if (reg.ok) reg.rows.forEach(function (p) {
+      if (p.type === 'TRAINEE' && p.norm) normByPid[p.personId] = normalizeNameV20_1_(p.norm);
+    });
+  } catch (eReg) {}
+  return evRows.map(function (r, i) {
+    var pid = evPersonIds[i] || '';
+    return (pid && normByPid[pid]) || normalizeNameV20_1_(r[tc]);
+  });
+}
+
 /** v20.8 round 8 (check 6). The rows rebuildSkillMatrixV19_ would write, in
  *  sheet order, computed from 01 TRAINEE MASTER, 15 SKILL CATALOG (ACTIVE),
  *  ACCEPTED rows on 19 SKILL EVIDENCE LOG and 21 SKILL SIGN-OFF LOG. READ-ONLY:
@@ -77,22 +106,14 @@ function computeSkillMatrixV20_8_() {
     ? evidence.getRange(5, 1, evidence.getLastRow() - 4, 20).getValues() : [];
   var soRows = signoff.getLastRow() >= 5
     ? signoff.getRange(5, 1, signoff.getLastRow() - 4, 12).getValues() : [];
-  var eventsByKey = {}, decisionsByKey = {};
-  // v20.8 (A-R09): join on a key, not on the raw cell. An evidence row that
-  // carries a PERSON ID is attached to that registry person's current name;
-  // everything else joins on the name trimmed, inner spaces collapsed and
-  // case-folded, so "Syn  Trainee" and "syn trainee" are one person.
-  var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
-  var normByPid = {};
-  try {
-    var reg = loadRegistryV20_1_();
-    if (reg.ok) reg.rows.forEach(function (p) {
-      if (p.type === 'TRAINEE' && p.norm) normByPid[p.personId] = normalizeNameV20_1_(p.norm);
-    });
-  } catch (eReg) {}
+  // Phase 3b T-N5 (as R5): no prototype, so a name or PERSON ID such as
+  // '__proto__' or 'constructor' is an ordinary key.
+  var eventsByKey = Object.create(null), decisionsByKey = Object.create(null);
+  // v20.8 (A-R09): join on a key, not on the raw cell (evidenceRowOwnersV20_8_:
+  // the PERSON ID's registry name, else the normalised TRAINEE cell).
+  var owners = evidenceRowOwnersV20_8_(evidence, evRows, 3);
   evRows.forEach(function (r, i) {
-    var pid = evPersonIds[i] || '';
-    var who = (pid && normByPid[pid]) || normalizeNameV20_1_(r[3]);
+    var who = owners[i];
     if (!who) return;                     // G5: evidence with no trainee name is no one's
     var key = who + '||' + String(r[7]).trim();
     (eventsByKey[key] = eventsByKey[key] || []).push(r);
@@ -252,8 +273,18 @@ function rebuildSkillMatrixV19_() {
  *
  *  skillMatrixDiffV20_8_ compares the matrix with what the rebuild would
  *  write; previewSkillMatrixRebuildV20_8 reports it; dailyChecks logs when
- *  they differ. None of them rebuilds: running the rebuild on production is
- *  a governed step that needs the owner's approval and a backup first.
+ *  they differ. None of these three rebuilds anything.
+ *
+ *  v20.8 (Phase 3b TR5): the rebuild itself is routine, existing behaviour.
+ *  Every accepted skills submission, every recorded sign-off decision (the
+ *  RECORD tick, the guided queue, tab 23, a witnessed skill), every new name
+ *  on 01 TRAINEE MASTER column A and every trainee closure rebuilds the whole
+ *  matrix, and the queue refresh that follows re-sorts 20 SKILL VALIDATION
+ *  QUEUE (sortQueueByTraineeV20_, skipped while an OPEN row holds a draft).
+ *  That needs no approval and nothing here changes it. The governed step,
+ *  with the owner's approval and a backup first, is only a MANUAL run of
+ *  rebuildSkillMatrix() on production outside those events, and the queue
+ *  padding cleanup (reconciliationPreviewV20_8 item 6).
  * ---------------------------------------------------------------- */
 
 /** Readiness values that hold a skill for a person's review or decision. */
@@ -286,7 +317,7 @@ function skillMatrixDiffV20_8_() {
     readyNow: 0, readyAfter: 0, queueWouldOpen: 0, queueWouldCancel: 0,
     trainees: Object.keys(comp.trainees).length, activeSkills: comp.catalog.length
   };
-  var cur = {}, curTrainees = {};
+  var cur = Object.create(null), curTrainees = Object.create(null);   // Phase 3b T-N5: name-keyed, no prototype
   now.forEach(function (r, i) {
     if (!cell(r[0]) && !cell(r[9])) return;
     d.rowsNow++;
@@ -308,7 +339,7 @@ function skillMatrixDiffV20_8_() {
     curTrainees[normalizeNameV20_1_(r[0])] = true;
     if (String(r[6]) === 'READY FOR VALIDATION') d.readyNow++;
   });
-  var after = {}, noRowTrainees = {};
+  var after = Object.create(null), noRowTrainees = Object.create(null);
   comp.output.forEach(function (r) {
     var k = keyOf(r);
     after[k] = r;
@@ -350,7 +381,7 @@ function skillMatrixDiffV20_8_() {
       (a ? (cell(a[6]) || '(blank)') : 'row removed') + ')');
   });
   // the validation queue the rebuild would refresh (counts only)
-  var open = {};
+  var open = Object.create(null);
   var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (q.ok && q.col['TRAINEE'] !== undefined && q.col['SKILL ID'] !== undefined && q.col['RECORD STATUS'] !== undefined) {
     q.rows.forEach(function (r) {
@@ -358,7 +389,7 @@ function skillMatrixDiffV20_8_() {
       open[normalizeNameV20_1_(r[q.col['TRAINEE']]) + '||' + cell(r[q.col['SKILL ID']])] = true;
     });
   }
-  var readyKeys = {};
+  var readyKeys = Object.create(null);
   comp.output.forEach(function (r) {
     if (SKILL_QUEUE_STATES_V20_8.indexOf(String(r[6])) < 0) return;
     var k = keyOf(r);
@@ -404,8 +435,9 @@ function skillMatrixHealthItemsV20_8_() {
   var dr = skillMatrixDriftV20_8_();
   if (!dr) return [];
   return [{ sev: 'WARN', headline: TAB.SKILLS + ' does not match what a rebuild from the evidence and sign-off logs ' +
-    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. Rebuilding it on production is a ' +
-    'governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
+    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. The next accepted skills submission, ' +
+    'recorded decision or new master name rebuilds it anyway (existing behaviour); running rebuildSkillMatrix() by hand ' +
+    'on production now is a governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
 }
 
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
@@ -464,9 +496,12 @@ function previewSkillMatrixRebuildV20_8() {
     d.queueWouldCancel + ' OPEN row(s) no longer ready (its sweep refuses to cancel more than ' + QUEUE_SWEEP_MAX_V20_2 +
     ' rows, or half the open queue, at once).');
   L.push('');
-  L.push('4. GOVERNED STEP : running rebuildSkillMatrix() on production rewrites 05 SKILLS PROGRESS and refreshes the');
-  L.push('      validation queue. It needs the owner\'s approval and a backup copy of the workbook first. Nothing here runs it,');
-  L.push('      and no job runs it automatically.');
+  L.push('4. GOVERNED STEP : running rebuildSkillMatrix() by hand on production rewrites 05 SKILLS PROGRESS and refreshes');
+  L.push('      (and re-sorts) the validation queue. It needs the owner\'s approval and a backup copy of the workbook first.');
+  L.push('      Nothing here runs it, and no job runs it automatically. The same rebuild and queue re-sort already run on');
+  L.push('      their own, as existing behaviour, after every accepted skills submission, every recorded decision (the RECORD');
+  L.push('      tick), every new name on 01 TRAINEE MASTER column A and every trainee closure; this preview is what the next');
+  L.push('      of those would write.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');
@@ -502,7 +537,7 @@ function latestByTimestampV19_(rows, timestampIndex) {
 
 /* ---- ported from master (effective winner) ---- */
 function catalogMapsV19_(includeUnapproved) {
-  var byId = {}, byName = {};
+  var byId = Object.create(null), byName = Object.create(null);   // Phase 3b T-N5: SKILL ID / name keyed, no prototype
   catalogObjectsV19_(includeUnapproved).forEach(function (c) {
     byId[c.id] = c;
     byName[normalizeSkillNameV19_(c.skill)] = c;
@@ -655,7 +690,7 @@ function skillCatalogIssuesV19_() {
     return ['Skills v19 catalog is not installed.'];
   }
   var rows = catalogObjectsV19_(true);
-  var ids = {}, names = {}, activeCount = 0;
+  var ids = Object.create(null), names = Object.create(null), activeCount = 0;   // Phase 3b T-N5
   rows.forEach(function (c) {
     if (ids[c.id]) issues.push('Duplicate Skill ID on catalog row ' + c.row + ': ' + c.id + '.');
     ids[c.id] = true;
@@ -722,7 +757,7 @@ function skillDeploymentIssuesV19_() {
   }
   var log = ss().getSheetByName(TAB.SKILL_SIGNOFF);
   if (log && log.getLastRow() >= 5) {
-    var latest = {};
+    var latest = Object.create(null);                 // Phase 3b T-N5: trainee||skill keyed
     log.getRange(5, 1, log.getLastRow() - 4, 12).getValues().forEach(function (r, i) {
       var key = String(r[2]) + '||' + String(r[3]);
       r._sheetRowV19 = i + 5;
@@ -976,7 +1011,7 @@ function onSkillsGridSubmitV20(e) {
     }
 
     try {
-      var header = {}, grids = [], reps = {}, labReps = '';
+      var header = {}, grids = [], reps = Object.create(null), labReps = '';   // reps: skill-category keyed (T-N5)
       var failed = [], note = '', attested = false, refCall = '';
       e.response.getItemResponses().forEach(function (r) {
         var item = r.getItem();
@@ -1273,6 +1308,11 @@ function buildSkillsSystem() {
 function recordSkillDirectV20_1() {
   if (!gateV20_2_('RECORD WITNESSED SKILL')) return;
   var ui = SpreadsheetApp.getUi();
+  // v20.8 (Phase 3b TR2): the sign-off is recorded in the name Google gives
+  // this session, or not at all. There is no default decider: a hard-coded
+  // name here credited a permanent sign-off to a person who was not asked.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('sign-off')); return; }
 
   var r1 = ui.prompt('Record a skill (1 of 4)',
     'Trainee name as shown on 01 TRAINEE MASTER:', ui.ButtonSet.OK_CANCEL);
@@ -1347,12 +1387,16 @@ function recordSkillDirectV20_1() {
   var when = dText ? parseDateSafeV20_1_(dText) : new Date();
   if (!when) { ui.alert('Could not read that date. Nothing recorded. Try 8/14/2026.'); return; }
 
+  // v20.8 (Phase 3b TR2; R8, SPEC-v20.2 #3): the reason is typed by the person
+  // signing, never filled in. A blank answer used to write a permanent Approve
+  // sign-off with a canned reason.
   var r4 = ui.prompt('Record a skill (4 of 4)',
-    'Rationale for the record.\nLeave BLANK for: "Directly observed and verified by the FTO Program Director"',
+    'Why is this competency signed off? Type the reason (required).\n' +
+    'It becomes the official reason on a permanent record, in your name.',
     ui.ButtonSet.OK_CANCEL);
   if (r4.getSelectedButton() !== ui.Button.OK) return;
-  var rationale = String(r4.getResponseText() || '').trim() ||
-    'Directly observed and verified by the FTO Program Director';
+  var rationale = String(r4.getResponseText() || '').trim();
+  if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
   if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
 
   // honest duplicate check across the whole sign-off log, IDs or not
@@ -1370,7 +1414,6 @@ function recordSkillDirectV20_1() {
     }
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
   var confirmMsg = rec.name + ' (' + rec.level + ')\n' + chosen.skill + '  [' + chosen.id + ']' +
     '\n\nApprove sign-off\nObserved : ' + dateKeyV20_1_(when) +
     '\nDecided by : ' + decider + '\nRationale : ' + rationale +

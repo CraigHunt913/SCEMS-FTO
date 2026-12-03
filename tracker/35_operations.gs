@@ -111,7 +111,7 @@ function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
  *  Phase-4 release requires both the Division Chief of Training and the
  *  Medical Director (rule B', owner decision D-2) before the queue item can
  *  close. */
-function decisionAlerts_(v) {
+function decisionAlerts_(v, verifiedEmail) {
   var filedBy = String(v[1] || '').trim();
   var role    = String(v[2] || '').trim();
   var trainee = String(v[3] || '').trim();
@@ -127,7 +127,8 @@ function decisionAlerts_(v) {
     'Audit flag review': '',
     'Other': ''
   };
-  var key = keyMap[itemType] || '';
+  // Phase 3b T-N5: own keys only (an ITEM TYPE such as 'constructor' maps to nothing)
+  var key = Object.prototype.hasOwnProperty.call(keyMap, itemType) ? keyMap[itemType] : '';
 
   // Stamp the phase at decision onto the row just mirrored to tab 16.
   //
@@ -320,20 +321,45 @@ function decisionAlerts_(v) {
   // Guide" and raises a "Medical Director review" item. v20.8: only a filing
   // in the Medical Director role closes that item; any other filing is kept
   // on 16 DECISIONS RAW, the item stays open, and the Medical Director is told.
+  // Phase 3b T-N1: and only when the filer IS the Medical Director on record
+  // (rule K2, the release key's own test, mdOnRecordMismatchV20_8_: the
+  // verified email when the filing has one, else FILED BY without one leading
+  // "Dr"). It used to close on any filing whose chosen ROLE was Medical
+  // Director.
+  // Phase 3b TR7 (scope, as built): K2 applies to clinical-disagreement items
+  // only. A filing of Item type 'Clinical disagreement' finds its item by
+  // 'Clinical' in ITEM (key 'Clinical'; clinicalDisagreementItemV20_8_, the
+  // items CLOSE TRAINEE leaves open), and each such item is also one
+  // queueItemForMedicalDirectorV20_8_ selects. Other items that predicate
+  // selects (an NRT or one-key Advancement item whose OWNER or DECIDED BY names
+  // the Medical Director) are not under K2: they close on the filing their own
+  // key accepts, below. The backfill cleanup keeps the wider predicate and
+  // leaves all of them open, which is more conservative.
   if (key === 'Clinical' && qRow > 0) {
-    var itemText = String(S.getSheetByName(TAB.QUEUE).getRange(qRow, 3).getValue() || '');
-    if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
-      systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
-        trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
-      sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
-        'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
-        'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
-        filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
-        '\n\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
-        'The 72-hour Decision Queue item stays OPEN until the Medical Director files on the\n' +
-        'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
-        'Their filing is kept on 16 DECISIONS RAW.');
-      return;
+    var qCells = S.getSheetByName(TAB.QUEUE).getRange(qRow, 1, 1, 9).getValues()[0];
+    if (queueItemForMedicalDirectorV20_8_(qCells)) {
+      var notMdWhy = '';
+      if (role !== DUAL_ROLE_MEDICAL_V19) {
+        notMdWhy = 'filed under the role "' + role + '", not ' + DUAL_ROLE_MEDICAL_V19;
+      } else {
+        var k2 = mdOnRecordMismatchV20_8_({ by: cleanNameV20_1_(filedBy), byKey: releaseFilerKeyV20_8_(filedBy),
+                                             email: normalizeNameV20_1_(verifiedEmail) });
+        if (k2) notMdWhy = MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + k2 + ')';
+      }
+      if (notMdWhy) {
+        systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
+          trainee + ' | filed by ' + filedBy + ' (' + role + ') | ' + notMdWhy + ' | item stays open for the Medical Director');
+        sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+          'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
+          'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
+          filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
+          '\n\nIt does not close the item: ' + notMdWhy + '.\n' +
+          '\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
+          'The 72-hour Decision Queue item stays OPEN until the Medical Director on record files on the\n' +
+          'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
+          'Their filing is kept on 16 DECISIONS RAW.');
+        return;
+      }
     }
   }
 
@@ -415,9 +441,13 @@ function weeklyRollup(e) {
 
   var to = [CONFIG.TCO_EMAIL, CONFIG.CHIEF_EMAIL, CONFIG.ACHIEF_EMAIL]
     .filter(function (a) { return a; }).join(',');
-  var actual = isTestMode_() ? CONFIG.TEST_INBOX : to;
+  var testMode = isTestMode_();
+  var actual = testMode ? CONFIG.TEST_INBOX : to;
 
-  var opts = { to: actual, subject: 'Weekly Trainee Status : Week of ' + week,
+  // v20.8 (Phase 3b T-N4): sent with MailApp directly (it carries an inline
+  // image), so it adds the "[TEST MODE] " subject prefix sendMail_ and
+  // sendHtmlMail_ add in TEST mode. The recipients are unchanged.
+  var opts = { to: actual, subject: (testMode ? '[TEST MODE] ' : '') + 'Weekly Trainee Status : Week of ' + week,
                htmlBody: h.join(''), name: 'SCEMS Field Training' };
   var blob = badgeBlobV19_();
   if (blob) opts.inlineImages = { scemsbadge: blob };
@@ -426,6 +456,8 @@ function weeklyRollup(e) {
   var msg = 'Weekly roll-up sent to ' + actual + ', ' + names.length + ' trainee(s).';
   Logger.log(msg);
   systemLog_('INFO', 'WEEKLY ROLLUP', names.length + ' trainee(s)');
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads.
+  scheduledJobDoneV20_8_('weeklyRollup', e);
   return msg;
 }
 
@@ -799,6 +831,14 @@ function refreshActionPanelV19_() {
 /* ---- ported from zz (effective winner) ---- */
 function tidyForOperationsV19() {
   var deny8 = editorOnlyV20_8_('tidyForOperationsV19'); if (deny8) return deny8;
+  return tidyForOperationsV20_8_();
+}
+
+/** v20.8 (Phase 3b A2). The body of tidyForOperationsV19 without its
+ *  editor-only guard, for the edit trigger's HOME "@TIDY" tick (onSheetEdit).
+ *  A trigger path does not go through editorOnlyV20_8_, whose grant writes a
+ *  row to 93 ACCESS LOG. */
+function tidyForOperationsV20_8_() {
   var S = ss();
   var shown = [], hidden = 0;
   S.getSheets().forEach(function (sh) {
@@ -962,7 +1002,7 @@ function syncNewTraineeV19_(name) {
     props.setProperty('ROSTER_SYNC_AT', String(new Date().getTime()));
     var notes = [];
 
-    try { refreshDropdowns(); notes.push('form dropdowns refreshed'); }
+    try { refreshDropdownsV20_8_(); notes.push('form dropdowns refreshed'); }
     catch (e) { notes.push('dropdown refresh failed: ' + e); }
 
     try { rebuildSkillMatrixV19_(); notes.push('skill matrix built'); }
@@ -1578,7 +1618,11 @@ function refreshSkillValidationQueueV19_() {
       add.length + ' row(s) added starting at row ' + start + '.');
   }
 
-  // sort open rows by trainee then skill, leaving recorded rows in place
+  // v20.8 (Phase 3b TR5): re-sort the WHOLE queue body (sortQueueByTraineeV20_:
+  // RECORD STATUS as text, then trainee, then skill). Recorded, returned and
+  // cancelled rows move too; nothing stays in place. This runs after every
+  // matrix rebuild, i.e. every accepted skills submission, recorded decision,
+  // new master name and trainee closure (existing behaviour).
   // v20.1: never re-sort while any OPEN row holds a draft decision —
   // sorting under a leader mid-selection was the row-swap defect.
   var drafts = queueRows.some(function (qr) {
@@ -1699,7 +1743,13 @@ function armQueueValidationV20_(sheet) {
 }
 
 /* ---- ported from zz (effective winner) ---- */
-/** Sorts the queue body by trainee, then skill. */
+/** Sorts the whole queue body, rows 5 to the last real row, by RECORD STATUS
+ *  as text (CANCELLED, OPEN, RECORDED, RETURNED, REVOKED), then trainee, then
+ *  skill. Every row in that range moves with the sort, recorded ones included;
+ *  none stays in place. 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW therefore names
+ *  the row a request had when its decision was recorded, not where it is now.
+ *  Called by the queue refresh after every matrix rebuild (existing
+ *  behaviour; Phase 3b TR5 corrected this description, not the sort). */
 function sortQueueByTraineeV20_(sheet) {
   var q = sheet || ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q) return;
@@ -2267,7 +2317,7 @@ function dailyChecks(e) {
   // v20.8 (D-11): every master row, not the first 40.
   var masterSh = S.getSheetByName(TAB.MASTER);
   var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
-  var ftoByTrainee = {}, phaseByTrainee = {};
+  var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
@@ -2301,7 +2351,7 @@ function dailyChecks(e) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
     // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
     // '' are nobody's, so two nameless evaluations are never one trainee's pair.
-    var byTrainee = {}, shownAs = {};
+    var byTrainee = Object.create(null), shownAs = Object.create(null);   // Phase 3b T-N5
     data.forEach(function (r) {
       var eNorm = normalizeNameV20_1_(r[2]);
       if (!eNorm) return;
@@ -2385,12 +2435,20 @@ function dailyChecks(e) {
   }
 
   // ---- NEW: approved advancement not reflected on the master ----
-  var dec = S.getSheetByName(TAB.DECISIONS);
-  if (dec && dec.getLastRow() >= 5) {
-    var dv = dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues();
+  // v20.8 (Phase 3b T-N2): 16 DECISIONS RAW read by header, not columns A-I.
+  var dect = readTableV20_1_(TAB.DECISIONS, 4);
+  var dc = dect.ok ? releaseHeaderColsV20_8_(dect) : {};
+  var dcol = { 'TIMESTAMP': dc['TIMESTAMP'], 'TRAINEE': dc['TRAINEE'], 'ITEM TYPE': dc['ITEM TYPE'],
+               'DECISION': dc['DECISION'], 'PHASE AT DECISION': decisionPhaseColumnV20_8_(dc) };
+  var dmissing = Object.keys(dcol).filter(function (k) { return dcol[k] === undefined; });
+  if (dect.ok && dect.rows.length && dmissing.length) {
+    systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
+      TAB.DECISIONS + ' has no ' + dmissing.join(', ') + ' column, so approved advancements were not compared with ' + TAB.MASTER);
+  } else if (dect.ok && dect.rows.length) {
     var stuck = [];
-    dv.forEach(function (r) {
-      var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
+    dect.rows.forEach(function (r) {
+      var ts = r[dcol['TIMESTAMP']], trainee = r[dcol['TRAINEE']], item = r[dcol['ITEM TYPE']],
+          decision = r[dcol['DECISION']], phaseThen = r[dcol['PHASE AT DECISION']];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
       var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map
@@ -2407,11 +2465,17 @@ function dailyChecks(e) {
   }
   // v20.8 round 8 (check 6): say when 05 SKILLS PROGRESS no longer matches what
   // a rebuild would write. It drifted for three months unnoticed. Counts only;
-  // the rebuild itself stays a governed, owner-approved step. Round 8b (F4):
-  // one 18 SYSTEM LOG row per run and a health-check line; no mail.
+  // this check rebuilds nothing. (Phase 3b TR5: the routine rebuild after each
+  // accepted submission, recorded decision, new master name or closure is
+  // existing behaviour; only a manual rebuildSkillMatrix() run on production is
+  // the governed, owner-approved step.) Round 8b (F4): one 18 SYSTEM LOG row
+  // per run and a health-check line; no mail.
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
+  // v20.8 (Phase 3b TR1): the completion row the liveness check reads. Written
+  // before the HOME refresh below, so the HOME status line already counts it.
+  scheduledJobDoneV20_8_('dailyChecks', e);
   // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt
   // only by interactive menu actions, so it kept showing items closed months ago.
   try { refreshHomeNowV20_1_(); } catch (eH) { systemLog_('WARN', 'DAILY HOME RECONCILE FAILED', String(eH)); }

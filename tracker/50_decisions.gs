@@ -391,17 +391,37 @@ function sessionEmailV20_1_() {
   catch (e) { return ''; }
 }
 
+/** v20.8 (Phase 3b TR2). The refusal a menu action gives when Google does not
+ *  name the person at the keyboard. An action that records a decision in
+ *  someone's name never falls back to a default name. */
+function noSessionIdentityMessageV20_8_(what) {
+  return 'Google did not say who you are, so this ' + what + ' was not recorded. Nothing was written.';
+}
+
+/** v20.8 (Phase 3b A1). The 93 ACCESS LOG KIND of the decision-recording
+ *  authority check below. */
+var RECORD_DECISION_ACCESS_KIND_V20_8 = 'RECORD SIGN-OFF DECISION';
+
 /** Validates decision-recording authority. Hard-enforced when a session
  *  email is available; when the platform cannot reveal it, the decision
  *  is recorded only if DECIDED BY matches an authorized leader, and the
- *  record is flagged IDENTITY UNVERIFIED for the audit trail. */
-function deciderAuthorityV20_1_(decidedByText) {
+ *  record is flagged IDENTITY UNVERIFIED for the audit trail.
+ *  v20.8 (Phase 3b A1, R2): every grant and every denial here is also one
+ *  row on 93 ACCESS LOG (KIND RECORD_DECISION_ACCESS_KIND_V20_8), with the
+ *  roles held and the identity tier, as the role gate writes its rows.
+ *  `context` (optional) leads the row's DETAIL: the queue row and request.
+ *  Who may record is unchanged. */
+function deciderAuthorityV20_1_(decidedByText, context) {
   var id = identityV20_2_();
+  var where = context ? String(context) + ' | ' : '';
   if (id.email) {
     var actor = resolveAuthorizedActorV20_1_(id.email);
     var authorized = actor.ok && (actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
       actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
       actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0 || actor.roles.indexOf('COMMAND') >= 0);
+    accessLogRowV20_8_(RECORD_DECISION_ACCESS_KIND_V20_8, id.email, authorized,
+      where + (authorized ? 'roles [' : 'held [') + actor.roles.join(',') + '] | identity ' + id.tier +
+      (id.verified ? ' (verified)' : ' (attested: ' + id.note + ')'));
     return { allowed: authorized, verified: id.verified, email: id.email, tier: id.tier,
              note: authorized ? '' :
                'the account acting (' + id.email + ', ' + id.tier +
@@ -411,6 +431,8 @@ function deciderAuthorityV20_1_(decidedByText) {
   // to anyone who typed "Medical Director" into DECIDED BY, which is how a
   // permanent record ends up credited to someone who never made the decision.
   // decidedByText is now display data only; it is deliberately not consulted.
+  accessLogRowV20_8_(RECORD_DECISION_ACCESS_KIND_V20_8, '', false,
+    where + 'no identity at any tier' + (id.note ? ' | ' + id.note : ''));
   return { allowed: false, verified: false, email: '', tier: '',
     note: 'nothing identifies who is acting. Run setOperatorAccountV20_2() once, or ' +
           'move the program to Workspace accounts. v20.2 will not attribute a ' +
@@ -498,7 +520,7 @@ function onSheetEdit(e) {
       if (!views[idx]) return;
       e.range.setValue(false);
       var target = views[idx][1];
-      if (target === '@TIDY') { tidyForOperationsV19(); return; }
+      if (target === '@TIDY') { tidyForOperationsV20_8_(); return; }
       var vsh = getSheetOrNullV20_1_(target);
       if (vsh) { vsh.showSheet(); ss().setActiveSheet(vsh); }
       return;
@@ -540,15 +562,58 @@ function onSheetEdit(e) {
  *  PERSON ID: ''. The shared table of cases is PERSONID_TABLE in
  *  test/tracker-cleanup-round8b.test.js. READ-ONLY. */
 function registryPersonIdForEmailV20_8_(email) {
+  var one = registryRowForEmailV20_8_(email);
+  if (!one || one.col['PERSON ID'] === undefined) return '';
+  var v = one.row[one.col['PERSON ID']];
+  return String(v == null ? '' : v).trim();
+}
+
+/** v20.8 (Phase 3b TR3). The single active 90 PERSON REGISTRY row whose EMAIL
+ *  is `email`, as { row, col }, or null: the rule registryPersonIdForEmailV20_8_
+ *  documents above (no registry or no EMAIL column, no such row, or more than
+ *  one: null). READ-ONLY. */
+function registryRowForEmailV20_8_(email) {
   var e = String(email || '').trim().toLowerCase();
-  if (!e) return '';
+  if (!e) return null;
   var t = readTableV20_1_(TAB.REGISTRY, 4);
-  if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
+  if (!t.ok || t.col['EMAIL'] === undefined) return null;
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
     return t.col['ACTIVE'] === undefined || !activeCellIsNoV20_8_(r[t.col['ACTIVE']]);
   });
-  return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
+  return hits.length === 1 ? { row: hits[0], col: t.col } : null;
+}
+
+/** v20.8 (Phase 3b TR3). What a NEW 21 SKILL SIGN-OFF LOG row says in DECIDED BY
+ *  (and so what the matrix shows as SIGNED BY).
+ *
+ *  The queue's DECIDED BY cell is typed by whoever is at the keyboard (or
+ *  pre-filled and then typed over), so it is not evidence of who decided. When
+ *  Google names the acting account (ACTIVE tier, verified), the permanent
+ *  record names that account: the DISPLAY NAME of the single active registry
+ *  row with that email, otherwise the email itself. If the typed cell was not
+ *  blank and does not name that actor, it is kept beside it as
+ *  " (typed: <typed text>)". The typed text names the actor when it equals the
+ *  acting email, or when it equals the registry name once both are normalised
+ *  and one leading title is removed (releaseFilerKeyV20_8_: 'Dr. Syn Lee' and
+ *  'syn lee' are the same).
+ *
+ *  EFFECTIVE and OPERATOR tiers (Google named nobody) keep the attested stamp
+ *  on the typed text, as before. Only new rows are written this way; existing
+ *  rows are never rewritten. */
+function permanentDecidedByV20_8_(typed, authority) {
+  var text = String(typed == null ? '' : typed).trim();
+  if (!authority || authority.tier !== 'ACTIVE' || !authority.verified || !authority.email) {
+    return text + identityStampV20_2_(authority);
+  }
+  var email = String(authority.email).trim().toLowerCase();
+  var one = registryRowForEmailV20_8_(email);
+  var name = one && one.col['DISPLAY NAME'] !== undefined ? cleanNameV20_1_(one.row[one.col['DISPLAY NAME']]) : '';
+  var actor = name || email;
+  if (!text) return actor;
+  var named = text.toLowerCase() === email ||
+    (name && releaseFilerKeyV20_8_(text) !== '' && releaseFilerKeyV20_8_(text) === releaseFilerKeyV20_8_(name));
+  return named ? actor : actor + ' (typed: ' + text + ')';
 }
 
 /** Records the decision on one queue row. Validates everything, writes
@@ -592,7 +657,7 @@ function recordDecisionForRowV20_1_(row) {
         ? String(again.sheet.getRange(row, again.col['REQUEST ID'] + 1).getValue() || '').trim() : '';
       if (!requestId) problems.push('no REQUEST ID column — run applyMigrationV20_1() first');
     }
-    var authority = deciderAuthorityV20_1_(decidedBy);
+    var authority = deciderAuthorityV20_1_(decidedBy, 'queue row ' + row + (requestId ? ' | ' + requestId : ''));
     if (!authority.allowed) problems.push('authority check failed: ' + authority.note);
     // Round 8b cleanup (F1): the write guard, here at the single writer to the
     // permanent sign-off log, so every path that records (the RECORD checkbox,
@@ -646,7 +711,8 @@ function recordDecisionForRowV20_1_(row) {
     var record = {
       'DECISION ID': decisionId, 'TIMESTAMP': new Date(), 'TRAINEE': trainee,
       'SKILL ID': skillId, 'SKILL': skill, 'DECISION': decision,
-      'DECIDED BY': decidedBy + identityStampV20_2_(authority),
+      // v20.8 (Phase 3b TR3): the verified actor, not the self-typed cell (ACTIVE tier).
+      'DECIDED BY': permanentDecidedByV20_8_(decidedBy, authority),
       'DECISION DATE': decisionDate, 'EXPIRATION': expiration || '',
       'RATIONALE': rationale, 'SOURCE QUEUE ROW': row,
       'STANDARD / CATALOG VERSION': String(CONFIG.SKILL_STANDARD || ''),
@@ -810,7 +876,7 @@ function previewStrandedDecisionsV20_1() {
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is flagged and held.
   var holdOf = writeHoldLookupV20_8_();
@@ -866,7 +932,7 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   ensureQueueRequestIdsV20_1_();
   var t = queueTableV20_1_();
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is skipped
   // before anything is written (the rationale note included), even when
@@ -975,7 +1041,17 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
 /** Menu action: closes or releases a trainee ATOMICALLY. Archives the
  *  FULL master row, clears the FULL row (every live field including
  *  PHASE START DATE), closes open queue items, cancels open skill-queue
- *  requests, and re-scopes the forms. */
+ *  requests, and re-scopes the forms.
+ *  v20.8 (Phase 3b T-N3, narrowed by TR6): an open clinical-disagreement
+ *  item (clinicalDisagreementItemV20_8_, Q2) is left open: the Medical
+ *  Director on record settles it by filing, even after the trainee is closed
+ *  and archived (rule K2 in decisionAlerts_), never a System cleanup. Those
+ *  items are listed in the result and in 18 SYSTEM LOG. Every other open item
+ *  of the trainee, two-key Advancement reviews included, closes exactly as
+ *  before T-N3 ("Closed : trainee released", System): T-N3 left open every
+ *  item queueItemForMedicalDirectorV20_8_ selects, and an Advancement review
+ *  AWAITING MEDICAL DIRECTOR could then never close (no filing counts for a
+ *  name no longer on 01 TRAINEE MASTER). */
 function closeTraineeV20_1() {
   if (!gateV20_2_('CLOSE TRAINEE')) return;
   var ui = SpreadsheetApp.getUi();
@@ -1023,11 +1099,16 @@ function closeTraineeV20_1() {
     sh.getRange(rec.row, 1, 1, width).clearContent(); // ENTIRE row: no date/state survives for the next trainee
 
     var q = getSheetOrNullV20_1_(TAB.QUEUE);
-    var closedQ = 0;
+    var closedQ = 0, leftForMd = [];
     if (q) {
       var qv = q.getRange(5, 1, Math.max(q.getMaxRows() - 4, 1), 6).getValues();
       for (var k = 0; k < qv.length; k++) {
         if (cleanNameV20_1_(qv[k][1]) === rec.name && qv[k][1] && !qv[k][5]) {
+          // Phase 3b T-N3 / TR6: only a clinical-disagreement item stays open for the Medical Director
+          if (clinicalDisagreementItemV20_8_(qv[k])) {
+            leftForMd.push(TAB.QUEUE + ' row ' + (5 + k) + ': ' + String(qv[k][DQ_COL_V20_8.ITEM] == null ? '' : qv[k][DQ_COL_V20_8.ITEM]).trim());
+            continue;
+          }
           q.getRange(5 + k, 6).setValue('Closed : trainee released');
           q.getRange(5 + k, 7).setValue('System');
           q.getRange(5 + k, 8).setValue(new Date());
@@ -1046,15 +1127,23 @@ function closeTraineeV20_1() {
         cancelled++;
       });
     }
-    try { refreshDropdowns(); } catch (e3) {
+    // Phase 3b A2: the body, not the editor-only entry point. This runs behind
+    // the CLOSE TRAINEE gate and a spreadsheet prompt, and the TRAINEES
+    // release tick reaches it from the edit trigger.
+    try { refreshDropdownsV20_8_(); } catch (e3) {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
+    var mdNote = leftForMd.length
+      ? leftForMd.length + ' clinical-disagreement item(s) left OPEN for the Medical Director on record (' +
+        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') : '';
     systemLog_('INFO', 'TRAINEE CLOSED',
       rec.name + ' | full row archived and cleared | ' + closedQ + ' decision item(s) closed | ' +
-      cancelled + ' skill request(s) cancelled');
+      (mdNote ? mdNote + ' | ' : '') + cancelled + ' skill request(s) cancelled');
+    if (mdNote) systemLog_('WARN', 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN', rec.name + ' | ' + mdNote);
     return 'Closed ' + rec.name + '. Full row archived and cleared (' + width +
       ' columns, phase-start date included). ' + closedQ + ' decision item(s) closed, ' +
+      (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
   ui.alert(out);
@@ -1227,7 +1316,9 @@ function advanceTraineeNow() {
   var rationale = String(r3.getResponseText() || '').trim() ||
     'Phase requirements met, FTO handover accepted';
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('advancement')); return; }
   var confirmMsg = rec.name + '\n\n' + rec.phase + '  ->  ' + nextPhase +
     '\nEffective : ' + dateKeyV20_1_(eff) +
     '\nDecided by : ' + decider +
@@ -1254,7 +1345,7 @@ function workMyQueueV20_1() {
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
-  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
   // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is not
@@ -1293,7 +1384,9 @@ function workMyQueueV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
@@ -1442,7 +1535,9 @@ function approveTraineeOnViewV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {

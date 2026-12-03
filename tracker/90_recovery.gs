@@ -219,6 +219,7 @@ function replayMissingSinceV20_1_(cutoffText) {
   var owned = formTitlesOwnedByFormTriggersV20_1_();
   var out = [], replayed = 0, failed = 0;
   var skippedOld = 0, skippedLedger = 0, skippedEvidence = 0;
+  var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
 
   storedFormIdsV20_1_().forEach(function (id) {
     var f, title;
@@ -229,7 +230,14 @@ function replayMissingSinceV20_1_(cutoffText) {
       var rid = resp.getId();
       var when = resp.getTimestamp();
       if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
-      if (inLedger[rid]) { skippedLedger++; return; }
+      if (inLedger[rid]) {
+        // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
+        // no evidence: listed for a person, never replayed from here.
+        var hk = hist8.kind(resp, title);
+        if (hk) histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk });
+        else skippedLedger++;
+        return;
+      }
       if (inEvidence[rid]) {
         skippedEvidence++;
         out.push('SKIP ' + title + ' ' + (when ? dateKeyV20_1_(when) : '(no date)') +
@@ -256,7 +264,10 @@ function replayMissingSinceV20_1_(cutoffText) {
     '\nSkipped, submitted before the cutoff (their data survived inside the restored sheets) : ' + skippedOld +
     '\nSkipped, already in the ledger : ' + skippedLedger +
     '\nSkipped, evidence already present on tab 19 : ' + skippedEvidence +
+    '\nNot replayed, ' + HIST_NO_EVIDENCE_PHRASE_V20_8 + ' : ' + histItems.length +
     (out.length ? '\n\n' + out.join('\n') : '') +
+    (histItems.length ? '\n\nHISTORICAL RESPONSES (the ledger holds only a HIST- row, RECONCILED; no row on ' +
+      'tab 19 carries the response ID). Not replayed:\n' + historicalAckLinesV20_8_(histItems, '  ').join('\n') : '') +
     '\n\nNext: the hub-form lane (shift evals, reflections, concerns, decision records).';
   systemLog_('WARN', 'LOST RESPONSES REPLAYED',
     replayed + ' replayed, ' + failed + ' failed, cutoff ' +
@@ -429,33 +440,37 @@ function backfillHubTabV20_1(tabName) {
   var mirrorTab = kind === 'eval' ? TAB.EVAL : kind === 'reflect' ? TAB.REFLECT :
                   kind === 'urgent' ? TAB.URGENT : TAB.DECISIONS;
 
-  var m = getSheetOrNullV20_1_(mirrorTab);
-  var seen = {};
-  if (m && m.getLastRow() >= 5) {
-    m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
-      var d = parseDateSafeV20_1_(r[0]);
-      if (!d) return;
-      backfillRowKeysV20_1_(d, r[1], r[2]).forEach(function (k) { seen[k] = true; });
-    });
-  }
-
+  // v20.8 (Phase 3b T-N2): a Decision Record is matched on TIMESTAMP, FILED BY
+  // and ROLE found by name on both tabs (hubMatchColsV20_8_): with an Email
+  // Address column at B, columns B and C are the address and FILED BY, which
+  // match nothing on 16, so every response used to be replayed again.
+  var mk = hubMirrorKeysV20_8_(kind, mirrorTab);
   var lastRow = src.getLastRow(), lastCol = src.getLastColumn();
+  var mc = hubMatchColsV20_8_(kind, src.getRange(1, 1, 1, Math.max(lastCol, 1)).getDisplayValues()[0]);
+  if (!mk.ok || !mc) {
+    var why = !mc ? '"' + src.getName() + '" has no ' + HUB_MATCH_NAMES_V20_8 + ' column on row 1' : mk.problem;
+    systemLog_('WARN', 'HUB TAB BACKFILL REFUSED', src.getName() + ' : ' + why);
+    return 'HUB BACKFILL REFUSED : ' + why + ', so the responses already on ' + mirrorTab +
+      ' cannot be told apart from the rest. Nothing was processed.';
+  }
+  var seen = mk.keys;
+
   if (lastRow < 2) return 'No data rows on "' + src.getName() + '".';
   var disp = src.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
   var raw = src.getRange(2, 1, lastRow - 1, lastCol).getValues();
 
   var processed = 0, skipped = 0, failed = 0, out = [];
   for (var i = 0; i < disp.length; i++) {
-    var ts = parseDateSafeV20_1_(raw[i][0]);
+    var ts = parseDateSafeV20_1_(raw[i][mc[0]]);
     if (!ts) continue;
-    var keys = backfillRowKeysV20_1_(ts, raw[i][1], raw[i][2]);
+    var keys = backfillRowKeysV20_1_(ts, raw[i][mc[1]], raw[i][mc[2]]);
     if (seen[keys[0]] || seen[keys[1]] || seen[keys[2]]) { skipped++; continue; }
     var fake = { range: src.getRange(2 + i, 1, 1, lastCol), values: disp[i], source: S };
     try {
       onHubFormSubmit(fake);
       processed++;
       keys.forEach(function (k) { seen[k] = true; });
-      out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][1] || '').slice(0, 30));
+      out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][mc[1]] || '').slice(0, 30));
     } catch (e2) { failed++; out.push('FAILED source row ' + (2 + i) + ' : ' + e2); }
   }
   try { refreshHomeNowV20_1_(); } catch (eH) {}
@@ -508,7 +523,10 @@ function backfillCleanupPlanV20_1_() {
   // Now:
   //   - an item for the Medical Director (queueItemForMedicalDirectorV20_8_)
   //     is never closed here, whatever else is true; it is listed under
-  //     leftForMd;
+  //     leftForMd. (Phase 3b TR7: this predicate is wider than the items rule
+  //     K2 governs and the items CLOSE TRAINEE leaves open, which are the
+  //     clinical-disagreement items only; the cleanup keeps it on purpose, as
+  //     the more conservative reading.)
   //   - 'trainee released' needs positive evidence: the cleaned name has at
   //     least one 01 TRAINEE MASTER row and every one of them is inactive
   //     (closedTraineeNormsV20_8_); a name on no master row is never closed
@@ -531,7 +549,7 @@ function backfillCleanupPlanV20_1_() {
     // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
     // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
     // items were planned, and on apply written, as 'Closed : trainee released'.
-    var closed = closedTraineeNormsV20_8_(), onMaster = {};
+    var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
     masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
     var holdOf = writeHoldLookupV20_8_();
     var width = Math.max(q.getLastColumn(), 9);
@@ -612,8 +630,16 @@ function mdQueueTextNamesMdV20_8_(t) {
  *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
  *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
  *  ' ' + STATUS); the round 8b test checks that against the portal file.
- *  Such an item closes only on a Medical Director filing, never by a System
- *  cleanup. READ-ONLY. */
+ *  The backfill cleanup never closes such an item, and the reconciliation
+ *  preview (section 5) counts its closure as backed only by the Medical
+ *  Director's rule (Phase 3b TR8).
+ *  Phase 3b TR7 (scope): rule K2 (only the Medical Director on record closes
+ *  it) applies to the clinical-disagreement items among them
+ *  (clinicalDisagreementItemV20_8_), which are also the only ones CLOSE
+ *  TRAINEE leaves open. An item selected here only by OWNER, DECIDED BY or
+ *  STATUS (an NRT or one-key Advancement item) closes on the filing its own
+ *  key accepts; the cleanup's wider reading is deliberate and more
+ *  conservative. READ-ONLY. */
 function queueItemForMedicalDirectorV20_8_(r) {
   if (!r) return false;
   var item = mdQueueTextV20_8_(r[DQ_COL_V20_8.ITEM]);
@@ -624,6 +650,24 @@ function queueItemForMedicalDirectorV20_8_(r) {
                             String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]))
          ].some(mdQueueTextNamesMdV20_8_);
 }
+
+/** v20.8 (Phase 3b TR6). Is this 12 DECISION QUEUE row a clinical-disagreement
+ *  item? A Decision Record filing of Item type 'Clinical disagreement' finds
+ *  its item by ITEM containing 'Clinical' (openQueueRowV19_, key 'Clinical'),
+ *  and rule K2 (decisionAlerts_) then lets only the Medical Director on record
+ *  close it. The canonical text is 'Clinical disagreement : Medical Director
+ *  review' (Q2, raised by evalAlerts). This is the one kind of item CLOSE
+ *  TRAINEE leaves open. It is narrower than queueItemForMedicalDirectorV20_8_,
+ *  which the backfill cleanup and the reconciliation preview use and which
+ *  also selects items by OWNER, DECIDED BY or STATUS. READ-ONLY. */
+function clinicalDisagreementItemV20_8_(r) {
+  return !!r && String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]).indexOf('Clinical') >= 0;
+}
+
+/** v20.8 (Phase 3b TR6). How a clinical-disagreement item left open by CLOSE
+ *  TRAINEE gets settled, in the words of the close result and the log. */
+var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
+  'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
 
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula
@@ -836,6 +880,7 @@ function catchUpUnprocessedV20_2_(previewOnly) {
 
   var owned = formTitlesOwnedByFormTriggersV20_1_();
   var todo = [];
+  var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
   storedFormIdsV20_1_().forEach(function (id) {
     var f, title = '';
     try { f = FormApp.openById(id); title = String(f.getTitle() || '').trim(); }
@@ -845,19 +890,34 @@ function catchUpUnprocessedV20_2_(previewOnly) {
     try { responses = f.getResponses(); } catch (e2) {
       L.push('  ' + title + ' : could not list responses — ' + e2); return;
     }
-    var mine = [];
+    var mine = [], hist = 0;
     responses.forEach(function (resp) {
       var rid = resp.getId();
       if (!inLedger[rid]) mine.push(rid);
+      else {
+        var hk = hist8.kind(resp, title);
+        if (hk) { hist++; histItems.push({ formId: id, title: title, rid: String(rid), when: resp.getTimestamp(), kind: hk }); }
+      }
     });
     L.push('  ' + title + ' : ' + responses.length + ' response(s), ' +
-           mine.length + ' never processed');
+           mine.length + ' never processed' +
+           (hist ? ', ' + hist + ' acknowledged as historical with no evidence by response ID' : ''));
     mine.forEach(function (rid) { todo.push({ formId: id, title: title, rid: rid }); });
   });
 
   L.push('');
+  // v20.8 (Phase 3b TR4): listed, never replayed from here.
+  var histL = [];
+  if (histItems.length) {
+    histL.push('HISTORICAL RESPONSES  (' + histItems.length + '): ' + HIST_NO_EVIDENCE_PHRASE_V20_8 + '.');
+    histL.push('  The ledger holds them only as a historical acknowledgement (a HIST- row, RECONCILED), and');
+    histL.push('  no row on ' + TAB.SKILL_EVIDENCE + ' carries their response ID. This tool does not replay them.');
+    historicalAckLinesV20_8_(histItems, '    ').forEach(function (x) { histL.push(x); });
+    histL.push('');
+  }
   if (!todo.length) {
     L.push('Nothing is waiting. Every response has been through the ledger.');
+    if (histL.length) { L.push(''); histL.forEach(function (x) { L.push(x); }); }
     var msg0 = L.join('\n');
     Logger.log(msg0);
     return msg0;
@@ -868,6 +928,7 @@ function catchUpUnprocessedV20_2_(previewOnly) {
     L.push('which is the same path a live submission takes. Nothing has been written.');
     L.push('');
     L.push('To do it: catchUpUnprocessed()');
+    if (histL.length) { L.push(''); histL.forEach(function (x) { L.push(x); }); }
     var msg1 = L.join('\n');
     Logger.log(msg1);
     return msg1;
@@ -895,6 +956,7 @@ function catchUpUnprocessedV20_2_(previewOnly) {
     L.push('  Nothing is lost. Running this again retries only these.');
   }
   L.push('');
+  histL.forEach(function (x) { L.push(x); });
   L.push('Check it with reconcileIngestionV20_1(), which reads and writes nothing.');
   L.push('Anything accepted is now on ' + TAB.SKILL_EVIDENCE + ', and anything that');
   L.push('crossed its threshold is on ' + TAB.SKILL_VALIDATION + ' waiting for a decision.');
@@ -988,7 +1050,10 @@ function skillShiftDateReportV20_8() {
  *  It writes nothing, sends nothing, and fixes nothing: duplicates are
  *  settled through the human-approved settlement flow, re-validation needs
  *  Training Division approval and is appended, never edited in place, and
- *  every queue or header change is its own governed action. Rows are named
+ *  every queue cleanup or header change proposed here is its own governed
+ *  action. (Phase 3b TR5: the routine matrix rebuild and queue re-sort that
+ *  follow each accepted skills submission, recorded decision, new master name
+ *  and trainee closure are existing behaviour, not proposals.) Rows are named
  *  by tab and row number (plus IDs), never by a person's name.
  * ---------------------------------------------------------------- */
 
@@ -1035,7 +1100,7 @@ function reconciliationPlanV20_8_() {
     return ts + '|' + nm(cell(r, t, 'TRAINEE')) + '|' + msKeyV20_8_(cell(r, t, 'SHIFT DATE'));
   });
   plan.dupDecisions = duplicateGroupsV20_8_(TAB.DECISIONS, function (r, t) {
-    var ts = msKeyV20_8_(r[0]); if (!ts) return '';
+    var ts = msKeyV20_8_(cell(r, t, 'TIMESTAMP')); if (!ts) return '';      // Phase 3b T-N2: by header
     return ts + '|' + nm(cell(r, t, 'FILED BY')) + '|' + nm(cell(r, t, 'TRAINEE')) + '|' +
       String(cell(r, t, 'ITEM TYPE')).trim() + '|' + String(cell(r, t, 'DECISION')).trim();
   });
@@ -1121,15 +1186,32 @@ function reconciliationPlanV20_8_() {
   })();
 
   // 5. closed decision-queue items with no matching decision record
+  //    Phase 3b TR8: an item queueItemForMedicalDirectorV20_8_ selects is backed
+  //    only by a filing the Medical Director's rule would accept: ROLE Medical
+  //    Director and the filer is the Medical Director on record (rule K2,
+  //    mdOnRecordMismatchV20_8_: the EMAIL ADDRESS on 16 when present, else
+  //    FILED BY without one leading "Dr"), or, for a two-key release (an
+  //    Advancement review), DECIDED BY 'Training + Medical Director', which only
+  //    decisionAlerts_ writes once both keys are on file. Other items keep the
+  //    rule below (any filing for the trainee and item type since it was raised).
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
     var dec = readTableV20_1_(TAB.DECISIONS, 4);
     var decs = [];
+    var mdRec = null;
     if (dec.ok) dec.rows.forEach(function (r) {
-      var ts = parseDateSafeV20_1_(r[0]);
-      decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0 });
+      var ts = parseDateSafeV20_1_(cell(r, dec, 'TIMESTAMP'));             // Phase 3b T-N2: by header
+      var em = dec.col['EMAIL ADDRESS'] !== undefined ? cell(r, dec, 'EMAIL ADDRESS') : cell(r, dec, 'EMAIL');
+      decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0,
+                  role: String(cell(r, dec, 'ROLE') == null ? '' : cell(r, dec, 'ROLE')).trim(),
+                  by: cell(r, dec, 'FILED BY'), email: normalizeNameV20_1_(em) });
     });
+    var mdFilingOnRecord = function (d) {                                  // Phase 3b TR8
+      if (d.role !== DUAL_ROLE_MEDICAL_V19) return false;
+      if (!mdRec) mdRec = medicalDirectorsOnRecordV20_8_();
+      return mdOnRecordMismatchV20_8_({ by: cleanNameV20_1_(d.by), byKey: releaseFilerKeyV20_8_(d.by), email: d.email }, mdRec) === '';
+    };
     if (sh && sh.getLastRow() >= 5) {
       sh.getRange(5, 1, sh.getLastRow() - 4, 9).getValues().forEach(function (r, i) {
         var who = nm(r[DQ_COL_V20_8.TRAINEE]);
@@ -1139,9 +1221,12 @@ function reconciliationPlanV20_8_() {
         var item = String(r[DQ_COL_V20_8.ITEM] || '').trim();
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
-        var match = decs.some(function (d) {
-          return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since;
-        });
+        var forMd = queueItemForMedicalDirectorV20_8_(r);
+        var match = (forMd && item.indexOf('Advancement review') === 0 &&
+                     String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director') ||
+          decs.some(function (d) {
+            return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since && (!forMd || mdFilingOnRecord(d));
+          });
         if (match) return;
         out.push({ row: 5 + i, item: item.split(':')[0].trim(),
           bySystem: /trainee released/i.test(decision) || String(r[DQ_COL_V20_8.DECIDED_BY] || '').trim() === 'System' });
@@ -1209,6 +1294,8 @@ function reconciliationPreviewV20_8() {
   L.push('5. CLOSED DECISION-QUEUE ITEMS WITH NO MATCHING 16 DECISIONS RAW RECORD : ' + p.unbackedClosures.length +
     (sys ? ' (' + sys + ' closed by the system when the trainee was released)' : ''));
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
+  L.push('      A Medical Director item counts as backed only by a filing in the Medical Director role by the Medical');
+  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director".');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
@@ -1225,6 +1312,11 @@ function reconciliationPreviewV20_8() {
   L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
   L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
   L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
+  L.push('      Queue rows already move without this step: every accepted skills submission, recorded decision');
+  L.push('      (the RECORD tick), new master name and trainee closure rebuilds the matrix and re-sorts the whole');
+  L.push('      queue by status, trainee and skill (existing behaviour, unless an OPEN row holds a draft), so');
+  L.push('      SOURCE QUEUE ROW already names the row at the time of recording. Only this padding cleanup and a');
+  L.push('      manual rebuildSkillMatrix() run are the governed steps; the routine rebuild and sort are not.');
   L.push('');
   var sg = p.skillsGaps;
   L.push('7. SKILLS QUICK LOG RESPONSES WITH NO EVIDENCE : ' + sg.none + ' of ' + sg.responses + ' response(s) on ' +
@@ -1233,7 +1325,9 @@ function reconciliationPreviewV20_8() {
     ' have evidence: ' + sg.accepted + ' with an ACCEPTED row, ' + (sg.withEvidence - sg.accepted) + ' with REJECTED rows only' +
     ' (' + sg.byResponseId + ' joined by response ID).');
   if (sg.none) L.push('      The ' + sg.none + ' with none, by ingestion ledger: ' + Object.keys(sg.noneLedger).map(function (k) {
-    return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.');
+    return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.' +
+    ' reconcileIngestionV20_1, catchUpUnprocessedPreview() and recoverLostSubmissionsV20_2 list, by response ID, those the' +
+    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review.');
   sg.tabs.forEach(function (t) {
     L.push('      ' + t.name + ' (' + (t.title || 'form link not readable') + ') : ' + t.rows + ' response(s), ' +
       t.withEvidence + ' with evidence, ' + t.none + ' with none' +

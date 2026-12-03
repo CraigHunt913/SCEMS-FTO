@@ -148,15 +148,20 @@ function formBoundTriggerPlanV20_2_() {
 }
 
 /** Resolves the destination sheet of a Sheets form event to a stored
- *  form. Returns { formId, title } or empty strings when unknown. */
+ *  form. Returns { formId, title, emailCollection } or empty strings when
+ *  unknown. v20.8 (Phase 3b T-N2): emailCollection is the form's email
+ *  collection type as text ('VERIFIED', 'RESPONDER_INPUT', ...), or '' when it
+ *  cannot be read; only 'VERIFIED' makes an Email Address answer a verified
+ *  email (decisionResponseV20_8_). */
 function formForDestinationSheetV20_1_(sheet) {
-  var out = { formId: '', title: '' };
+  var out = { formId: '', title: '', emailCollection: '' };
   try {
     var url = sheet.getFormUrl && sheet.getFormUrl();
     if (url) {
       var f = FormApp.openByUrl(url);
       out.formId = f.getId();
       out.title = String(f.getTitle() || '').trim();
+      try { out.emailCollection = String(f.getEmailCollectionType() || ''); } catch (eT) {}
       return out;
     }
   } catch (e) {}
@@ -183,8 +188,156 @@ function classifySheetEventV20_1_(sheet) {
   if (h2 === 'FTO name') return 'eval';
   if (h2 === 'Trainee') return 'reflect';
   if (h2.indexOf('Have you called') === 0) return 'urgent';
-  if (h2 === 'Filed by') return 'decision';
+  // v20.8 (Phase 3b T-N2): A Decision Record form that collects verified
+  // emails gets an 'Email Address' column at B, and 'Filed by' moves to C; the
+  // tab read as unclassified and every filing was quarantined.
+  // v20.8 (Phase 3b TR12): only the Decision Record's own two layouts are a
+  // decision tab: 'Filed by' at B, or at C with B reading 'Email Address'
+  // (decisionTabLayoutV20_8_). Another form with a 'Filed by' question
+  // anywhere else is unclassified and quarantined, never mirrored onto 16
+  // DECISIONS RAW or routed as a decision.
+  if (decisionTabLayoutV20_8_(headers)) return 'decision';
   return '';
+}
+
+/** v20.8 (Phase 3b TR12). True only for the Decision Record's own response
+ *  layouts: 'Filed by' at column B, or 'Filed by' at C with B reading 'Email
+ *  Address' (the column Google inserts when the form collects addresses).
+ *  Headers compare as releaseHeaderColsV20_8_ reads them: trimmed,
+ *  upper-cased, inner whitespace collapsed. */
+function decisionTabLayoutV20_8_(headers) {
+  var h = function (i) { return String((headers || [])[i] == null ? '' : headers[i]).trim().toUpperCase().replace(/\s+/g, ' '); };
+  return h(1) === 'FILED BY' || (h(2) === 'FILED BY' && h(1) === 'EMAIL ADDRESS');
+}
+
+/** v20.8 (Phase 3b T-N2). The Training Decision Record, field by field, in the
+ *  order of the 16 DECISIONS RAW columns decisionAlerts_ reads (v[1] FILED BY,
+ *  v[2] ROLE, v[3] TRAINEE, v[4] ITEM TYPE, v[5] DECISION). Each field lists
+ *  the names it may carry on the response tab (row 1: 'Timestamp', 'Filed by',
+ *  'Your role', ...) and on 16 DECISIONS RAW (row 4: TIMESTAMP, FILED BY,
+ *  ROLE, ...), compared as releaseHeaderColsV20_8_ reads a header: trimmed,
+ *  upper-cased, inner whitespace collapsed. */
+var DECISION_FIELDS_V20_8 = [
+  ['TIMESTAMP'], ['FILED BY'], ['ROLE', 'YOUR ROLE'], ['TRAINEE'], ['ITEM TYPE'], ['DECISION'],
+  ['RATIONALE'], ['EFFECTIVE DATE']
+];
+/** The column Google adds when a form collects email addresses ('Email
+ *  Address'), and the 16 DECISIONS RAW column the release-key reader reads it
+ *  from (signaturesOnFileV19_: EMAIL ADDRESS, else EMAIL). */
+var DECISION_EMAIL_HEADERS_V20_8 = ['EMAIL ADDRESS', 'EMAIL'];
+
+/** v20.8 (Phase 3b T-N2). Column index of each DECISION_FIELDS_V20_8 field
+ *  (undefined when absent) and of the email column, found by name in a header
+ *  row (a response tab's row 1 or 16 DECISIONS RAW row 4). */
+function decisionColsV20_8_(headers) {
+  var c = releaseHeaderColsV20_8_({ headers: headers || [] });
+  var pick = function (names) {
+    for (var j = 0; j < names.length; j++) if (c[names[j]] !== undefined) return c[names[j]];
+    return undefined;
+  };
+  return { fields: DECISION_FIELDS_V20_8.map(pick), email: pick(DECISION_EMAIL_HEADERS_V20_8) };
+}
+
+/** v20.8 (Phase 3b T-N2). A Decision Record response read by question title.
+ *  sheet is its response tab (header on row 1), vals the response row,
+ *  formInfo from formForDestinationSheetV20_1_. Returns
+ *    { values: the DECISION_FIELDS_V20_8 answers in that order,
+ *      email: the Email Address answer, normalised, ONLY when the form
+ *             collects verified emails (emailCollection 'VERIFIED'), else '',
+ *      emailSeen: the response carries an Email Address answer,
+ *      emailCollection,
+ *      unplaced: [{ title, value }] answers to any other question,
+ *      used: the response's width up to its last answer }.
+ *  An address typed by the responder (collection type 'Responder input') is
+ *  not an identity: rule K2 compares it with the Medical Director's EMAIL, so
+ *  it is not used and the caller says so.
+ *  v20.8 (Phase 3b TR11): `live` is true only for the live submit event (the
+ *  platform's own form-submit trigger, onHubFormSubmitIsLiveV20_8_). On every
+ *  other path (backfillHubTabV20_1, a hand run, any replay) the form's
+ *  collection type TODAY says nothing about how this response was collected
+ *  (a form switched to VERIFIED after a typed address was sent), so the
+ *  Email Address answer is not used there: email is '', notLive is true,
+ *  rule K2 reads FILED BY and 16 gets no address. */
+function decisionResponseV20_8_(sheet, vals, formInfo, live) {
+  var v = vals || [];
+  var headers = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getDisplayValues()[0]
+    .map(function (h) { return String(h == null ? '' : h).trim(); });
+  var cols = decisionColsV20_8_(headers);
+  var at = function (i) { return i === undefined || v[i] == null ? '' : v[i]; };
+  var taken = {};
+  cols.fields.forEach(function (i) { if (i !== undefined) taken[i] = true; });
+  if (cols.email !== undefined) taken[cols.email] = true;
+  var unplaced = [], used = 0;
+  for (var k = 0; k < v.length; k++) {
+    if (String(v[k] == null ? '' : v[k]).trim() === '') continue;
+    used = k + 1;
+    if (!taken[k]) unplaced.push({ title: headers[k] || ('column ' + (k + 1)), value: v[k] });
+  }
+  var collection = String((formInfo && formInfo.emailCollection) || '').toUpperCase();
+  var raw = String(at(cols.email)).trim();
+  return { values: cols.fields.map(at), email: raw && live === true && collection === 'VERIFIED' ? normalizeNameV20_1_(raw) : '',
+           emailSeen: !!raw, emailCollection: collection, notLive: live !== true, unplaced: unplaced, used: used };
+}
+
+/** v20.8 (Phase 3b TR11). True only for the live submit: an event the
+ *  platform delivered to onHubFormSubmit through one of this project's
+ *  installable triggers (its triggerUid is that trigger's id,
+ *  triggerEventIsGenuineV20_8_). backfillHubTabV20_1's event, a hand run from
+ *  the script editor and any other replay carry no such id. */
+function onHubFormSubmitIsLiveV20_8_(e) {
+  try { return triggerEventIsGenuineV20_8_('onHubFormSubmit', e); } catch (err) { return false; }
+}
+
+/** v20.8 (Phase 3b T-N2). Appends a Decision Record to 16 DECISIONS RAW by
+ *  header: each field goes to the row-4 column of its name, the verified email
+ *  to EMAIL ADDRESS (else EMAIL). When there is a verified email and 16 has no
+ *  such column, EMAIL ADDRESS is added after the last header (one 18 SYSTEM LOG
+ *  row): the release-key reader and the portal already read it there.
+ *  As rawRowWithinHeaderV20_8_ does for the other tabs, a response that
+ *  answers a question 16 has no column for is refused: nothing is appended,
+ *  an 18 SYSTEM LOG row says why and the error (rawWidthRefused) carries the
+ *  reason to the ledger and the ACTION REQUIRED notice. */
+function mirrorDecisionV20_8_(resp) {
+  var sh = requireSheetV20_1_(TAB.DECISIONS);
+  var lastCol = Math.max(sh.getLastColumn(), 1);
+  var hdr = sh.getRange(4, 1, 1, lastCol).getValues()[0];
+  var width = 0;
+  for (var i = hdr.length - 1; i >= 0; i--) {
+    if (String(hdr[i] == null ? '' : hdr[i]).trim()) { width = i + 1; break; }
+  }
+  var cols = decisionColsV20_8_(hdr);
+  var unplaced = (resp.unplaced || []).slice();
+  cols.fields.forEach(function (c, j) {
+    var val = resp.values[j];
+    if (c === undefined && String(val == null ? '' : val).trim() !== '') {
+      unplaced.push({ title: DECISION_FIELDS_V20_8[j][0] + ' (no such column on ' + TAB.DECISIONS + ')', value: val });
+    }
+  });
+  if (unplaced.length) {
+    var titles = unplaced.map(function (u) { return '"' + u.title + '"'; }).join(', ');
+    systemLog_('ERROR', 'RAW ROW WIDER THAN HEADER : REFUSED',
+      TAB.DECISIONS + ' | ' + resp.used + ' values, header ' + width + ' columns | no column for ' + titles +
+      ' | nothing appended');
+    var err = new Error('RAW ROW REFUSED : this response has ' + resp.used + ' values, wider than the ' + width +
+      '-column header of "' + TAB.DECISIONS + '" (row 4): it has no column for ' + titles + '. Nothing was appended ' +
+      'and the tab was not widened. Check which form this response tab belongs to before any replay.');
+    err.rawWidthRefused = true;
+    err.rawTab = TAB.DECISIONS; err.rawUsed = resp.used; err.rawHeaderWidth = width;
+    throw err;
+  }
+  var iEmail = cols.email;
+  if (resp.email && iEmail === undefined) {
+    iEmail = width;
+    sh.getRange(4, width + 1).setValue('EMAIL ADDRESS');
+    width++;
+    systemLog_('INFO', 'DECISIONS RAW : EMAIL ADDRESS COLUMN ADDED',
+      TAB.DECISIONS + ' column ' + width + ' | the Decision Record form collects verified emails; rule K2 reads them here');
+  }
+  var row = [];
+  for (var w = 0; w < width; w++) row.push('');
+  cols.fields.forEach(function (c, j) { if (c !== undefined) row[c] = resp.values[j]; });
+  if (iEmail !== undefined) row[iEmail] = resp.email;
+  sh.appendRow(row.map(sanitizeCellV20_1_));
 }
 
 /** v20.8 (round 8, D4). True for a Skills Quick Log response tab (the combined
@@ -291,8 +444,20 @@ function onHubFormSubmit(e) {
         }
         urgentAlerts_(vals);
       } else if (kind === 'decision') {
-        if (!alreadyMirrored) { mirror_(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        decisionAlerts_(vals);
+        // v20.8 (Phase 3b T-N2): read by question title and written to 16 by header
+        // v20.8 (Phase 3b TR11): the Email Address counts only on the live submit.
+        var dresp = decisionResponseV20_8_(sheet, vals, formInfo, onHubFormSubmitIsLiveV20_8_(e));
+        if (dresp.emailSeen && !dresp.email) {
+          systemLog_('WARN', 'DECISION EMAIL NOT VERIFIED : NOT USED',
+            sheet.getName() + ' | ' + key + ' | ' + (dresp.notLive
+              ? 'this is not the live form submission (backfillHubTabV20_1, a hand run or another replay), and the form\'s ' +
+                'email collection type today does not show how this response was collected'
+              : 'the form\'s email collection is ' +
+                (dresp.emailCollection ? '"' + dresp.emailCollection + '"' : 'unreadable') + ', not VERIFIED') +
+            ', so the Email Address answer is not an identity: it is not written to ' + TAB.DECISIONS + ' and rule K2 reads FILED BY');
+        }
+        if (!alreadyMirrored) { mirrorDecisionV20_8_(dresp); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        decisionAlerts_(dresp.values, dresp.email);
       }
 
       if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', kind + ' mirrored and routed', '');
@@ -649,6 +814,7 @@ function reconcileIngestionV20_1() {
 
   var ids = storedFormIdsV20_1_();
   var missingTotal = 0;
+  var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
   ids.forEach(function (id) {
     var f, title = '', n = 0;
     try { f = FormApp.openById(id); title = String(f.getTitle() || ''); n = f.getResponses().length; }
@@ -657,7 +823,12 @@ function reconcileIngestionV20_1() {
     var isHandover = title === FORM_TITLES.HANDOVER;
     var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      var unledgered = f.getResponses().filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      var all8 = f.getResponses();
+      var unledgered = all8.filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      all8.forEach(function (resp) {
+        var hk = ledgerByResp[resp.getId()] ? hist8.kind(resp, title) : '';
+        if (hk) histItems.push({ formId: id, title: title, rid: String(resp.getId()), when: resp.getTimestamp(), kind: hk });
+      });
       // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
       // only a 93 ACCESS LOG entry. That entry is the record it was handled,
       // and one entry vouches for ONE response (nearest first, used once).
@@ -702,8 +873,18 @@ function reconcileIngestionV20_1() {
   if (hub.lines.length) { L.push(''); hub.lines.forEach(function (x) { L.push(x); }); }
   missingTotal += hub.total;
 
+  if (histItems.length) {
+    L.push('');
+    L.push('  HISTORICAL RESPONSES (' + histItems.length + '): ' + HIST_NO_EVIDENCE_PHRASE_V20_8 + '.');
+    L.push('  The ledger holds them only as a historical acknowledgement (a HIST- row, RECONCILED), and no row on ' +
+      TAB.SKILL_EVIDENCE + ' carries their response ID. Nothing replays them automatically.');
+    historicalAckLinesV20_8_(histItems).forEach(function (x) { L.push(x); });
+  }
+
   L.push('');
   L.push(missingTotal ? missingTotal + ' response(s) need replay.' : 'No missing downstream responses detected.');
+  if (histItems.length) L.push(histItems.length + ' historical response(s) with no evidence by response ID need a person to review (listed above).');
+  if (hub.uncompared) L.push(hub.uncompared + ' response tab(s) could NOT be compared (NOT COMPARED above): review them by hand.');
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
@@ -749,6 +930,44 @@ function handoverPairsV20_8_(resps, times) {
   return matched;
 }
 
+/** v20.8 (Phase 3b T-N2). The three columns a hub response is matched on
+ *  (its timestamp and two name columns, for backfillRowKeysV20_1_), found in
+ *  a header row. The eval, reflection and urgent RAW tabs are positional
+ *  copies of their response tabs: columns A, B and C on both, as before. A
+ *  Decision Record is matched by name, on the response tab (row 1) and on 16
+ *  DECISIONS RAW (row 4) alike: TIMESTAMP, FILED BY and ROLE, wherever they
+ *  are, so an Email Address column at B moves nothing. Returns [ts, a, b], or
+ *  null when a decision column is missing. */
+var HUB_MATCH_NAMES_V20_8 = 'TIMESTAMP, FILED BY or ROLE';
+function hubMatchColsV20_8_(kind, headers) {
+  if (kind !== 'decision') return [0, 1, 2];
+  var f = decisionColsV20_8_(headers).fields;
+  return f[0] === undefined || f[1] === undefined || f[2] === undefined ? null : [f[0], f[1], f[2]];
+}
+
+/** v20.8 (Phase 3b T-N2). The backfillRowKeysV20_1_ keys of every row on a hub
+ *  RAW tab (header row 4), read through hubMatchColsV20_8_. Returns
+ *  { ok, problem, keys } (keys has no prototype); a missing tab is ok with no
+ *  keys, as before; a decision tab without its match columns is not ok. */
+function hubMirrorKeysV20_8_(kind, mirrorTab) {
+  var out = { ok: true, problem: '', keys: Object.create(null) };
+  var m = getSheetOrNullV20_1_(mirrorTab);
+  if (!m || m.getLastRow() < 4) return out;
+  var lastCol = Math.max(m.getLastColumn(), 1);
+  var mc = hubMatchColsV20_8_(kind, m.getRange(4, 1, 1, lastCol).getValues()[0]);
+  if (!mc) {
+    out.ok = false;
+    out.problem = mirrorTab + ' has no ' + HUB_MATCH_NAMES_V20_8 + ' column on row 4';
+    return out;
+  }
+  if (m.getLastRow() < 5) return out;
+  m.getRange(5, 1, m.getLastRow() - 4, lastCol).getValues().forEach(function (r) {
+    var d = parseDateSafeV20_1_(r[mc[0]]);
+    if (d) backfillRowKeysV20_1_(d, r[mc[1]], r[mc[2]]).forEach(function (k) { out.keys[k] = true; });
+  });
+  return out;
+}
+
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.
  *  Two sources, and each lost response is counted ONCE:
  *    1. rows on every hub-classified response tab that have no matching row
@@ -767,13 +986,16 @@ function handoverPairsV20_8_(resps, times) {
  *       mirrored but never routed (v20.8 C4): it is counted, with the advice to
  *       check the alert / queue item first. A ledger row the scan cannot
  *       place is counted on its own.
- *  Returns { total, lines, unrouted }. */
+ *  Returns { total, lines, unrouted, uncompared }.
+ *  v20.8 (Phase 3b T-N2): a Decision Record is matched on its TIMESTAMP,
+ *  FILED BY and ROLE columns found by name on both tabs (hubMatchColsV20_8_),
+ *  so a response tab with an Email Address column still matches 16. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
   var scanned = {};     // 'tab|row' and 'SHEET-<id>-<ts digits>' -> { tab, row, mirror, missing }
-  var tabLines = [];
-  var seenByMirror = {};
+  var tabLines = [], uncompared = 0;
+  var seenByMirror = Object.create(null);
   ss().getSheets().forEach(function (sh) {
     var name = sh.getName();
     if (Object.keys(HUB).some(function (k) { return HUB[k] === name; })) return;
@@ -781,29 +1003,27 @@ function hubFormGapsV20_8_(ledger) {
     try { kind = classifySheetEventV20_1_(sh); } catch (eC) { return; }
     if (!HUB[kind]) return;
     var mirrorTab = HUB[kind];
-    if (!seenByMirror[mirrorTab]) {
-      var seen = {};
-      var m = getSheetOrNullV20_1_(mirrorTab);
-      if (m && m.getLastRow() >= 5) {
-        m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
-          var d = parseDateSafeV20_1_(r[0]);
-          if (d) backfillRowKeysV20_1_(d, r[1], r[2]).forEach(function (k) { seen[k] = true; });
-        });
-      }
-      seenByMirror[mirrorTab] = seen;
-    }
+    if (!seenByMirror[mirrorTab]) seenByMirror[mirrorTab] = hubMirrorKeysV20_8_(kind, mirrorTab);
     var seen2 = seenByMirror[mirrorTab];
     var last = sh.getLastRow();
     if (last < 2) return;
+    var lastCol = Math.max(sh.getLastColumn(), 1);
+    var mc = hubMatchColsV20_8_(kind, sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0]);
+    if (!seen2.ok || !mc) {
+      tabLines.push('  ' + name + ' (' + kind + ') : NOT COMPARED with ' + mirrorTab + ': ' +
+        (!mc ? 'it has no ' + HUB_MATCH_NAMES_V20_8 + ' column' : seen2.problem) + '. Review it by hand.');
+      uncompared++;
+      return;
+    }
     var miss = [];
     var shown = [], sid = '';
     try { shown = sh.getRange(2, 1, last - 1, 1).getDisplayValues(); } catch (eD) {}
     try { sid = String(sh.getSheetId()); } catch (eI) {}
-    sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r, i) {
-      var ts = parseDateSafeV20_1_(r[0]);
+    sh.getRange(2, 1, last - 1, lastCol).getValues().forEach(function (r, i) {
+      var ts = parseDateSafeV20_1_(r[mc[0]]);
       if (!ts) return;
-      var keys = backfillRowKeysV20_1_(ts, r[1], r[2]);
-      var missing = !(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]]);
+      var keys = backfillRowKeysV20_1_(ts, r[mc[1]], r[mc[2]]);
+      var missing = !(seen2.keys[keys[0]] || seen2.keys[keys[1]] || seen2.keys[keys[2]]);
       if (missing) miss.push(2 + i);
       var at = { tab: name, row: 2 + i, mirror: mirrorTab, missing: missing };
       scanned[name + '|' + (2 + i)] = at;
@@ -860,7 +1080,137 @@ function hubFormGapsV20_8_(ledger) {
     }
   }
   tabLines.forEach(function (x) { lines.push(x); });
-  return { total: total, lines: lines, unrouted: unrouted };
+  return { total: total, lines: lines, unrouted: unrouted, uncompared: uncompared };
+}
+
+/** v20.8 (Phase 3b TR4). READ-ONLY. The 19 SKILL EVIDENCE LOG rows the skills
+ *  gap checks join a form response to, from rows whose SOURCE FORM starts with
+ *  `srcPrefix` ('' keeps every row): { byRid: { responseId: has an ACCEPTED
+ *  row }, rows: [{ who, fto, src, ts, day, accepted }] } (byRid has no
+ *  prototype). skillsEvidenceGapsV20_8_ and historicalAckGapsV20_8_ share it. */
+function skillEvidenceIndexV20_8_(srcPrefix) {
+  var out = { byRid: Object.create(null), rows: [] };
+  var ev = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  if (!ev.ok) return out;
+  var c = ev.col, pre = String(srcPrefix || '');
+  var at = function (r, h) { return c[h] !== undefined ? r[c[h]] : ''; };
+  ev.rows.forEach(function (r) {
+    var src = String(at(r, 'SOURCE FORM') || '').trim();
+    if (pre && src.indexOf(pre) !== 0) return;
+    var ts = parseDateSafeV20_1_(at(r, 'TIMESTAMP'));
+    var acc = String(at(r, 'VALIDATION RESULT') || '').trim() === 'ACCEPTED';
+    out.rows.push({ who: normalizeNameV20_1_(at(r, 'TRAINEE')), fto: normalizeNameV20_1_(at(r, 'FTO')), src: src,
+      ts: ts ? ts.getTime() : 0, day: shiftDayKeyV20_8_(at(r, 'SHIFT DATE')), accepted: acc });
+    var rid = String(at(r, 'SOURCE RESPONSE ID') || '').trim();
+    if (rid) out.byRid[rid] = (out.byRid[rid] || false) || acc;
+  });
+  return out;
+}
+
+/** v20.8 (Phase 3b TR4). The evidence rows of `idx` that vouch for one response
+ *  `rec` ({ ms, who, fto, day, titles }) by name and time, the rule
+ *  skillsEvidenceGapsV20_8_ documents: same trainee and FTO (normalised; a
+ *  name that cleans to '' matches nothing), from the response's own form when
+ *  its title is known, written from 2 minutes before to 60 minutes after the
+ *  response or holding the same shift day. */
+function skillEvidenceHitsV20_8_(idx, rec) {
+  return idx.rows.filter(function (e) {
+    // G5: a trainee or FTO name that cleans to '' matches nothing, not a blank name
+    if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
+    if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
+    return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
+  });
+}
+
+/** v20.8 (Phase 3b TR4). The words every recovery tool uses for a response the
+ *  ingestion ledger holds only as a historical acknowledgement and that has no
+ *  evidence. */
+var HIST_NO_EVIDENCE_PHRASE_V20_8 = 'acknowledged as historical, no evidence found — needs a person to review; ' +
+  'replay one with replayResponseV20_1 after approval';
+/** v20.8 (Phase 3b TR4). The caution beside one of those responses when no
+ *  evidence row carries its response ID but a row by name and time might be
+ *  its evidence (or another response's): a replay could then duplicate it. */
+var HIST_NEAR_EVIDENCE_NOTE_V20_8 = 'no row carries its response ID, but a row for the same trainee and FTO near ' +
+  'that time or shift day exists: check it before any replay';
+
+/** v20.8 (Phase 3b TR4). READ-ONLY. Which skills-form responses the recovery
+ *  tools must not count as processed although the ledger holds them.
+ *
+ *  stepL_acknowledgeHistorical wrote a 'HIST-' ledger row in STATE RECONCILED
+ *  for every response older than its cutoff, saying the data was present
+ *  through the original pipeline. It never checked. The tools that list or
+ *  replay lost responses (reconcileIngestionV20_1, catchUpUnprocessed(Preview),
+ *  replayMissingSinceV20_1_) took any ledger row with the RESPONSE ID as
+ *  processed, so a historical response that never produced evidence was
+ *  invisible to all of them.
+ *
+ *  Built once per tool run from the ledger table `ledger`. kind(resp, title)
+ *  is '' unless the response's ONLY ledger rows are HIST- RECONCILED rows (a
+ *  later handler row means it was processed after all), its form is a skills
+ *  form (onSkillsGridSubmitV20; the handover form's record is a 93 ACCESS LOG
+ *  row and is not judged here), and no 19 SKILL EVIDENCE LOG row carries its
+ *  SOURCE RESPONSE ID. Then it is 'none' when no row vouches for it by name and
+ *  time either (skillEvidenceHitsV20_8_, rows of that form), else 'near': a
+ *  row of the same trainee and FTO near that time or on that shift day exists,
+ *  which may be this response's evidence written before response IDs were
+ *  stored, or another response's. Both are listed (a name match never hides
+ *  a response); 'near' carries HIST_NEAR_EVIDENCE_NOTE_V20_8.
+ *  Such a response is only LISTED. Nothing replays it automatically: a person
+ *  reviews it and, after approval, replays it with replayResponseV20_1. */
+function historicalAckGapsV20_8_(ledger) {
+  var histOnly = Object.create(null);
+  if (ledger && ledger.ok && ledger.col['RESPONSE ID'] !== undefined && ledger.col['STATE'] !== undefined) {
+    var cK = ledger.col['LEDGER KEY'];
+    ledger.rows.forEach(function (r) {
+      var rid = String(r[ledger.col['RESPONSE ID']] || '').trim();
+      if (!rid) return;
+      var key = cK === undefined ? '' : String(r[cK] || '').trim();
+      var hist = key.indexOf('HIST-') === 0 && String(r[ledger.col['STATE']] || '').trim() === 'RECONCILED';
+      histOnly[rid] = hist && histOnly[rid] !== false;
+    });
+  }
+  var skillTitles = formBoundTriggerPlanV20_2_().filter(function (p) { return p.handler === 'onSkillsGridSubmitV20'; })
+    .map(function (p) { return p.title; });
+  var idx = null;
+  return {
+    kind: function (resp, title) {
+      var rid = String(resp.getId());
+      if (histOnly[rid] !== true || skillTitles.indexOf(title) < 0) return '';
+      if (!idx) idx = skillEvidenceIndexV20_8_('');
+      if (rid in idx.byRid) return '';
+      var rec = { ms: 0, who: '', fto: '', day: '', titles: {} };
+      rec.titles[title] = true;
+      try { var ts = resp.getTimestamp(); if (ts instanceof Date) rec.ms = ts.getTime(); } catch (e0) {}
+      try {
+        resp.getItemResponses().forEach(function (ir) {
+          var q = String(ir.getItem().getTitle() || '').trim(), v = ir.getResponse();
+          if (Object.prototype.toString.call(v) === '[object Array]') return;
+          if (!rec.who && /^Trainee( \d+)?$/.test(q)) rec.who = normalizeNameV20_1_(v);
+          if (!rec.fto && /^FTO name( \d+)?$/.test(q)) rec.fto = normalizeNameV20_1_(v);
+          if (!rec.day && /^Shift date( \d+)?$/.test(q)) rec.day = shiftDayKeyV20_8_(v);
+        });
+      } catch (e1) {}
+      return skillEvidenceHitsV20_8_(idx, rec).length ? 'near' : 'none';
+    }
+  };
+}
+
+/** v20.8 (Phase 3b TR4). The lines a recovery tool prints for the responses
+ *  historicalAckGapsV20_8_ lists: one per response, with the replay call a
+ *  person may run after approval. */
+function historicalAckLinesV20_8_(items, indent) {
+  var pad = indent || '      ';
+  var L = [];
+  var near = items.filter(function (it) { return it.kind === 'near'; }).length;
+  L.push(pad + (items.length - near) + ' with no evidence found' +
+    (near ? '; ' + near + ' where ' + HIST_NEAR_EVIDENCE_NOTE_V20_8 + ' (marked CHECK FIRST)' : '') + ':');
+  items.slice(0, 50).forEach(function (it) {
+    L.push(pad + it.title + '  ' + (it.when ? dateKeyV20_1_(it.when) : '(no date)') + '  ' + it.rid +
+      (it.kind === 'near' ? '  CHECK FIRST' : '') +
+      '  → after approval: replayResponseV20_1("' + it.formId + '","' + it.rid + '")');
+  });
+  if (items.length > 50) L.push(pad + '…and ' + (items.length - 50) + ' more.');
+  return L;
 }
 
 /** v20.8 (round 8, D4). READ-ONLY. Skills Quick Log responses that have no
@@ -883,23 +1233,8 @@ function hubFormGapsV20_8_(ledger) {
 function skillsEvidenceGapsV20_8_() {
   var out = { tabs: [], responses: 0, withEvidence: 0, accepted: 0, none: 0, noneWithAnswers: 0, noneNoAnswers: 0,
               byResponseId: 0, noneLedger: {}, ledger: {}, nothingRecorded: 0 };
-  var evByRid = {};
-  var ev = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
-  var evRows = [];
-  if (ev.ok) {
-    var c = ev.col;
-    var at = function (r, h) { return c[h] !== undefined ? r[c[h]] : ''; };
-    ev.rows.forEach(function (r) {
-      var src = String(at(r, 'SOURCE FORM') || '').trim();
-      if (src.indexOf(FORM_TITLES.SKILLS_COMBINED) !== 0) return;
-      var ts = parseDateSafeV20_1_(at(r, 'TIMESTAMP'));
-      var acc = String(at(r, 'VALIDATION RESULT') || '').trim() === 'ACCEPTED';
-      evRows.push({ who: normalizeNameV20_1_(at(r, 'TRAINEE')), fto: normalizeNameV20_1_(at(r, 'FTO')), src: src,
-        ts: ts ? ts.getTime() : 0, day: shiftDayKeyV20_8_(at(r, 'SHIFT DATE')), accepted: acc });
-      var rid = String(at(r, 'SOURCE RESPONSE ID') || '').trim();
-      if (rid) evByRid[rid] = (evByRid[rid] || false) || acc;
-    });
-  }
+  var evIdx = skillEvidenceIndexV20_8_(FORM_TITLES.SKILLS_COMBINED);
+  var evByRid = evIdx.byRid;
   var blank = function (v) { return String(v == null ? '' : v).trim() === ''; };
   var byKey = {}, order = [];
   ss().getSheets().forEach(function (sh) {
@@ -957,12 +1292,7 @@ function skillsEvidenceGapsV20_8_() {
       if (evByRid[rec.rid]) out.accepted++;
       return;
     }
-    var hits = evRows.filter(function (e) {
-      // G5: a trainee or FTO name that cleans to '' matches nothing, not a blank name
-      if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
-      if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
-      return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
-    });
+    var hits = skillEvidenceHitsV20_8_(evIdx, rec);
     rec.has = hits.length > 0;
     out.responses++;
     if (rec.has) {

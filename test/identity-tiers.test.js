@@ -104,7 +104,7 @@ const MAP_NAMES = ((currentDeciderV19_.toString().match(/var map = \{([\s\S]*?)\
 ok(MAP_NAMES.length >= 1 && MAP_NAMES.every(n => deciderAuthorityV20_1_(n).allowed === false),
    'typing any of the ' + MAP_NAMES.length + ' display names in the production identity map still grants nothing');
 ok(!/decidedByText/.test(deciderAuthorityV20_1_.toString().replace(/\/\/[^\n]*/g, '')
-     .replace(/function deciderAuthorityV20_1_\(decidedByText\)/, '')),
+     .replace(/function deciderAuthorityV20_1_\(decidedByText, context\)/, '')),
    'the parameter is never read anywhere in the body');
 ok(!/leaders/.test(deciderAuthorityV20_1_.toString()), 'the old name allowlist is still gone');
 
