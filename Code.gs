@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 4ba78e1b
+ * Build 22d56561
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -935,8 +935,16 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  real trigger ran. 93 ACCESS LOG keeps one row per call (R2); 18 SYSTEM LOG
  *  keeps at most one row per job every 10 minutes, with a count
  *  (logClockCallRefusedV20_8_). Whether a job really runs is the liveness
- *  check (scheduledJobLivenessV20_8_). The triggerUid check is not relaxed. */
+ *  check (scheduledJobLivenessV20_8_). The triggerUid check is not relaxed.
+ *
+ *  v20.8 (Phase 3b TR13). Every call, whether it then runs or is refused,
+ *  first arms liveness for this build (armLivenessStartV20_8_): a refused
+ *  scheduled run is the first sign that the new Code.gs is live, so the
+ *  liveness clock starts there, not at the first HOME refresh. A refusal
+ *  that writes its 18 SYSTEM LOG row also refreshes the HOME status line, so
+ *  at most once per job every 10 minutes. */
 function clockTriggerOnlyV20_8_(handler, e) {
+  armLivenessStartV20_8_('a call to ' + handler);
   if (triggerEventIsGenuineV20_8_(handler, e)) return '';
   var g = editorOnlyGateV20_8_(handler);
   if (g.allowed) {
@@ -944,8 +952,12 @@ function clockTriggerOnlyV20_8_(handler, e) {
     return '';
   }
   var why = g.why + ' | ' + CLOCK_CALL_REFUSED_TAG_V20_8 + clockCallRefusalReasonV20_8_(handler, e);
-  logClockCallRefusedV20_8_(handler, why);
+  var wrote = logClockCallRefusedV20_8_(handler, why);
   accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, false, why);
+  // TR13 (d): the line is computed from 18 SYSTEM LOG alone (liveness, the
+  // stored delivery flag, the last form time it already shows), so a forged
+  // call cannot put words on it; the 10-minute de-dup bounds the writes.
+  if (wrote) { try { homeStatusLineV20_8_(); } catch (eH) {} }
   Logger.log(g.msg);
   return g.msg;
 }
@@ -954,6 +966,9 @@ function clockTriggerOnlyV20_8_(handler, e) {
 var CLOCK_CALL_REFUSED_V20_8 = 'CLOCK JOB CALL REFUSED';
 /** What the 93 ACCESS LOG DETAIL of such a refusal carries before its reason. */
 var CLOCK_CALL_REFUSED_TAG_V20_8 = 'clock call refused: ';
+/** The reason a genuine clock trigger would get if the triggerUid check
+ *  failed it after a paste (TR13: evidence, never a BLOCKER on its own). */
+var CLOCK_CALL_NO_TRIGGER_V20_8 = 'its triggerUid matches no trigger of this project';
 /** 18 SYSTEM LOG takes at most one refusal row per job in this window. */
 var CLOCK_CALL_REFUSED_WINDOW_MS_V20_8 = 10 * 60000;
 
@@ -973,7 +988,7 @@ function clockCallRefusalReasonV20_8_(handler, e) {
       }
     } catch (e2) {}
   }
-  return 'its triggerUid matches no trigger of this project';
+  return CLOCK_CALL_NO_TRIGGER_V20_8;
 }
 
 /** v20.8 (Phase 3b TR1). Writes a refused clock call to 18 SYSTEM LOG at most
@@ -1000,7 +1015,8 @@ function logClockCallRefusedV20_8_(job, detail) {
     systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
       (held ? held + ' more refused call(s) to ' + job + ' came within 10 minutes of the previous row and were counted here, not written'
             : 'further refused calls to ' + job + ' in the next 10 minutes are counted on the next row, not written') +
-      '; 93 ACCESS LOG has one row per call. The job did not run for this call; its scheduled runs are not affected.');
+      '; 93 ACCESS LOG has one row per call. The job did not run for this call. Whether its scheduled runs ' +
+      'complete is shown by the liveness check (HOME status line, health check).');
   } catch (e3) {}
   try { if (cache) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}
   return true;
@@ -1027,77 +1043,163 @@ var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
 /** Its DETAIL's second part when the job's own trigger fired it. Only those
  *  rows count for liveness; a run by hand says so and does not count. */
 var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
-/** Written once, the first time the HOME status line finds no completion row
- *  and no earlier start row: liveness is counted from here, so a new Code.gs
- *  is not reported overdue before its jobs have had their first chance. */
+/** Written once per build (TR13), at the first execution of a new Code.gs
+ *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
+ *  liveness is counted from here, so a new Code.gs is not reported overdue
+ *  before its jobs have had their first chance, and a start row of an
+ *  earlier build never counts. */
 var SCHEDULED_JOB_LIVENESS_STARTED_V20_8 = 'SCHEDULED JOB LIVENESS STARTED';
-/** What the HOME status line and the health check tell the operator. */
-var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Open Triggers and Executions in the script editor to see why. ' +
-  'If its trigger is missing, run repairAllTriggersNow(); if its runs fail or are refused, roll back to the ' +
-  'previous Code.gs (see the release notes) and report it';
+/** The script property holding the build stamp whose start row is already on
+ *  18 SYSTEM LOG, so an execution need not read the log to know (TR13). */
+var LIVENESS_STARTED_PROP_V20_8 = 'SCEMS_LIVENESS_STARTED_BUILD';
+/** What the HOME status line and the health check tell the operator.
+ *  v20.8 (Phase 3b TR15): look, do not change; changing the triggers is not
+ *  the operator's call. The same advice closes the health check's
+ *  missing-trigger and unbound-form lines. No final full stop: the HOME line
+ *  ends with it, the health check adds one. */
+var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Look at Triggers (do not change them) and tell the Training Division; ' +
+  'during a release, roll back as RELEASE.md says (repairAllTriggersNow is an owner decision)';
 
 /** v20.8 (Phase 3b TR1). The last statement of every scheduled job: one INFO
  *  "SCHEDULED JOB COMPLETED" row on 18 SYSTEM LOG, "<job> | by its trigger"
  *  when its own clock trigger fired it (triggerEventIsGenuineV20_8_), else
  *  "<job> | run by hand, not by its trigger". A job that throws or stops
- *  early writes none. Never throws. */
+ *  early writes none. Never throws.
+ *  v20.8 (Phase 3b TR14). The third part is the build stamp
+ *  ('build <SCEMS_BUILD>'): "<job> | by its trigger | build <stamp>[ | note]".
+ *  Liveness counts only rows of the current build, so after a rollback and a
+ *  re-paste the rows of the earlier run (or of builds before TR14, which
+ *  have no stamp) never count. */
 function scheduledJobDoneV20_8_(job, e, note) {
   var how = SCHEDULED_JOB_BY_TRIGGER_V20_8;
   try { if (!triggerEventIsGenuineV20_8_(job, e)) how = 'run by hand, not by its trigger (not counted for liveness)'; }
   catch (err) { how = 'run by hand, not by its trigger (not counted for liveness)'; }
-  try { systemLog_('INFO', SCHEDULED_JOB_DONE_V20_8, job + ' | ' + how + (note ? ' | ' + note : '')); } catch (e2) {}
+  try {
+    systemLog_('INFO', SCHEDULED_JOB_DONE_V20_8, job + ' | ' + how + ' | ' + livenessBuildStampV20_8_() + (note ? ' | ' + note : ''));
+  } catch (e2) {}
 }
 
-/** v20.8 (Phase 3b TR1). READ-ONLY unless `arm`. Reads 18 SYSTEM LOG from the
- *  bottom up for each job's latest "SCHEDULED JOB COMPLETED ... by its trigger"
- *  row. It stops once every job has one; otherwise it reads on to the top for
- *  the liveness start (the earliest start row or completion row of any job).
- *  A job is overdue when its last completion by its trigger, or the liveness
- *  start if it never completed, is older than its interval plus margin.
- *  Refused calls play no part. With no start found and `arm`, it writes the
- *  start row (only the HOME status line arms; the health check stays read-only).
- *  Returns { started, startedAt, justStarted, jobs: [{ job, everyHours,
- *  marginHours, last, overdue }], overdue: [the overdue entries] }. */
-function scheduledJobLivenessV20_8_(arm) {
-  var now = new Date().getTime();
-  var lastByJob = Object.create(null), found = 0, earliest = null;
+/** v20.8 (Phase 3b TR13). 'build <SCEMS_BUILD>', or 'build (none)' when
+ *  Code.gs was not built by tools/build-tracker.js. The liveness start row
+ *  carries it, and only the current build's start row counts. */
+function livenessBuildStampV20_8_() {
+  return 'build ' + ((typeof SCEMS_BUILD === 'string' && SCEMS_BUILD) ? SCEMS_BUILD : '(none)');
+}
+
+/** Date and time for the liveness lines, in the programme's time zone. */
+function livenessWhenV20_8_(d) {
+  try { return Utilities.formatDate(d, Session.getScriptTimeZone() || 'America/New_York', 'yyyy-MM-dd HH:mm'); }
+  catch (e) { return String(d); }
+}
+
+/** v20.8 (Phase 3b TR13). Arms liveness for this build. Every execution of a
+ *  new Code.gs calls it: each scheduled job on entry (clockTriggerOnlyV20_8_,
+ *  whether the call then runs or is refused), onOpen, the health check, the
+ *  skill matrix rebuild preview and the HOME status line. The first of them
+ *  writes the build's one INFO "SCHEDULED JOB LIVENESS STARTED" row
+ *  ('build <stamp> | ...'); after that the script property says it is
+ *  there and nothing is read or written. `recheck` reads the log even when
+ *  the property says so (the HOME line and the health check, when they find
+ *  no start row). Two executions in the same second could both write one;
+ *  the earliest counts. Returns true when it wrote the row. Never throws. */
+function armLivenessStartV20_8_(source, recheck) {
+  try {
+    var stamp = livenessBuildStampV20_8_(), props = null;
+    try { props = PropertiesService.getScriptProperties(); } catch (e0) { props = null; }
+    if (!recheck && props) {
+      try { if (props.getProperty(LIVENESS_STARTED_PROP_V20_8) === stamp) return false; } catch (e1) {}
+    }
+    var sh = getSheetOrNullV20_1_(TAB.LOG);
+    if (!sh) return false;
+    var have = !!livenessScanV20_8_(sh, stamp).startedAt;
+    if (!have) {
+      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | first run of this Code.gs seen (' +
+        String(source || 'an execution') + '). Liveness counts from here: each scheduled job must complete from its ' +
+        'own trigger within its interval plus a margin (' +
+        SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
+        '), or the HOME status line and the health check report it.');
+    }
+    if (props) { try { props.setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (e2) {} }
+    return !have;
+  } catch (err) { return false; }
+}
+
+/** v20.8 (Phase 3b TR13). READ-ONLY. Reads 18 SYSTEM LOG from the bottom up,
+ *  500 rows at a time, and stops after the chunk that holds the start row of
+ *  build `stamp` (everything above it is older), or once every job has a
+ *  completion. Collects the earliest start row of that build, the latest
+ *  "SCHEDULED JOB COMPLETED <job> | by its trigger | <stamp>" row per job
+ *  (TR14: a row of another build, or with no stamp, never counts), the
+ *  earliest such row, and per job the latest refused call whose triggerUid
+ *  matches no trigger of this project. */
+function livenessScanV20_8_(sh, stamp) {
+  var out = { startedAt: null, lastByJob: Object.create(null), earliestDone: null, refusedByJob: Object.create(null) };
   var jobs = SCHEDULED_JOBS_V20_8.map(function (j) { return j.job; });
-  var sh = getSheetOrNullV20_1_(TAB.LOG);
-  var end = sh ? sh.getLastRow() : 0;
+  var found = 0, end = sh ? sh.getLastRow() : 0;
   while (sh && end >= 5 && found < jobs.length) {
     var start = Math.max(5, end - 499);
     var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
     for (var i = rows.length - 1; i >= 0; i--) {
       var ev = String(rows[i][2] || '').trim();
-      if (ev !== SCHEDULED_JOB_DONE_V20_8 && ev !== SCHEDULED_JOB_LIVENESS_STARTED_V20_8) continue;
+      if (ev !== SCHEDULED_JOB_DONE_V20_8 && ev !== SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && ev !== CLOCK_CALL_REFUSED_V20_8) continue;
       var when = parseDateSafeV20_1_(rows[i][0]);
       if (!when) continue;
-      if (!earliest || when < earliest) earliest = when;
-      if (ev !== SCHEDULED_JOB_DONE_V20_8) continue;
       var parts = String(rows[i][3] || '').split(' | ');
-      var job = String(parts[0] || '').trim();
-      if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8 || jobs.indexOf(job) < 0) continue;
-      if (!lastByJob[job]) { lastByJob[job] = when; found++; }
+      var head = String(parts[0] || '').trim();
+      if (ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8) {
+        if (head === stamp && (!out.startedAt || when < out.startedAt)) out.startedAt = when;
+        continue;
+      }
+      if (jobs.indexOf(head) < 0) continue;
+      if (ev === CLOCK_CALL_REFUSED_V20_8) {
+        if (!out.refusedByJob[head] && String(rows[i][3] || '').indexOf(CLOCK_CALL_REFUSED_TAG_V20_8 + CLOCK_CALL_NO_TRIGGER_V20_8) >= 0) {
+          out.refusedByJob[head] = when;
+        }
+        continue;
+      }
+      if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;
+      if (String(parts[2] || '').trim() !== stamp) continue;                       // TR14
+      if (!out.earliestDone || when < out.earliestDone) out.earliestDone = when;
+      if (!out.lastByJob[head]) { out.lastByJob[head] = when; found++; }
     }
+    if (out.startedAt) break;
     end = start - 1;
   }
-  var justStarted = false;
-  if (!earliest && arm && sh) {
-    try {
-      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, 'No scheduled job has a completion row yet. ' +
-        'From now on each must complete from its own trigger within its interval plus a margin (' +
-        SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
-        '), or the HOME status line and the health check report it.');
-      earliest = new Date(now); justStarted = true;
-    } catch (eW) {}
+  return out;
+}
+
+/** v20.8 (Phase 3b TR1, TR13, TR14). READ-ONLY unless `arm`. A job is
+ *  overdue when its last completion by its own trigger in this build, or
+ *  this build's liveness start if it has none, is older than its interval
+ *  plus margin. Only the current
+ *  build's start row counts (TR13). With no such row and `arm`, it arms
+ *  liveness now (armLivenessStartV20_8_, naming `source`). A refused call
+ *  whose triggerUid matches no trigger of this project, after the job's
+ *  last completion (or this build's start), is reported as `refusedAt`:
+ *  evidence for a WARN, never a BLOCKER on its own, since anyone can send
+ *  one; the BLOCKER still comes only from the interval plus margin.
+ *  Returns { started, startedAt, justStarted, jobs: [{ job, everyHours,
+ *  marginHours, last, overdue, dueBy, refusedAt }], overdue: [the overdue
+ *  entries] }. */
+function scheduledJobLivenessV20_8_(arm, source) {
+  var now = new Date().getTime();
+  var sh = getSheetOrNullV20_1_(TAB.LOG);
+  var sc = livenessScanV20_8_(sh, livenessBuildStampV20_8_());
+  var startedAt = sc.startedAt || sc.earliestDone, justStarted = false;
+  if (!startedAt && arm && sh) {
+    if (armLivenessStartV20_8_(source || 'the HOME status line', true)) { startedAt = new Date(now); justStarted = true; }
   }
   var out = SCHEDULED_JOBS_V20_8.map(function (j) {
-    var last = lastByJob[j.job] || null;
-    var from = last || earliest;
-    var overdue = !!from && now - from.getTime() > (j.everyHours + j.marginHours) * 3600000;
-    return { job: j.job, everyHours: j.everyHours, marginHours: j.marginHours, last: last, overdue: overdue };
+    var last = sc.lastByJob[j.job] || null;
+    var from = last || startedAt;
+    var span = (j.everyHours + j.marginHours) * 3600000;
+    var overdue = !!from && now - from.getTime() > span;
+    var ref = sc.refusedByJob[j.job] || null;
+    if (ref && from && ref.getTime() < from.getTime()) ref = null;
+    return { job: j.job, everyHours: j.everyHours, marginHours: j.marginHours, last: last, overdue: overdue,
+             dueBy: from ? new Date(from.getTime() + span) : null, refusedAt: ref };
   });
-  return { started: !!earliest, startedAt: earliest, justStarted: justStarted, jobs: out,
+  return { started: !!startedAt, startedAt: startedAt, justStarted: justStarted, jobs: out,
            overdue: out.filter(function (j) { return j.overdue; }) };
 }
 
@@ -1272,10 +1374,10 @@ function homeStatusLineV20_8_(lastForm) {
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
   // v20.8 (Phase 3b TR1): a scheduled job that has not completed from its own
   // trigger within its interval plus a margin leads the line (liveness). A
-  // refused call to a job never does: anyone can send one. This is the one
-  // caller that may write the liveness start row.
+  // refused call to a job never does: anyone can send one. TR13: like every
+  // execution of a new build, it arms liveness if nothing has yet.
   var late = [];
-  try { late = scheduledJobLivenessV20_8_(true).overdue.map(function (r) { return r.job; }); } catch (e) {}
+  try { late = scheduledJobLivenessV20_8_(true, 'the HOME status line').overdue.map(function (r) { return r.job; }); } catch (e) {}
   var line = (late.length
       ? 'BLOCKER : SCHEDULED JOB NOT COMPLETING (' + late.join(', ') + ') : ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '   |   '
       : '') +
@@ -1773,9 +1875,13 @@ var HEALTH_RANK_V20_2 = { BLOCKER: 0, WARN: 1, INFO: 2, CLEAR: 3 };
 /** Runs the cheap read-only detectors and returns what needs attention,
  *  worst first, each naming the exact function to run. This exists because
  *  every gap-detector in this system is otherwise editor-only and invisible:
- *  the checks were already written, nobody could find them. Writes nothing. */
+ *  the checks were already written, nobody could find them. Writes nothing,
+ *  except (TR13) the one liveness start row of a new build when no execution
+ *  of that build has written it yet (armLivenessStartV20_8_), once the
+ *  editor-only gate has passed. */
 function healthCheckV20_2() {
   var deny8 = editorOnlyV20_8_('healthCheckV20_2'); if (deny8) return deny8;
+  armLivenessStartV20_8_('the health check');
   var items = [];
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }
@@ -1800,13 +1906,14 @@ function healthCheckV20_2() {
 
   // v20.8 (Phase 3b TR1): liveness. A scheduled job that has not completed
   // from its own trigger within its interval plus a margin is a BLOCKER: while
-  // it lasts the job is not doing its work. Read-only here (no start row).
+  // it lasts the job is not doing its work. TR13: counted from this build's
+  // start row (the first execution of the new Code.gs writes it).
   guard(function () {
-    var lv = scheduledJobLivenessV20_8_(false);
+    var lv = scheduledJobLivenessV20_8_(true, 'the health check');
     if (!lv.started) {
-      add('INFO', 'Scheduled-job liveness has not started yet: no scheduled job has a completion row on ' +
-        TAB.LOG + '. The HOME status line starts it; after that each job must complete from its own trigger ' +
-        'within its interval plus a margin.', '');
+      add('INFO', 'Scheduled-job liveness has not started for this Code.gs (' + livenessBuildStampV20_8_() +
+        '): its start row could not be written to ' + TAB.LOG + '. Until it is, a scheduled job that does not ' +
+        'complete is not reported.', '');
     }
     lv.overdue.forEach(function (r) {
       add('BLOCKER', 'Scheduled job ' + r.job + ' has not completed from its own trigger within its interval ' +
@@ -1814,16 +1921,30 @@ function healthCheckV20_2() {
         (r.last ? 'last completed ' + dateKeyV20_1_(r.last) : 'no completion since liveness started ' +
           dateKeyV20_1_(lv.startedAt)) + '. ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
     });
+    // TR13 (b): a refused call whose triggerUid matches no trigger of this
+    // project is how a genuine run refused after a paste looks. It is
+    // evidence, a WARN: anyone can send such a call, so the BLOCKER still
+    // comes only from liveness, at the time named here.
+    lv.jobs.forEach(function (r) {
+      if (r.overdue || !r.refusedAt) return;
+      add('WARN', 'Scheduled job ' + r.job + ': a call whose triggerUid matches no trigger of this project was refused ' +
+        livenessWhenV20_8_(r.refusedAt) + ', and the job has not completed from its own trigger since. If that call ' +
+        'was its scheduled run, the job is not running. A refused call alone does not prove it (anyone can send ' +
+        'one), so the BLOCKER comes from liveness: from ' + livenessWhenV20_8_(r.dueBy) + ' if ' + r.job +
+        ' has still not completed from its own trigger. ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
+    });
   });
 
   // v20.8 (Phase 3b TR1): refused calls are information, never a BLOCKER. A
-  // web visitor can send one; it changes nothing and does not stop the job.
+  // web visitor can send one. TR13 (c): a refused call did not run its job;
+  // whether the scheduled runs complete is what the liveness check shows.
   guard(function () {
     var rf = recentClockCallRefusalsV20_8_(48);
     if (rf.total) {
       add('INFO', rf.total + ' call(s) to scheduled jobs were refused in the last 48 hours because they did ' +
         'not come from their trigger (' + rf.byJob.map(function (r) { return r.job + ' ' + r.count; }).join(', ') +
-        '). They changed nothing and do not stop the scheduled runs (see the liveness check). ' +
+        '). A refused call did not run its job. Whether the scheduled runs complete is shown by the liveness ' +
+        'check (a BLOCKER when a job has not completed from its own trigger within its interval plus margin). ' +
         TAB.ACCESS + ' has one row per call.', '');
     }
   });
@@ -1831,7 +1952,9 @@ function healthCheckV20_2() {
   guard(function () {
     var have = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
     var missing = MANAGED_TRIGGER_HANDLERS.filter(function (h) { return have.indexOf(h) < 0; });
-    if (missing.length) add('BLOCKER', 'Trigger(s) not installed: ' + missing.join(', '), 'repairAllTriggersNow');
+    // TR15: the advice, not a function to run (repairAllTriggersNow is an owner decision).
+    if (missing.length) add('BLOCKER', 'Trigger(s) not installed: ' + missing.join(', ') + '. ' +
+      SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
   });
 
   // A form-bound trigger cannot be checked by handler name alone: one handler
@@ -1854,8 +1977,8 @@ function healthCheckV20_2() {
     if (unbound.length) {
       add('BLOCKER', unbound.length + ' live form(s) have NO trigger bound: ' + unbound.join(', ') +
         '. Submissions to them are dropped — onHubFormSubmit refuses them as form-trigger-owned, ' +
-        'and the ledger records the loss as SKIPPED_OWNED. Nothing reaches the evidence log.',
-        'repairAllTriggersNow');
+        'and the ledger records the loss as SKIPPED_OWNED. Nothing reaches the evidence log. ' +
+        SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
     }
   });
 
@@ -2012,10 +2135,28 @@ function healthCheckV20_2() {
  *  ids so old instructions still run; the labels a human reads are plain.
  * ---------------------------------------------------------------- */
 
+/** v20.8 (Phase 3b TR13). The HOME status line, refreshed when the
+ *  spreadsheet is opened: at most once every 10 minutes (script cache; with
+ *  no cache, every open). A cell only changes when something runs, and
+ *  opening the spreadsheet is what everyone who reads HOME does. */
+function homeRefreshOnOpenV20_8_() {
+  var cache = null, key = 'SCEMS_HOME_REFRESHED_ON_OPEN';
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  try { if (cache && cache.get(key)) return false; } catch (e1) {}
+  homeStatusLineV20_8_();
+  try { if (cache) cache.put(key, '1', 600); } catch (e2) {}
+  return true;
+}
+
 /** THE ONLY onOpen IN THIS PROJECT. The two earlier definitions were deleted
  *  in v20.2 — the first had been dead since the second was appended, which is
  *  exactly the failure mode of editing by pasting at the bottom. */
 function onOpen(e) {
+  // v20.8 (Phase 3b TR13): opening the spreadsheet is an execution of the new
+  // build, so it arms liveness, and it refreshes the HOME status line (at
+  // most once every 10 minutes) so whoever looks at HOME sees it current.
+  try { armLivenessStartV20_8_('the spreadsheet was opened'); } catch (eA) {}
+  try { homeRefreshOnOpenV20_8_(); } catch (eH) {}
   try {
     var ui = SpreadsheetApp.getUi();
     ui.createMenu('SCEMS')
@@ -3069,11 +3210,20 @@ function refreshDropdowns() {
 /** v20.8 (Phase 3b A2). The body of refreshDropdowns without its editor-only
  *  guard, for the edit trigger's roster sync (syncNewTraineeV19_) and the
  *  TRAINEES release tick (closeTraineeV20_1). A trigger path does not go
- *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG. */
+ *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG.
+ *  v20.8 (round 3 TR18). On the Training Decision Record only, the Trainee
+ *  choices also keep every name with an open clinical-disagreement item on
+ *  12 DECISION QUEUE (openClinicalItemTraineesV20_8_): CLOSE TRAINEE leaves
+ *  that item open for the Medical Director on record, whose filing on this
+ *  form is the one way it closes, so the name must stay a choice until it
+ *  does. Every other form keeps the active trainees only. */
 function refreshDropdownsV20_8_() {
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
+  var mdOpen = [];
+  try { mdOpen = openClinicalItemTraineesV20_8_().filter(function (n) { return trainees.indexOf(n) < 0; }); } catch (eQ) { mdOpen = []; }
+  var decisionTrainees = trainees.concat(mdOpen).sort();
   var ftos = ftoList_().sort();
   var levelTitles = SKILL_LEVELS_V20.map(levelFormTitleV20_);
   var skipTitles = levelTitles.concat([FORM_TITLES.HANDOVER]);
@@ -3083,18 +3233,22 @@ function refreshDropdownsV20_8_() {
     try { f = FormApp.openById(id); } catch (e) { notes.push(id + ' unreadable'); return; }
     var title = String(f.getTitle() || '').trim();
     if (skipTitles.indexOf(title) >= 0) return; // scoped forms are synced separately
+    var isDecision = title === FORM_TITLES.DECISION;
+    var traineeChoices = isDecision ? decisionTrainees : trainees;
     f.getItems(FormApp.ItemType.LIST).forEach(function (it) {
       var li = it.asListItem();
       var t = String(li.getTitle() || '').trim();
-      if ((t === 'Trainee' || t === 'Trainee involved') && trainees.length) li.setChoiceValues(trainees);
+      if ((t === 'Trainee' || t === 'Trainee involved') && traineeChoices.length) li.setChoiceValues(traineeChoices);
       if (t === 'FTO name' && ftos.length) li.setChoiceValues(ftos);
       if (t === 'Trainee you are covering') li.setChoiceValues(trainees.length ? trainees : ['none']);
     });
-    notes.push(title + ' refreshed');
+    notes.push(title + ' refreshed' + (isDecision && mdOpen.length
+      ? ' (' + mdOpen.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
   });
   var levelReport = syncLevelFormChoicesV20_1_();
   var msg = 'Hub forms: ' + notes.join('; ') + '\nLevel forms:\n' + levelReport;
-  systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length);
+  systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length +
+    (mdOpen.length ? ', kept on the Training Decision Record for an open clinical-disagreement item ' + mdOpen.length : ''));
   Logger.log(msg);
   return msg;
 }
@@ -3624,13 +3778,23 @@ function decisionResponseV20_8_(sheet, vals, formInfo, live) {
            emailSeen: !!raw, emailCollection: collection, notLive: live !== true, unplaced: unplaced, used: used };
 }
 
-/** v20.8 (Phase 3b TR11). True only for the live submit: an event the
+/** v20.8 (Phase 3b TR11). Live only for the live submit: an event the
  *  platform delivered to onHubFormSubmit through one of this project's
  *  installable triggers (its triggerUid is that trigger's id,
  *  triggerEventIsGenuineV20_8_). backfillHubTabV20_1's event, a hand run from
- *  the script editor and any other replay carry no such id. */
+ *  the script editor and any other replay carry no such id.
+ *  v20.8 (round 3 TR20). Returns { live, why }: why is '' when live, else the
+ *  reason, as clockCallRefusalReasonV20_8_ words it for the clock jobs: no
+ *  triggerUid; a triggerUid that matches no trigger of this project (or is
+ *  another handler's trigger); or the project triggers could not be read
+ *  (which counts as not live). Never throws. */
 function onHubFormSubmitIsLiveV20_8_(e) {
-  try { return triggerEventIsGenuineV20_8_('onHubFormSubmit', e); } catch (err) { return false; }
+  try {
+    if (triggerEventIsGenuineV20_8_('onHubFormSubmit', e)) return { live: true, why: '' };
+    return { live: false, why: clockCallRefusalReasonV20_8_('onHubFormSubmit', e) };
+  } catch (err) {
+    return { live: false, why: 'its triggerUid could not be checked (' + String(err && err.message ? err.message : err) + ')' };
+  }
 }
 
 /** v20.8 (Phase 3b T-N2). Appends a Decision Record to 16 DECISIONS RAW by
@@ -3791,11 +3955,14 @@ function onHubFormSubmit(e) {
       } else if (kind === 'decision') {
         // v20.8 (Phase 3b T-N2): read by question title and written to 16 by header
         // v20.8 (Phase 3b TR11): the Email Address counts only on the live submit.
-        var dresp = decisionResponseV20_8_(sheet, vals, formInfo, onHubFormSubmitIsLiveV20_8_(e));
+        // TR20: the reason it is not the live submit goes into the WARN.
+        var live8 = onHubFormSubmitIsLiveV20_8_(e);
+        var dresp = decisionResponseV20_8_(sheet, vals, formInfo, live8.live === true);
         if (dresp.emailSeen && !dresp.email) {
           systemLog_('WARN', 'DECISION EMAIL NOT VERIFIED : NOT USED',
             sheet.getName() + ' | ' + key + ' | ' + (dresp.notLive
-              ? 'this is not the live form submission (backfillHubTabV20_1, a hand run or another replay), and the form\'s ' +
+              ? 'this is not the live form submission: ' + (live8.why || 'not the live submit') + '. backfillHubTabV20_1, ' +
+                'a hand run or another replay is never the live submit, and the form\'s ' +
                 'email collection type today does not show how this response was collected'
               : 'the form\'s email collection is ' +
                 (dresp.emailCollection ? '"' + dresp.emailCollection + '"' : 'unreadable') + ', not VERIFIED') +
@@ -7661,9 +7828,12 @@ function skillMatrixHealthItemsV20_8_() {
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
  *  05 SKILLS PROGRESS, in counts: rows it would add, change, leave and
  *  remove, which fields and readiness values change, and whether every hold
- *  and sign-off on the matrix now would be kept. Nothing is written. */
+ *  and sign-off on the matrix now would be kept. Nothing is written, except
+ *  (TR13) the one liveness start row of a new build when no execution of
+ *  that build has written it yet, once the editor-only gate has passed. */
 function previewSkillMatrixRebuildV20_8() {
   var deny8 = editorOnlyV20_8_('previewSkillMatrixRebuildV20_8'); if (deny8) return deny8;
+  armLivenessStartV20_8_('the skill matrix rebuild preview');
   var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED', ''];
   var d;
   try { d = skillMatrixDiffV20_8_(); } catch (e) {
@@ -9800,9 +9970,12 @@ function closeTraineeV20_1() {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
+    // TR18: the name stays a choice on the Decision Record while the item is
+    // open (refreshDropdownsV20_8_ above), and the note says what to do if
+    // the Medical Director on record cannot file it.
     var mdNote = leftForMd.length
       ? leftForMd.length + ' clinical-disagreement item(s) left OPEN for the Medical Director on record (' +
-        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') : '';
+        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') + '. ' + CLINICAL_LEFT_OPEN_IF_NOT_V20_8 : '';
     systemLog_('INFO', 'TRAINEE CLOSED',
       rec.name + ' | full row archived and cleared | ' + closedQ + ' decision item(s) closed | ' +
       (mdNote ? mdNote + ' | ' : '') + cancelled + ' skill request(s) cancelled');
@@ -9975,12 +10148,13 @@ function advanceTraineeNow() {
   var eff = effText ? parseDateSafeV20_1_(effText) : new Date();
   if (!eff) { ui.alert('Could not read that date. Nothing was changed. Try again like 8/13/2026.'); return; }
 
+  // v20.8 (round 3 TR17): the rationale is typed; there is no canned one.
   var r3 = ui.prompt('Advance a trainee (3 of 3)',
-    'Rationale for the record.\nLeave BLANK for: "Phase requirements met, FTO handover accepted"',
+    'Rationale for the record. Type it (required):',
     ui.ButtonSet.OK_CANCEL);
   if (r3.getSelectedButton() !== ui.Button.OK) return;
-  var rationale = String(r3.getResponseText() || '').trim() ||
-    'Phase requirements met, FTO handover accepted';
+  var rationale = String(r3.getResponseText() || '').trim();
+  if (!rationale) { ui.alert('Type the rationale. Nothing was written.'); return; }
 
   // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
   var decider = sessionEmailV20_1_();
@@ -10082,13 +10256,19 @@ function workMyQueueV20_1() {
         it.trainee, it.skillId);
       if (!rationale) { skippedN++; continue; }
     } else {
+      // v20.8 (round 3 TR17): the reason is typed; a blank answer skips the
+      // item and writes nothing (there is no canned reason).
       var r2 = ui.prompt('Return : ' + it.trainee,
         'What should the FTO add? (this becomes the official reason on the record)\n' +
-        'Leave blank for: "Additional documented evidence required before sign-off"',
+        'Type the reason (required). A blank answer skips this item and writes nothing.',
         ui.ButtonSet.OK_CANCEL);
       if (r2.getSelectedButton() !== ui.Button.OK) { skippedN++; continue; }
-      rationale = String(r2.getResponseText() || '').trim() ||
-        'Additional documented evidence required before sign-off';
+      rationale = String(r2.getResponseText() || '').trim();
+      if (!rationale) {
+        skippedN++;
+        results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -10233,13 +10413,19 @@ function approveTraineeOnViewV20_1() {
         it.trainee, it.skillId);
       if (!rationale) { skippedN++; continue; }
     } else {
+      // v20.8 (round 3 TR17): the reason is typed; a blank answer skips the
+      // item and writes nothing (there is no canned reason).
       var r2 = ui.prompt('Return : ' + it.skill,
         'What should the FTO add? (this becomes the official reason on the record)\n' +
-        'Leave blank for: "Additional documented evidence required before sign-off"',
+        'Type the reason (required). A blank answer skips this item and writes nothing.',
         ui.ButtonSet.OK_CANCEL);
       if (r2.getSelectedButton() !== ui.Button.OK) { skippedN++; continue; }
-      rationale = String(r2.getResponseText() || '').trim() ||
-        'Additional documented evidence required before sign-off';
+      rationale = String(r2.getResponseText() || '').trim();
+      if (!rationale) {
+        skippedN++;
+        results.push(it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -16907,15 +17093,18 @@ function replayMissingSinceV20_1_(cutoffText) {
     f.getResponses().forEach(function (resp) {
       var rid = resp.getId();
       var when = resp.getTimestamp();
-      if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
+      // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
+      // no evidence: listed for a person, never replayed from here.
+      // TR16 (round 3): checked before the cutoff, so it is listed whatever the
+      // cutoff. The HIST- rows were written for responses before 8/5/2026, the
+      // very cutoff stepE_replayLostResponses passes, and "their data survived
+      // inside the restored sheets" is exactly what TR4 found false for them.
       if (inLedger[rid]) {
-        // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
-        // no evidence: listed for a person, never replayed from here.
         var hk = hist8.kind(resp, title);
-        if (hk) histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk });
-        else skippedLedger++;
-        return;
+        if (hk) { histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk }); return; }
       }
+      if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
+      if (inLedger[rid]) { skippedLedger++; return; }
       if (inEvidence[rid]) {
         skippedEvidence++;
         out.push('SKIP ' + title + ' ' + (when ? dateKeyV20_1_(when) : '(no date)') +
@@ -17346,6 +17535,27 @@ function clinicalDisagreementItemV20_8_(r) {
  *  TRAINEE gets settled, in the words of the close result and the log. */
 var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
   'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
+/** v20.8 (round 3 TR18). What follows the list of items left open, in the close
+ *  result and the log. There is no other closing route. */
+var CLINICAL_LEFT_OPEN_IF_NOT_V20_8 = 'If the Medical Director on record cannot file it, tell the Training ' +
+  'Division. How such an item is settled is an owner decision (policy question). A closure by hand is listed ' +
+  'by the reconciliation preview';
+
+/** v20.8 (round 3 TR18). READ-ONLY. The trainee names (cleaned, each once) with
+ *  an open clinical-disagreement item on 12 DECISION QUEUE
+ *  (clinicalDisagreementItemV20_8_, not closed by decisionQueueRowClosedV20_8_).
+ *  refreshDropdownsV20_8_ keeps them on the Training Decision Record. */
+function openClinicalItemTraineesV20_8_() {
+  var out = [], seen = Object.create(null);
+  var q = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!q || q.getLastRow() < 5) return out;
+  q.getRange(5, 1, q.getLastRow() - 4, 9).getValues().forEach(function (r) {
+    var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
+    if (!name || !clinicalDisagreementItemV20_8_(r) || decisionQueueRowClosedV20_8_(r)) return;
+    if (!seen[name]) { seen[name] = true; out.push(name); }
+  });
+  return out;
+}
 
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula
@@ -17872,6 +18082,13 @@ function reconciliationPlanV20_8_() {
   //    Advancement review), DECIDED BY 'Training + Medical Director', which only
   //    decisionAlerts_ writes once both keys are on file. Other items keep the
   //    rule below (any filing for the trainee and item type since it was raised).
+  //    Round 3 TR19: typed text proves nothing, so 'Training + Medical Director'
+  //    counts only when 16 DECISIONS RAW holds both release keys for the trainee
+  //    since the item's Raised time (signaturesOnFileV19_, the rule the closure
+  //    itself uses: a Division key, and a Medical Director key from the Medical
+  //    Director on record, two different filers). An unreadable Raised time
+  //    counts nothing. A closure that claims both keys is judged by that alone:
+  //    the Medical Director's own filing, one key, does not back it.
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
@@ -17885,6 +18102,12 @@ function reconciliationPlanV20_8_() {
                   role: String(cell(r, dec, 'ROLE') == null ? '' : cell(r, dec, 'ROLE')).trim(),
                   by: cell(r, dec, 'FILED BY'), email: normalizeNameV20_1_(em) });
     });
+    var bothKeysSinceRaised = function (r) {                               // round 3 TR19
+      var at = readableDateV20_8_(r[DQ_COL_V20_8.FILED]);
+      if (!at) return false;
+      var sig = signaturesOnFileV19_(cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]), at.getTime());
+      return !!(sig.ok && sig.keys[DUAL_ROLE_TRAINING_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19]);
+    };
     var mdFilingOnRecord = function (d) {                                  // Phase 3b TR8
       if (d.role !== DUAL_ROLE_MEDICAL_V19) return false;
       if (!mdRec) mdRec = medicalDirectorsOnRecordV20_8_();
@@ -17900,8 +18123,9 @@ function reconciliationPlanV20_8_() {
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
         var forMd = queueItemForMedicalDirectorV20_8_(r);
-        var match = (forMd && item.indexOf('Advancement review') === 0 &&
-                     String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director') ||
+        var claimsBothKeys = forMd && item.indexOf('Advancement review') === 0 &&
+          String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director';
+        var match = claimsBothKeys ? bothKeysSinceRaised(r) :
           decs.some(function (d) {
             return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since && (!forMd || mdFilingOnRecord(d));
           });
@@ -17973,7 +18197,8 @@ function reconciliationPreviewV20_8() {
     (sys ? ' (' + sys + ' closed by the system when the trainee was released)' : ''));
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
   L.push('      A Medical Director item counts as backed only by a filing in the Medical Director role by the Medical');
-  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director".');
+  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director" with both');
+  L.push('      release keys on ' + TAB.DECISIONS + ' since the item was raised (the words alone back nothing).');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
@@ -18004,8 +18229,9 @@ function reconciliationPreviewV20_8() {
     ' (' + sg.byResponseId + ' joined by response ID).');
   if (sg.none) L.push('      The ' + sg.none + ' with none, by ingestion ledger: ' + Object.keys(sg.noneLedger).map(function (k) {
     return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.' +
-    ' reconcileIngestionV20_1, catchUpUnprocessedPreview() and recoverLostSubmissionsV20_2 list, by response ID, those the' +
-    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review.');
+    ' The read-only listings reconcileIngestionV20_1 and catchUpUnprocessedPreview() list, by response ID, those the' +
+    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review;' +
+    ' they replay nothing.');
   sg.tabs.forEach(function (t) {
     L.push('      ' + t.name + ' (' + (t.title || 'form link not readable') + ') : ' + t.rows + ' response(s), ' +
       t.withEvidence + ' with evidence, ' + t.none + ' with none' +
@@ -19302,4 +19528,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '4ba78e1b';
+var SCEMS_BUILD = '22d56561';

@@ -443,9 +443,12 @@ function skillMatrixHealthItemsV20_8_() {
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
  *  05 SKILLS PROGRESS, in counts: rows it would add, change, leave and
  *  remove, which fields and readiness values change, and whether every hold
- *  and sign-off on the matrix now would be kept. Nothing is written. */
+ *  and sign-off on the matrix now would be kept. Nothing is written, except
+ *  (TR13) the one liveness start row of a new build when no execution of
+ *  that build has written it yet, once the editor-only gate has passed. */
 function previewSkillMatrixRebuildV20_8() {
   var deny8 = editorOnlyV20_8_('previewSkillMatrixRebuildV20_8'); if (deny8) return deny8;
+  armLivenessStartV20_8_('the skill matrix rebuild preview');
   var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED', ''];
   var d;
   try { d = skillMatrixDiffV20_8_(); } catch (e) {

@@ -229,15 +229,18 @@ function replayMissingSinceV20_1_(cutoffText) {
     f.getResponses().forEach(function (resp) {
       var rid = resp.getId();
       var when = resp.getTimestamp();
-      if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
+      // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
+      // no evidence: listed for a person, never replayed from here.
+      // TR16 (round 3): checked before the cutoff, so it is listed whatever the
+      // cutoff. The HIST- rows were written for responses before 8/5/2026, the
+      // very cutoff stepE_replayLostResponses passes, and "their data survived
+      // inside the restored sheets" is exactly what TR4 found false for them.
       if (inLedger[rid]) {
-        // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
-        // no evidence: listed for a person, never replayed from here.
         var hk = hist8.kind(resp, title);
-        if (hk) histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk });
-        else skippedLedger++;
-        return;
+        if (hk) { histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk }); return; }
       }
+      if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
+      if (inLedger[rid]) { skippedLedger++; return; }
       if (inEvidence[rid]) {
         skippedEvidence++;
         out.push('SKIP ' + title + ' ' + (when ? dateKeyV20_1_(when) : '(no date)') +
@@ -668,6 +671,27 @@ function clinicalDisagreementItemV20_8_(r) {
  *  TRAINEE gets settled, in the words of the close result and the log. */
 var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
   'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
+/** v20.8 (round 3 TR18). What follows the list of items left open, in the close
+ *  result and the log. There is no other closing route. */
+var CLINICAL_LEFT_OPEN_IF_NOT_V20_8 = 'If the Medical Director on record cannot file it, tell the Training ' +
+  'Division. How such an item is settled is an owner decision (policy question). A closure by hand is listed ' +
+  'by the reconciliation preview';
+
+/** v20.8 (round 3 TR18). READ-ONLY. The trainee names (cleaned, each once) with
+ *  an open clinical-disagreement item on 12 DECISION QUEUE
+ *  (clinicalDisagreementItemV20_8_, not closed by decisionQueueRowClosedV20_8_).
+ *  refreshDropdownsV20_8_ keeps them on the Training Decision Record. */
+function openClinicalItemTraineesV20_8_() {
+  var out = [], seen = Object.create(null);
+  var q = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!q || q.getLastRow() < 5) return out;
+  q.getRange(5, 1, q.getLastRow() - 4, 9).getValues().forEach(function (r) {
+    var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
+    if (!name || !clinicalDisagreementItemV20_8_(r) || decisionQueueRowClosedV20_8_(r)) return;
+    if (!seen[name]) { seen[name] = true; out.push(name); }
+  });
+  return out;
+}
 
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula
@@ -1194,6 +1218,13 @@ function reconciliationPlanV20_8_() {
   //    Advancement review), DECIDED BY 'Training + Medical Director', which only
   //    decisionAlerts_ writes once both keys are on file. Other items keep the
   //    rule below (any filing for the trainee and item type since it was raised).
+  //    Round 3 TR19: typed text proves nothing, so 'Training + Medical Director'
+  //    counts only when 16 DECISIONS RAW holds both release keys for the trainee
+  //    since the item's Raised time (signaturesOnFileV19_, the rule the closure
+  //    itself uses: a Division key, and a Medical Director key from the Medical
+  //    Director on record, two different filers). An unreadable Raised time
+  //    counts nothing. A closure that claims both keys is judged by that alone:
+  //    the Medical Director's own filing, one key, does not back it.
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
@@ -1207,6 +1238,12 @@ function reconciliationPlanV20_8_() {
                   role: String(cell(r, dec, 'ROLE') == null ? '' : cell(r, dec, 'ROLE')).trim(),
                   by: cell(r, dec, 'FILED BY'), email: normalizeNameV20_1_(em) });
     });
+    var bothKeysSinceRaised = function (r) {                               // round 3 TR19
+      var at = readableDateV20_8_(r[DQ_COL_V20_8.FILED]);
+      if (!at) return false;
+      var sig = signaturesOnFileV19_(cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]), at.getTime());
+      return !!(sig.ok && sig.keys[DUAL_ROLE_TRAINING_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19]);
+    };
     var mdFilingOnRecord = function (d) {                                  // Phase 3b TR8
       if (d.role !== DUAL_ROLE_MEDICAL_V19) return false;
       if (!mdRec) mdRec = medicalDirectorsOnRecordV20_8_();
@@ -1222,8 +1259,9 @@ function reconciliationPlanV20_8_() {
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
         var forMd = queueItemForMedicalDirectorV20_8_(r);
-        var match = (forMd && item.indexOf('Advancement review') === 0 &&
-                     String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director') ||
+        var claimsBothKeys = forMd && item.indexOf('Advancement review') === 0 &&
+          String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director';
+        var match = claimsBothKeys ? bothKeysSinceRaised(r) :
           decs.some(function (d) {
             return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since && (!forMd || mdFilingOnRecord(d));
           });
@@ -1295,7 +1333,8 @@ function reconciliationPreviewV20_8() {
     (sys ? ' (' + sys + ' closed by the system when the trainee was released)' : ''));
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
   L.push('      A Medical Director item counts as backed only by a filing in the Medical Director role by the Medical');
-  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director".');
+  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director" with both');
+  L.push('      release keys on ' + TAB.DECISIONS + ' since the item was raised (the words alone back nothing).');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
@@ -1326,8 +1365,9 @@ function reconciliationPreviewV20_8() {
     ' (' + sg.byResponseId + ' joined by response ID).');
   if (sg.none) L.push('      The ' + sg.none + ' with none, by ingestion ledger: ' + Object.keys(sg.noneLedger).map(function (k) {
     return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.' +
-    ' reconcileIngestionV20_1, catchUpUnprocessedPreview() and recoverLostSubmissionsV20_2 list, by response ID, those the' +
-    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review.');
+    ' The read-only listings reconcileIngestionV20_1 and catchUpUnprocessedPreview() list, by response ID, those the' +
+    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review;' +
+    ' they replay nothing.');
   sg.tabs.forEach(function (t) {
     L.push('      ' + t.name + ' (' + (t.title || 'form link not readable') + ') : ' + t.rows + ' response(s), ' +
       t.withEvidence + ' with evidence, ' + t.none + ' with none' +

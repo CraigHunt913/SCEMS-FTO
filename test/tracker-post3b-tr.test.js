@@ -299,6 +299,27 @@ replayResponseV20_1('FORMCOMB', 'R-HIST-LOST');
 ok(evFor('R-HIST-LOST') > 0, 'the documented one-by-one recovery after approval, replayResponseV20_1, still records it');
 const rec4b = String(reconcileIngestionV20_1());
 ok(!line(rec4b, 'R-HIST-LOST'), 'and once it has evidence (and a handler ledger row) it is no longer listed');
+// TR16 (round 3): the historical check runs before the cutoff, so the listing does not depend on it.
+histWorld();
+const rm16 = String(replayMissingSinceV20_1_('8/5/2026'));
+ok(onlyLost(rm16) && rm16.indexOf('Not replayed, ' + PHRASE + ' : 2') >= 0 &&
+   /Skipped, submitted before the cutoff \(their data survived inside the restored sheets\) : 3/.test(rm16) &&
+   evFor('R-HIST-LOST') === 0 && evFor('R-NEVER-SEEN') === 0,
+   'TR16: with the cutoff 8/5/2026 they are still listed (not counted as "submitted before the cutoff"), and nothing is replayed');
+histWorld();
+const logged16 = []; const realLog16 = Logger.log; Logger.log = m => logged16.push(String(m));
+stepE_replayLostResponses();
+Logger.log = realLog16;
+ok(logged16.some(m => onlyLost(m) && m.indexOf('Not replayed, ' + PHRASE + ' : 2') >= 0) && evFor('R-HIST-LOST') === 0,
+   'TR16: stepE_replayLostResponses (which always passes 8/5/2026) lists them too');
+histWorld();
+const rm16b = String(replayMissingSinceV20_1_('6/1/2026'));
+ok(onlyLost(rm16b) && /Skipped, submitted before the cutoff[^:]*: 0/.test(rm16b) && evFor('R-NEVER-SEEN') > 0,
+   'TR16: a cutoff before them changes nothing: listed, and the never-ledgered response is replayed as before');
+const item7 = F.code().slice(F.code().indexOf("L.push('7. SKILLS QUICK LOG RESPONSES WITH NO EVIDENCE"), F.code().indexOf('sg.tabs.forEach(function (t) {'));
+ok(/The read-only listings reconcileIngestionV20_1 and catchUpUnprocessedPreview\(\) list, by response ID/.test(item7) &&
+   /they replay nothing/.test(item7) && item7.indexOf('recoverLostSubmissionsV20_2') < 0,
+   'TR16: reconciliationPreviewV20_8 item 7 points at the read-only listings only, not at recoverLostSubmissionsV20_2');
 // The handover form is not judged by this rule.
 histWorld();
 ok(typeof historicalAckGapsV20_8_ === 'function' &&
@@ -456,8 +477,8 @@ const MDN = 'Syn Medical Director', MDE = 'syn.md@example.invalid';
 function planWorld8(queueRow, filings) {
   F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
   prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
-  tab(TAB.DECISIONS, DEC8_H, filings.map(f => [new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
-    'Synthetic', '', '', f.email || '']));
+  tab(TAB.DECISIONS, DEC8_H, filings.map(f => [f.at || new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
+    'Synthetic', '', f.phase || '', f.email || '']));
   tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [queueRow]);
   prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
   prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MDN, 'EMAIL': MDE, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
@@ -476,9 +497,31 @@ const CLIN = closedQ8('Clinical disagreement : Medical Director review', 'Medica
   planWorld8(CLIN, filings);
   ok(flagged8() === want, 'clinical item closed by hand after ' + what + ': ' + (want ? 'flagged as unbacked' : 'backed'));
 });
-// Two-key release: DECIDED BY 'Training + Medical Director' backs it; a hand closure of a Medical Director advancement does not.
+// Two-key release: DECIDED BY 'Training + Medical Director' backs it only with both keys on 16 since Raised (TR19);
+// a hand closure of a Medical Director advancement does not.
+// Round 3 TR19 (declared): this assertion read "closed by both keys (DECIDED BY ...) is backed" with no 16 rows at
+// all; the words alone no longer back it, so that case is now FLAGGED, and the backed control has both keys on 16.
 planWorld8(closedQ8('Advancement review', 'Division Chief of Training', 'Approved', 'Training + Medical Director'), []);
-ok(!flagged8(), 'a two-key Advancement review closed by both keys (DECIDED BY "Training + Medical Director") is backed');
+ok(flagged8(), 'TR19: a hand closure typed "Training + Medical Director" with no 16 rows is FLAGGED');
+const DIV8 = { by: 'Syn Division Chief', role: 'Division Chief of Training', item: 'Advancement review', decision: 'Approved', phase: 'Phase 4' };
+const MDK8 = { by: MDN, role: 'Medical Director', item: 'Advancement review', decision: 'Released', phase: 'Phase 4' };
+const TWO8 = closedQ8('Advancement review', 'Division Chief of Training', 'Released', 'Training + Medical Director');
+planWorld8(TWO8, [DIV8, MDK8]);
+ok(!flagged8(), 'TR19: with both release keys on 16 since it was raised (Division, and the Medical Director on record), it is backed');
+[[[DIV8], 'only the Division key on 16'],
+ [[MDK8], 'only the Medical Director key on 16'],
+ [[DIV8, Object.assign({}, MDK8, { by: 'Syn Impostor' })], 'a Medical Director-role key by someone not on record'],
+ [[DIV8, Object.assign({}, MDK8, { by: 'Syn Division Chief' })], 'both keys by the same filer'],
+ [[Object.assign({}, DIV8, { at: new Date(Date.now() - 3 * 86400000) }), MDK8], 'the Division key filed before the item was raised'],
+ [[DIV8, Object.assign({}, MDK8, { phase: 'Phase 3' })], 'a Medical Director filing not stamped Phase 4 (not a release key)']
+].forEach(([filings, what]) => {
+  planWorld8(TWO8, filings);
+  ok(flagged8(), 'TR19: "Training + Medical Director" with ' + what + ': FLAGGED');
+});
+S.ACTIVE = S.EFFECTIVE;
+const pv19 = String(reconciliationPreviewV20_8());
+ok(/DECIDED BY "Training \+ Medical Director" with both\n\s+release keys on 16 DECISIONS RAW since the item was raised \(the words alone back nothing\)\./.test(pv19),
+   'TR19: reconciliationPreviewV20_8 section 5 says the words alone back nothing');
 planWorld8(closedQ8('Advancement review', 'Medical Director', 'Approved', 'Division Chief of Training'),
   [{ by: 'Syn Division Chief', role: 'Division Chief of Training', item: 'Advancement review', decision: 'Approved' }]);
 ok(flagged8(), 'an Advancement review owned by the Medical Director, closed by hand after only a Division filing: flagged');
@@ -641,6 +684,26 @@ ok(rows16().length === 1 && email16(rows16()[0]) === '' && open11(), 'backfill o
   ok(rows16().length === 1 && open11() && email16(rows16()[0]) === '(no column)' && warn11().length === 1,
      what + ': not the live submit, so the address is neither used nor written');
 });
+// TR20 (round 3): the WARN names why the event is not the live submit (no address is logged).
+[['a hand run (no triggerUid)', '', [['onHubFormSubmit', HUB11]], 'no triggerUid'],
+ ['another handler\'s trigger', 'SYN-OTHER', [['onHubFormSubmit', HUB11], ['dailyChecks', 'SYN-OTHER']], 'its triggerUid is the trigger of dailyChecks, not of onHubFormSubmit'],
+ ['no trigger of this project', 'SYN-NONE', [['onHubFormSubmit', HUB11]], 'its triggerUid matches no trigger of this project'],
+ ['the triggers cannot be read', HUB11, 'THROW', 'its triggerUid could not be checked (the project triggers could not be read)']].forEach(([what, uid, trg, why]) => {
+  resp11 = world11();
+  resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+  S.UI = true; S.ACTIVE = 'owner@example.invalid';
+  let threw20 = '';
+  if (trg === 'THROW') {
+    const real = ScriptApp.getProjectTriggers;
+    ScriptApp.getProjectTriggers = () => { throw new Error('synthetic: triggers unreadable'); };
+    const ev = { range: resp11.getRange(2, 1, 1, RESP11_H.length), values: resp11.getRange(2, 1, 1, RESP11_H.length).getDisplayValues()[0], triggerUid: uid };
+    try { onHubFormSubmit(ev); } catch (e) { threw20 = String(e.message || e); } finally { ScriptApp.getProjectTriggers = real; }
+  } else threw20 = deliver11(resp11, 2, uid, trg);
+  const w20 = warn11();
+  ok(!threw20 && w20.length === 1 && w20[0].detail.indexOf('this is not the live form submission: ' + why + '.') >= 0 && w20[0].detail.indexOf('@') < 0 &&
+     open11() && email16(rows16()[0]) === '(no column)',
+     'TR20, ' + what + ': the WARN names the reason ("' + why + '"), the address is not used' + (threw20 ? ' (threw ' + threw20.slice(0, 50) + ')' : ''));
+});
 // Control: on the live submit a RESPONDER_INPUT form still gets the WARN naming the collection type.
 resp11 = world11(); coll11 = 'RESPONDER_INPUT';
 resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
@@ -688,5 +751,121 @@ ELSEWHERE12.forEach(([what, h, v]) => {
      what + ': a response is QUARANTINED on the ledger with the ERROR, nothing on 16 DECISIONS RAW, no decision mail' +
      (threw ? '   threw: ' + threw.slice(0, 80) : '   ledger ' + JSON.stringify(L) + ', 16 rows ' + r16 + ', mails ' + S.SENT.length));
 });
+
+// ================================================================= //
+section('TR17 a Return reason and an advancement rationale are typed; a blank answer writes nothing');
+// ================================================================= //
+/** skillWorld plus one OPEN request on 20 SKILL VALIDATION QUEUE for the queue tools. */
+function queueWorld17() {
+  skillWorld();
+  prodTab(TAB.SKILL_VALIDATION, [{ 'Ready since': daysAgo(9), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-A', 'SKILL': 'Synthetic Skill A',
+    'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-17' }]);
+  asLeader();
+}
+const viewTab17 = () => { tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Trainee Ok']; };
+const qStatus17 = () => String((dataRows(TAB.SKILL_VALIDATION)[0] || [])[col(TAB.SKILL_VALIDATION, 'RECORD STATUS')] || '');
+[['workMyQueueV20_1', () => workMyQueueV20_1(), () => {}],
+ ['approveTraineeOnViewV20_1', () => approveTraineeOnViewV20_1(), viewTab17]].forEach(([name, run, prep]) => {
+  ['', '   '].forEach(blank => {
+    queueWorld17(); prep();
+    const u = fakeUi(['R', blank]);
+    run();
+    SpreadsheetApp.getUi = realGetUi;
+    const p2 = u.prompts[1] || '';
+    ok(dataRows(TAB.SKILL_SIGNOFF).length === 0 && qStatus17() === 'OPEN' &&
+       !/Leave blank for/.test(p2) && /Type the reason \(required\)\. A blank answer skips this item and writes nothing\./.test(p2) &&
+       u.alerts.some(a => /Skipped : 1/.test(a) && /SKIPPED: no reason was typed\. Nothing was written\./.test(a)),
+       name + ', R with a ' + (blank ? 'whitespace-only' : 'blank') + ' reason: the item is skipped, no 21 row, the request stays OPEN, ' +
+       'and the prompt offers no canned reason');
+  });
+  queueWorld17(); prep();
+  fakeUi(['R', 'Synthetic: add two more supervised reps']);
+  run();
+  SpreadsheetApp.getUi = realGetUi;
+  const r21 = dataRows(TAB.SKILL_SIGNOFF);
+  ok(r21.length === 1 && r21[0][col(TAB.SKILL_SIGNOFF, 'DECISION')] === 'Return for more evidence' &&
+     /Synthetic: add two more supervised reps/.test(r21[0][col(TAB.SKILL_SIGNOFF, 'Reason given')]),
+     name + ', R with a typed reason: recorded as before, with that reason');
+});
+// advanceTraineeNow: the decision itself is stubbed; the test is about what reaches it.
+const realApply17 = applyAdvancementV20_1;
+let applied17 = null;
+applyAdvancementV20_1 = function (n, d, e, r) { applied17 = { name: n, rationale: r }; return 'applied (stubbed)'; };
+['', '   '].forEach(blank => {
+  skillWorld(); asLeader(); applied17 = null;
+  const u = fakeUi(['Syn Trainee Ok', '', blank]);
+  advanceTraineeNow();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(applied17 === null && u.alerts.some(a => a === 'Type the rationale. Nothing was written.') &&
+     !/Leave BLANK for/.test(u.prompts[2] || '') && /Type it \(required\)/.test(u.prompts[2] || ''),
+     'advanceTraineeNow with a ' + (blank ? 'whitespace-only' : 'blank') + ' rationale: refused ("Type the rationale. Nothing was written."), nothing applied, no canned rationale offered');
+});
+skillWorld(); asLeader(); applied17 = null;
+fakeUi(['Syn Trainee Ok', '', 'Synthetic: phase requirements reviewed']);
+advanceTraineeNow();
+SpreadsheetApp.getUi = realGetUi;
+ok(applied17 && applied17.name === 'Syn Trainee Ok' && applied17.rationale === 'Synthetic: phase requirements reviewed',
+   'advanceTraineeNow with a typed rationale: applied with it, as before');
+applyAdvancementV20_1 = realApply17;
+
+// ================================================================= //
+section('TR18 the Decision Record keeps a closed trainee\'s name while a clinical-disagreement item is open');
+// ================================================================= //
+function listItem18(title, choices) {
+  let c = choices.slice();
+  return { asListItem: () => ({ getTitle: () => title, setChoiceValues: v => { c = v.slice(); }, getChoices: () => c.map(x => ({ getValue: () => x })) }),
+           choices: () => c.slice() };
+}
+const hadItemType18 = 'ItemType' in FormApp;
+if (!hadItemType18) FormApp.ItemType = { LIST: 'LIST' };
+function world18() {
+  closeWorld6([Q6('Clinical disagreement : Medical Director review', 'Medical Director'),       // row 5: left open by the close
+               Q6('Advancement review', 'Division Chief of Training')]);                       // row 6: closed by the close
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MD11, 'NORMALIZED NAME': 'syn medical director',
+    'EMAIL': MDE11, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  const resp = tab('Form Responses 29', RESP11_H, [], 1);
+  resp.getFormUrl = () => 'https://forms.example.invalid/d/SYN-11/edit';
+  FormApp.openByUrl = () => ({ getId: () => 'SYN-11', getTitle: () => FORM_TITLES.DECISION, getEmailCollectionType: () => 'VERIFIED' });
+  const dec = listItem18('Trainee', ['Syn Trainee Alpha', 'Syn Trainee Bravo']);
+  const evl = listItem18('Trainee', ['Syn Trainee Alpha', 'Syn Trainee Bravo']);
+  S.FORMS.DECFORM = { getId: () => 'DECFORM', getTitle: () => FORM_TITLES.DECISION, getItems: () => [dec] };
+  S.FORMS.EVALFORM = { getId: () => 'EVALFORM', getTitle: () => FORM_TITLES.EVAL, getItems: () => [evl] };
+  S.PROPS.FORM_IDS = JSON.stringify(['DECFORM', 'EVALFORM']);
+  return { resp, dec, evl };
+}
+let w18 = world18();
+S.SYSLOG = [];
+const c18 = close6('Syn Trainee Alpha');
+ok(!decisionQueueRowClosedV20_8_(qRow6(5)) && decisionQueueRowClosedV20_8_(qRow6(6)), 'the close leaves the clinical item open and closes the other');
+ok(JSON.stringify(w18.dec.choices()) === '["Syn Trainee Alpha","Syn Trainee Bravo"]',
+   'the Decision Record keeps the closed trainee as a Trainee choice while the item is open: ' + JSON.stringify(w18.dec.choices().length));
+ok(JSON.stringify(w18.evl.choices()) === '["Syn Trainee Bravo"]', 'every other form drops the closed trainee, as before');
+ok(S.SYSLOG.some(l => l.kind === 'ROSTER SYNC' && /kept on the Training Decision Record for an open clinical-disagreement item 1$/.test(l.detail)),
+   'the roster sync log counts the name kept (a count, no name)');
+ok(/12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review\. If the Medical Director on record cannot file it, tell the Training Division\. How such an item is settled is an owner decision \(policy question\)\. A closure by hand is listed by the reconciliation preview\. /.test(c18.out),
+   'the close result says what to do if the Medical Director on record cannot file it, that settling it is an owner decision, and where a closure by hand shows');
+ok(S.SYSLOG.some(l => l.kind === 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN' && /If the Medical Director on record cannot file it, tell the Training Division\./.test(l.detail)),
+   'and so does the WARN on 18 SYSTEM LOG');
+refreshDropdownsV20_8_();
+ok(w18.dec.choices().indexOf('Syn Trainee Alpha') >= 0, 'a later roster sync keeps it while the item is still open');
+// The Medical Director on record files it on the form: a real onHubFormSubmit event, live (its own trigger).
+S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+w18.resp.g.push(filing11(MDE11, MD11));
+const t18 = deliver11(w18.resp, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+ok(!t18 && decisionQueueRowClosedV20_8_(qRow6(5)) && rows16().length === 1,
+   'the live onHubFormSubmit by the Medical Director on record (rule K2) closes the item' + (t18 ? ' (threw ' + t18.slice(0, 60) + ')' : ''));
+refreshDropdownsV20_8_();
+ok(JSON.stringify(w18.dec.choices()) === '["Syn Trainee Bravo"]', 'the next roster sync drops the name from the Decision Record');
+// A filing by someone else does not close it, and the name stays.
+w18 = world18(); close6('Syn Trainee Alpha');
+S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+w18.resp.g.push(filing11('someone.else@example.invalid', 'Syn Not The MD'));
+deliver11(w18.resp, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+refreshDropdownsV20_8_();
+ok(!decisionQueueRowClosedV20_8_(qRow6(5)) && w18.dec.choices().indexOf('Syn Trainee Alpha') >= 0,
+   'a filing by anyone else leaves the item open (no new closing route), and the name stays a choice');
+FormApp.openByUrl = openByUrl11;
+if (!hadItemType18) delete FormApp.ItemType;
 
 F.done();
