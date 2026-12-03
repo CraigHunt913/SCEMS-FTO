@@ -11,7 +11,9 @@
 //   node test/tracker-access-build.test.js
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const F = require('./tracker-fakes.js');
 const { S, ok, section, prodTab } = F;
 const { FILES } = require('../tools/tracker-plan.js');
@@ -38,11 +40,38 @@ ok(!FILES.some(([n]) => /var SCEMS_BUILD/.test(fs.readFileSync(path.join(SRC, n 
    'no source file holds the stamp, so the hash is never computed over itself');
 ok(build() === CODE, 'rebuilding an unchanged tree gives the same file, stamp included (deterministic)');
 
-// A changed source gives a changed stamp (the build would write a new one).
-const touched = crypto.createHash('sha256')
-  .update(FILES.map(([n], i) => fs.readFileSync(path.join(SRC, n + '.gs'), 'utf8') + (i === 0 ? ' ' : '')).join('\n'))
-  .digest('hex').slice(0, 8);
-ok(touched !== recomputed, 'one extra space in one source changes the hash');
+// ---------------------------------------------------------------- //
+section('The real build tool, on a temporary copy of the repository (review8 F6)');
+// ---------------------------------------------------------------- //
+// A changed source gives a changed stamp. This runs tools/build-tracker.js
+// itself (the command a person runs), not a recomputation in this test, so a
+// build tool that kept an old stamp or hashed the wrong files would fail here.
+const stampOf = code => (String(code).match(/^var SCEMS_BUILD = '([0-9a-f]{8})';$/m) || [])[1];
+const headerStampOf = code => (String(code).slice(0, 2000).match(/^ \* Build ([0-9a-f]{8})$/m) || [])[1];
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'scems-tracker-build-'));
+try {
+  fs.cpSync(F.ROOT, TMP, { recursive: true, filter: src => !/^(\.git|node_modules)$/.test(path.basename(src)) });
+  const runBuild = () => {
+    execFileSync(process.execPath, [path.join(TMP, 'tools', 'build-tracker.js')], { cwd: TMP, stdio: 'pipe' });
+    return fs.readFileSync(path.join(TMP, 'Code.gs'), 'utf8');
+  };
+  const unchanged = runBuild();
+  ok(unchanged === CODE && stampOf(unchanged) === stamped,
+     'the build tool run on an unchanged copy writes this Code.gs exactly, stamp ' + stamped);
+  fs.appendFileSync(path.join(TMP, 'tracker', FILES[0][0] + '.gs'), ' ');
+  const changed = runBuild();
+  const newStamp = stampOf(changed);
+  ok(!!newStamp && newStamp !== stamped && headerStampOf(changed) === newStamp,
+     'one extra space in one source: the build tool writes a different stamp, in the header and on the last line (' +
+     stamped + ' -> ' + newStamp + ')');
+  const copyHash = crypto.createHash('sha256')
+    .update(FILES.map(([n]) => fs.readFileSync(path.join(TMP, 'tracker', n + '.gs'), 'utf8')).join('\n'))
+    .digest('hex').slice(0, 8);
+  ok(newStamp === copyHash, 'and the new stamp is the hash of the changed sources (' + copyHash + ')');
+  ok(build() === CODE, 'the repository itself is untouched (still builds to this Code.gs)');
+} finally {
+  fs.rmSync(TMP, { recursive: true, force: true });
+}
 
 // ---------------------------------------------------------------- //
 section('What a person running the checks sees');
