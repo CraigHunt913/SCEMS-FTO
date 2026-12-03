@@ -2317,7 +2317,8 @@ function submitAcceptSkill(){
       if (b){ b.textContent = acceptGoLabel_(); syncAcceptBtn(); }
       alert(msg);
     })
-    .acceptSkillV1(c.acceptTrainee, c.acceptSkillId || '', c.acceptSkill || '', why);
+    .acceptSkillV1(c.acceptTrainee, c.acceptSkillId || '', c.acceptSkill || '', why,
+                   { gate: c.acceptOverride ? 'override' : 'ready' });
 }
 
 /* ---------------- bring someone on ---------------- */
@@ -2539,10 +2540,15 @@ var STALE_REFUSALS_ = [
    showed it. The server re-reads that row under its lock and writes nothing
    unless it is still this trainee and skill (and REQUEST ID, where both have
    one). */
-function signoffExpect_(){
+function signoffExpect_(gate){
   var c = S.ctx || {};
-  return { trainee: c.trainee || '', skill: c.skill || '', skillId: c.skillId || '',
-           requestId: c.requestId || '', requested: c.requested || '' };
+  var e = { trainee: c.trainee || '', skill: c.skill || '', skillId: c.skillId || '',
+            requestId: c.requestId || '', requested: c.requested || '' };
+  // Review F1: an approval says which kind it is. 'ready': a plain Approve,
+  // offered only where the gate opened; the server refuses it as changed if
+  // the gate has closed since. 'override': Approve as override.
+  if (gate) e.gate = gate;
+  return e;
 }
 /* Rule G (R8) on the page. The server's own gate works out whether an
    approval opens for a skill with no override, and sends it as gateReady
@@ -2558,9 +2564,14 @@ function gateWords_(v){
     .replace(/\s+/g, ' ').trim().toLowerCase();
 }
 /* The gate reads a skill as signed off (cleanup P6d): any SIGN-OFF cell that
-   is filled in, or another matrix row with the same SKILL ID that is signed
-   off (the server sends gateSigned and its words). */
-function gateSigned_(x){ return !!x && (x.gateSigned === true || gateWords_(x.signoff) !== ''); }
+   is filled in, except EXPIRED, or another matrix row with the same SKILL ID
+   that is signed off (the server sends gateSigned and its words). */
+function gateSigned_(x){
+  return !!x && (x.gateSigned === true || (gateWords_(x.signoff) !== '' && !signoffExpired_(x.signoff)));
+}
+/* SIGN-OFF EXPIRED (trimmed, any case) is the tracker's revalidation state,
+   not signed off (review F3, portalSignoffExpiredV1_). */
+function signoffExpired_(v){ return String(v == null ? '' : v).trim().toUpperCase() === 'EXPIRED'; }
 function gateSignedWords_(x){
   x = x || {};
   if (x.gateSignedWhy) return String(x.gateSignedWhy);
@@ -2587,36 +2598,68 @@ function overrideNote_(x){
     'as an override. The permanent record is stamped '+OVERRIDE_MARKER_+' with your reason, in your name, '+
     'so the exception is visible to anyone who reads it later.</div>';
 }
-/* The marker as the server recognises it (overrideMarkedV1_, cleanup P6a):
-   any case, any spacing, ASCII or full-width brackets or none, once the
-   invisible characters are removed. */
+/* The marker as the server recognises it (overrideMarkerSpansV1_, review
+   F1): '[', THRESHOLD, OVERRIDE, ']', brackets required, matched character by
+   character on the NFKC form, lower-cased, with the invisible characters read
+   as nothing: any case, any spacing, full-width brackets and letters. The
+   words alone are the person's own words. Same code as the server's. */
 var REASON_INVISIBLE_ = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
-function overrideMarkerRe_(flags){
-  return new RegExp('(?:[\\[\\uFF3B]\\s*)?threshold\\s*override(?:\\s*[\\]\\uFF3D])?', flags);
+var REASON_INVISIBLE_ONE_ = /^[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]$/;
+var OVERRIDE_FOLDED_ = '\\[\\s*threshold\\s*override\\s*\\]';
+function uniNorm_(s, form){ try { return s.normalize(form); } catch (e) { return s; } }
+function overrideMarkerSpans_(s){
+  s = String(s == null ? '' : s);
+  var folded = '', from = [], to = [];
+  for (var i = 0; i < s.length;) {
+    var c = s.charCodeAt(i);
+    var n = c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF ? 2 : 1;
+    var ch = s.substr(i, n);
+    var f = REASON_INVISIBLE_ONE_.test(ch) ? '' : uniNorm_(ch, 'NFKC').toLowerCase();
+    for (var k = 0; k < f.length; k++) { folded += f.charAt(k); from.push(i); to.push(i + n); }
+    i += n;
+  }
+  var re = new RegExp(OVERRIDE_FOLDED_, 'g'), m, spans = [];
+  while ((m = re.exec(folded))) spans.push([from[m.index], to[m.index + m[0].length - 1]]);
+  return spans;
 }
-/* An override reason as the server stores it: one canonical marker in front,
-   every marker typed taken out of the rest (overrideCanonicalV1_). */
+/* The reason with every marker typed taken out, with the spaces right after
+   it; nothing else is touched (overrideStrippedV1_). */
+function overrideStripped_(why){
+  var s = String(why == null ? '' : why);
+  for (;;) {
+    var spans = overrideMarkerSpans_(s);
+    if (!spans.length) return s;
+    var out = '', at = 0;
+    for (var j = 0; j < spans.length; j++) {
+      out += s.slice(at, spans[j][0]);
+      at = spans[j][1];
+      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === '\u00A0')) at++;
+    }
+    s = out + s.slice(at);
+  }
+}
+/* An override reason as the server stores it (overrideCanonicalV1_): one
+   canonical marker in front, then the person's text as typed with only the
+   markers they typed taken out. The person never has to type it. */
 function withOverride_(why){
-  var rest = String(why == null ? '' : why).replace(REASON_INVISIBLE_, '').replace(overrideMarkerRe_('gi'), '')
-    .replace(/[^\S\r\n]+/g, ' ').replace(/ *(\r?\n) */g, '$1').trim();
-  return OVERRIDE_MARKER_ + ' ' + rest;
+  return OVERRIDE_MARKER_ + ' ' + overrideStripped_(why).trim();
 }
-/* Letters and digits in any script (\p{L}, \p{N}); a browser too old for
-   Unicode property escapes counts the common scripts instead (the server
-   decides either way). */
+/* Letters (\p{L}) and decimal digits (\p{Nd}) in any script (review F2); a
+   browser too old for Unicode property escapes counts the common scripts
+   instead (the server decides either way). */
 var REASON_LETTERS_ = (function(){
-  try { return new RegExp('[\\p{L}\\p{N}]', 'gu'); }
+  try { return new RegExp('[\\p{L}\\p{Nd}]', 'gu'); }
   catch (e) {
     return /[0-9A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u052F\u05D0-\u05EA\u0620-\u064A\u0660-\u0669\u0904-\u0939\u0966-\u096F\u0E01-\u0E30\u0E50-\u0E59\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g;
   }
 })();
-/* The reason counted as the server counts it (signoffReasonProblemV1_): every
-   marker, invisible characters and whitespace are removed, and then only
-   letters and digits count, at least 8. The server decides; this only keeps
-   the button from offering what it would refuse. */
+/* The reason counted as the server counts it (signoffReasonProblemV1_):
+   markers out, NFC, invisible characters and whitespace removed, then only
+   letters and decimal digits count, at least 8. The server decides; this
+   only keeps the button from offering what it would refuse. */
 function reasonOwnOk_(why){
-  var own = String(why == null ? '' : why).replace(REASON_INVISIBLE_, '')
-    .replace(overrideMarkerRe_('gi'), '').replace(/\s+/g, '');
+  var own = uniNorm_(overrideStripped_(why), 'NFC').replace(REASON_INVISIBLE_, '').replace(/\s+/g, '');
   return (own.match(REASON_LETTERS_) || []).length >= 8;
 }
 function staleRefusal_(msg){
@@ -2641,7 +2684,9 @@ function approve(){
   var why = el('why').value.trim();
   if (!reasonOwnOk_(why)) { alert('Type why you are approving this, in your own words.'); return; }
   // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).
-  if (!gateReady_(S.ctx)) why = withOverride_(why);
+  // Either way the server is told which (expect.gate, review F1).
+  var gate = gateReady_(S.ctx) ? 'ready' : 'override';
+  if (gate === 'override') why = withOverride_(why);
   var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ret')) el('ret').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
@@ -2656,7 +2701,7 @@ function approve(){
       if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       b.textContent=approveLabel_(); syncDecideBtns();
       alert(msg); })
-    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_());
+    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_(gate));
 }
 function returnSkill(){
   if (writeBlocked_()) return;

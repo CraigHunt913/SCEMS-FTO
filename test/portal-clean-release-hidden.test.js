@@ -26,6 +26,13 @@
 //       single-row case for Paramedic and EMT (release, close, advance); the
 //       two-row shapes of the KEYS re-review (F4a, F4b, F4c, F4e) with the
 //       old row above and below; clean controls write no hold row.
+//   R7  review F8: the guard runs BEFORE the "already closed" check. For a
+//       name on [Closed / Released, hidden-closed, Active] rows the lookup
+//       finds the old closed row; advance, release and close used to refuse
+//       it as "already cleared / closed" with no audit row. They are held with
+//       the tracker's reason and exactly one HELD audit row, as the tracker
+//       holds (masterStatusWriteHoldV20_8_), for every hidden word and
+//       invisible character of the set.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build).
@@ -412,6 +419,34 @@ worldAt('EMT', 'Phase 2', [{ status: 'Active' }], []);
   let r = null;
   const msg = threw(() => { r = advanceTraineePhaseV1('Syn Medic', REASON); });
   ok(!msg && r && r.ok && held().length === 0, 'clean control: one clean row advances, no hold audit row (' + (msg || 'ok') + ')');
+}
+
+/* ================================================================== */
+section('R7  Review F8: the guard runs before the "already closed" check');
+/* ================================================================== */
+// [Closed / Released, hidden-closed, Active]: rows 5, 6, 7; the hidden row is 6.
+['Paramedic', 'EMT'].forEach(function (lvl) {
+  const keys = lvl === 'Paramedic' ? KEYS : [];
+  const three = phase => () => worldAt(lvl, phase,
+    [{ status: 'Closed / Released', phaseStart: OLD }, { status: HIDDEN, phaseStart: OLD }, { status: 'Active' }], keys);
+  heldCase('[Closed, hidden, Active], ' + lvl + ' release', 'RELEASE', three('Phase 4'), [6], false);
+  heldCase('[Closed, hidden, Active], ' + lvl + ' close', 'CLOSE', three('Phase 4'), [6], false);
+  heldCase('[Closed, hidden, Active], ' + lvl + ' advance', 'ADVANCE', three('Phase 2'), [6], false);
+});
+// Every hidden word and invisible character of the set, release, Paramedic with both keys.
+[['Clo', 'sed'], ['Rel', 'eased'], ['Clea', 'red'], ['Inde', 'pendent'], ['With', 'drawn'], ['Arch', 'ived']].forEach(function (w) {
+  ['\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF', '\u00C2', '\u00AD'].forEach(function (z) {
+    heldCase('[Closed, ' + w.join('<' + z.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + ', Active] release',
+      'RELEASE', () => worldAt('Paramedic', 'Phase 4',
+        [{ status: 'Closed / Released', phaseStart: OLD }, { status: w[0] + z + w[1], phaseStart: OLD }, { status: 'Active' }], KEYS),
+      [6], false);
+  });
+});
+// A name whose only rows are closed (no hidden word) still says it is already closed, and writes no hold row.
+{
+  worldAt('EMT', 'Phase 4', [{ status: 'Closed / Released' }], []);
+  const msg = threw(() => releaseTraineeV1('Syn Medic', REASON));
+  ok(/already cleared \/ closed/.test(msg) && held().length === 0, 'a clean closed row: "already cleared / closed", no hold audit row (' + msg.slice(0, 60) + ')');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

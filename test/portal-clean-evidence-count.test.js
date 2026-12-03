@@ -27,6 +27,9 @@
 //       computeSkillMatrixV20_8_ writes, the portal's successful,
 //       independent, dates, FTOs, stage and last date are the tracker's. The
 //       tracker runs in a child process (test/tracker-fakes.js + Code.gs).
+//       Review F4 (review8c): LAST DATE is picked as the tracker's
+//       latestByTimestampV19_ picks it, so the fixture also holds SHIFT DATEs
+//       before 1970 and a time of day (Sheets reads it back as 1899-12-30).
 //
 // Runs the real portal sources in the staging emulator (staging/core).
 //
@@ -322,6 +325,23 @@ section('E4  Parity with the tracker\'s matrix rebuild on the staging fixture, w
   add(7, 'Jamie Rivers', 'Dana Whitlock', 'Needle decompression', 'SK-4', 'P', 'Successful', 'ACCEPTED', { 'SHIFT DATE': '' });
   // Alex Bramble / Bag-valve-mask (SK-5): a row under an earlier name, joined by PERSON ID through the registry.
   add(6, 'A. Bramble (earlier name)', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'PERSON ID': 'STG-T2' });
+  // Review F4: SHIFT DATEs before 1970 (negative milliseconds) and a time of
+  // day, which Sheets reads back as 1899-12-30. The tracker's stable sort by
+  // date takes the first row holding the latest one; a cell that is not a
+  // date reads as 0, so it is later than any date before 1970.
+  const D1960 = new Date(1960, 0, 1, 12, 0), D1965 = new Date(1965, 2, 4, 12, 0), D1969 = new Date(1969, 11, 31, 12, 0);
+  const TIME_ONLY = new Date(1899, 11, 30, 21, 0), D1950 = new Date(1950, 5, 1, 12, 0);
+  // Priya Okafor / Bag-valve-mask (SK-5): every ACCEPTED row before 1970.
+  add(9, 'Priya Okafor', 'Marcus Vane', 'Bag-valve-mask', 'SK-5', 'P', 'Successful', 'ACCEPTED', { 'SHIFT DATE': D1960 });
+  add(8, 'Priya Okafor', 'Marcus Vane', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'SHIFT DATE': D1965 });
+  add(7, 'Priya Okafor', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'SHIFT DATE': D1960 });
+  // Theo Marsh / Bag-valve-mask (SK-5): a time of day in SHIFT DATE.
+  add(6, 'Theo Marsh', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'SHIFT DATE': TIME_ONLY });
+  // Sam Ledger / Tourniquet (SK-6): LEGACY IMPORT only, 1969-12-31.
+  add(5, 'Sam Ledger', 'Dana Whitlock', 'Tourniquet', 'SK-6', 'P', 'Successful', 'LEGACY IMPORT : paper skills sheet', { 'SHIFT DATE': D1969 });
+  // Jamie Rivers / Bag-valve-mask (SK-5): a 1950 row, then a row with no SHIFT DATE.
+  add(4, 'Jamie Rivers', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'SHIFT DATE': D1950 });
+  add(3, 'Jamie Rivers', 'Marcus Vane', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'SHIFT DATE': '' });
   const reg = sheet(rt, '90 PERSON REGISTRY').grid, rh = reg[3];
   reg.push(rh.map(h => ({ 'PERSON ID': 'STG-T2', 'TYPE': 'TRAINEE', 'DISPLAY NAME': 'Alex Bramble', 'NORMALIZED NAME': 'alex bramble',
     'ACTIVE': 'Y' })[h] || ''));
@@ -364,6 +384,12 @@ section('E4  Parity with the tracker\'s matrix rebuild on the staging fixture, w
     ok(off.length === 0, 'the fixture exercises every difference in the tracker (blank OUTCOME, blank STAGE, Unsuccessful, ' +
        'name-only match, LEGACY IMPORT only, mixed, lower case, FTO as written, blank SHIFT DATE, PERSON ID)' +
        (off.length ? ' (tracker: ' + off.map(([w, id]) => w.split(' ')[0] + ' ' + id + ' ' + line(pick(w, id))).join('; ') + ')' : ''));
+    const lastOf = (w, id) => iso(pick(w, id).lastDate);
+    const F4 = [['Priya Okafor', 'SK-5', D1965], ['Theo Marsh', 'SK-5', TIME_ONLY], ['Sam Ledger', 'SK-6', D1969], ['Jamie Rivers', 'SK-5', '']];
+    const offF4 = F4.filter(([w, id, want]) => lastOf(w, id) !== iso(want));
+    ok(offF4.length === 0, 'review F4: the tracker\'s LAST DATE is the 1965 date, the 1899-12-30 time of day, the 1969 LEGACY IMPORT ' +
+       'date, and blank (the row with no SHIFT DATE) for the rows added for it' +
+       (offF4.length ? ' (tracker: ' + offF4.map(([w, id]) => w.split(' ')[0] + ' ' + id + ' ' + lastOf(w, id)).join('; ') + ')' : ''));
     const differ = [];
     tracker.forEach(t => {
       const p = run(rt, 'evidenceCountsForSkillV1_', [t.trainee, t.skill, t.skillId]);

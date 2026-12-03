@@ -19,6 +19,10 @@
  *                                                           # POST /__staging/otherbook {state} trashes / breaks it
  *   node staging/server.js --fresh --fixtures gate-override # an OPEN request for a skill the matrix does not call
  *                                                           # READY FOR VALIDATION (counts met): approval only as an override
+ *   node staging/server.js --fresh --fixtures signoff-expired  # Intubation READY FOR VALIDATION with SIGN-OFF EXPIRED
+ *                                                           # (a revalidation: the plain approval)
+ *   POST /__staging/reset {fixtures:[..., 'gate-not-ready-now']}  # Intubation IN PROGRESS under an open page:
+ *                                                           # a plain approval prepared there is refused as changed
  *   POST /__staging/queue {action:'insert-top'}             # a decided row at the top of 20 SKILL VALIDATION QUEUE:
  *                                                           # every request moves down a row under an open page
  *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured,

@@ -203,8 +203,11 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
       '). Bring them onto this tracker before advancing.');
   }
+  // P8a write guard, before the closed check (review F8): a name whose rows
+  // include an old closed row and a hidden-closed one is held with the
+  // tracker's reason and audit row, whichever row the lookup found.
+  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already closed / released.');
-  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);                  // P8a write guard
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
   var next = nextPhaseV1_(rec.phase);
@@ -292,10 +295,11 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
-  if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
-  // P8a write guard. A name on more than one master row says that as well
-  // (ambiguous: more than one trainee row matches this name).
+  // P8a write guard, before the closed check (review F8). A name on more than
+  // one master row says that as well (ambiguous: more than one trainee row
+  // matches this name).
   refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
+  if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
   var assess = clearanceAssessmentV1_(rec);
@@ -410,8 +414,8 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
+  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);   // P8a write guard, before the closed check (review F8)
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
-  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);                    // P8a write guard
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
   var t = readTabV1_(PORTAL.TAB.MASTER);

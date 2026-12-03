@@ -51,45 +51,82 @@ function returnSignoffV1(row, reason, requestId, expect) {
 
 /* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
  * decider's own words). The minimum is counted on the person's own words
- * only: every override marker (as recognised below), invisible characters
- * (U+200B-U+200D, U+2060, U+FEFF, U+00C2, the soft hyphen U+00AD) and all
- * whitespace are removed, and then only letters and digits are counted, in
- * any script (Unicode L and N; the V8 runtime this project declares in
- * appsscript.json reads \p{...} with the u flag). Punctuation, symbols and
- * emoji do not count. The minimum itself is unchanged (8). The page checks
- * the same way, but this is the check that decides. */
+ * only (review F2): every bracketed override marker (as recognised below) is
+ * taken out, the rest is put in Unicode NFC (so a decomposed 'e' + U+0301 is
+ * the one letter it shows), the invisible characters (U+200B-U+200D, U+2060,
+ * U+FEFF, U+00C2, the soft hyphen U+00AD) and all whitespace are removed,
+ * and then only letters (\p{L}) and decimal digits (\p{Nd}) are counted, in
+ * any script (the V8 runtime this project declares in appsscript.json reads
+ * \p{...} with the u flag). Combining marks, punctuation, symbols, emoji and
+ * other numerals (circled digits, superscripts, Roman numerals) do not count,
+ * and a combining mark does not stop the letter it sits on from counting.
+ * The minimum itself is unchanged (8). The page checks the same way, but
+ * this is the check that decides. */
 var PORTAL_REASON_MIN_V1 = 8;
 var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
-var PORTAL_REASON_LETTERS_V1 = /[\p{L}\p{N}]/gu;
-/* The override marker as typed: [THRESHOLD OVERRIDE] in any case, with any
- * spacing (none, several, a no-break space), in ASCII or full-width brackets
- * or none, once invisible characters are removed. A look-alike is the
- * marker: it opens the gate, it is not the person's own words, and the
- * stored reason carries the one canonical marker in front instead. */
-var PORTAL_OVERRIDE_SHAPE_V1 = '(?:[\\[\\uFF3B]\\s*)?threshold\\s*override(?:\\s*[\\]\\uFF3D])?';
-function overrideMarkerReV1_(flags) { return new RegExp(PORTAL_OVERRIDE_SHAPE_V1, flags); }
-/** Does this reason carry the override marker (or a look-alike of it)? */
+var PORTAL_REASON_LETTERS_V1 = /[\p{L}\p{Nd}]/gu;
+/* The override marker (review F1): '[', THRESHOLD, OVERRIDE, ']'. The
+ * brackets are required: the words alone are the person's own words, never
+ * the marker. Matched character by character on the Unicode NFKC form,
+ * lower-cased, with the invisible characters above read as nothing, so any
+ * case, any whitespace or none (space, NBSP, U+3000), full-width brackets
+ * (U+FF3B, U+FF3D) and full-width letters all read as the marker. Each match
+ * is a span of the reason as typed, so only the marker itself is ever taken
+ * out of the person's text. */
+var PORTAL_OVERRIDE_FOLDED_V1 = '\\[\\s*threshold\\s*override\\s*\\]';
+var PORTAL_REASON_INVISIBLE_ONE_V1 = /^[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]$/;
+/** [start, end) of each override marker typed in s, in s's own positions. */
+function overrideMarkerSpansV1_(s) {
+  s = String(s == null ? '' : s);
+  var folded = '', from = [], to = [];
+  for (var i = 0; i < s.length;) {
+    var c = s.charCodeAt(i);
+    var n = c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF ? 2 : 1;
+    var ch = s.substr(i, n);
+    var f = PORTAL_REASON_INVISIBLE_ONE_V1.test(ch) ? '' : ch.normalize('NFKC').toLowerCase();
+    for (var k = 0; k < f.length; k++) { folded += f.charAt(k); from.push(i); to.push(i + n); }
+    i += n;
+  }
+  var re = new RegExp(PORTAL_OVERRIDE_FOLDED_V1, 'g'), m, spans = [];
+  while ((m = re.exec(folded))) spans.push([from[m.index], to[m.index + m[0].length - 1]]);
+  return spans;
+}
+/** Does this reason carry the override marker (bracketed, in any form)? */
 function overrideMarkedV1_(why) {
-  return overrideMarkerReV1_('i').test(String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, ''));
+  return overrideMarkerSpansV1_(why).length > 0;
+}
+/** The reason with every override marker taken out, with the spaces or tabs
+ *  that directly follow each one; nothing else is touched. Repeated until no
+ *  marker is left (a marker typed around another one is a marker too). */
+function overrideStrippedV1_(why) {
+  var s = String(why == null ? '' : why);
+  for (;;) {
+    var spans = overrideMarkerSpansV1_(s);
+    if (!spans.length) return s;
+    var out = '', at = 0;
+    for (var j = 0; j < spans.length; j++) {
+      out += s.slice(at, spans[j][0]);
+      at = spans[j][1];
+      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === '\u00A0')) at++;
+    }
+    s = out + s.slice(at);
+  }
 }
 /** An override reason as it is stored: exactly one canonical
- *  '[THRESHOLD OVERRIDE] ' at the front, every marker typed (anywhere, even
- *  inside a word) taken out of the rest, as the tracker's own writer leads
- *  an override with the marker (recordDecisionForRowV20_1_). A reason with
- *  no marker is returned as it was. */
+ *  '[THRESHOLD OVERRIDE] ' at the front, as the tracker's own writer leads
+ *  an override with the marker (recordDecisionForRowV20_1_), then the
+ *  person's text as typed with only the markers they typed taken out
+ *  (review F1: their words, invisible characters and line breaks stay). */
 function overrideCanonicalV1_(why) {
-  var raw = String(why == null ? '' : why);
-  if (!overrideMarkedV1_(raw)) return raw;
-  var rest = raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(overrideMarkerReV1_('gi'), '')
-    .replace(/[^\S\r\n]+/g, ' ').replace(/ *(\r?\n) */g, '$1').trim();
-  return PORTAL_OVERRIDE_MARKER + ' ' + rest;
+  return PORTAL_OVERRIDE_MARKER + ' ' + overrideStrippedV1_(why).trim();
 }
-/** The reason with every marker, invisible characters and whitespace removed. */
+/** The reason as it is counted: markers out, NFC, then every invisible
+ *  character and all whitespace removed. */
 function reasonOwnWordsV1_(why) {
-  return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '')
-    .replace(overrideMarkerReV1_('gi'), '').replace(/\s+/g, '');
+  return overrideStrippedV1_(why).normalize('NFC').replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\s+/g, '');
 }
-/** How many letters and digits (any script) the person's own words hold. */
+/** How many letters and decimal digits (any script) the person's own words hold. */
 function reasonLetterCountV1_(why) {
   return (reasonOwnWordsV1_(why).match(PORTAL_REASON_LETTERS_V1) || []).length;
 }
@@ -100,7 +137,7 @@ function signoffReasonProblemV1_(why, typeWhy) {
   var visible = raw.replace(PORTAL_REASON_INVISIBLE_V1, '');
   var own = reasonOwnWordsV1_(raw);
   var letters = reasonLetterCountV1_(raw);
-  if (!own && overrideMarkedV1_(visible)) {
+  if (!own && overrideMarkedV1_(raw)) {
     return 'Your reason is only the ' + PORTAL_OVERRIDE_MARKER + ' marker. Type why, in your own ' +
       'words, next to it. It goes on the permanent record in your name. Nothing was written.';
   }
@@ -131,6 +168,30 @@ function signoffReasonProblemV1_(why, typeWhy) {
  * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
 var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+
+/* Review F1 (explicit intent). The page says which kind of approval it is
+ * sending, in expect.gate: 'ready' for a plain Approve / Accept, which it
+ * offers only where the gate opened with no override, and 'override' for
+ * Approve as override, whose reason the page sends with the canonical marker
+ * in front (the person does not type it). With 'ready', the approval is never
+ * an override, whatever the reason holds: if the gate no longer opens, the
+ * request has changed since the page read it (the rule V refusal, so the page
+ * reads the desk again). With 'override', it is an override and the marker is
+ * stored in canonical form. A call without expect.gate (an older page) is an
+ * override exactly when its reason carries the bracketed marker. */
+function signoffGateIntentV1_(expect) {
+  if (!expect || typeof expect !== 'object' || expect.gate == null || expect.gate === '') return '';
+  var g = String(expect.gate).trim().toLowerCase();
+  if (g === 'ready' || g === 'override') return g;
+  throw new Error('This screen sent an approval of a kind the portal does not know. ' + PORTAL_SIGNOFF_RELOAD_V1);
+}
+/** Whether an approval with this intent ('ready', 'override' or '') and
+ *  reason is an override. */
+function signoffIsOverrideV1_(intent, why) {
+  if (intent === 'override') return true;
+  if (intent === 'ready') return false;
+  return overrideMarkedV1_(why);
+}
 
 /** Trim, NBSP to space, the invisible characters a paste or a mis-decoded
  *  export leaves (U+200B-U+200D, U+FEFF, U+00C2) removed, runs of space
@@ -192,13 +253,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are deciding this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
-  // An override approval is stored with one canonical marker in front (P6a).
-  if (decision === 'Approve sign-off') why = overrideCanonicalV1_(why);
   // Rule V: a call that does not say which request it means (an older page)
   // is refused before anything is read.
   if (!signoffExpectGivenV1_(expect)) {
     throw new Error('This screen did not say which request it was showing. ' + PORTAL_SIGNOFF_RELOAD_V1);
   }
+  // Review F1: what kind of approval the page sent (expect.gate), and so
+  // whether this is an override. An override is stored with one canonical
+  // marker in front (P6a); a plain approval is stored as typed.
+  var intent = decision === 'Approve sign-off' ? signoffGateIntentV1_(expect) : '';
+  if (decision === 'Approve sign-off' && signoffIsOverrideV1_(intent, why)) why = overrideCanonicalV1_(why);
 
   var t = readTabV1_(PORTAL.TAB.QUEUE);
   if (!t.ok) throw new Error('No queue.');
@@ -261,7 +325,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     ? String(live[t.col['SKILL ID']] || '').trim() : '';
   if (!normNameV1_(trainee)) throw new Error('That queue row has no trainee. Nothing was written.');
 
-  var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why);
+  var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
 
   if (!ensureSignoffLogV1_()) {
@@ -346,12 +410,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  * Ensures an OPEN queue row on the live tracker, then records Approve sign-off
  * (sign-off log + queue RECORDED + matrix SIGNED OFF).
  */
-/** acceptSkillV1, under the portal lock (B-07). */
-function acceptSkillV1(traineeName, skillId, skillName, reason) {
-  return withPortalWriteLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
+/** acceptSkillV1, under the portal lock (B-07). expect (review F1): the page
+ *  sends { gate: 'ready' } for Accept on tracker and { gate: 'override' } for
+ *  Approve as override; an older page sends nothing (signoffGateIntentV1_). */
+function acceptSkillV1(traineeName, skillId, skillName, reason, expect) {
+  return withPortalWriteLockV1_(function () {
+    return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect);
+  });
 }
 
-function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
+function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect) {
   requireWritableV1_('accept a skill sign-off');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -368,6 +436,7 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are accepting this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
+  var intent = signoffGateIntentV1_(expect);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
@@ -379,14 +448,16 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   if (!skill && hit) skill = hit.skill;
   if (!sid && hit) sid = hit.skillId || '';
 
-  var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why);
+  var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
-  // (or appended) above is checked against them like any desk decision.
-  return recordSignoffDecisionV1_(ensured.row, why, ensured.requestId, 'Approve sign-off',
-    { trainee: trainee, skill: skill, skillId: sid, requestId: ensured.requestId, requested: '' });
+  // (or appended) above is checked against them like any desk decision. The
+  // page's intent goes with it (review F1).
+  var named = { trainee: trainee, skill: skill, skillId: sid, requestId: ensured.requestId, requested: '' };
+  if (intent) named.gate = intent;
+  return recordSignoffDecisionV1_(ensured.row, why, ensured.requestId, 'Approve sign-off', named);
 }
 
 /** Find or append an OPEN validation-queue row for this trainee + skill. */
@@ -465,25 +536,35 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 }
 
 /**
- * Approve without READY FOR VALIDATION needs an explicit override in the
- * reason (R8, SPEC-v20.2 #2; shared rule G). The gate opens only when the
- * skill's matrix READINESS reads READY FOR VALIDATION, normalised, or when the
- * approver typed PORTAL_OVERRIDE_MARKER. Evidence counts never open it: they
- * used to, for a NOT STARTED / IN PROGRESS / blank row whose counts met the
- * catalog minimums, and on the production matrix 36 such rows had counts left
- * over from before the tracker's rebuild with no accepted evidence behind
- * them (Phase 3 D3). The tracker's own gate (evidenceGateProblemV20_2_) has
- * always been READINESS alone, and the two now agree. A tracker hold (NEEDS
- * REVIEW, MORE EVIDENCE REQUIRED, ...) keeps its own message.
+ * Approve without READY FOR VALIDATION needs an explicit override (R8,
+ * SPEC-v20.2 #2; shared rule G). The gate opens only when the skill's matrix
+ * READINESS reads READY FOR VALIDATION, normalised, or for an override: the
+ * page sent intent 'override', or (an older page, no intent) the reason
+ * carries the bracketed PORTAL_OVERRIDE_MARKER (review F1). Evidence counts
+ * never open it: they used to, for a NOT STARTED / IN PROGRESS / blank row
+ * whose counts met the catalog minimums, and on the production matrix 36 such
+ * rows had counts left over from before the tracker's rebuild with no
+ * accepted evidence behind them (Phase 3 D3). The tracker's own gate
+ * (evidenceGateProblemV20_2_) has always been READINESS alone, and the two
+ * now agree. A tracker hold (NEEDS REVIEW, MORE EVIDENCE REQUIRED, ...) keeps
+ * its own message. With intent 'ready' (a plain approval the page offered
+ * because the gate was open when it read the desk) a closed gate is the
+ * rule V refusal instead, saying what the matrix reads now, and no marker in
+ * the reason opens it.
  */
-function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
+function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale, intent) {
   if (decision !== 'Approve sign-off') return '';
-  if (overrideMarkedV1_(rationale)) return '';
+  var kind = intent === 'ready' || intent === 'override' ? intent : '';
+  if (kind === 'override') return '';
+  if (!kind && overrideMarkedV1_(rationale)) return '';
   var rows = skillsForV1_(normNameV1_(trainee));
   var hit = portalGateSkillRowV1_(rows, skill, skillId);
+  var ready = kind === 'ready';
+  var changed = function (now) { return PORTAL_SIGNOFF_CHANGED_V1 + ' ' + now; };
   if (!hit) {
     // No matrix row is not a pass, and the evidence log does not stand in for
     // one: nothing calls the skill READY FOR VALIDATION.
+    if (ready) return changed('There is no row for this skill on ' + PORTAL.TAB.SKILLS + ' now.');
     return 'There is no row for this skill on ' + PORTAL.TAB.SKILLS + ', so nothing calls it ' +
       'READY FOR VALIDATION. Rebuild the matrix in the tracker first, or type ' +
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
@@ -495,9 +576,14 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
     // READY, but a SIGN-OFF cell is filled in (this row's, or another row of
     // this trainee with the same SKILL ID): approving is a second permanent
     // sign-off, treated as plain SIGNED OFF is (override).
+    if (ready) return changed('The matrix now shows this skill SIGNED OFF (' + portalSignedWhyV1_(signedRow, hit) + ').');
     return 'The matrix already shows this skill SIGNED OFF (' + portalSignedWhyV1_(signedRow, hit) +
       '), so approving it again would be a second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER +
       ' in your reason if you are overruling it. Nothing was written.';
+  }
+  if (ready) {
+    return changed('The matrix does not call this READY FOR VALIDATION now: it reads "' +
+      (readiness || 'blank') + '".');
   }
   if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
@@ -543,11 +629,21 @@ function portalGateSkillRowV1_(skills, skill, skillId) {
  *  (normalised: invisible characters and spaces alone are blank) counts as
  *  signed off for the gate - SIGNED OFF, SIGNED-OFF, YES, 'Signed Off
  *  2026-01-02' alike - so an unusual spelling fails closed and needs the
- *  override, never a second plain approval (P6d). */
+ *  override, never a second plain approval (P6d). The one exception (review
+ *  F3) is EXPIRED, exactly (trimmed, any case): the tracker's rebuild writes
+ *  it, with READINESS READY FOR VALIDATION, to ask for a revalidation, and
+ *  the tracker's gate (evidenceGateProblemV20_2_) takes a plain approval for
+ *  it. So does the portal's. */
 function portalSignoffCellSignedV1_(row) {
   if (!row) return false;
-  if (row.signoff !== undefined) return signoffMatchNormV1_(row.signoff) !== '';
+  if (row.signoff !== undefined) {
+    return signoffMatchNormV1_(row.signoff) !== '' && !portalSignoffExpiredV1_(row.signoff);
+  }
   return !!row.signed;
+}
+/** SIGN-OFF reads EXPIRED (trimmed, any case): the tracker's revalidation state. */
+function portalSignoffExpiredV1_(v) {
+  return String(v == null ? '' : v).trim().toUpperCase() === 'EXPIRED';
 }
 /** A matrix row the gate treats as signed off: its SIGN-OFF cell is filled
  *  in, or its READINESS reads SIGNED OFF. */
@@ -579,7 +675,8 @@ function portalSignedWhyV1_(signedRow, row) {
   }
   var cell = String(signedRow.signoff == null ? '' : signedRow.signoff).trim();
   return 'another row for SKILL ID ' + String(row.skillId).trim() + ' reads ' +
-    (cell ? 'SIGN-OFF "' + cell + '"' : 'READINESS "' + String(signedRow.readiness || '').trim() + '"');
+    (portalSignoffCellSignedV1_(signedRow) ? 'SIGN-OFF "' + cell + '"'
+                                           : 'READINESS "' + String(signedRow.readiness || '').trim() + '"');
 }
 
 /** Whether the approval gate opens for this matrix row with no override:
@@ -724,14 +821,18 @@ function evidenceDayKeyV1_(v) {
   try { return Utilities.formatDate(v, 'America/New_York', 'yyyy-MM-dd'); }
   catch (e) { return v.getFullYear() + '-' + (v.getMonth() + 1) + '-' + v.getDate(); }
 }
-/** The tracker's latest row by one column (latestByTimestampV19_): the first
- *  row, in log order, holding the latest date; null when there are none. */
+/** The tracker's latest row by one column (latestByTimestampV19_, a stable
+ *  sort by dateMsV19_, latest first): the first row, in log order, holding
+ *  the latest date, a cell that is not a date reading as 0; null when there
+ *  are none. It starts from "no row yet", not from a date, so a date before
+ *  1970 (negative milliseconds), or a time of day that Sheets reads back as
+ *  1899-12-30, is picked as the tracker picks it (review F4). */
 function evidenceLatestV1_(rows, ev, h) {
-  var best = null, bestMs = -1;
+  var best = null, bestMs = 0;
   rows.forEach(function (r) {
     var v = evidenceCellV1_(r, ev, h);
     var ms = v instanceof Date && !isNaN(v.getTime()) ? v.getTime() : 0;
-    if (ms > bestMs) { best = r; bestMs = ms; }
+    if (best === null || ms > bestMs) { best = r; bestMs = ms; }
   });
   return best;
 }

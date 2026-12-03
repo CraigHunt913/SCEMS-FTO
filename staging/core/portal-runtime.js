@@ -511,6 +511,22 @@
     return r;
   }
 
+  /* One cell of a matrix row (05 SKILLS PROGRESS, header on row 4) for a
+   * trainee and SKILL ID, for the review fixtures. */
+  function setMatrixCell(book, fixture, trainee, skillId, header, value) {
+    var m = sheetByName(book, '05 SKILLS PROGRESS');
+    if (!m) throw new Error('fixture ' + fixture + ': no 05 SKILLS PROGRESS tab');
+    var h = (m.grid[3] || []).map(String);
+    var ti = h.indexOf('TRAINEE'), si = h.indexOf('SKILL ID'), ci = h.indexOf(header);
+    if (ti < 0 || si < 0 || ci < 0) throw new Error('fixture ' + fixture + ': 05 SKILLS PROGRESS has no ' + header);
+    var row = null;
+    for (var i = 4; i < m.grid.length; i++) {
+      if (m.grid[i] && m.grid[i][ti] === trainee && m.grid[i][si] === skillId) { row = m.grid[i]; break; }
+    }
+    if (!row) throw new Error('fixture ' + fixture + ': no matrix row for ' + skillId);
+    row[ci] = value;
+  }
+
   var FIXTURES = {
     'prod-urgent': function (book) {
       var sd = book.sheets.filter(function (s) { return s.name === '04 URGENT CONCERNS RAW'; })[0];
@@ -727,6 +743,23 @@
         'EVIDENCE SUMMARY': '3 of 1 successful   1 of 1 independent   2 of 1 separate days   1 of 1 different FTOs',
         'RECORD STATUS': 'OPEN', 'LAST EVIDENCE DATE': nyDate(2026, 8, 12, 9, 0), 'REQUEST ID': 'STG-QR-3'
       }));
+    },
+
+    /* Review F1 (cleanup review): the matrix stops calling Jamie Rivers'
+     * Intubation (SK-2) READY FOR VALIDATION - READINESS IN PROGRESS - while
+     * its OPEN request (STG-QR-1) stays on the queue. Applied by a reset
+     * under an open page, it is the matrix changing after the page read the
+     * desk: a plain approval prepared there is refused as changed. */
+    'gate-not-ready-now': function (book) {
+      setMatrixCell(book, 'gate-not-ready-now', 'Jamie Rivers', 'SK-2', 'READINESS', 'IN PROGRESS');
+    },
+
+    /* Review F3 (cleanup review): Jamie Rivers' Intubation (SK-2) reads
+     * READINESS READY FOR VALIDATION with SIGN-OFF EXPIRED, the tracker
+     * rebuild's revalidation state. It is not signed off: the desk offers the
+     * plain approval. */
+    'signoff-expired': function (book) {
+      setMatrixCell(book, 'signoff-expired', 'Jamie Rivers', 'SK-2', 'SIGN-OFF', 'EXPIRED');
     },
 
     /* A second synthetic spreadsheet listed in PORTAL_OTHER_SPREADSHEET_IDS

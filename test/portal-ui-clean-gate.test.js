@@ -1,9 +1,15 @@
 // Field Training page - cleanup P6 (page side). Invented people only.
 //
 //   P6a  the page stamps an override as the server stores it: the marker in
-//        any case or spacing, with full-width brackets or none, is taken out
+//        any case or spacing, with ASCII or full-width brackets, is taken out
 //        wherever it was typed (inside a word too) and one canonical
 //        '[THRESHOLD OVERRIDE] ' goes in front (overrideCanonicalV1_).
+//        Review F1 (review8c): the brackets are required. The words with no
+//        brackets used to be the marker here (taken out of what was sent, and
+//        not counted toward the minimum); they are the person's own words now.
+//        The two assertions that encoded that are changed to the corrected
+//        behaviour (marked "review F1" below); the rest of F1, F2 and F3 are
+//        in test/portal-clean-review-fixes.test.js.
 //   P6b  the buttons count only letters and digits in any script, at least
 //        8, as signoffReasonProblemV1_ does: 'a.......', one letter and
 //        emoji, combining marks alone are held; Arabic, Hebrew, Devanagari
@@ -162,7 +168,6 @@ const MARKED = [
   ['[Threshold  Override] ' + REASON, 'mixed case, two spaces'],
   ['[THRESHOLD\u00A0OVERRIDE] ' + REASON, 'NBSP inside'],
   ['\uFF3BTHRESHOLD OVERRIDE\uFF3D ' + REASON, 'full-width brackets'],
-  ['THRESHOLD OVERRIDE ' + REASON, 'no brackets'],
   ['[ THRESHOLD OVERRIDE ] ' + REASON, 'spaces inside the brackets'],
   [REASON + ' [THRESHOLD OVERRIDE]', 'at the end'],
   ['Obse[threshold override]rved directly on two separate shifts.', 'typed inside a word'],
@@ -202,6 +207,36 @@ MARKED.forEach(function (m) {
   });
 });
 
+// Review F1: 'THRESHOLD OVERRIDE ' + REASON (no brackets) used to be in the list
+// above, sent as MARK + ' ' + REASON with the words taken out. The words are
+// the person's own: the page keeps them and puts the one marker in front.
+guard(function () {
+  const p = boot(divBoot([NOT_READY]));
+  openDecide(p);
+  p.nodes.why.value = 'THRESHOLD OVERRIDE ' + REASON; p.api.run('syncDecideBtns()');
+  p.api.run('approve()');
+  const call = p.last('approveSignoffV1');
+  const sent = call && call.args[1];
+  ok(sent === MARK + ' THRESHOLD OVERRIDE ' + REASON && SERVER.canon(sent) === sent && call.args[3].gate === 'override',
+     'decision screen, the words with no brackets (review F1): kept as typed, one marker in front, sent as an override (' +
+     JSON.stringify(sent) + ')');
+  ok(!SERVER.marked('THRESHOLD OVERRIDE ' + REASON) && !SERVER.problem(sent, 'T') &&
+     !SERVER.gate('Approve sign-off', 'Jamie Rivers', 'x', '', sent),
+     'decision screen, the words with no brackets (review F1): not a marker to the server; what is sent is an override with a reason');
+});
+guard(function () {
+  const q = boot(divBoot([], [{ skill: 'Needle decompression', skillId: 'SK-4', readiness: 'NOT STARTED', signoff: '',
+    gateReady: false, signed: false, bars: [{ label: 'Successful', have: 9, need: 1 }] }]));
+  q.api.run('openPerson(0)');
+  q.api.run(onclickFor(q.html(), /^Approve as override/));
+  q.nodes.acceptWhy.value = 'THRESHOLD OVERRIDE ' + REASON; q.api.run('syncAcceptBtn()');
+  q.api.run('submitAcceptSkill()');
+  const call = q.last('acceptSkillV1');
+  ok(call && call.args[3] === MARK + ' THRESHOLD OVERRIDE ' + REASON && call.args[4] && call.args[4].gate === 'override',
+     'person screen, the words with no brackets (review F1): kept, one marker in front, gate override (' +
+     JSON.stringify(call && call.args[3]) + ')');
+});
+
 // ---------------------------------------------------------------- //
 section('P6b  The buttons count letters and digits in any script, as the server does');
 // ---------------------------------------------------------------- //
@@ -214,7 +249,9 @@ const REASONS = [
   ['—————————', false, 'dashes only'],
   ['[threshold override] .......', false, 'a look-alike marker and dots'],
   ['\uFF3BTHRESHOLD OVERRIDE\uFF3D ok', false, 'a full-width marker and "ok"'],
-  ['THRESHOLD OVERRIDE', false, 'the marker with no brackets, nothing else'],
+  // Review F1: was false ("the marker with no brackets, nothing else"); with no
+  // brackets it is not the marker, so its 17 letters are the person's own.
+  ['THRESHOLD OVERRIDE', true, 'the words THRESHOLD OVERRIDE with no brackets (not the marker: 17 letters)'],
   ['1234567', false, 'seven digits'],
   ['12345678', true, 'eight digits'],
   ['Observed', true, 'eight letters'],

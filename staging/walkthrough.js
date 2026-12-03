@@ -21,7 +21,13 @@
  * override, stamped [THRESHOLD OVERRIDE]; a marker-only or invisible-only
  * reason refused), rule V after Staging controls > Move queue rows changes
  * the queue under the page, and rule W "Already saved" for a reflection, a
- * coaching note and an acknowledgement sent again from a second tab. Checks that depend on the server side
+ * coaching note and an acknowledgement sent again from a second tab. The
+ * review fixes add (fixtures gate-not-ready-now, signoff-expired): a plain
+ * approval prepared on a READY card whose words mention "threshold override",
+ * refused as changed when the matrix stops calling the skill READY (nothing
+ * written, the desk read again); an override's words kept verbatim after the
+ * one marker; and a READY skill whose SIGN-OFF reads EXPIRED offered and
+ * recorded as a plain approval (a revalidation). Checks that depend on the server side
  * of CONTRACT.md fail against a server that predates it; the report says
  * what the screen showed.
  *
@@ -1575,15 +1581,20 @@ async function main() {
         const ap = await F(page).locator('#ap').innerText();
         check('gate-decision-only-override', ap === 'Approve as override' && !/Approve sign-off/.test(t) &&
               /Not marked ready for validation/i.test(t) && t.indexOf(MARK) >= 0, ap + ' | ' + t.slice(0, 120).replace(/\n/g, ' '));
-        const c = await appFrame(page).evaluate(() => ({ row: S.ctx.row, requestId: S.ctx.requestId, expect: signoffExpect_() }));
+        // What Approve as override sends (review F1): the reason with the one
+        // marker in front (withOverride_) and expect.gate 'override'.
+        const c = await appFrame(page).evaluate(() => ({ row: S.ctx.row, requestId: S.ctx.requestId, expect: signoffExpect_('override') }));
         const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
         const BAD = [['marker-only', MARK], ['lookalike-marker-only', '[threshold  override]'], ['marker-and-dots', MARK + ' ........'],
-                     ['invisible-only', '​'.repeat(12)], ['soft-hyphens-only', '­'.repeat(12)]];
+                     ['invisible-only', '​'.repeat(12)], ['soft-hyphens-only', '­'.repeat(12)],
+                     ['fullwidth-marker-only', '\uFF3B\uFF34\uFF28\uFF32\uFF25\uFF33\uFF28\uFF2F\uFF2C\uFF24\u3000\uFF2F\uFF36\uFF25\uFF32\uFF32\uFF29\uFF24\uFF25\uFF3D'],
+                     ['circled-digits', '\u2460\u2461\u2462\u2463\u2464\u2465\u2466\u2467']];
         for (const [label, v] of BAD) {
           await F(page).locator('#why').fill(v);
           await page.waitForTimeout(80);
           const held = await F(page).locator('#ap').isDisabled();
-          const r = await rpcIn(page, 'approveSignoffV1', [c.row, v, c.requestId, c.expect]);
+          const sent = await appFrame(page).evaluate(w => withOverride_(w.trim()), v);
+          const r = await rpcIn(page, 'approveSignoffV1', [c.row, sent, c.requestId, c.expect]);
           check('gate-reason-' + label + '-refused', held && !r.ok && /Nothing was written/.test(r.m || ''),
                 'button ' + (held ? 'held' : 'USABLE') + '; server: ' + (r.ok ? 'WROTE' : String(r.m || '').slice(0, 90)));
         }
@@ -1627,6 +1638,77 @@ async function main() {
         check('gate-rule-v-desk-read-again', apLeft === 0 && /Division desk/i.test(t) && !!skill && t.indexOf(skill) >= 0,
               'Approve left on screen: ' + apLeft + ' | ' + t.slice(0, 100).replace(/\n/g, ' '));
         await shot(page, 'gate-rule-v-refused');
+      });
+      /* Review F1 (the review's browser repro): a plain approval prepared on
+         the READY Intubation card, its words mentioning "threshold override";
+         then the matrix stops calling it READY under the open page. The
+         click is refused as changed, nothing is written (no override stamp),
+         and the desk is read again, now offering only the override. */
+      const CHANGED = 'This request has changed since you opened it. Nothing was written.';
+      await step('gate-phrase-not-ready-now', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: 'Intubation' }).first().click();
+        await page.waitForTimeout(250);
+        const ap = await F(page).locator('#ap').innerText();
+        const why = 'Staging test: bars met on two shifts, no threshold override needed.';
+        await F(page).locator('#why').fill(why);
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override', 'gate-not-ready-now'] });
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        const nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d = said(nd);
+        check('gate-phrase-plain-label-was', ap === 'Approve sign-off', ap);
+        check('gate-phrase-refused-as-changed', d.some(m => m.indexOf(CHANGED) === 0 && /IN PROGRESS/.test(m)),
+              JSON.stringify(d).slice(0, 200));
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        check('gate-phrase-wrote-nothing', log.rows.length === n0,
+              n0 + ' -> ' + log.rows.length + (log.rows.length > n0 ? ' | stored ' + String(log.rows[log.rows.length - 1][log.col('RATIONALE')]).slice(0, 90) : ''));
+        const t = await viewText(page);
+        const apLeft = await F(page).locator('#ap').count();
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-phrase-desk-read-again', apLeft === 0 && /Division desk/i.test(t) &&
+              /Not marked ready for validation/.test(tIn) && /approval only as an override/.test(tIn), tIn.slice(0, 140));
+        check('gate-phrase-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'gate-phrase-refused', true);
+      });
+      /* Review F1: an override keeps the person's words; the marker goes in front once. */
+      await step('gate-override-words-kept', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: '12-lead acquisition' }).first().click();
+        await page.waitForTimeout(250);
+        const why = 'Staging test: not a threshold override in the usual sense; watched it myself twice.';
+        await F(page).locator('#why').fill(why);
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        const rat = String((log.rows[log.rows.length - 1] || [])[log.col('RATIONALE')] || '');
+        check('gate-override-words-kept', log.rows.length === n0 + 1 && rat === MARK + ' ' + why, rat.slice(0, 120));
+      });
+      /* Review F3: READY FOR VALIDATION with SIGN-OFF EXPIRED is a revalidation, not signed off. */
+      await step('gate-expired-revalidation', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['signoff-expired'] });
+        await as(ctx, page, 'division');
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-expired-card-plain', /Intubation/.test(tIn) && !/Already signed off/.test(tIn) && !/override/.test(tIn),
+              tIn.slice(0, 140));
+        await F(page).locator('#view button.card.act', { hasText: 'Intubation' }).first().click();
+        await page.waitForTimeout(250);
+        const skill = await appFrame(page).evaluate(() => S.ctx && S.ctx.skill);
+        const ap = await F(page).locator('#ap').innerText();
+        check('gate-expired-plain-approve', skill === 'Intubation' && ap === 'Approve sign-off', skill + ' | ' + ap);
+        const why = 'Staging test: revalidated on two separate shifts.';
+        await F(page).locator('#why').fill(why);
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const log = await rowsIn('21 SKILL SIGN-OFF LOG');
+        const rat = String((log.rows[log.rows.length - 1] || [])[log.col('RATIONALE')] || '');
+        check('gate-expired-recorded-plain', log.rows.length === n0 + 1 && rat === why, rat.slice(0, 100));
+        await shot(page, 'gate-expired-revalidated', true);
       });
       /* Rule W: the same write from a second tab says "Already saved" and writes nothing. */
       const twoTabs = async (who, open, fill, send, tab, label, okRe) => {

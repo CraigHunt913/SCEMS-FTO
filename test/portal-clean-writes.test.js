@@ -14,9 +14,13 @@
 //        ACTIVE cell is read the same way: invisible characters removed first,
 //        so 'N' + U+200B is inactive (fail closed).
 //   P6a  the [THRESHOLD OVERRIDE] marker is recognised in any case and
-//        spacing, with ASCII or full-width brackets or none; every occurrence
-//        is removed and the stored reason carries exactly one canonical
-//        '[THRESHOLD OVERRIDE] ' in front.
+//        spacing, with ASCII or full-width brackets; every occurrence is
+//        removed and the stored reason carries exactly one canonical
+//        '[THRESHOLD OVERRIDE] ' in front. Review F1 (review8c): the brackets
+//        are required. The words with no brackets used to count as the marker
+//        (and were deleted from the stored reason); they are the person's own
+//        words now, so the two assertions that encoded that are changed to
+//        the corrected behaviour (marked "review F1" below).
 //   P6b  the reason minimum counts letters and digits in any script (8).
 //   P6d  any non-blank SIGN-OFF counts as signed off for the gate, and two
 //        matrix rows of one trainee and one SKILL ID count as signed off if
@@ -228,14 +232,13 @@ PID_CASES.forEach(function (c) {
 }
 
 /* ================================================================== */
-section('P6a  The override marker: recognised in any form, stored once, canonical, in front');
+section('P6a  The override marker: recognised in any bracketed form, stored once, canonical, in front');
 /* ================================================================== */
 const LOOKALIKES = [
   ['[threshold override] ' + WHY, 'lower case'],
   ['[Threshold  Override] ' + WHY, 'two spaces'],
   ['[THRESHOLD\u00A0OVERRIDE] ' + WHY, 'NBSP'],
   ['\uFF3BTHRESHOLD OVERRIDE\uFF3D ' + WHY, 'full-width brackets'],
-  ['THRESHOLD OVERRIDE ' + WHY, 'no brackets'],
   [WHY + ' [threshold override]', 'at the end'],
   ['Synthetic: obse[THRESHOLD OVERRIDE]rved directly on two separate shifts.', 'inside a word'],
   [MARK + ' ' + WHY + ' ' + MARK, 'twice'],
@@ -253,16 +256,37 @@ LOOKALIKES.forEach(function (m) {
      'approve with the marker ' + m[1] + ': accepted as an override; the log and the queue hold one canonical marker in front (' +
      (r.ok ? show(logged).slice(0, 70) : r.error.message.slice(0, 70)) + ')');
 });
+// Review F1: 'THRESHOLD OVERRIDE ' with no brackets used to be accepted here as
+// the marker (and taken out of the stored reason). The words alone are the
+// person's own words: no override, so the gate refuses it on a NOT STARTED
+// skill and nothing is written.
 {
   const rt = fresh();
   addQueueRow(rt, 'Jamie Rivers', 'SK-4', 'Needle decompression', 'QR-SYN-4');
   const before = snapshot(rt);
-  ['[threshold override]', '\uFF3BTHRESHOLD OVERRIDE\uFF3D', 'threshold  override', '[THRESHOLD OVERRIDE] [threshold override]'].forEach(function (w) {
+  const card = desk(rt).find(q => q.skill === 'Needle decompression');
+  const r = rt.rpc(DIV, 'approveSignoffV1', [card.row, 'THRESHOLD OVERRIDE ' + WHY, card.requestId, expectOf(card)]);
+  ok(!r.ok && /does not call this READY FOR VALIDATION/.test(r.error.message) && snapshot(rt) === before,
+     'approve with the words and no brackets (review F1): not the marker, so no override; refused by the gate, nothing written');
+}
+{
+  const rt = fresh();
+  addQueueRow(rt, 'Jamie Rivers', 'SK-4', 'Needle decompression', 'QR-SYN-4');
+  const before = snapshot(rt);
+  // Review F1: 'threshold  override' (no brackets) was in this list as a
+  // marker-only reason; it is 17 letters of the person's own words now, and
+  // is checked below the list instead.
+  ['[threshold override]', '\uFF3BTHRESHOLD OVERRIDE\uFF3D', '[THRESHOLD OVERRIDE] [threshold override]'].forEach(function (w) {
     const card = desk(rt).find(q => q.skill === 'Needle decompression');
     const r = rt.rpc(DIV, 'approveSignoffV1', [card.row, w, card.requestId, expectOf(card)]);
     ok(!r.ok && /only the \[THRESHOLD OVERRIDE\] marker|no words in it|own words/.test(r.error.message) && snapshot(rt) === before,
        'a reason that is only a look-alike marker (' + show(w) + '): refused, nothing written');
   });
+  const card = desk(rt).find(q => q.skill === 'Needle decompression');
+  const r = rt.rpc(DIV, 'approveSignoffV1', [card.row, 'threshold  override', card.requestId, expectOf(card)]);
+  ok(!r.ok && /does not call this READY FOR VALIDATION/.test(r.error.message) && snapshot(rt) === before,
+     'a reason of the words "threshold  override" with no brackets (review F1): the person\'s words, not the marker; ' +
+     'no override, so refused by the gate, nothing written');
 }
 
 /* ================================================================== */
