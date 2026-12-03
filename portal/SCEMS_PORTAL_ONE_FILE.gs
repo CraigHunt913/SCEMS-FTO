@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 4b45a14d
+ * Build 44ff77c6
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1531,9 +1531,13 @@ function readTabAllV1_(tabName) {
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
   var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
+  // book, so two rows of one other book can be told apart (sourceRowV1_).
+  var srcRows = [];
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
+    srcRows.push(0);
     var byHeader = {};
     here.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
@@ -1561,7 +1565,7 @@ function readTabAllV1_(tabName) {
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
-    src.rows.forEach(function (r) {
+    src.rows.forEach(function (r, si) {
       var empty = r.every(function (v) { return v === '' || v === null || v === undefined; });
       if (empty) return;
 
@@ -1594,11 +1598,12 @@ function readTabAllV1_(tabName) {
         return (h && byHeader[h] !== undefined) ? byHeader[h] : '';
       }));
       froms.push(name);
+      srcRows.push(src.firstDataRow + si);
     });
   });
 
   var out = { ok: true, sheet: here.sheet, headers: here.headers, col: here.col,
-              rows: rows, firstDataRow: here.firstDataRow, froms: froms,
+              rows: rows, firstDataRow: here.firstDataRow, froms: froms, srcRows: srcRows,
               combined: true };
   ALL_CACHE_V1[tabName] = out;
   return out;
@@ -1624,6 +1629,16 @@ function realRowV1_(t, index) {
 /** Which book a row came from. '' means this one. */
 function rowSourceV1_(t, index) {
   return (t && t.froms && t.froms[index]) ? t.froms[index] : '';
+}
+
+/** JI4 (review L1-OTHERBOOK): the row's number in the sheet it came from -
+ *  this book's sheet row, or, for a row from another book, that book's sheet
+ *  row (0 when not known). With rowSourceV1_ it names one row of one book.
+ *  Never a row to write to: writes use realRowV1_, which is -1 for those. */
+function sourceRowV1_(t, index) {
+  if (!t || !t.ok) return 0;
+  if (t.froms && t.froms[index]) return (t.srcRows && t.srcRows[index]) || 0;
+  return t.firstDataRow + index;
 }
 
 function readTabUncachedV1_(tabName) {
@@ -1753,6 +1768,7 @@ function traineeRowsV1_() {
     return {
       row: realRowV1_(t, i),
       from: rowSourceV1_(t, i),
+      srcRow: sourceRowV1_(t, i),
       name: name,
       norm: normNameV1_(name),
       level: level,
@@ -1811,7 +1827,7 @@ function traineeK1V1_(name) {
  *  record whose name is on more than one active row ('' when it is not). */
 function k1CautionV1_(k) {
   if (!k || !k.ambiguous) return '';
-  var rows = k.active.map(function (t) { return t.row + (t.from ? ' (in ' + t.from + ')' : ''); });
+  var rows = k.active.map(function (t) { return masterRowKeyV1_(t) + (t.from ? ' (in ' + t.from + ')' : ''); });
   return 'Caution: ' + k.active.length + ' active enrolments on 01 TRAINEE MASTER share this name (rows ' +
     rows.join(', ') + '). The records below are joined by name, so they cannot be told apart: any of them may ' +
     'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
@@ -1822,7 +1838,16 @@ function k1CautionV1_(k) {
  *  from - the words the printable report uses. '' otherwise. */
 function k1RowNoteV1_(k, t) {
   if (!k || !k.ambiguous || !t) return '';
-  return 'Status, level, phase and officer below are row ' + t.row + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+  return 'Status, level, phase and officer below are row ' + masterRowKeyV1_(t) + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+}
+
+/** JI4 (review L1-OTHERBOOK): which master row a desk entry is, with its book
+ *  (t.from): this book's sheet row, or the row it has in the other book. A row
+ *  from another book used to be -1, so two of one other book were the same
+ *  entry to personDetailV1 and to the page. */
+function masterRowKeyV1_(t) {
+  if (!t) return -1;
+  return t.from ? (Number(t.srcRow) > 0 ? Number(t.srcRow) : -1) : t.row;
 }
 
 /** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
@@ -3063,7 +3088,7 @@ function divisionPayloadV1_() {
              // Filled by personDetailV1 when the record opens.
              skills: null, forms: null, freshness: null, detailLoaded: false };
     if (caution) {
-      entry.masterRow = t.row;
+      entry.masterRow = masterRowKeyV1_(t);
       entry.masterFrom = t.from || '';
       entry.rowNote = k1RowNoteV1_(k1, t);
     }
@@ -3273,7 +3298,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
   if (k.ambiguous && masterRow !== undefined && masterRow !== null && masterRow !== '') {
     var pickRow = Number(masterRow), pickFrom = String(masterFrom == null ? '' : masterFrom);
     k.active.forEach(function (t) {
-      if (!picked && t.row === pickRow && String(t.from || '') === pickFrom) picked = t;
+      if (!picked && masterRowKeyV1_(t) === pickRow && String(t.from || '') === pickFrom) picked = t;
     });
     if (!picked && viewer.role === PORTAL.ROLE.DIVISION) {
       throw new Error('Row ' + pickRow + (pickFrom ? ' (in ' + pickFrom + ')' : '') + ' of ' + PORTAL.TAB.MASTER +
@@ -3311,7 +3336,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     detailLoaded: true
   };
   if (k.ambiguous) {
-    out.row = rec.row;
+    out.row = masterRowKeyV1_(rec);
     out.from = rec.from || '';
     out.rowNote = k1RowNoteV1_(k, rec);
   }
@@ -8189,7 +8214,7 @@ function traineeReportHtmlV1(traineeName) {
   });
   if (k1.ambiguous) {
     bits.push('<p class="pulled" data-k1="caution" style="color:var(--stop);margin-top:8px;font-weight:600">' +
-      esc(k1CautionV1_(k1)) + ' Status, level, phase and officer below are row ' + esc(String(person.row)) + '\'s.</p>');
+      esc(k1CautionV1_(k1)) + ' ' + esc(k1RowNoteV1_(k1, person)) + '</p>');
   }
   bits.push('</div>');
 
@@ -18891,7 +18916,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '4b45a14d';
+var PORTAL_BUILD = '44ff77c6';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

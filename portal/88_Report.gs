@@ -190,7 +190,7 @@ function traineeReportHtmlV1(traineeName) {
   });
   if (k1.ambiguous) {
     bits.push('<p class="pulled" data-k1="caution" style="color:var(--stop);margin-top:8px;font-weight:600">' +
-      esc(k1CautionV1_(k1)) + ' Status, level, phase and officer below are row ' + esc(String(person.row)) + '\'s.</p>');
+      esc(k1CautionV1_(k1)) + ' ' + esc(k1RowNoteV1_(k1, person)) + '</p>');
   }
   bits.push('</div>');
 

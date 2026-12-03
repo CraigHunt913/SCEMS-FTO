@@ -555,9 +555,13 @@ function readTabAllV1_(tabName) {
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
   var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
+  // book, so two rows of one other book can be told apart (sourceRowV1_).
+  var srcRows = [];
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
+    srcRows.push(0);
     var byHeader = {};
     here.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
@@ -585,7 +589,7 @@ function readTabAllV1_(tabName) {
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
-    src.rows.forEach(function (r) {
+    src.rows.forEach(function (r, si) {
       var empty = r.every(function (v) { return v === '' || v === null || v === undefined; });
       if (empty) return;
 
@@ -618,11 +622,12 @@ function readTabAllV1_(tabName) {
         return (h && byHeader[h] !== undefined) ? byHeader[h] : '';
       }));
       froms.push(name);
+      srcRows.push(src.firstDataRow + si);
     });
   });
 
   var out = { ok: true, sheet: here.sheet, headers: here.headers, col: here.col,
-              rows: rows, firstDataRow: here.firstDataRow, froms: froms,
+              rows: rows, firstDataRow: here.firstDataRow, froms: froms, srcRows: srcRows,
               combined: true };
   ALL_CACHE_V1[tabName] = out;
   return out;
@@ -648,6 +653,16 @@ function realRowV1_(t, index) {
 /** Which book a row came from. '' means this one. */
 function rowSourceV1_(t, index) {
   return (t && t.froms && t.froms[index]) ? t.froms[index] : '';
+}
+
+/** JI4 (review L1-OTHERBOOK): the row's number in the sheet it came from -
+ *  this book's sheet row, or, for a row from another book, that book's sheet
+ *  row (0 when not known). With rowSourceV1_ it names one row of one book.
+ *  Never a row to write to: writes use realRowV1_, which is -1 for those. */
+function sourceRowV1_(t, index) {
+  if (!t || !t.ok) return 0;
+  if (t.froms && t.froms[index]) return (t.srcRows && t.srcRows[index]) || 0;
+  return t.firstDataRow + index;
 }
 
 function readTabUncachedV1_(tabName) {

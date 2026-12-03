@@ -98,6 +98,7 @@ function traineeRowsV1_() {
     return {
       row: realRowV1_(t, i),
       from: rowSourceV1_(t, i),
+      srcRow: sourceRowV1_(t, i),
       name: name,
       norm: normNameV1_(name),
       level: level,
@@ -156,7 +157,7 @@ function traineeK1V1_(name) {
  *  record whose name is on more than one active row ('' when it is not). */
 function k1CautionV1_(k) {
   if (!k || !k.ambiguous) return '';
-  var rows = k.active.map(function (t) { return t.row + (t.from ? ' (in ' + t.from + ')' : ''); });
+  var rows = k.active.map(function (t) { return masterRowKeyV1_(t) + (t.from ? ' (in ' + t.from + ')' : ''); });
   return 'Caution: ' + k.active.length + ' active enrolments on 01 TRAINEE MASTER share this name (rows ' +
     rows.join(', ') + '). The records below are joined by name, so they cannot be told apart: any of them may ' +
     'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
@@ -167,7 +168,16 @@ function k1CautionV1_(k) {
  *  from - the words the printable report uses. '' otherwise. */
 function k1RowNoteV1_(k, t) {
   if (!k || !k.ambiguous || !t) return '';
-  return 'Status, level, phase and officer below are row ' + t.row + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+  return 'Status, level, phase and officer below are row ' + masterRowKeyV1_(t) + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+}
+
+/** JI4 (review L1-OTHERBOOK): which master row a desk entry is, with its book
+ *  (t.from): this book's sheet row, or the row it has in the other book. A row
+ *  from another book used to be -1, so two of one other book were the same
+ *  entry to personDetailV1 and to the page. */
+function masterRowKeyV1_(t) {
+  if (!t) return -1;
+  return t.from ? (Number(t.srcRow) > 0 ? Number(t.srcRow) : -1) : t.row;
 }
 
 /** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
@@ -1408,7 +1418,7 @@ function divisionPayloadV1_() {
              // Filled by personDetailV1 when the record opens.
              skills: null, forms: null, freshness: null, detailLoaded: false };
     if (caution) {
-      entry.masterRow = t.row;
+      entry.masterRow = masterRowKeyV1_(t);
       entry.masterFrom = t.from || '';
       entry.rowNote = k1RowNoteV1_(k1, t);
     }
@@ -1618,7 +1628,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
   if (k.ambiguous && masterRow !== undefined && masterRow !== null && masterRow !== '') {
     var pickRow = Number(masterRow), pickFrom = String(masterFrom == null ? '' : masterFrom);
     k.active.forEach(function (t) {
-      if (!picked && t.row === pickRow && String(t.from || '') === pickFrom) picked = t;
+      if (!picked && masterRowKeyV1_(t) === pickRow && String(t.from || '') === pickFrom) picked = t;
     });
     if (!picked && viewer.role === PORTAL.ROLE.DIVISION) {
       throw new Error('Row ' + pickRow + (pickFrom ? ' (in ' + pickFrom + ')' : '') + ' of ' + PORTAL.TAB.MASTER +
@@ -1656,7 +1666,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     detailLoaded: true
   };
   if (k.ambiguous) {
-    out.row = rec.row;
+    out.row = masterRowKeyV1_(rec);
     out.from = rec.from || '';
     out.rowNote = k1RowNoteV1_(k, rec);
   }

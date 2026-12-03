@@ -15,8 +15,12 @@
 //         changed since you opened it"), one settled since is skipped; an
 //         older page that sends none is told to reload. Nothing is written
 //         on a refusal.
+//   JI4   two active rows of one name kept only in a listed other book: each
+//         desk entry carries that row's number in its own book (not -1), the
+//         person sheet and its row note are that row's, and the page keeps
+//         each answer on its own entry; the printable report names the row.
 //
-// Every person, id and word is invented (@staging.invalid). Runs on the
+// Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
 // per build).
 //
@@ -409,6 +413,69 @@ section('JI3  a grouped settlement covers the skills the page showed, no more');
       ok(r.ok && settlements(rt).length === 2, 'and the server settles exactly those (' + (r.ok ? r.value.message : errOf(r)) + ')');
     } else ok(false, 'no grouped item to open');
   }
+}
+
+/* ================================================================== */
+section('JI4  two active rows of one name in another book: each entry is its own row');
+/* ================================================================== */
+{
+  const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+  PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+  const st = rt.state(), other = st.books[st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS];
+  const M = tab(rt, '01 TRAINEE MASTER'), MH = M.grid[3].slice();
+  const mrow = o => MH.map(h => { const k = String(h).trim().toUpperCase(); return o[k] === undefined ? '' : o[k]; });
+  const nyD = (y, m, d) => new GE.RealDate(GE.zonedToUtc(y, m, d, 12, 0, 0, GE.DEFAULT_TZ));
+  // The other book's master: a blank row 5, then Wren Probe twice (rows 6 and 7). Nobody of that name is in this book.
+  const OM = { sheetId: 7201, name: '01 TRAINEE MASTER', grid: [['STAGING - invented data. Not a personnel record.'], [], [], MH.slice(),
+      MH.map(() => ''),
+      mrow({ 'TRAINEE': 'Wren Probe', 'EMPLOYEE ID': 'STG-W1', 'LEVEL': 'EMT', 'ASSIGNED FTO': 'Dana Whitlock', 'START DATE': nyD(2026, 7, 1),
+             'CURRENT PHASE': 'Phase 2', 'SET STATUS': 'Active', 'TRAINEE EMAIL': 'wren.one@example.invalid', 'PHASE START DATE': nyD(2026, 8, 3), 'SHIFT': 'A' }),
+      mrow({ 'TRAINEE': 'Wren Probe', 'EMPLOYEE ID': 'STG-W2', 'LEVEL': 'Paramedic', 'ASSIGNED FTO': 'Marcus Vane', 'START DATE': nyD(2026, 6, 1),
+             'CURRENT PHASE': 'Phase 4', 'SET STATUS': 'Active', 'TRAINEE EMAIL': 'wren.two@example.invalid', 'PHASE START DATE': nyD(2026, 7, 15), 'SHIFT': 'B' })],
+    maxRows: 1000, maxCols: Math.max(26, MH.length), frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+  other.sheets.push(OM);
+  const BOOKNAME = other.name;
+  const boot = val(call(rt, DIV, 'refreshV1'), 'desk');
+  const wren = boot.data.people.map((p, i) => Object.assign({ i: i }, p)).filter(p => p.name === 'Wren Probe');
+  const eA = wren.filter(p => p.level === 'EMT')[0] || {}, eB = wren.filter(p => p.level === 'Paramedic')[0] || {};
+  ok(wren.length === 2 && eA.masterRow === 6 && eB.masterRow === 7 && eA.masterFrom === BOOKNAME && eB.masterFrom === BOOKNAME,
+     'each entry carries its row in the other book, with the book (' + J(wren.map(p => [p.level, p.masterRow, p.masterFrom === BOOKNAME])) + ')');
+  ok((eB.rowNote || '').indexOf('below are row 7 (in ' + BOOKNAME + ')\'s.') >= 0 && (eA.rowNote || '').indexOf('row 6 (in ' + BOOKNAME + ')\'s.') >= 0 &&
+     !/row -1/.test(eA.rowNote + eB.rowNote + (eA.caution || '')),
+     'the row notes name the source row and book, never "row -1" (' + J([eA.rowNote, eB.rowNote]) + ')');
+  ok(/rows 6 \(in .*\), 7 \(in /.test(eA.caution || ''), 'and the caution lists both rows by their own numbers (' + (eA.caution || '').slice(0, 140) + ')');
+  const dB = call(rt, DIV, 'personDetailV1', ['Wren Probe', eB.masterRow, eB.masterFrom]);
+  const vB = dB.ok ? dB.value : {};
+  ok(dB.ok && vB.row === 7 && vB.from === BOOKNAME && vB.phase4 === true && !((vB.clearance || {}).gaps || []).some(g => /Still in Phase 2/.test(g)) &&
+     (vB.rowNote || '').indexOf('row 7 (in ' + BOOKNAME + ')\'s.') >= 0,
+     'opened from the Phase 4 row: that row\'s Phase 4 and clearance, and its note' + (dB.ok ? ' (' + J((vB.clearance || {}).gaps) + ')' : ' (' + errOf(dB) + ')'));
+  const dA = call(rt, DIV, 'personDetailV1', ['Wren Probe', eA.masterRow, eA.masterFrom]);
+  const vA = dA.ok ? dA.value : {};
+  ok(dA.ok && vA.row === 6 && vA.phase4 === false && ((vA.clearance || {}).gaps || []).some(g => /Still in Phase 2/.test(g)),
+     'opened from the Phase 2 row: that row\'s clearance (' + J((vA.clearance || {}).gaps) + ')');
+  const dX = call(rt, DIV, 'personDetailV1', ['Wren Probe', -1, BOOKNAME]);
+  ok(!dX.ok && /is no longer one of the active rows/.test(dX.error.message), 'the old key (-1) names no row and is refused (' + errOf(dX).slice(0, 90) + ')');
+  const dY = call(rt, DIV, 'personDetailV1', ['Wren Probe', 7, '']);
+  ok(!dY.ok, 'row 7 of THIS book is not that row: refused');
+
+  // The page: each card asks for its own row and keeps its own answer.
+  const p = bootPage(boot);
+  p.api.run('openPerson(' + eB.i + ')');
+  const cB = p.last('personDetailV1');
+  ok(!!cB && J(cB.args) === J(['Wren Probe', 7, BOOKNAME]), 'the page asks for the opened row (' + J(cB && cB.args) + ')');
+  answer(p, rt, DIV, 'personDetailV1');
+  const people = p.api.BOOT.data.people;
+  ok(people[eB.i].phase4 === true && people[eB.i].detailLoaded === true && people[eA.i].detailLoaded === false && people[eA.i].phase4 === false,
+     'the answer lands on that card only; the other enrolment\'s card is untouched');
+  p.api.run('S.screen="main";render();openPerson(' + eA.i + ')');
+  const cA = p.last('personDetailV1');
+  ok(!!cA && J(cA.args) === J(['Wren Probe', 6, BOOKNAME]) && cA !== cB, 'the other card asks for its own row (its own request) (' + J(cA && cA.args) + ')');
+  answer(p, rt, DIV, 'personDetailV1');
+  ok(people[eA.i].phase4 === false && people[eB.i].phase4 === true, 'each card keeps its own row\'s Phase 4');
+
+  const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Wren Probe']);
+  const html = rep.ok ? String(rep.value.html || rep.value) : '';
+  ok(rep.ok && /below are row 6 \(in /.test(html) && !/row -1/.test(html), 'the printable report names the source row and book (' + errOf(rep).slice(0, 60) + ')');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
