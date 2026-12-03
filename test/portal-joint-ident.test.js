@@ -103,6 +103,9 @@
 //         status label.
 //   JI21  the Division desk gives its own reason when 04 has no trainee
 //         column or is missing; the Medical Director's warning is unchanged.
+//   JI22  a bracket that is the whole label is not a qualifier: '(Status)'
+//         and '[Status]' are a status and nothing more, so the real statuses
+//         under them beside an empty 'Program status' leave the master out.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1735,6 +1738,45 @@ section('JI21  the Division desk says why 04 could not be listed in its own word
     ok((v.md.warnings || []).indexOf('04 URGENT CONCERNS RAW is not in this spreadsheet, so nothing can be shown here.') >= 0,
        'and the Medical Director\'s warning is as before');
   }
+}
+
+/* ================================================================== */
+section('JI22  a bracket around the whole label is not a qualifier: \'(Status)\' and \'[Status]\' are still a status');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const rtL = masterWorld({ here: 'pretty' }).rt;
+  const like = l => { const r = rtL.editorRun(PR.OWNER, 'masterStatusLikeLabelV1_', [l]);
+    if (r.error) throw new Error('masterStatusLikeLabelV1_: ' + (r.error.message || r.error)); return r.result; };
+  /** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order). */
+  function world22(o, fills) {
+    const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+    const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+    Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+    return w;
+  }
+  const got = ['(Status)', '[Status]', '( Status )', '(Status) (current)', '()', 'Status', 'STATUS (old)', 'Program status date'].map(l => [l, like(l)]);
+  ok(J(got.map(x => x[1])) === J([true, true, true, true, false, true, true, false]),
+     'the rule: \'(Status)\', \'[Status]\', \'( Status )\' and \'(Status) (current)\' are a status; \'()\' and \'Program status date\' are not; ' +
+     '\'Status\' and \'STATUS (old)\' as JI20 and JI20b (' + J(got) + ')');
+  // The reviewer's K1 and K2 (rem.js): the real statuses under '(Status)' or '[Status]', an empty 'Program status' that lines up.
+  ['(Status)', '[Status]'].forEach(label => {
+    const { rt, otherId } = world22({ here: 'pretty', other: h => h === 'SET STATUS' ? label : pretty(h) }, { 'Program status': ['', ''] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has a status column "' + label + '"') >= 0 && /left out\./.test(w) &&
+       w.indexOf('to "Program status"') < 0 && w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w),
+       'the real statuses under ' + J(label) + ' beside an empty \'Program status\': left out, and said, as at fc00ba5 (' +
+       J({ people: v.people, warn: v.warn.length }) + ')');
+  });
+  // S1 and S2 (rem.js): '(Status)' or '[Status]' holding other values beside the lined-up 'Program status' fails closed,
+  // like the pinned 'Status' world (JI20b): left out, and never told to take this book's status label.
+  ['(Status)', '[Status]'].forEach(label => {
+    const { rt } = world22({ here: 'pretty', other: pretty }, { [label]: ['Full time', 'Full time'] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('to "Program status"') < 0 && w.indexOf('existing status column') < 0,
+       J(label) + ' holding other values beside the lined-up status: left out like \'Status\', never told to take the status label (' +
+       J({ people: v.people, tail: v.warn.map(x => x.slice(-90)) }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

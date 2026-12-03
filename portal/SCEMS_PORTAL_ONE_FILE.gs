@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build f711ba0e
+ * Build 904ec57e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7409,7 +7409,9 @@ function masterStatusLikeLabelV1_(h) {
   // punctuation and one trailing bracketed qualifier are dropped ('Status:',
   // 'Program Status (current)'); the rest must be exactly a status, so
   // 'Program status date', 'Set Status By' and 'Reset status' are not.
-  s = s.replace(/[^A-Za-z0-9)\]]+$/, '').replace(/\s*[(\[][^()\[\]]*[)\]]$/, '');
+  // JI22 (review JI20-BRACKET-WHOLE-LABEL): the qualifier is dropped only when
+  // something comes before it, so '(Status)' and '[Status]' stay a status.
+  s = s.replace(/[^A-Za-z0-9)\]]+$/, '').replace(/([^\s(\[])\s*[(\[][^()\[\]]*[)\]]$/, '$1');
   var b = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return b === 'STATUS' || b === 'PROGRAMSTATUS' || b === 'SETSTATUS';
 }
@@ -19482,7 +19484,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'f711ba0e';
+var PORTAL_BUILD = '904ec57e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

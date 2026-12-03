@@ -228,7 +228,9 @@ function masterStatusLikeLabelV1_(h) {
   // punctuation and one trailing bracketed qualifier are dropped ('Status:',
   // 'Program Status (current)'); the rest must be exactly a status, so
   // 'Program status date', 'Set Status By' and 'Reset status' are not.
-  s = s.replace(/[^A-Za-z0-9)\]]+$/, '').replace(/\s*[(\[][^()\[\]]*[)\]]$/, '');
+  // JI22 (review JI20-BRACKET-WHOLE-LABEL): the qualifier is dropped only when
+  // something comes before it, so '(Status)' and '[Status]' stay a status.
+  s = s.replace(/[^A-Za-z0-9)\]]+$/, '').replace(/([^\s(\[])\s*[(\[][^()\[\]]*[)\]]$/, '$1');
   var b = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return b === 'STATUS' || b === 'PROGRAMSTATUS' || b === 'SETSTATUS';
 }
