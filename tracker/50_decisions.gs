@@ -530,7 +530,8 @@ function onSheetEdit(e) {
  *  applies (the registry's active test, which grants roles): a row is
  *  inactive when its ACTIVE cell is N or No in any case, read after the
  *  invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
- *  removed, U+00A0 is read as a space and the text is trimmed; a blank cell,
+ *  removed, U+00A0 is read as a space and the text is trimmed
+ *  (activeCellIsNoV20_8_, which loadRegistryV20_1_ uses too); a blank cell,
  *  or no ACTIVE column, is Y. (Round 8b cleanup T8a: it read only 'N' as
  *  inactive, so a row marked 'No' still counted here.) The K2 Medical
  *  Director reading (blank / y / yes) is a different, stricter rule and is
@@ -545,9 +546,7 @@ function registryPersonIdForEmailV20_8_(email) {
   if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
-    return t.col['ACTIVE'] === undefined ||
-      !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']])
-        .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
+    return t.col['ACTIVE'] === undefined || !activeCellIsNoV20_8_(r[t.col['ACTIVE']]);
   });
   return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
 }
@@ -909,6 +908,13 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
       throw new Error('Advancement not applied: trainee did not resolve (' + resolved.reason + ').');
     }
     var rec = resolved.record;
+    // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
+    // row or another row of the name (a single row included) writes nothing.
+    var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+    if (hold8) {
+      systemLog_('WARN', 'ADVANCEMENT HELD : PROGRAM STATUS IN DOUBT', rec.name + ' | ' + hold8.reason);
+      throw new Error('Advancement not applied: ' + hold8.reason);
+    }
     if (rec.closed) throw new Error('Advancement not applied: trainee is closed/released.');
     var i = PHASES_V20_1.indexOf(rec.phase);
     if (i < 0) throw new Error('Advancement not applied: current phase "' + rec.phase + '" is not a known phase.');
@@ -964,6 +970,14 @@ function closeTraineeV20_1() {
   if (!resolved.ok || !resolved.record) {
     ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
       (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
+    return;
+  }
+  // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
+  // row or another row of the name (a single row included) writes nothing.
+  var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
+  if (hold8) {
+    systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
+    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
     return;
   }
   var out = withScriptLockV20_1_('closeTrainee', 30000, function () {

@@ -1,6 +1,6 @@
 // SCEMS v20.8 round 8b — tracker integration cleanup (items no single round-8
 // agent owned). Every section failed on integrate/p2h @ 8f5ad76 unless it says
-// it only pins behaviour that was already right.
+// it only pins behaviour that was already right (T8c and T9 also fail on e6d8817).
 //   T1  a name that cleans to '' matches nothing (05_governance, 50_decisions,
 //       75_presentation, 70_admin_health)
 //   T2  a re-enrolled trainee (an old cleared row + an active row) is not closed
@@ -12,7 +12,10 @@
 //   T7  dailyChecks pattern flags and the approved-advancement phase join key by
 //       the cleaned name
 //   T8  T8a the registry ACTIVE reading for DECIDED BY PERSON ID; T8b a hidden
-//       character inside "Closed" never makes a row the one active row
+//       character inside "Closed" never makes a row the one active row; T8c the
+//       release / close / advance WRITE GUARD (keys still read the cell as written)
+//   T9  an ACTIVE cell (90 PERSON REGISTRY, 22 FTO ROSTER) is read without its
+//       invisible characters: "N"+U+200B grants no role
 //   U   rule U note: what a word is (the lead's shared vectors)
 // Synthetic people and addresses only; invisible characters are written as escapes.
 //   node test/tracker-cleanup-round8b.test.js
@@ -280,23 +283,99 @@ const masterSnap = () => JSON.stringify(S.SHEETS[TAB.MASTER].g);
   ok(/^THREW Advancement not applied/.test(String(a)) && masterSnap() === before,
      via + ': the advancement path refuses and writes nothing');
 }));
-// the tracker's release path (decisionAlerts_ on 16 DECISIONS RAW) never writes 01 TRAINEE MASTER.
-// It is NOT made to fail closed here: rule K1 in traineeRecordV19_ reads PROGRAM STATUS as the cell
-// reads, so the hidden-"Closed" row is the one active row and its keys count. That reading is pinned
-// by tracker-release-keys F4 and by vectors V60 / V84; changing it is T4 (reported, not done).
-['Paramedic', 'EMT'].forEach(level => {
-  hiddenWorld(level, false);
-  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-R1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Staging Medical Director', 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+// ================================================================= //
+section('T8c  the release WRITE GUARD: a PROGRAM STATUS in doubt holds the release; the keys are computed as before');
+// ================================================================= //
+// CONTRACT "Master STATUS (lead, REVISED)": rule K1 and releaseKeysV20_8_ keep reading PROGRAM STATUS as the
+// cell reads (V60, V84 and F4 unchanged), so the keys below are still complete / counted. The guard is at the
+// write in decisionAlerts_: nothing is written to 01 TRAINEE MASTER or the queue item, one 18 SYSTEM LOG row.
+const HELD = 'RELEASE HELD : PROGRAM STATUS IN DOUBT';
+const MD_ROW = { 'PERSON ID': 'SYN-R1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Staging Medical Director', 'ROLE': 'Medical Director', 'ACTIVE': 'Y' };
+/** rows: [status, phase] per master row of 'Syn Medic' (rows 5, 6, ...), all at `level`. */
+function releaseWorld(level, rows) {
+  F.reset(); asDivision();
+  prodTab(TAB.MASTER, rows.map((r, i) => ({ 'Trainee': 'Syn Medic', 'Level': level, 'Current Phase': r[1],
+    'Program status': r[0], 'Phase started': daysAgo(i === rows.length - 1 ? 30 : 400) })));
+  prodTab(TAB.REGISTRY, [MD_ROW]);
   tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], [[daysAgo(5), 'Syn Medic', 'Advancement review', 'Division Chief of Training', '', '', '', '', '']]);
   tab(TAB.DECISIONS, F.PROD_HEADERS[TAB.DECISIONS], []);
-  const before = masterSnap();
+}
+/** Files Approved Advancement reviews: the Division Chief, then (Paramedic) the Medical Director. */
+function fileRelease(level, decision) {
   [[daysAgo(3), 'Staging Division Chief', 'Division Chief of Training'], [daysAgo(2), 'Staging Medical Director', 'Medical Director']]
     .slice(0, level === 'EMT' ? 1 : 2).forEach(f => {
-      const row = [f[0], f[1], f[2], 'Syn Medic', 'Advancement review', 'Approved', 'synthetic rationale', f[0]];
+      const row = [f[0], f[1], f[2], 'Syn Medic', 'Advancement review', decision || 'Approved', 'synthetic rationale', f[0]];
       S.SHEETS[TAB.DECISIONS].g.push(row.concat(['']));
       decisionAlerts_(row.slice());
     });
-  ok(masterSnap() === before, level + ': the release path leaves 01 TRAINEE MASTER as it was (the tracker never writes PROGRAM STATUS)');
+}
+const qItem = () => S.SHEETS[TAB.QUEUE].g[4];
+const heldLogs = () => S.SYSLOG.filter(l => l.kind === HELD);
+const OLD_CLOSED = ['Closed / Released', 'Phase 4'];
+[['Paramedic', 'old row above'], ['Paramedic', 'old row below'], ['EMT', 'old row above']].forEach(([level, order]) => {
+  const rows = order === 'old row above' ? [OLD_CLOSED, [HIDDEN_CLOSED, 'Phase 4']] : [[HIDDEN_CLOSED, 'Phase 4'], OLD_CLOSED];
+  const hiddenRow = order === 'old row above' ? 6 : 5;
+  const via = level + ' (' + order + ')';
+  releaseWorld(level, rows);
+  const before = masterSnap();
+  fileRelease(level);
+  const rk = releaseKeysV20_8_('Syn Medic');
+  ok(level === 'Paramedic' ? rk.complete === true && rk.division && rk.medical : rk.required === false,
+     via + ': the keys are computed as before (rule K1 reads the cell as written): ' +
+     JSON.stringify({ required: rk.required, division: rk.division, medical: rk.medical, complete: rk.complete }));
+  ok(masterSnap() === before, via + ': nothing is written to 01 TRAINEE MASTER');
+  ok(!qItem()[5] && !qItem()[7] && qItem()[6] !== 'Training + Medical Director',
+     via + ': the queue item is not closed (DECISION and CLOSED blank) - it was closed as released');
+  ok(heldLogs().length === 1 && new RegExp('row ' + hiddenRow + '\\b').test(heldLogs()[0].detail) &&
+     /invisible character/.test(heldLogs()[0].detail) && /Retype that cell/.test(heldLogs()[0].detail),
+     via + ': one 18 SYSTEM LOG row gives the reason and names row ' + hiddenRow);
+  ok(!S.SENT.some(m => /Release Authorised|Decision Recorded/.test(m.subject)) &&
+     S.SENT.filter(m => /ACTION REQUIRED : Release Held : Syn Medic$/.test(m.subject)).length === 1 &&
+     intended(S.SENT.filter(m => /Release Held/.test(m.subject))[0]) === String(CONFIG.TCO_EMAIL).toLowerCase(),
+     via + ': no release mail; one "Release Held" mail to the Training Division with the reason');
+});
+// the clean shape still releases: an old "Closed / Released" row and a clean "Active" row
+['Paramedic', 'EMT'].forEach(level => {
+  releaseWorld(level, [OLD_CLOSED, ['Active', 'Phase 4']]);
+  fileRelease(level);
+  ok(qItem()[5] === 'Approved' && qItem()[7] instanceof Date &&
+     qItem()[6] === (level === 'EMT' ? 'Division Chief of Training' : 'Training + Medical Director') &&
+     S.SENT.some(m => (level === 'EMT' ? /Decision Recorded : Syn Medic/ : /Paramedic Release Authorised : Syn Medic$/).test(m.subject)) &&
+     heldLogs().length === 0,
+     level + ': control - a clean old "Closed / Released" row plus a clean active row still releases (item closed, release mail, no hold)');
+});
+// the row about to be written on its own: one master row, status in doubt
+releaseWorld('EMT', [[HIDDEN_CLOSED, 'Phase 4']]);
+fileRelease('EMT');
+ok(!qItem()[5] && heldLogs().length === 1 && /row 5\b/.test(heldLogs()[0].detail) &&
+   !/more than one/.test(heldLogs()[0].detail),
+   'one master row whose status is in doubt: held too, and the reason does not say "more than one row"');
+// a decision that is not a release or an advancement is not held
+releaseWorld('EMT', [OLD_CLOSED, [HIDDEN_CLOSED, 'Phase 4']]);
+fileRelease('EMT', 'Return for more evidence');
+ok(qItem()[5] === 'Return for more evidence' && heldLogs().length === 0,
+   'an Advancement review decided "Return for more evidence" is not a release: it closes the item as before');
+// the advance and close writes, one master row in doubt (more than one row is refused at resolve, above)
+['EMT', 'Paramedic'].forEach(level => {
+  releaseWorld(level, [[HIDDEN_CLOSED, 'Phase 2']]);
+  let before = masterSnap();
+  const a = (() => { try { return applyAdvancementV20_1('Syn Medic', 'Staging Division Chief', daysAgo(0), 'synthetic rationale'); } catch (e) { return 'THREW ' + e.message; } })();
+  ok(/^THREW Advancement not applied: PROGRAM STATUS on 01 TRAINEE MASTER row 5 /.test(String(a)) && masterSnap() === before &&
+     S.SYSLOG.filter(l => l.kind === 'ADVANCEMENT HELD : PROGRAM STATUS IN DOUBT').length === 1,
+     level + ', one row in doubt: advancement refuses, writes nothing and logs one row');
+  releaseWorld(level, [[HIDDEN_CLOSED, 'Phase 2']]);
+  prodTab(TAB.ARCHIVE, []); prodTab(TAB.SKILL_VALIDATION, []);
+  before = masterSnap();
+  const ui = fakeUi(['Syn Medic']);
+  closeTraineeV20_1();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(masterSnap() === before && S.SHEETS[TAB.ARCHIVE].g.length === 4 &&
+     ui.alerts.some(x => /^Not closed: PROGRAM STATUS on 01 TRAINEE MASTER row 5 /.test(x)) &&
+     S.SYSLOG.filter(l => l.kind === 'CLOSE HELD : PROGRAM STATUS IN DOUBT').length === 1,
+     level + ', one row in doubt: close refuses, archives nothing and logs one row');
+  releaseWorld(level, [['Active', 'Phase 2']]);
+  const a2 = (() => { try { return applyAdvancementV20_1('Syn Medic', 'Staging Division Chief', daysAgo(0), 'synthetic rationale'); } catch (e) { return 'THREW ' + e.message; } })();
+  ok(/advanced to Phase 3/.test(String(a2)), level + ': control - a clean active row still advances');
 });
 
 // ================================================================= //
@@ -485,5 +564,49 @@ const ucols = { resolution: 0, status: 1, dateClosed: 2 };
   const res = urgentConcernStateV20_8_(['Coached.', c[0], ''], ucols);
   ok(res.open === false && res.note === '', 'STATUS ' + show(c[0]) + ' with a resolution : closed, no note (open/closed unchanged)');
 });
+
+// ================================================================= //
+section('T9  an ACTIVE cell is read without its invisible characters: "N"+U+200B grants no role');
+// ================================================================= //
+// CONTRACT "Registry ACTIVE for roles": loadRegistryV20_1_ and the 22 FTO ROSTER reader read ACTIVE as
+// registryPersonIdForEmailV20_8_ does (activeCellIsNoV20_8_). The refusal is logged as every refusal is:
+// one 18 SYSTEM LOG "ACCESS REFUSED" row and one 93 ACCESS LOG row with AUTHORIZED NO.
+const T9_LEADER = 'synthetic.division@example.invalid', T9_FTO = 'synthetic.fto@example.invalid';
+function roleWorld(regActive, rosterActive) {
+  F.reset();
+  prodTab(TAB.LOG, []);
+  tab(TAB.ACCESS, ACCESS_HEADERS_V20_1, []);
+  prodTab('22 FTO ROSTER', [{ 'FTO NAME': 'Syn Roster Fto', SHIFT: 'A', 'CERT LEVEL': 'Paramedic', 'TRAINS EMT': 'Y',
+    'TRAINS AEMT': 'Y', 'TRAINS PARAMEDIC': 'Y', ACTIVE: rosterActive, EMAIL: T9_FTO }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-T9-L', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Division Leader',
+    'NORMALIZED NAME': 'syn division leader', EMAIL: T9_LEADER, ROLE: 'Division Chief of Training', ACTIVE: regActive }]);
+}
+const T9_INACTIVE = ['N\u200B', '\uFEFFNo', 'n\u00AD', 'N\u2060', '\u00C2N', 'No\u00A0', '\u200BNO\u200D', '\u200Cno'];
+T9_INACTIVE.forEach(v => {
+  roleWorld(v, 'Y');
+  ok(resolveAuthorizedActorV20_1_(T9_LEADER).roles.length === 0 && loadRegistryV20_1_().byEmail[T9_LEADER].active === false,
+     'registry ACTIVE ' + show(v) + ': the row is inactive and grants no role (it granted TRAINING_DIVISION)');
+  S.ACTIVE = T9_LEADER; S.EFFECTIVE = T9_LEADER; S.UI = true;
+  const g = requireActorV20_2_('ADVANCE TRAINEE');
+  const acc = S.SHEETS[TAB.ACCESS].g.slice(4).filter(r => r && r[0]);
+  ok(!g.ok && /^REFUSED : ADVANCE TRAINEE/.test(g.message) &&
+     S.SYSLOG.filter(l => l.kind === 'ACCESS REFUSED').length === 1 &&
+     acc.length === 1 && acc[0][2] === 'ADVANCE TRAINEE' && acc[0][5] === 'NO' && /held \[\]/.test(acc[0][9]),
+     'registry ACTIVE ' + show(v) + ': ADVANCE TRAINEE is refused and logged as refusals are (one 18 SYSTEM LOG row, one 93 ACCESS LOG row)');
+  roleWorld('Y', v);
+  ok(resolveAuthorizedActorV20_1_(T9_FTO).roles.length === 0,
+     '22 FTO ROSTER ACTIVE ' + show(v) + ': the roster FTO gets no FTO role (it was an FTO)');
+});
+roleWorld('No', 'No');
+ok(resolveAuthorizedActorV20_1_(T9_LEADER).roles.length === 0 && resolveAuthorizedActorV20_1_(T9_FTO).roles.length === 0,
+   '"No" is inactive on the registry (as before) and now on the 22 FTO ROSTER too (it was N only there)');
+['Y', '', 'Y\u200B', ' yes ', '\u00A0'].forEach(v => {
+  roleWorld(v, v);
+  ok(resolveAuthorizedActorV20_1_(T9_LEADER).roles.join() === 'TRAINING_DIVISION' && resolveAuthorizedActorV20_1_(T9_FTO).roles.join() === 'FTO',
+     'control: ACTIVE ' + show(v) + ' is active on both tabs (blank stays active)');
+});
+['N', 'n', 'No', 'NO', ' no '].forEach(v => ok(activeCellIsNoV20_8_(v), 'activeCellIsNoV20_8_(' + show(v) + ') is inactive'));
+[null, undefined, '', 'Y', 'Inactive', 'FALSE', 'Nope', 'N/A', 0].forEach(v =>
+  ok(!activeCellIsNoV20_8_(v), 'activeCellIsNoV20_8_(' + (v === undefined ? 'undefined' : show(v)) + ') is active (only N / No are inactive; owner question)'));
 
 F.done();

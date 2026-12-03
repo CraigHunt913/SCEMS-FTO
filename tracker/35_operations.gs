@@ -77,6 +77,33 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 }
 
 
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  release WRITE GUARD in decisionAlerts_. When a 01 TRAINEE MASTER row with
+ *  the trainee's cleaned name holds a PROGRAM STATUS that is in doubt (an
+ *  invisible character inside a word that reads closed: 'Clo'+U+200B+'sed';
+ *  masterStatusWriteHoldV20_8_), the release is HELD: nothing is written to
+ *  01 TRAINEE MASTER or to the Decision Queue item, one 18 SYSTEM LOG row
+ *  gives the reason (naming the row), and the Division Chief of Training, who
+ *  keeps the queue, is told what to correct. Returns true when held. The
+ *  filing stays on 16 DECISIONS RAW; nothing re-checks it when the cell is
+ *  retyped, so a new filing is needed. Key computation is not touched. */
+function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
+  var hold = masterStatusWriteHoldV20_8_(trainee);
+  if (!hold) return false;
+  systemLog_('WARN', 'RELEASE HELD : PROGRAM STATUS IN DOUBT',
+    trainee + ' | ' + filedBy + ' (' + role + ') | ' + itemType + ' "' + decision + '" | ' + hold.reason +
+    ' | nothing was written to ' + TAB.MASTER + ' or ' + TAB.QUEUE);
+  sendMail_(CONFIG.TCO_EMAIL,
+    'ACTION REQUIRED : Release Held : ' + trainee,
+    'A decision that releases or advances ' + trainee + ' was filed by ' + filedBy + ' (' + role + '): ' +
+    itemType + ', "' + decision + '".\n\nIt was NOT applied: ' + hold.reason + '\n\n' +
+    'Nothing was written to ' + TAB.MASTER + ' or to the Decision Queue item, which stays open. ' +
+    'The filing is kept on 16 DECISIONS RAW.\n\n' +
+    'Nothing re-checks the release when the cell is corrected: after PROGRAM STATUS is retyped, ' +
+    'the Advancement review must be filed again.');
+  return true;
+}
+
 /* ---- ported from zz (effective winner) ---- */
 /** Override. Same behaviour as before for EMT and Advanced EMT. A Paramedic
  *  Phase-4 release requires both the Division Chief of Training and the
@@ -179,6 +206,9 @@ function decisionAlerts_(v) {
     }
 
     if (rk.complete) {
+      // Round 8b cleanup (T8c): the write guard, here at the write and not in
+      // the key computation above (rk is unchanged).
+      if (releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
         // the closing decision is a key's own decision, never a non-qualifying one
@@ -306,6 +336,10 @@ function decisionAlerts_(v) {
   }
 
   // ---------- everything else, unchanged behaviour ----------
+  // Round 8b cleanup (T8c): an Approved / Released Advancement review closed
+  // here is a one-key release (EMT, AEMT) or an advancement: the write guard.
+  if (key === 'Advancement' && releaseKeyDecisionV20_8_(itemType, decision) &&
+      releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
   var closed = false;
   if (qRow > 0) {
     var q2 = S.getSheetByName(TAB.QUEUE);

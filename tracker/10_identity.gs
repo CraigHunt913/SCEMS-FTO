@@ -50,8 +50,10 @@ function loadRegistryV20_1_() {
       role: String(r[t.col['ROLE']] || '').trim(),
       // v20.8 (review8 F3): 'N' or 'No', any case, trimmed, is inactive. It
       // used to be 'N' only, so a row marked 'No' still granted its roles.
-      // A blank cell still reads as active, as before.
-      active: !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] || 'Y').trim())
+      // A blank cell still reads as active, as before. Round 8b cleanup (T9):
+      // read after the invisible characters are removed (activeCellIsNoV20_8_),
+      // so 'N' + U+200B is 'N' and grants no role.
+      active: !activeCellIsNoV20_8_(r[t.col['ACTIVE']])
     };
     out.rows.push(rec);
     out.byId[id] = rec;
@@ -66,6 +68,19 @@ function loadRegistryV20_1_() {
     if (rec.email) out.byEmail[rec.email] = rec;
   });
   return out;
+}
+
+/** Round 8b cleanup (T9; CONTRACT "Registry ACTIVE for roles"). True when an
+ *  ACTIVE cell reads N or No, in any case, once the invisible characters
+ *  U+200B-U+200D, U+2060, U+FEFF, U+00C2 and U+00AD are removed, U+00A0 is
+ *  read as a space and the text is trimmed. Everything else, a blank cell
+ *  included, is active. The one reading for every ACTIVE cell that grants a
+ *  role or names a person: loadRegistryV20_1_, the 22 FTO ROSTER reader
+ *  (rosterFtoRecordsV20_1_) and registryPersonIdForEmailV20_8_. Not the K2
+ *  Medical Director reading (blank / y / yes), which is stricter on purpose. */
+function activeCellIsNoV20_8_(v) {
+  return /^(n|no)$/i.test(String(v == null ? '' : v)
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
 }
 
 /* ---------------------------------------------------------------- *
@@ -196,7 +211,9 @@ function rosterFtoRecordsV20_1_() {
       trainsEmt: String(r[t.col['TRAINS EMT']] || '').trim().toUpperCase() === 'Y',
       trainsAemt: String(r[t.col['TRAINS AEMT']] || '').trim().toUpperCase() === 'Y',
       trainsPmd: String(r[t.col['TRAINS PARAMEDIC']] || '').trim().toUpperCase() === 'Y',
-      active: String(r[t.col['ACTIVE']] || 'Y').trim().toUpperCase() !== 'N',
+      // Round 8b cleanup (T9): the registry's reading (activeCellIsNoV20_8_).
+      // It was 'N' only, as written: 'No' or 'N' + U+200B kept the FTO role.
+      active: !activeCellIsNoV20_8_(r[t.col['ACTIVE']]),
       email: t.col['EMAIL'] !== undefined ? String(r[t.col['EMAIL']] || '').trim().toLowerCase() : '',
       employeeId: t.col['EMPLOYEE ID'] !== undefined ? String(r[t.col['EMPLOYEE ID']] || '').trim() : ''
     });
@@ -313,11 +330,28 @@ function statusHidesInactiveV20_8_(status) {
     .replace(/\u00A0/g, ' '));
 }
 
-/** The refusal reason for rows whose status hides an inactive word. */
-function hiddenStatusReasonV20_8_(rows) {
-  return 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
+/** The refusal reason for rows whose status hides an inactive word. `single`:
+ *  the name is on one master row only, so it is not called ambiguous. */
+function hiddenStatusReasonV20_8_(rows, single) {
+  return (single ? '' : 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and ') +
+    'PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
     rows.map(function (x) { return x.row; }).join(', ') + ' holds an invisible character inside a word that ' +
     'reads closed or cleared, so it cannot be told whether that row is active. Retype that cell, then try again.';
+}
+
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  WRITE GUARD for release, close and advance: null when they may write, or
+ *  { rows, reason } when a 01 TRAINEE MASTER row with this cleaned name (the
+ *  row they would write, or another row of the name) is in doubt
+ *  (statusHidesInactiveV20_8_). Only the writers call it: key computation
+ *  (releaseKeysV20_8_, traineeRecordV19_, rule K1) never does, and still reads
+ *  PROGRAM STATUS as the cell reads. READ-ONLY. */
+function masterStatusWriteHoldV20_8_(name) {
+  var norm = normalizeNameV20_1_(name);
+  if (!norm) return null;
+  var mine = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
+  var doubt = mine.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
+  return doubt.length ? { rows: doubt, reason: hiddenStatusReasonV20_8_(doubt, mine.length === 1) } : null;
 }
 
 /** Resolves an FTO by display name against the roster. */

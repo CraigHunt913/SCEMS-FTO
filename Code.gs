@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build e16f5f8e
+ * Build 1a64b719
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1902,8 +1902,10 @@ function loadRegistryV20_1_() {
       role: String(r[t.col['ROLE']] || '').trim(),
       // v20.8 (review8 F3): 'N' or 'No', any case, trimmed, is inactive. It
       // used to be 'N' only, so a row marked 'No' still granted its roles.
-      // A blank cell still reads as active, as before.
-      active: !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] || 'Y').trim())
+      // A blank cell still reads as active, as before. Round 8b cleanup (T9):
+      // read after the invisible characters are removed (activeCellIsNoV20_8_),
+      // so 'N' + U+200B is 'N' and grants no role.
+      active: !activeCellIsNoV20_8_(r[t.col['ACTIVE']])
     };
     out.rows.push(rec);
     out.byId[id] = rec;
@@ -1918,6 +1920,19 @@ function loadRegistryV20_1_() {
     if (rec.email) out.byEmail[rec.email] = rec;
   });
   return out;
+}
+
+/** Round 8b cleanup (T9; CONTRACT "Registry ACTIVE for roles"). True when an
+ *  ACTIVE cell reads N or No, in any case, once the invisible characters
+ *  U+200B-U+200D, U+2060, U+FEFF, U+00C2 and U+00AD are removed, U+00A0 is
+ *  read as a space and the text is trimmed. Everything else, a blank cell
+ *  included, is active. The one reading for every ACTIVE cell that grants a
+ *  role or names a person: loadRegistryV20_1_, the 22 FTO ROSTER reader
+ *  (rosterFtoRecordsV20_1_) and registryPersonIdForEmailV20_8_. Not the K2
+ *  Medical Director reading (blank / y / yes), which is stricter on purpose. */
+function activeCellIsNoV20_8_(v) {
+  return /^(n|no)$/i.test(String(v == null ? '' : v)
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
 }
 
 /* ---------------------------------------------------------------- *
@@ -2048,7 +2063,9 @@ function rosterFtoRecordsV20_1_() {
       trainsEmt: String(r[t.col['TRAINS EMT']] || '').trim().toUpperCase() === 'Y',
       trainsAemt: String(r[t.col['TRAINS AEMT']] || '').trim().toUpperCase() === 'Y',
       trainsPmd: String(r[t.col['TRAINS PARAMEDIC']] || '').trim().toUpperCase() === 'Y',
-      active: String(r[t.col['ACTIVE']] || 'Y').trim().toUpperCase() !== 'N',
+      // Round 8b cleanup (T9): the registry's reading (activeCellIsNoV20_8_).
+      // It was 'N' only, as written: 'No' or 'N' + U+200B kept the FTO role.
+      active: !activeCellIsNoV20_8_(r[t.col['ACTIVE']]),
       email: t.col['EMAIL'] !== undefined ? String(r[t.col['EMAIL']] || '').trim().toLowerCase() : '',
       employeeId: t.col['EMPLOYEE ID'] !== undefined ? String(r[t.col['EMPLOYEE ID']] || '').trim() : ''
     });
@@ -2165,11 +2182,28 @@ function statusHidesInactiveV20_8_(status) {
     .replace(/\u00A0/g, ' '));
 }
 
-/** The refusal reason for rows whose status hides an inactive word. */
-function hiddenStatusReasonV20_8_(rows) {
-  return 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
+/** The refusal reason for rows whose status hides an inactive word. `single`:
+ *  the name is on one master row only, so it is not called ambiguous. */
+function hiddenStatusReasonV20_8_(rows, single) {
+  return (single ? '' : 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and ') +
+    'PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
     rows.map(function (x) { return x.row; }).join(', ') + ' holds an invisible character inside a word that ' +
     'reads closed or cleared, so it cannot be told whether that row is active. Retype that cell, then try again.';
+}
+
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  WRITE GUARD for release, close and advance: null when they may write, or
+ *  { rows, reason } when a 01 TRAINEE MASTER row with this cleaned name (the
+ *  row they would write, or another row of the name) is in doubt
+ *  (statusHidesInactiveV20_8_). Only the writers call it: key computation
+ *  (releaseKeysV20_8_, traineeRecordV19_, rule K1) never does, and still reads
+ *  PROGRAM STATUS as the cell reads. READ-ONLY. */
+function masterStatusWriteHoldV20_8_(name) {
+  var norm = normalizeNameV20_1_(name);
+  if (!norm) return null;
+  var mine = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
+  var doubt = mine.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
+  return doubt.length ? { rows: doubt, reason: hiddenStatusReasonV20_8_(doubt, mine.length === 1) } : null;
 }
 
 /** Resolves an FTO by display name against the roster. */
@@ -4138,6 +4172,33 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 }
 
 
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  release WRITE GUARD in decisionAlerts_. When a 01 TRAINEE MASTER row with
+ *  the trainee's cleaned name holds a PROGRAM STATUS that is in doubt (an
+ *  invisible character inside a word that reads closed: 'Clo'+U+200B+'sed';
+ *  masterStatusWriteHoldV20_8_), the release is HELD: nothing is written to
+ *  01 TRAINEE MASTER or to the Decision Queue item, one 18 SYSTEM LOG row
+ *  gives the reason (naming the row), and the Division Chief of Training, who
+ *  keeps the queue, is told what to correct. Returns true when held. The
+ *  filing stays on 16 DECISIONS RAW; nothing re-checks it when the cell is
+ *  retyped, so a new filing is needed. Key computation is not touched. */
+function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
+  var hold = masterStatusWriteHoldV20_8_(trainee);
+  if (!hold) return false;
+  systemLog_('WARN', 'RELEASE HELD : PROGRAM STATUS IN DOUBT',
+    trainee + ' | ' + filedBy + ' (' + role + ') | ' + itemType + ' "' + decision + '" | ' + hold.reason +
+    ' | nothing was written to ' + TAB.MASTER + ' or ' + TAB.QUEUE);
+  sendMail_(CONFIG.TCO_EMAIL,
+    'ACTION REQUIRED : Release Held : ' + trainee,
+    'A decision that releases or advances ' + trainee + ' was filed by ' + filedBy + ' (' + role + '): ' +
+    itemType + ', "' + decision + '".\n\nIt was NOT applied: ' + hold.reason + '\n\n' +
+    'Nothing was written to ' + TAB.MASTER + ' or to the Decision Queue item, which stays open. ' +
+    'The filing is kept on 16 DECISIONS RAW.\n\n' +
+    'Nothing re-checks the release when the cell is corrected: after PROGRAM STATUS is retyped, ' +
+    'the Advancement review must be filed again.');
+  return true;
+}
+
 /* ---- ported from zz (effective winner) ---- */
 /** Override. Same behaviour as before for EMT and Advanced EMT. A Paramedic
  *  Phase-4 release requires both the Division Chief of Training and the
@@ -4240,6 +4301,9 @@ function decisionAlerts_(v) {
     }
 
     if (rk.complete) {
+      // Round 8b cleanup (T8c): the write guard, here at the write and not in
+      // the key computation above (rk is unchanged).
+      if (releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
         // the closing decision is a key's own decision, never a non-qualifying one
@@ -4367,6 +4431,10 @@ function decisionAlerts_(v) {
   }
 
   // ---------- everything else, unchanged behaviour ----------
+  // Round 8b cleanup (T8c): an Approved / Released Advancement review closed
+  // here is a one-key release (EMT, AEMT) or an advancement: the write guard.
+  if (key === 'Advancement' && releaseKeyDecisionV20_8_(itemType, decision) &&
+      releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
   var closed = false;
   if (qRow > 0) {
     var q2 = S.getSheetByName(TAB.QUEUE);
@@ -8373,7 +8441,8 @@ function onSheetEdit(e) {
  *  applies (the registry's active test, which grants roles): a row is
  *  inactive when its ACTIVE cell is N or No in any case, read after the
  *  invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
- *  removed, U+00A0 is read as a space and the text is trimmed; a blank cell,
+ *  removed, U+00A0 is read as a space and the text is trimmed
+ *  (activeCellIsNoV20_8_, which loadRegistryV20_1_ uses too); a blank cell,
  *  or no ACTIVE column, is Y. (Round 8b cleanup T8a: it read only 'N' as
  *  inactive, so a row marked 'No' still counted here.) The K2 Medical
  *  Director reading (blank / y / yes) is a different, stricter rule and is
@@ -8388,9 +8457,7 @@ function registryPersonIdForEmailV20_8_(email) {
   if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
-    return t.col['ACTIVE'] === undefined ||
-      !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']])
-        .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
+    return t.col['ACTIVE'] === undefined || !activeCellIsNoV20_8_(r[t.col['ACTIVE']]);
   });
   return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
 }
@@ -8752,6 +8819,13 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
       throw new Error('Advancement not applied: trainee did not resolve (' + resolved.reason + ').');
     }
     var rec = resolved.record;
+    // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
+    // row or another row of the name (a single row included) writes nothing.
+    var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+    if (hold8) {
+      systemLog_('WARN', 'ADVANCEMENT HELD : PROGRAM STATUS IN DOUBT', rec.name + ' | ' + hold8.reason);
+      throw new Error('Advancement not applied: ' + hold8.reason);
+    }
     if (rec.closed) throw new Error('Advancement not applied: trainee is closed/released.');
     var i = PHASES_V20_1.indexOf(rec.phase);
     if (i < 0) throw new Error('Advancement not applied: current phase "' + rec.phase + '" is not a known phase.');
@@ -8807,6 +8881,14 @@ function closeTraineeV20_1() {
   if (!resolved.ok || !resolved.record) {
     ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
       (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
+    return;
+  }
+  // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
+  // row or another row of the name (a single row included) writes nothing.
+  var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
+  if (hold8) {
+    systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
+    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
     return;
   }
   var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
@@ -17874,4 +17956,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'e16f5f8e';
+var SCEMS_BUILD = '1a64b719';
