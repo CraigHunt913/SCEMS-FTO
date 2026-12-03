@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 657beff9
+ * Build a75a7af0
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -5133,6 +5133,17 @@ function trackerCleanNameV1_(s) {
     .replace(/\s+/g, ' ').trim();
 }
 
+/** Joint review PJ26: a drill row's name, as the tracker's
+ *  activeTraineesV20_1_ tells it in LIVE mode: the cleaned spelling starts
+ *  with 'EXAMPLE' or with TRACKER_TEST_PREFIX_V1 (both case-sensitive). The
+ *  tracker never offers EXAMPLE rows on its forms, and offers ZZ TEST rows
+ *  only in its TEST mode, which this portal cannot read (as for the kept
+ *  list, it is taken as LIVE). */
+function trackerDrillNameV1_(name) {
+  var n = trackerCleanNameV1_(name);
+  return n.indexOf('EXAMPLE') === 0 || n.indexOf(TRACKER_TEST_PREFIX_V1) === 0;
+}
+
 /** A header lookup built from a header row as the tracker's readTableV20_1_
  *  builds it: each header upper-cased (of two equal headers, the later one
  *  wins), then a renamed header answering to its canonical name when no
@@ -5215,7 +5226,10 @@ function syncRegisteredFormChoicesV1_() {
   var all, active;
   try {
     all = traineesV1_();
-    active = all.filter(function (t) { return !t.closed; });
+    // Joint review PJ26 (review of PJ18, F2): no drill row (EXAMPLE, or ZZ
+    // TEST) on the production forms, from this book or another listed one,
+    // as the tracker's own sync leaves them off in LIVE.
+    active = all.filter(function (t) { return !t.closed && !trackerDrillNameV1_(t.name); });
   } catch (e) {
     out.why = String(e.message || e);
     return out;
@@ -19401,7 +19415,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '657beff9';
+var PORTAL_BUILD = 'a75a7af0';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

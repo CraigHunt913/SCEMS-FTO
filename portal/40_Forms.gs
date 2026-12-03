@@ -459,6 +459,17 @@ function trackerCleanNameV1_(s) {
     .replace(/\s+/g, ' ').trim();
 }
 
+/** Joint review PJ26: a drill row's name, as the tracker's
+ *  activeTraineesV20_1_ tells it in LIVE mode: the cleaned spelling starts
+ *  with 'EXAMPLE' or with TRACKER_TEST_PREFIX_V1 (both case-sensitive). The
+ *  tracker never offers EXAMPLE rows on its forms, and offers ZZ TEST rows
+ *  only in its TEST mode, which this portal cannot read (as for the kept
+ *  list, it is taken as LIVE). */
+function trackerDrillNameV1_(name) {
+  var n = trackerCleanNameV1_(name);
+  return n.indexOf('EXAMPLE') === 0 || n.indexOf(TRACKER_TEST_PREFIX_V1) === 0;
+}
+
 /** A header lookup built from a header row as the tracker's readTableV20_1_
  *  builds it: each header upper-cased (of two equal headers, the later one
  *  wins), then a renamed header answering to its canonical name when no
@@ -541,7 +552,10 @@ function syncRegisteredFormChoicesV1_() {
   var all, active;
   try {
     all = traineesV1_();
-    active = all.filter(function (t) { return !t.closed; });
+    // Joint review PJ26 (review of PJ18, F2): no drill row (EXAMPLE, or ZZ
+    // TEST) on the production forms, from this book or another listed one,
+    // as the tracker's own sync leaves them off in LIVE.
+    active = all.filter(function (t) { return !t.closed && !trackerDrillNameV1_(t.name); });
   } catch (e) {
     out.why = String(e.message || e);
     return out;

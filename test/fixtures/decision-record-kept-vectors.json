@@ -1,6 +1,7 @@
 {
  "about": "Joint review PJ18. Synthetic worlds (01 TRAINEE MASTER, 17 TRAINEE ARCHIVE and 12 DECISION QUEUE, each grid from its header row, which sits on row 4) and, for each, what the tracker returns in its own LIVE and TEST delivery modes: kept is decisionRecordKeptNamesV20_8_(active), active being activeTraineesV20_1_ names; decisionRecord is the Training Decision Record Trainee list that refreshDropdownsV20_8_ writes. Recorded by test/tracker-decision-record-kept.js from the tracker at fix8/post3b b5b4f20 (round 4 TR23; the same functions at integrate/p3b-final d68c021). syncComparable: the world has no active EXAMPLE or ZZ TEST row, so the portal sync's whole list can be compared too. Synthetic names only.",
  "aboutPJ25": "Joint review PJ25. The first three worlds (status-blank-set-status-beside-program-status, status-header-two-spaces, status-header-no-break-space) were recorded by test/tracker-decision-record-kept.js from the tracker at integrate/p3b-final 75b1a7a (Code.gs build 64a576f4). In them this portal and the tracker read a master's status differently, so their active lists differ in general and syncComparable is false. syncShows names a closed trainee with an open clinical item that the sync must still offer, once; syncLeavesOff a name it must not offer. Synthetic names only.",
+ "aboutPJ26": "Joint review PJ26. Two worlds added after PJ25's three (test-mode-drill, drill-names-case-and-hidden), recorded the same way, from the tracker at integrate/p3b-final 75b1a7a (Code.gs build 64a576f4). The portal sync now leaves drill rows (EXAMPLE, or ZZ TEST, told by the cleaned spelling, case-sensitive) off its own list as the tracker does in LIVE, so these worlds have active ZZ TEST or EXAMPLE rows and are still syncComparable. Synthetic names only.",
  "worlds": [
   {
    "id": "status-blank-set-status-beside-program-status",
@@ -320,6 +321,275 @@
      "decisionRecord": [
       "Syn NB Cleared",
       "Syn Plain Active"
+     ]
+    }
+   }
+  },
+  {
+   "id": "test-mode-drill",
+   "syncComparable": true,
+   "what": "a ZZ TEST row active and one closed with an open clinical item: in LIVE the tracker offers neither, in TEST it offers the active one and keeps the closed one (joint review PJ26; the reviewer's world)",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Plain Active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "ZZ TEST Drill Closed",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "ZZ TEST Drill Active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "ZZ TEST Drill Closed",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn Plain Active"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "ZZ TEST Drill Closed"
+     ],
+     "decisionRecord": [
+      "Syn Plain Active",
+      "ZZ TEST Drill Active",
+      "ZZ TEST Drill Closed"
+     ]
+    }
+   }
+  },
+  {
+   "id": "drill-names-case-and-hidden",
+   "syncComparable": true,
+   "what": "active drill rows told by the cleaned spelling, case-sensitive: EXAMPLE behind a zero-width space, ZZ TEST behind spaces and with two spaces inside are drill rows; Example and zz test in other cases are not (joint review PJ26)",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Example Lower Active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "zz test lower active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "\u200bEXAMPLE HIDDEN",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "  ZZ TEST Padded",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "ZZ  TEST Double",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "EXAMPLE CLOSED",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [],
+     "decisionRecord": [
+      "Example Lower Active",
+      "Syn Trainee Alpha",
+      "zz test lower active"
+     ]
+    },
+    "TEST": {
+     "kept": [],
+     "decisionRecord": [
+      "Example Lower Active",
+      "Syn Trainee Alpha",
+      "ZZ TEST Double",
+      "ZZ TEST Padded",
+      "zz test lower active"
      ]
     }
    }
