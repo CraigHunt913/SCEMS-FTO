@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 153225aa
+ * Build 615507e8
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -10450,8 +10450,10 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   // v20.8 (round 6 TR34): every write to the queue's rows here holds the script
   // lock (the single writer takes its own for each row it records).
   // round 6b TR41: when that lock is busy nothing is written, and the run ends
-  // with its summary and its 18 row, as it does when a row fails.
+  // with its summary and its 18 row, as it does when a row fails. Round 6c
+  // TR49: any other error is passed on (REQUEST IDs may already be written).
   try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    if (!/Could not obtain the script lock/.test(String(eI))) throw eI;
     var busy = 'STRANDED DECISION MIGRATION\n\nNothing recorded: ' + eI + ' (nothing written). Run this again in a minute.';
     systemLog_('WARN', 'STRANDED DECISIONS MIGRATED', '0 processed, 0 skipped | ' + eI);
     Logger.log(busy);
@@ -17674,6 +17676,7 @@ function phantomRowsV20_1_() {
     if ((idx.byPair[pairKey] || []).some(function (a) { return a.decision === decision; })) return;
     out.push({
       row: t.firstDataRow + i,
+      requestId: requestId,   // round 6c TR49
       trainee: trainee,
       skill: String(r[t.col['SKILL']] || '').slice(0, 35),
       decision: decision,
@@ -17745,15 +17748,40 @@ function fixPhantomsNowV20_1(confirmToken) {
   var recordResult = applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED');
   var after = phantomRowsV20_1_();
   var stillOpen = list.length - (list.filter(function (p) { return p.complete; }).length);
+  // round 6c TR49: a complete row it reopened that the stranded run did not
+  // record (its lock was busy, or the row failed) is OPEN now, so it is no
+  // longer a phantom and running this again finds nothing; say what records it.
+  var notRecorded = reopenedNotRecordedV20_8_(list);
   var msg = 'PHANTOM REPAIR COMPLETE\n\nReopened : ' + reopened +
     '\nStill needing details from you (left OPEN on tab 20) : ' + stillOpen +
     '\nPhantoms remaining after repair : ' + after.length +
+    (notRecorded ? '\nReopened but not recorded: ' + notRecorded +
+      '. Run applyStrandedDecisionsV20_1("RECORD STRANDED", "INCLUDE CLOSED") to record them.' : '') +
     '\n\n' + recordResult +
     '\n\nRun reconcileDecisionsV20() to confirm PHANTOM : 0.';
   try { refreshHomeNowV20_1_(); } catch (eH) {}
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
+}
+
+/** v20.8 (round 6c TR49). READ-ONLY. How many of the phantom rows `list`
+ *  (phantomRowsV20_1_, read when they were reopened) had all their details and
+ *  are still OPEN on tab 20 with no record on 21 of that REQUEST ID and
+ *  decision: reopened, then not recorded by the stranded run. */
+function reopenedNotRecordedV20_8_(list) {
+  try {
+    var t = queueTableV20_1_(), idx = signoffIndexV20_1_();
+    if (!t.ok || !idx.ok || t.col['REQUEST ID'] === undefined) return 0;
+    var open = {};
+    t.rows.forEach(function (r) {
+      if (String(r[t.col['RECORD STATUS']] || '').trim() === 'OPEN') open[String(r[t.col['REQUEST ID']] || '').trim()] = true;
+    });
+    return list.filter(function (p) {
+      return p.complete && p.requestId && open[p.requestId] &&
+        !(idx.byRequestId[p.requestId] || []).some(function (a) { return a.decision === p.decision; });
+    }).length;
+  } catch (e) { return 0; }
 }
 
 /** One-click runner for the phantom repair (token baked in). */
@@ -20335,4 +20363,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '153225aa';
+var SCEMS_BUILD = '615507e8';

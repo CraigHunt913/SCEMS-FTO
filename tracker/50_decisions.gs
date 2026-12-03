@@ -1250,8 +1250,10 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   // v20.8 (round 6 TR34): every write to the queue's rows here holds the script
   // lock (the single writer takes its own for each row it records).
   // round 6b TR41: when that lock is busy nothing is written, and the run ends
-  // with its summary and its 18 row, as it does when a row fails.
+  // with its summary and its 18 row, as it does when a row fails. Round 6c
+  // TR49: any other error is passed on (REQUEST IDs may already be written).
   try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    if (!/Could not obtain the script lock/.test(String(eI))) throw eI;
     var busy = 'STRANDED DECISION MIGRATION\n\nNothing recorded: ' + eI + ' (nothing written). Run this again in a minute.';
     systemLog_('WARN', 'STRANDED DECISIONS MIGRATED', '0 processed, 0 skipped | ' + eI);
     Logger.log(busy);

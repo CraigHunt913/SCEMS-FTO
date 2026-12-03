@@ -34,6 +34,7 @@ function phantomRowsV20_1_() {
     if ((idx.byPair[pairKey] || []).some(function (a) { return a.decision === decision; })) return;
     out.push({
       row: t.firstDataRow + i,
+      requestId: requestId,   // round 6c TR49
       trainee: trainee,
       skill: String(r[t.col['SKILL']] || '').slice(0, 35),
       decision: decision,
@@ -105,15 +106,40 @@ function fixPhantomsNowV20_1(confirmToken) {
   var recordResult = applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED');
   var after = phantomRowsV20_1_();
   var stillOpen = list.length - (list.filter(function (p) { return p.complete; }).length);
+  // round 6c TR49: a complete row it reopened that the stranded run did not
+  // record (its lock was busy, or the row failed) is OPEN now, so it is no
+  // longer a phantom and running this again finds nothing; say what records it.
+  var notRecorded = reopenedNotRecordedV20_8_(list);
   var msg = 'PHANTOM REPAIR COMPLETE\n\nReopened : ' + reopened +
     '\nStill needing details from you (left OPEN on tab 20) : ' + stillOpen +
     '\nPhantoms remaining after repair : ' + after.length +
+    (notRecorded ? '\nReopened but not recorded: ' + notRecorded +
+      '. Run applyStrandedDecisionsV20_1("RECORD STRANDED", "INCLUDE CLOSED") to record them.' : '') +
     '\n\n' + recordResult +
     '\n\nRun reconcileDecisionsV20() to confirm PHANTOM : 0.';
   try { refreshHomeNowV20_1_(); } catch (eH) {}
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
+}
+
+/** v20.8 (round 6c TR49). READ-ONLY. How many of the phantom rows `list`
+ *  (phantomRowsV20_1_, read when they were reopened) had all their details and
+ *  are still OPEN on tab 20 with no record on 21 of that REQUEST ID and
+ *  decision: reopened, then not recorded by the stranded run. */
+function reopenedNotRecordedV20_8_(list) {
+  try {
+    var t = queueTableV20_1_(), idx = signoffIndexV20_1_();
+    if (!t.ok || !idx.ok || t.col['REQUEST ID'] === undefined) return 0;
+    var open = {};
+    t.rows.forEach(function (r) {
+      if (String(r[t.col['RECORD STATUS']] || '').trim() === 'OPEN') open[String(r[t.col['REQUEST ID']] || '').trim()] = true;
+    });
+    return list.filter(function (p) {
+      return p.complete && p.requestId && open[p.requestId] &&
+        !(idx.byRequestId[p.requestId] || []).some(function (a) { return a.decision === p.decision; });
+    }).length;
+  } catch (e) { return 0; }
 }
 
 /** One-click runner for the phantom repair (token baked in). */

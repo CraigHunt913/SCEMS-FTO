@@ -328,4 +328,52 @@ const saidUi46 = said => { const u = SpreadsheetApp.getUi;
      'TR46 ' + name + ' with a busy REQUEST ID lock: "' + said[0] + '" and nothing written (before TR46 the raw lock error was thrown)' + (err ? ' -- ' + err : ''));
 });
 
+section('TR49 fixPhantoms names the step that records what it reopened; the stranded run passes on errors other than a busy lock');
+// ================================================================= //
+// Round 6c (RV41-L1, RV41-N1). From fixPhantomsNowV20_1, a busy REQUEST ID lock at the start of the stranded run (or a
+// failed row) left the reopened rows OPEN with their drafts and no record on 21, while the stranded text said "Run this
+// again in a minute": running fixPhantoms again finds no phantom (an OPEN row is not one). The repair now counts them
+// and names applyStrandedDecisionsV20_1. The catch at the start of the stranded run also took every error for a busy
+// lock and said "(nothing written)"; anything else is now passed on, as the TR46 catches do.
+const NOTREC49 = n => 'Reopened but not recorded: ' + n + '. Run applyStrandedDecisionsV20_1("RECORD STRANDED", "INCLUDE CLOSED") to record them.';
+{
+  world(); HELD = false;
+  // row 7 (Syn Amy, OPEN) has no REQUEST ID, so the stranded run asks for the REQUEST ID lock; two RETURNED rows whose
+  // "Return for more evidence" has no record on 21 are the phantoms
+  const q = S.SHEETS[Q].g;
+  q.push(queueRow({ 'TRAINEE': 'Syn Bob', 'RECORD STATUS': 'RETURNED', 'REQUEST ID': 'REQ-PHA' }));
+  drafted(q[q.length - 1], 'Synthetic: phantom reason A'); q[q.length - 1][qc('DECISION')] = 'Return for more evidence';
+  q.push(queueRow({ 'TRAINEE': 'Syn Cal', 'RECORD STATUS': 'RETURNED', 'REQUEST ID': 'REQ-PHB' }));
+  drafted(q[q.length - 1], 'Synthetic: phantom reason B'); q[q.length - 1][qc('DECISION')] = 'Return for more evidence';
+  const undo = busyOnce41('queueRequestIds');
+  let out = '', err = '';
+  try { out = String(fixPhantomsNowV20_1('FIX PHANTOMS')); } catch (e) { err = String(e); } finally { undo(); }
+  const again = String(fixPhantomsNowV20_1('FIX PHANTOMS'));
+  ok(err === '' && /^PHANTOM REPAIR COMPLETE\n\nReopened : 2\n/.test(out) && out.indexOf('\n' + NOTREC49(2) + '\n') > 0 &&
+     out.indexOf('Nothing recorded: ' + BUSY41('queueRequestIds')) > 0 && rows21of41().length === 0 &&
+     again === 'No phantoms to fix. The queue and the sign-off log agree.',
+     'TR49: the REQUEST ID lock is busy when fixPhantoms reaches the stranded run: it says 2 reopened rows were not recorded and names the call that records them (running it again finds nothing to fix)' + (err ? ' -- ' + err : ''));
+  const rec = String(applyStrandedDecisionsV20_1('RECORD STRANDED', 'INCLUDE CLOSED'));
+  ok(/Recorded SD-.*Syn Bob/.test(rec) && /Recorded SD-.*Syn Cal/.test(rec) && rows21of41().length === 2,
+     'TR49: that call then records both reopened rows');
+}
+{ // the same repair with nothing busy: no such line
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  q.push(queueRow({ 'TRAINEE': 'Syn Bob', 'RECORD STATUS': 'RETURNED', 'REQUEST ID': 'REQ-PHA' }));
+  drafted(q[q.length - 1], 'Synthetic: phantom reason A');
+  const out = String(fixPhantomsNowV20_1('FIX PHANTOMS'));
+  ok(/Recorded SD-.*Syn Bob/.test(out) && out.indexOf('Reopened but not recorded') < 0, 'TR49 control: every reopened row recorded, no "Reopened but not recorded" line');
+}
+{ // RV41-N1: an error other than a busy lock while the REQUEST IDs are written is passed on, not called "(nothing written)"
+  world(); HELD = false;
+  const real = ensureQueueRequestIdsLockedV20_8_;
+  ensureQueueRequestIdsLockedV20_8_ = () => { throw new Error('Synthetic: Service Spreadsheets failed while accessing document'); };
+  let out = '', err = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } catch (e) { err = String(e); } finally { ensureQueueRequestIdsLockedV20_8_ = real; }
+  ok(err === 'Error: Synthetic: Service Spreadsheets failed while accessing document' && out === '' &&
+     !S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED'),
+     'TR49: another error at the start of the stranded run is thrown, as in workMyQueueV20_1 (before TR49 it was reported as a busy lock, "(nothing written)")' + (out ? ' -- ' + out.slice(0, 80) : ''));
+}
+
 F.done();
