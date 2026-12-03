@@ -1,25 +1,32 @@
-// SCEMS Portal - cleanup P9 (Phase 3 finding P3-O1). The portal's evidence
-// count (evidenceCountsForSkillV1_, used by "Sync matrix from evidence") is
-// the tracker's: the matrix rebuild (computeSkillMatrixV20_8_,
-// tracker/40_skills.gs) counts a 19 SKILL EVIDENCE LOG row only when its
-// VALIDATION RESULT is 'ACCEPTED'. Synthetic people only.
+// SCEMS Portal - cleanup P9 (Phase 3 finding P3-O1) and P10. The portal's
+// evidence count (evidenceCountsForSkillV1_, used by "Sync matrix from
+// evidence") is the tracker's: the matrix rebuild (computeSkillMatrixV20_8_,
+// tracker/40_skills.gs) reads 19 SKILL EVIDENCE LOG this way. Synthetic
+// people only.
 //
-//   E1  a row counts only when VALIDATION RESULT, trimmed, is exactly
-//       'ACCEPTED': a blank result, 'LEGACY IMPORT ...', 'REJECTED : ...',
-//       'accepted' and 'ACCEPTED (late)' count toward nothing. With no
-//       VALIDATION RESULT column the counts are unknown (null), as with no
-//       TRAINEE column. A LEGACY IMPORT row gives the STAGE only when no
-//       accepted successful row does (the tracker's rule); it never raises a
-//       count.
-//   E2  "Sync matrix from evidence": with no VALIDATION RESULT column it
-//       writes nothing (no counts, no queue rows) and says why; it never
-//       reports "nothing needed". A row whose counts rest only on rows the
-//       tracker does not count is left as it is and the sync says so. A row
-//       with ACCEPTED rows is recounted from those rows only.
-//   E3  parity with the tracker's rebuild on the staging fixture: for every
-//       (trainee, skill) row the tracker's computeSkillMatrixV20_8_ writes
-//       from the staging book, the portal's counts and stage are the same.
-//       The tracker runs in a child process (test/tracker-fakes.js + Code.gs).
+//   E1  P9: a row counts only when VALIDATION RESULT is exactly 'ACCEPTED':
+//       a blank result, 'LEGACY IMPORT ...', 'REJECTED : ...', 'accepted',
+//       'ACCEPTED (late)' and ' ACCEPTED ' count toward nothing. Without a
+//       column the count reads (TRAINEE, SKILL ID, SHIFT DATE, FTO, STAGE,
+//       OUTCOME, VALIDATION RESULT) the counts are unknown (null). A LEGACY
+//       IMPORT row gives the STAGE only when no accepted successful row does;
+//       it never raises a count.
+//   E2  P10: successful needs OUTCOME exactly 'Successful' and STAGE exactly
+//       'P' or 'I' (a blank OUTCOME or STAGE does not count); rows are keyed
+//       on the cleaned trainee name (or the registry name for a PERSON ID)
+//       and the SKILL ID, never on the skill name; distinct dates are SHIFT
+//       DATE days, distinct FTOs the FTO cells as written; LAST DATE is the
+//       latest accepted row's SHIFT DATE (any outcome), else the latest LEGACY
+//       IMPORT row's.
+//   E3  "Sync matrix from evidence": a missing column writes nothing (no
+//       counts, no queue rows) and says why; ACCEPTED rows recount a row; a
+//       row whose counts rest only on rows the tracker does not count is left
+//       as it is and the sync says so.
+//   E4  parity with the tracker's rebuild on the staging fixture plus rows
+//       for every difference above: for every (trainee, skill) row
+//       computeSkillMatrixV20_8_ writes, the portal's successful,
+//       independent, dates, FTOs, stage and last date are the tracker's. The
+//       tracker runs in a child process (test/tracker-fakes.js + Code.gs).
 //
 // Runs the real portal sources in the staging emulator (staging/core).
 //
@@ -42,12 +49,13 @@ if (process.argv.includes('--tracker')) {
   F.prodTab(TAB.MASTER, input.master);
   F.prodTab('15 SKILL CATALOG', input.catalog);
   F.prodTab('19 SKILL EVIDENCE LOG', input.evidence);
+  F.prodTab('90 PERSON REGISTRY', input.registry);
   F.prodTab('21 SKILL SIGN-OFF LOG', []);
   F.prodTab('20 SKILL VALIDATION QUEUE', []);
   const m = F.tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, []);
   m.g[1] = []; m.g[1][22] = '';
   const out = computeSkillMatrixV20_8_().output.map(r => ({ trainee: String(r[0]), skill: String(r[1]), stage: String(r[2]),
-    skillId: String(r[9]), successful: r[10], independent: r[11], distinctDates: r[12], distinctFtos: r[13] }));
+    lastDate: r[3], skillId: String(r[9]), successful: r[10], independent: r[11], distinctDates: r[12], distinctFtos: r[13] }));
   process.stdout.write(JSON.stringify(out));
   process.exit(0);
 }
@@ -78,7 +86,19 @@ function tryRun(rt, fn, args) {
   return { value: r.error ? null : r.result, error: r.error ? String(r.error.message || r.error) : '' };
 }
 const day = n => new Date(T0 - n * 86400000);
+const iso = v => (v === '' || v == null ? '' : (isNaN(new Date(v).getTime()) ? String(v) : new Date(v).toISOString()));
 
+/* The live log's columns, as the staging fixture lays them out. */
+const H = ['TIMESTAMP', 'SHIFT DATE', 'TRAINEE', 'FTO', 'SKILL', 'SKILL ID', 'STAGE', 'OUTCOME', 'NOTE', 'SOURCE RESPONSE ID',
+  'VALIDATION RESULT'];
+let seq = 0;
+/** One evidence row by header: Jamie Rivers / Intubation / SK-2 unless `o` says otherwise. */
+function row(headers, d, fto, stage, outcome, result, o) {
+  const v = Object.assign({ 'TIMESTAMP': day(d), 'SHIFT DATE': day(d), 'TRAINEE': 'Jamie Rivers', 'FTO': fto, 'SKILL': 'Intubation',
+    'SKILL ID': 'SK-2', 'STAGE': stage, 'OUTCOME': outcome, 'NOTE': 'Synthetic.', 'SOURCE RESPONSE ID': 'R-' + (++seq),
+    'VALIDATION RESULT': result }, o || {});
+  return headers.map(h => (v[h] === undefined ? '' : v[h]));
+}
 /** Replaces 19 SKILL EVIDENCE LOG (header on row 4) with these headers and rows. */
 function evidence(rt, headers, rows) {
   const g = sheet(rt, '19 SKILL EVIDENCE LOG').grid;
@@ -86,21 +106,20 @@ function evidence(rt, headers, rows) {
   g.push(headers.slice());
   rows.forEach(r => g.push(r.slice()));
 }
-const H = ['EVENT DATE', 'TRAINEE', 'FTO', 'SKILL', 'SKILL ID', 'STAGE', 'OUTCOME', 'NOTE', 'SOURCE RESPONSE ID', 'VALIDATION RESULT'];
-const H_NO_RESULT = H.slice(0, 9);
-const ev = (d, fto, stage, outcome, result, extra) => [day(d), 'Jamie Rivers', fto, 'Intubation', 'SK-2', stage, outcome,
-  'Synthetic.', 'R-' + d + (extra || ''), result];
-const counts = rt => run(rt, 'evidenceCountsForSkillV1_', ['Jamie Rivers', 'Intubation', 'SK-2']);
+const ev = (d, fto, stage, outcome, result, o) => row(H, d, fto, stage, outcome, result, o);
+const counts = (rt, who, id) => run(rt, 'evidenceCountsForSkillV1_', [who || 'Jamie Rivers', 'Intubation', id === undefined ? 'SK-2' : id]);
 const four = c => c ? [c.successful, c.independent, c.distinctDates, c.distinctFtos].join('/') : String(c);
 
 /* ================================================================== */
-section('E1  Only VALIDATION RESULT exactly ACCEPTED (trimmed) is counted');
+section('E1  P9: only VALIDATION RESULT exactly ACCEPTED is counted; a missing column is unknown');
 /* ================================================================== */
 {
   const rt = fresh();
   [['', 'a blank result'], ['LEGACY IMPORT : paper skills sheet', 'a LEGACY IMPORT row'],
    ['REJECTED : FTO not on roster', 'a REJECTED row'], ['accepted', '"accepted" in lower case'],
-   ['ACCEPTED (late)', '"ACCEPTED (late)"'], ['​ACCEPTED', 'ACCEPTED behind an invisible character']].forEach(function (c) {
+   ['ACCEPTED (late)', '"ACCEPTED (late)"'], ['​ACCEPTED', 'ACCEPTED behind an invisible character'],
+   // P10: the tracker compares the cell as written (String(r[18]) === 'ACCEPTED'); P9 had trimmed it.
+   ['  ACCEPTED  ', 'ACCEPTED with spaces around it (the tracker does not trim)']].forEach(function (c) {
     evidence(rt, H, [ev(5, 'Dana Whitlock', 'I', 'Successful', c[0])]);
     const got = counts(rt);
     ok(got && got.successful === 0 && got.independent === 0 && got.distinctDates === 0 && got.distinctFtos === 0,
@@ -108,10 +127,8 @@ section('E1  Only VALIDATION RESULT exactly ACCEPTED (trimmed) is counted');
   });
   evidence(rt, H, [ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED')]);
   ok(four(counts(rt)) === '1/1/1/1', 'one ACCEPTED independent row: 1/1/1/1 (' + four(counts(rt)) + ')');
-  evidence(rt, H, [ev(5, 'Dana Whitlock', 'I', 'Successful', '  ACCEPTED  ')]);
-  ok(four(counts(rt)) === '1/1/1/1', 'ACCEPTED with spaces around it: counted (the result is trimmed)');
 
-  // Mixed: two ACCEPTED rows; a blank, a LEGACY IMPORT and a REJECTED row of the same skill on other days and FTOs.
+  // Two ACCEPTED rows; a blank, a LEGACY IMPORT and a REJECTED row of the same skill on other days and FTOs.
   evidence(rt, H, [
     ev(9, 'Dana Whitlock', 'P', 'Successful', 'ACCEPTED'),
     ev(7, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED'),
@@ -119,18 +136,19 @@ section('E1  Only VALIDATION RESULT exactly ACCEPTED (trimmed) is counted');
     ev(5, 'Lee Harbor', 'I', 'Successful', 'LEGACY IMPORT : paper skills sheet'),
     ev(4, 'Kim Ostrow', 'I', 'Successful', 'REJECTED : FTO not on roster')]);
   const mixed = counts(rt);
-  ok(four(mixed) === '2/1/2/1', 'two ACCEPTED rows among blank, LEGACY IMPORT and REJECTED rows: 2/1/2/1, as the tracker (' + four(mixed) + ')');
-  ok(mixed && mixed.lastDate && new Date(mixed.lastDate).getTime() === day(7).getTime(),
-     'the last date is the last ACCEPTED row\'s, not the later uncounted rows\'');
+  ok(four(mixed) === '2/1/2/1', 'two ACCEPTED rows among blank, LEGACY IMPORT and REJECTED rows: 2/1/2/1 (' + four(mixed) + ')');
+  ok(mixed && iso(mixed.lastDate) === day(7).toISOString(), 'LAST DATE is the latest ACCEPTED row\'s, not a later uncounted row\'s');
 
-  // No VALIDATION RESULT column: unknown (null), as with no TRAINEE column - never zero, never everything.
-  evidence(rt, H_NO_RESULT, [ev(9, 'Dana Whitlock', 'I', 'Successful', '').slice(0, 9), ev(7, 'Marcus Vane', 'I', 'Successful', '').slice(0, 9)]);
-  ok(counts(rt) === null, 'no VALIDATION RESULT column: the counts are unknown (null), not ' + show(counts(rt)));
-  evidence(rt, H.map(h => (h === 'TRAINEE' ? 'WHO' : h)), [ev(9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED')]);
-  ok(counts(rt) === null, 'no TRAINEE column: still unknown (null)');
+  // Every column the count reads: without it the counts are unknown (null), never zero, never everything.
+  ['TRAINEE', 'SKILL ID', 'SHIFT DATE', 'FTO', 'STAGE', 'OUTCOME', 'VALIDATION RESULT'].forEach(function (h) {
+    const hs = H.map(x => (x === h ? 'OTHER ' + x : x));
+    evidence(rt, hs, [row(hs, 9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { ['OTHER ' + h]: ev(9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED')[H.indexOf(h)] })]);
+    ok(counts(rt) === null, 'no ' + h + ' column: the counts are unknown (null), not ' + show(counts(rt)));
+  });
   // The production header text 'Accepted?' is VALIDATION RESULT (the header alias).
-  evidence(rt, H.map(h => (h === 'VALIDATION RESULT' ? 'Accepted?' : h)),
-    [ev(9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED'), ev(8, 'Dana Whitlock', 'I', 'Successful', 'LEGACY IMPORT : sheet')]);
+  const HA = H.map(h => (h === 'VALIDATION RESULT' ? 'Accepted?' : h));
+  evidence(rt, HA, [row(HA, 9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { 'Accepted?': 'ACCEPTED' }),
+                    row(HA, 8, 'Dana Whitlock', 'I', 'Successful', '', { 'Accepted?': 'LEGACY IMPORT : sheet' })]);
   ok(four(counts(rt)) === '1/1/1/1', 'the production header "Accepted?" is read as VALIDATION RESULT (' + four(counts(rt)) + ')');
 
   // STAGE: a LEGACY IMPORT row gives it only when no accepted successful row does; it never raises a count.
@@ -145,7 +163,7 @@ section('E1  Only VALIDATION RESULT exactly ACCEPTED (trimmed) is counted');
   evidence(rt, H, [ev(6, 'Dana Whitlock', 'A', 'Successful', 'ACCEPTED'),
                    ev(5, 'Dana Whitlock', 'I', 'Successful', 'LEGACY IMPORT : paper skills sheet')]);
   c = counts(rt);
-  ok(c && c.successful === 0 && c.stage === 'A', 'an ACCEPTED assisted (A) row and a LEGACY IMPORT I row: STAGE A, as the tracker (' + show(c && c.stage) + ')');
+  ok(c && c.successful === 0 && c.stage === 'A', 'an ACCEPTED assisted (A) row and a LEGACY IMPORT I row: STAGE A (' + show(c && c.stage) + ')');
   evidence(rt, H, [ev(6, 'Dana Whitlock', 'I', 'Unsuccessful / unsafe', 'ACCEPTED'),
                    ev(5, 'Dana Whitlock', 'P', 'Successful', 'LEGACY IMPORT : paper skills sheet')]);
   c = counts(rt);
@@ -153,56 +171,117 @@ section('E1  Only VALIDATION RESULT exactly ACCEPTED (trimmed) is counted');
 }
 
 /* ================================================================== */
-section('E2  Sync matrix from evidence');
+section('E2  P10: OUTCOME, STAGE, the SKILL ID key, PERSON ID, dates, FTOs and LAST DATE as the tracker reads them');
+/* ================================================================== */
+{
+  const rt = fresh();
+  const one = (rows, label, want, o) => {
+    evidence(rt, (o && o.headers) || H, rows);
+    const c = counts(rt, o && o.who, o && o.id);
+    const got = c ? four(c) + (o && o.stage !== undefined ? ' ' + c.stage : '') : String(c);
+    ok(got === want, label + ': ' + want + ' (' + got + ')');
+    return c;
+  };
+  one([ev(5, 'Dana Whitlock', 'I', '', 'ACCEPTED')], 'a blank OUTCOME does not count', '0/0/0/0');
+  one([ev(5, 'Dana Whitlock', '', 'Successful', 'ACCEPTED')], 'a blank STAGE does not count, and gives no STAGE', '0/0/0/0 ', { stage: true });
+  one([ev(5, 'Dana Whitlock', 'I', 'Unsuccessful', 'ACCEPTED')], '\'Unsuccessful\' does not count', '0/0/0/0');
+  one([ev(5, 'Dana Whitlock', 'I', 'successful', 'ACCEPTED')], '\'successful\' in lower case does not count', '0/0/0/0');
+  one([ev(5, 'Dana Whitlock', 'A', 'Successful', 'ACCEPTED')], 'an assisted (A) row is not successful; STAGE A', '0/0/0/0 A', { stage: true });
+  one([ev(5, 'Dana Whitlock', 'i', 'Successful', 'ACCEPTED')], 'STAGE \'i\' in lower case is not counted; STAGE reads i, as the tracker writes it',
+      '0/0/0/0 i', { stage: true });
+  one([ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { 'SKILL ID': 'SK-9' })],
+      'the skill name matches but the SKILL ID does not: not counted (no name match)', '0/0/0/0');
+  one([ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { 'SKILL ID': '' })],
+      'the skill name matches and the SKILL ID is blank: not counted', '0/0/0/0');
+  one([ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { 'SKILL ID': ' SK-2 ', 'SKILL': 'Something else' })],
+      'the SKILL ID matches (trimmed) and the skill name does not: counted', '1/1/1/1');
+  one([ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED')], 'a matrix row with no SKILL ID: unknown (null)', 'null', { id: '' });
+  one([ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED'), ev(4, 'dana whitlock', 'I', 'Successful', 'ACCEPTED'),
+       ev(3, ' Dana Whitlock ', 'P', 'Successful', 'ACCEPTED')],
+      'distinct FTOs are the FTO cells as written, trimmed (case counts, as in the tracker)', '3/2/3/2');
+  one([ev(5, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { 'SHIFT DATE': '' }), ev(4, 'Dana Whitlock', 'P', 'Successful', 'ACCEPTED',
+       { 'SHIFT DATE': '' })], 'a blank SHIFT DATE: counted as successful, not as a date (TIMESTAMP is not read)', '2/1/0/1');
+  one([ev(5, 'Dana Whitlock', 'P', 'Successful', 'ACCEPTED'), ev(5, 'Marcus Vane', 'I', 'Successful', 'ACCEPTED',
+       { 'TIMESTAMP': day(1) })], 'two rows on one SHIFT DATE are one date, whatever TIMESTAMP says', '2/1/1/2');
+  // LAST DATE: the latest accepted row of any outcome; else the latest LEGACY IMPORT row.
+  let c = one([ev(9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED'), ev(3, 'Dana Whitlock', 'I', 'Unsuccessful / unsafe', 'ACCEPTED'),
+               ev(1, 'Dana Whitlock', 'I', 'Successful', 'LEGACY IMPORT : sheet')], 'mixed accepted and legacy rows', '1/1/1/1');
+  ok(c && iso(c.lastDate) === day(3).toISOString(), 'LAST DATE is the latest ACCEPTED row\'s (an unsuccessful one), not the later LEGACY IMPORT row\'s');
+  c = one([ev(9, 'Dana Whitlock', 'I', 'Successful', 'LEGACY IMPORT : sheet'), ev(4, 'Dana Whitlock', 'P', 'Successful', 'LEGACY IMPORT : sheet')],
+          'LEGACY IMPORT rows only', '0/0/0/0 I', { stage: true });
+  ok(c && iso(c.lastDate) === day(4).toISOString(), 'with no ACCEPTED row, LAST DATE is the latest LEGACY IMPORT row\'s');
+  // PERSON ID: a row carrying a PERSON ID that 90 PERSON REGISTRY gives a TRAINEE name for is that trainee's.
+  const reg = sheet(rt, '90 PERSON REGISTRY').grid, rh = reg[3];
+  const regRow = o => rh.map(h => (o[h] === undefined ? '' : o[h]));
+  reg.push(regRow({ 'PERSON ID': 'STG-T1', 'TYPE': 'TRAINEE', 'DISPLAY NAME': 'Jamie Rivers', 'NORMALIZED NAME': 'jamie rivers', 'ACTIVE': 'Y' }));
+  reg.push(regRow({ 'PERSON ID': 'STG-T2', 'TYPE': 'TRAINEE', 'DISPLAY NAME': 'Alex Bramble', 'NORMALIZED NAME': '', 'ACTIVE': 'Y' }));
+  reg.push(regRow({ 'PERSON ID': 'STG-L9', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Alex Bramble', 'NORMALIZED NAME': 'alex bramble', 'ACTIVE': 'Y' }));
+  const HP = H.concat(['PERSON ID']);
+  const evp = (d, who, pid) => row(HP, d, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED', { 'TRAINEE': who, 'PERSON ID': pid });
+  const rows = [evp(6, 'J. Rivers (earlier name)', 'STG-T1'), evp(5, 'Jamie Rivers', 'STG-T2'), evp(4, 'Jamie Rivers', ''),
+                evp(3, 'Jamie Rivers', 'STG-NOPE'), evp(2, 'Jamie Rivers', 'STG-L9')];
+  one(rows, 'PERSON ID: the registry TRAINEE name wins over the TRAINEE cell; an unknown or non-TRAINEE PERSON ID falls back to the cell',
+      '4/4/4/1', { headers: HP });
+  one(rows, 'and the row whose PERSON ID names Alex Bramble (DISPLAY NAME, no NORMALIZED NAME) is Alex Bramble\'s', '1/1/1/1',
+      { headers: HP, who: 'Alex Bramble' });
+}
+
+/* ================================================================== */
+section('E3  Sync matrix from evidence');
 /* ================================================================== */
 const SYNC = 'syncMatrixFromEvidenceV1';
 /* Matrix (05): TRAINEE, SKILL, STAGE, LAST DATE, LAST FTO, LEVEL, READINESS, SIGN-OFF, DOMAIN, SKILL ID, 4 counts. */
 const mrow = (rt, trainee, sid) => sheet(rt, '05 SKILLS PROGRESS').grid.find(r => r && r[0] === trainee && r[9] === sid);
-{
-  // No VALIDATION RESULT column: nothing written, and said why.
+['VALIDATION RESULT', 'SHIFT DATE', 'OUTCOME'].forEach(function (h) {
+  // A column the count reads is missing: nothing written, and said why.
   const rt = fresh();
-  evidence(rt, H_NO_RESULT, [ev(9, 'Dana Whitlock', 'I', 'Successful', '').slice(0, 9),
-                             ev(7, 'Marcus Vane', 'I', 'Successful', '').slice(0, 9)]);
+  const hs = H.filter(x => x !== h);
+  evidence(rt, hs, [row(hs, 9, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED'), row(hs, 7, 'Marcus Vane', 'I', 'Successful', 'ACCEPTED')]);
   mrow(rt, 'Jamie Rivers', 'SK-2')[6] = 'IN PROGRESS';
   const before = snapshot(rt);
   const r = tryRun(rt, SYNC, []);
-  ok(/19 SKILL EVIDENCE LOG has no VALIDATION RESULT column/.test(r.error) && /Nothing was written: no counts, no queue rows/.test(r.error),
-     'no VALIDATION RESULT column: the sync is refused and says why (' + (r.error || show(r.value && r.value.message)).slice(0, 110) + ')');
+  ok(new RegExp('19 SKILL EVIDENCE LOG has no ' + h + ' column').test(r.error) && /Nothing was written: no counts, no queue rows/.test(r.error),
+     'no ' + h + ' column: the sync is refused and says why (' + (r.error || show(r.value && r.value.message)).slice(0, 100) + ')');
   ok(snapshot(rt) === before, 'and nothing was written (every tab but the audit log unchanged)');
-  ok(!(r.value && /No matrix rows needed a recount/.test(r.value.message)), 'it does not report "No matrix rows needed a recount"');
-}
+});
 {
-  // Jamie Rivers / Intubation reads IN PROGRESS with counts 4/2/2/2; the log holds 2 ACCEPTED rows and 3 that do not count.
+  // Jamie Rivers / Intubation reads IN PROGRESS with counts 4/2/2/2; the log holds 2 ACCEPTED rows and others that do not count.
   const rt = fresh();
-  const m = mrow(rt, 'Jamie Rivers', 'SK-2');
-  m[6] = 'IN PROGRESS';
+  mrow(rt, 'Jamie Rivers', 'SK-2')[6] = 'IN PROGRESS';
   evidence(rt, H, [
     ev(9, 'Dana Whitlock', 'P', 'Successful', 'ACCEPTED'),
     ev(7, 'Dana Whitlock', 'I', 'Successful', 'ACCEPTED'),
     ev(6, 'Marcus Vane', 'I', 'Successful', ''),
     ev(5, 'Lee Harbor', 'I', 'Successful', 'LEGACY IMPORT : paper skills sheet'),
-    ev(4, 'Kim Ostrow', 'I', 'Successful', 'REJECTED : FTO not on roster')]);
+    ev(4, 'Kim Ostrow', 'I', 'Successful', 'REJECTED : FTO not on roster'),
+    ev(3, 'Kim Ostrow', 'I', '', 'ACCEPTED'),
+    ev(2, 'Kim Ostrow', '', 'Successful', 'ACCEPTED'),
+    ev(2, 'Kim Ostrow', 'I', 'Successful', 'ACCEPTED', { 'SKILL ID': 'SK-9' })]);
   const r = tryRun(rt, SYNC, []);
   const now = mrow(rt, 'Jamie Rivers', 'SK-2');
   ok(!r.error && [now[10], now[11], now[12], now[13]].join('/') === '2/1/2/1',
-     'ACCEPTED rows among others: the row is recounted from the ACCEPTED rows only, 2/1/2/1 (' + [now[10], now[11], now[12], now[13]].join('/') + ')');
+     'the row is recounted from the ACCEPTED successful P / I rows of its SKILL ID only: 2/1/2/1 (' + [now[10], now[11], now[12], now[13]].join('/') + ')');
+  ok(iso(now[3]) === day(2).toISOString() && now[2] === 'I',
+     'LAST DATE is the latest ACCEPTED row\'s SHIFT DATE (any outcome), STAGE I (' + iso(now[3]) + ' ' + now[2] + ')');
   ok(now[6] === 'IN PROGRESS', 'readiness untouched');
 }
 {
-  // Only uncounted rows behind counts the matrix shows: left as they are, and said.
+  // Only rows the tracker does not count behind counts the matrix shows: left as they are, and said.
   const rt = fresh();
   const m = mrow(rt, 'Jamie Rivers', 'SK-2');
   m[6] = 'IN PROGRESS';
   evidence(rt, H, [
     ev(6, 'Marcus Vane', 'I', 'Successful', ''),
     ev(5, 'Lee Harbor', 'I', 'Successful', 'LEGACY IMPORT : paper skills sheet'),
-    ev(4, 'Kim Ostrow', 'P', 'Successful', 'REJECTED : FTO not on roster')]);
+    ev(4, 'Kim Ostrow', 'P', 'Successful', 'REJECTED : FTO not on roster'),
+    ev(3, 'Kim Ostrow', 'I', '', 'ACCEPTED'),
+    ev(2, 'Kim Ostrow', 'I', 'Successful', 'ACCEPTED', { 'SKILL ID': 'SK-9' })]);
   const was = [m[10], m[11], m[12], m[13]].join('/');
   const before = snapshot(rt);
   const r = tryRun(rt, SYNC, []);
   const now = mrow(rt, 'Jamie Rivers', 'SK-2');
   ok(!r.error && [now[10], now[11], now[12], now[13]].join('/') === was && snapshot(rt) === before,
-     'counts resting only on blank, LEGACY IMPORT and REJECTED rows: nothing written (' + was + ' kept)');
+     'counts resting only on rows the tracker does not count: nothing written (' + was + ' kept)');
   // Jamie Rivers / Intubation, and the fixture's other unsigned rows with counts (12-lead acquisition, Tourniquet).
   ok(r.value && r.value.unsupported === 3 && /3 matrix rows show counts that no ACCEPTED row on the evidence log supports; they were left as they are for the tracker's matrix rebuild/.test(r.value.message),
      'and the sync says so (' + show(r.value && r.value.message).slice(0, 120) + ')');
@@ -210,28 +289,63 @@ const mrow = (rt, trainee, sid) => sheet(rt, '05 SKILLS PROGRESS').grid.find(r =
 }
 
 /* ================================================================== */
-section('E3  Parity with the tracker\'s matrix rebuild on the staging fixture');
+section('E4  Parity with the tracker\'s matrix rebuild on the staging fixture, with a row for every difference');
 /* ================================================================== */
 {
   const rt = fresh();
+  // Rows for each difference, added to the staging book's log (laid out by its header) and registry.
+  const g = sheet(rt, '19 SKILL EVIDENCE LOG').grid;
+  g[3].push('PERSON ID');
+  const add = (d, who, fto, skill, id, stage, outcome, result, o) =>
+    g.push(row(g[3], d, fto, stage, outcome, result, Object.assign({ 'TRAINEE': who, 'SKILL': skill, 'SKILL ID': id }, o || {})));
+  // Priya Okafor / Vascular access (SK-7): blank OUTCOME, blank STAGE, 'Unsuccessful' (the latest: LAST DATE).
+  add(9, 'Priya Okafor', 'Marcus Vane', 'Vascular access', 'SK-7', 'I', '', 'ACCEPTED');
+  add(8, 'Priya Okafor', 'Marcus Vane', 'Vascular access', 'SK-7', '', 'Successful', 'ACCEPTED');
+  add(7, 'Priya Okafor', 'Marcus Vane', 'Vascular access', 'SK-7', 'I', 'Successful', 'ACCEPTED');
+  add(2, 'Priya Okafor', 'Marcus Vane', 'Vascular access', 'SK-7', 'I', 'Unsuccessful', 'ACCEPTED');
+  // Priya Okafor / 12-lead acquisition (SK-3): the skill name matches, the SKILL ID does not (or is blank).
+  add(6, 'Priya Okafor', 'Marcus Vane', '12-lead acquisition', 'SK-99', 'I', 'Successful', 'ACCEPTED');
+  add(5, 'Priya Okafor', 'Marcus Vane', '12-lead acquisition', '', 'P', 'Successful', 'ACCEPTED');
+  // Sam Ledger / Bag-valve-mask (SK-5): LEGACY IMPORT rows only.
+  add(30, 'Sam Ledger', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'P', 'Successful', 'LEGACY IMPORT : paper skills sheet');
+  add(20, 'Sam Ledger', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'LEGACY IMPORT : paper skills sheet');
+  // Rosa Quill / IV access (SK-1): mixed - an ACCEPTED P row, a later LEGACY IMPORT I row, a blank-result row.
+  add(12, 'Rosa Quill', 'Marcus Vane', 'IV access', 'SK-1', 'P', 'Successful', 'ACCEPTED');
+  add(4, 'Rosa Quill', 'Marcus Vane', 'IV access', 'SK-1', 'I', 'Successful', 'LEGACY IMPORT : paper skills sheet');
+  add(3, 'Rosa Quill', 'Dana Whitlock', 'IV access', 'SK-1', 'I', 'Successful', '');
+  // Theo Marsh / IV access (SK-1): STAGE 'i' and OUTCOME 'successful' in lower case.
+  add(11, 'Theo Marsh', 'Dana Whitlock', 'IV access', 'SK-1', 'i', 'Successful', 'ACCEPTED');
+  add(10, 'Theo Marsh', 'Dana Whitlock', 'IV access', 'SK-1', 'I', 'successful', 'ACCEPTED');
+  // Jamie Rivers / Needle decompression (SK-4): one FTO written two ways; a row with a blank SHIFT DATE.
+  add(9, 'Jamie Rivers', 'Marcus Vane', 'Needle decompression', 'SK-4', 'I', 'Successful', 'ACCEPTED');
+  add(8, 'Jamie Rivers', 'marcus vane', 'Needle decompression', 'SK-4', 'I', 'Successful', 'ACCEPTED');
+  add(7, 'Jamie Rivers', 'Dana Whitlock', 'Needle decompression', 'SK-4', 'P', 'Successful', 'ACCEPTED', { 'SHIFT DATE': '' });
+  // Alex Bramble / Bag-valve-mask (SK-5): a row under an earlier name, joined by PERSON ID through the registry.
+  add(6, 'A. Bramble (earlier name)', 'Dana Whitlock', 'Bag-valve-mask', 'SK-5', 'I', 'Successful', 'ACCEPTED', { 'PERSON ID': 'STG-T2' });
+  const reg = sheet(rt, '90 PERSON REGISTRY').grid, rh = reg[3];
+  reg.push(rh.map(h => ({ 'PERSON ID': 'STG-T2', 'TYPE': 'TRAINEE', 'DISPLAY NAME': 'Alex Bramble', 'NORMALIZED NAME': 'alex bramble',
+    'ACTIVE': 'Y' })[h] || ''));
+
   const tabOf = name => {
-    const g = sheet(rt, name).grid, hd = (g[3] || []).map(String);
-    return g.slice(4).filter(r => r && r.some(v => v !== '' && v != null)).map(r => {
+    const gg = sheet(rt, name).grid, hd = (gg[3] || []).map(String);
+    return gg.slice(4).filter(r => r && r.some(v => v !== '' && v != null)).map(r => {
       const o = {}; hd.forEach((h, i) => { o[h] = r[i] === undefined ? '' : r[i]; }); return o;
     });
   };
-  const M = tabOf('01 TRAINEE MASTER'), C = tabOf('15 SKILL CATALOG'), E = tabOf('19 SKILL EVIDENCE LOG');
+  const M = tabOf('01 TRAINEE MASTER'), C = tabOf('15 SKILL CATALOG'), E = tabOf('19 SKILL EVIDENCE LOG'), R = tabOf('90 PERSON REGISTRY');
   ok(E.some(e => e['VALIDATION RESULT'] === 'ACCEPTED') && E.some(e => /^LEGACY IMPORT/.test(e['VALIDATION RESULT'])) &&
      E.some(e => /^REJECTED/.test(e['VALIDATION RESULT'])) && E.some(e => e['VALIDATION RESULT'] === ''),
      'the staging fixture holds ACCEPTED, LEGACY IMPORT, REJECTED and blank-result rows');
-  // The staging book laid out as the tracker reads it (production header texts, the tracker's column positions).
+  // The book laid out as the tracker reads it (production header texts, the tracker's column positions).
   const input = {
     master: M.map(r => ({ 'Trainee': r['TRAINEE'], 'Employee ID': r['EMPLOYEE ID'], 'Level': r['LEVEL'],
       'Training officer': r['ASSIGNED FTO'], 'Current Phase': r['CURRENT PHASE'], 'Program status': r['SET STATUS'] })),
     catalog: C.map(r => Object.assign({}, r, { 'APPROVAL STATUS': 'APPROVED' })),
-    evidence: E.map((r, i) => ({ 'EVENT ID': 'STG-E' + (i + 1), 'TIMESTAMP': r['EVENT DATE'], 'SHIFT DATE': r['EVENT DATE'],
+    evidence: E.map((r, i) => ({ 'EVENT ID': 'STG-E' + (i + 1), 'TIMESTAMP': r['TIMESTAMP'], 'SHIFT DATE': r['SHIFT DATE'],
       'TRAINEE': r['TRAINEE'], 'FTO': r['FTO'], 'SKILL ID': r['SKILL ID'], 'SKILL': r['SKILL'], 'STAGE': r['STAGE'],
-      'OUTCOME': r['OUTCOME'], 'Accepted?': r['VALIDATION RESULT'], 'SOURCE RESPONSE ID': r['SOURCE RESPONSE ID'] }))
+      'OUTCOME': r['OUTCOME'], 'Accepted?': r['VALIDATION RESULT'], 'SOURCE RESPONSE ID': r['SOURCE RESPONSE ID'],
+      'PERSON ID': r['PERSON ID'] })),
+    registry: R
   };
   const enc = JSON.stringify(input, function (k, v) { const raw = this[k]; return raw instanceof Date ? { d: raw.toISOString() } : v; });
   const child = spawnSync(process.execPath, [__filename, '--tracker'], { input: enc, encoding: 'utf8' });
@@ -240,20 +354,25 @@ section('E3  Parity with the tracker\'s matrix rebuild on the staging fixture');
   ok(Array.isArray(tracker) && tracker.length > 0, 'the tracker\'s computeSkillMatrixV20_8_ ran on the staging book (' +
      (tracker ? tracker.length + ' rows' : String(child.stderr || '').slice(0, 160)) + ')');
   if (Array.isArray(tracker)) {
-    const pick = (who, id) => tracker.find(t => t.trainee === who && t.skillId === id);
-    const jamie2 = pick('Jamie Rivers', 'SK-2'), theo2 = pick('Theo Marsh', 'SK-2'), alex6 = pick('Alex Bramble', 'SK-6');
-    ok(jamie2 && jamie2.successful === 1 && theo2 && theo2.successful === 0 && theo2.stage === 'I' && alex6 && alex6.successful === 1,
-       'the fixture exercises the rule in the tracker: Jamie Rivers / Intubation 1 successful, Theo Marsh / Intubation 0 ' +
-       '(LEGACY IMPORT, REJECTED and blank rows only; STAGE I from LEGACY IMPORT), Alex Bramble / Tourniquet 1');
+    const pick = (who, id) => tracker.find(t => t.trainee === who && t.skillId === id) || {};
+    const line = t => [t.successful, t.independent, t.distinctDates, t.distinctFtos, t.stage].join('/');
+    const expect = [['Jamie Rivers', 'SK-2', '1/1/1/1/I'], ['Theo Marsh', 'SK-2', '0/0/0/0/I'], ['Alex Bramble', 'SK-6', '1/1/1/1/I'],
+      ['Priya Okafor', 'SK-7', '1/1/1/1/I'], ['Priya Okafor', 'SK-3', '0/0/0/0/'], ['Sam Ledger', 'SK-5', '0/0/0/0/I'],
+      ['Rosa Quill', 'SK-1', '1/0/1/1/P'], ['Theo Marsh', 'SK-1', '0/0/0/0/i'], ['Jamie Rivers', 'SK-4', '3/2/2/3/I'],
+      ['Alex Bramble', 'SK-5', '1/1/1/1/I']];
+    const off = expect.filter(([w, id, want]) => line(pick(w, id)) !== want);
+    ok(off.length === 0, 'the fixture exercises every difference in the tracker (blank OUTCOME, blank STAGE, Unsuccessful, ' +
+       'name-only match, LEGACY IMPORT only, mixed, lower case, FTO as written, blank SHIFT DATE, PERSON ID)' +
+       (off.length ? ' (tracker: ' + off.map(([w, id]) => w.split(' ')[0] + ' ' + id + ' ' + line(pick(w, id))).join('; ') + ')' : ''));
     const differ = [];
     tracker.forEach(t => {
       const p = run(rt, 'evidenceCountsForSkillV1_', [t.trainee, t.skill, t.skillId]);
-      const mine = p ? [p.successful, p.independent, p.distinctDates, p.distinctFtos, p.stage].join('/') : String(p);
-      const theirs = [t.successful, t.independent, t.distinctDates, t.distinctFtos, t.stage].join('/');
+      const mine = p ? [p.successful, p.independent, p.distinctDates, p.distinctFtos, p.stage, iso(p.lastDate)].join('/') : String(p);
+      const theirs = [t.successful, t.independent, t.distinctDates, t.distinctFtos, t.stage, iso(t.lastDate)].join('/');
       if (mine !== theirs) differ.push(t.trainee.split(' ')[0] + ' ' + t.skillId + ' portal ' + mine + ' tracker ' + theirs);
     });
     ok(differ.length === 0, 'every one of the tracker\'s ' + tracker.length + ' rows: the portal\'s successful / independent / ' +
-       'dates / FTOs / stage are the tracker\'s' + (differ.length ? ' (differ: ' + differ.join('; ') + ')' : ''));
+       'dates / FTOs / stage / last date are the tracker\'s' + (differ.length ? ' (differ: ' + differ.join('; ') + ')' : ''));
   }
 }
 

@@ -669,98 +669,139 @@ function evidenceEventDateV1_(ev, r) {
   return null;
 }
 
-/** Cleanup P9: the tracker's matrix rebuild (computeSkillMatrixV20_8_,
- *  tracker/40_skills.gs) counts a 19 SKILL EVIDENCE LOG row only when its
- *  VALIDATION RESULT is 'ACCEPTED'. Here: the cell, trimmed, is exactly
- *  'ACCEPTED'. A blank result, a 'LEGACY IMPORT ...' row and a
- *  'REJECTED : ...' row are not counted. With no VALIDATION RESULT column
- *  nothing can be told (evidenceCountsForSkillV1_ returns null first); this
- *  used to count every row then, and to count blank and LEGACY IMPORT rows. */
-function evidenceResultV1_(r, ev) {
-  if (ev.col['VALIDATION RESULT'] === undefined) return '';
-  var v = r[ev.col['VALIDATION RESULT']];
-  return String(v == null ? '' : v).trim();
+/* ---------------------------------------------------------------- *
+ *  Evidence counts: the tracker's own (cleanup P9, P10)
+ *
+ *  "Sync matrix from evidence" writes what the tracker's matrix rebuild
+ *  (computeSkillMatrixV20_8_, tracker/40_skills.gs) would write, read the
+ *  way it reads 19 SKILL EVIDENCE LOG:
+ *   - a row belongs to the trainee whose cleaned name it carries, or, when
+ *     the log has a PERSON ID column and the row a PERSON ID that 90 PERSON
+ *     REGISTRY gives a TRAINEE name for, to that name; and to the skill whose
+ *     SKILL ID it carries (trimmed). No skill-name match: the tracker has none.
+ *   - it counts only when VALIDATION RESULT is exactly 'ACCEPTED'. A blank
+ *     result, 'LEGACY IMPORT ...', 'REJECTED : ...' and anything else do not.
+ *   - successful: OUTCOME exactly 'Successful' and STAGE exactly 'P' or 'I';
+ *     independent: STAGE 'I'. A blank OUTCOME or STAGE does not count.
+ *   - distinct dates: SHIFT DATE days (America/New_York) of the successful
+ *     rows; distinct FTOs: their FTO cells, trimmed, as written.
+ *   - STAGE: the highest stage (O < A < P < I) on an accepted 'Successful'
+ *     row; only when there is none, the highest on a LEGACY IMPORT row.
+ *   - LAST DATE: the SHIFT DATE of the latest accepted row (any outcome),
+ *     else of the latest LEGACY IMPORT row.
+ *  It used to count every row when VALIDATION RESULT was missing, blank and
+ *  LEGACY IMPORT rows, a blank OUTCOME (as Successful) or STAGE (as P), rows
+ *  matched by skill name, and dates from EVENT DATE or TIMESTAMP.
+ * ---------------------------------------------------------------- */
+/** The columns the count reads. Without any one of them nothing can be
+ *  counted the tracker's way: the counts are unknown (null), never zero. */
+var EVIDENCE_COUNT_COLUMNS_V1 = ['TRAINEE', 'SKILL ID', 'SHIFT DATE', 'FTO', 'STAGE', 'OUTCOME', 'VALIDATION RESULT'];
+function evidenceCountMissingV1_(ev) {
+  return EVIDENCE_COUNT_COLUMNS_V1.filter(function (h) { return ev.col[h] === undefined; });
 }
+function evidenceCellV1_(r, ev, h) {
+  var v = ev.col[h] === undefined ? '' : r[ev.col[h]];
+  return v == null ? '' : v;
+}
+/** VALIDATION RESULT is exactly 'ACCEPTED' (the tracker compares the cell as
+ *  written: String(r[18]) === 'ACCEPTED'). */
 function evidenceAcceptedV1_(r, ev) {
   if (ev.col['VALIDATION RESULT'] === undefined) return false;
-  return evidenceResultV1_(r, ev) === 'ACCEPTED';
+  return String(evidenceCellV1_(r, ev, 'VALIDATION RESULT')) === 'ACCEPTED';
 }
-/** A 'LEGACY IMPORT ...' row: it never raises a count; it gives the STAGE
- *  only when no accepted successful row does (the tracker's rule). */
+/** A 'LEGACY IMPORT ...' row: never counted; it gives STAGE and LAST DATE
+ *  only when no accepted row does. */
 function evidenceLegacyV1_(r, ev) {
-  return evidenceResultV1_(r, ev).indexOf('LEGACY IMPORT') === 0;
+  return String(evidenceCellV1_(r, ev, 'VALIDATION RESULT')).indexOf('LEGACY IMPORT') === 0;
 }
-/** The tracker's stage order (stageRankV19_): '' < O < A < P < I. */
+/** The tracker's stage order (stageRankV19_): '' < O < A < P < I, any case. */
 function evidenceStageRankV1_(stage) {
-  return { O: 1, A: 2, P: 3, I: 4 }[String(stage == null ? '' : stage).trim().toUpperCase()] || 0;
+  return { '': 0, O: 1, A: 2, P: 3, I: 4 }[String(stage || '').toUpperCase()] || 0;
+}
+/** The tracker's day key for a SHIFT DATE (dateKeyV19_): '' when not a date. */
+function evidenceDayKeyV1_(v) {
+  if (!(v instanceof Date) || isNaN(v.getTime())) return '';
+  try { return Utilities.formatDate(v, 'America/New_York', 'yyyy-MM-dd'); }
+  catch (e) { return v.getFullYear() + '-' + (v.getMonth() + 1) + '-' + v.getDate(); }
+}
+/** The tracker's latest row by one column (latestByTimestampV19_): the first
+ *  row, in log order, holding the latest date; null when there are none. */
+function evidenceLatestV1_(rows, ev, h) {
+  var best = null, bestMs = -1;
+  rows.forEach(function (r) {
+    var v = evidenceCellV1_(r, ev, h);
+    var ms = v instanceof Date && !isNaN(v.getTime()) ? v.getTime() : 0;
+    if (ms > bestMs) { best = r; bestMs = ms; }
+  });
+  return best;
+}
+/** PERSON ID -> cleaned TRAINEE name from 90 PERSON REGISTRY, as the tracker
+ *  builds it for the rebuild (TYPE exactly 'TRAINEE'; NORMALIZED NAME, else
+ *  DISPLAY NAME). {} when the registry cannot be read. */
+function evidenceTraineeByPersonIdV1_() {
+  var out = {};
+  try {
+    var t = readTabV1_(PERSON_REGISTRY_TAB_V1);
+    if (!t.ok || t.col['PERSON ID'] === undefined) return out;
+    t.rows.forEach(function (r) {
+      var id = String(r[t.col['PERSON ID']] || '').trim();
+      if (!id) return;
+      if ((t.col['TYPE'] === undefined ? '' : String(r[t.col['TYPE']] || '').trim()) !== 'TRAINEE') return;
+      var norm = (t.col['NORMALIZED NAME'] === undefined ? '' : String(r[t.col['NORMALIZED NAME']] || '').trim()) ||
+        (t.col['DISPLAY NAME'] === undefined ? '' : normNameV1_(r[t.col['DISPLAY NAME']]));
+      if (norm) out[id] = normNameV1_(norm);
+    });
+  } catch (e) {}
+  return out;
 }
 
 /**
- * Aggregate successful evidence for one trainee + skill from the log.
- * Mirrors the tracker's matrix counters enough for desk sync / gates.
- * null when the log cannot be counted: no log, no TRAINEE column, no
- * VALIDATION RESULT column (P9), or a name that cleans to '' (P1). A caller
- * treats null as "could not count", never as zero.
+ * The tracker's counts for one trainee + SKILL ID (above), or null when they
+ * cannot be told: no log, a column the count reads is missing, a name that
+ * cleans to '' (P1), or no SKILL ID. A caller treats null as "could not
+ * count", never as zero. `skill` is not used to match rows (P10).
  */
 function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
-  if (!ev.ok || ev.col['TRAINEE'] === undefined) return null;
-  if (ev.col['VALIDATION RESULT'] === undefined) return null;   // P9: which rows the tracker accepted cannot be told
-  var tn = normNameV1_(trainee);
-  var sk = normNameV1_(skill);
-  var sid = String(skillId || '').trim();
-  // No name counts nobody's evidence, not the nameless rows (P1).
-  if (!tn) return null;
-  var successful = [];
-  var progressStage = '', legacyStage = '';
-  function higher(a, b) { return evidenceStageRankV1_(b) > evidenceStageRankV1_(a) ? String(b).trim().toUpperCase() : a; }
+  if (!ev.ok || evidenceCountMissingV1_(ev).length) return null;
+  var want = normNameV1_(trainee);
+  var sid = String(skillId == null ? '' : skillId).trim();
+  // No name counts nobody's evidence, not the nameless rows (P1); no SKILL ID
+  // is no key the tracker would count under.
+  if (!want || !sid) return null;
+  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : {};
+  var accepted = [], legacy = [];
   ev.rows.forEach(function (r) {
-    if (!sameNameV1_(r[ev.col['TRAINEE']], trainee)) return;
-    var idHit = sid && ev.col['SKILL ID'] !== undefined &&
-      String(r[ev.col['SKILL ID']] || '').trim() === sid;
-    var nameHit = !!sk && ev.col['SKILL'] !== undefined &&
-      normNameV1_(r[ev.col['SKILL']]) === sk;
-    if (!idHit && !nameHit) return;
-    var rawStage = ev.col['STAGE'] !== undefined ? r[ev.col['STAGE']] : '';
-    if (evidenceLegacyV1_(r, ev)) { legacyStage = higher(legacyStage, rawStage); return; }
-    if (!evidenceAcceptedV1_(r, ev)) return;
-    var outcome = ev.col['OUTCOME'] !== undefined
-      ? String(r[ev.col['OUTCOME']] || '').trim() : 'Successful';
-    if (outcome && outcome !== 'Successful') return;
-    progressStage = higher(progressStage, rawStage);
-    var stage = ev.col['STAGE'] !== undefined
-      ? String(r[ev.col['STAGE']] || '').trim().toUpperCase() : 'P';
-    if (stage && stage !== 'P' && stage !== 'I') return;
-    successful.push({
-      stage: stage || 'P',
-      when: evidenceEventDateV1_(ev, r),
-      fto: ev.col['FTO'] !== undefined ? String(r[ev.col['FTO']] || '').trim() : ''
-    });
+    var pid = ev.col['PERSON ID'] !== undefined ? String(r[ev.col['PERSON ID']] || '').trim() : '';
+    var who = (pid && byPid[pid]) || normNameV1_(r[ev.col['TRAINEE']]);
+    if (!who || who !== want) return;
+    if (String(evidenceCellV1_(r, ev, 'SKILL ID')).trim() !== sid) return;
+    if (evidenceAcceptedV1_(r, ev)) accepted.push(r);
+    else if (evidenceLegacyV1_(r, ev)) legacy.push(r);
   });
-  // The tracker's STAGE: the highest stage on an accepted successful row;
-  // only when there is none, the highest on a LEGACY IMPORT row.
-  var fallbackStage = progressStage || legacyStage;
-  if (!successful.length) return { successful: 0, independent: 0, distinctDates: 0, distinctFtos: 0, lastDate: null, stage: fallbackStage };
-  var dates = {}, ftos = {}, indep = 0, stage = '', last = null;
-  successful.forEach(function (e) {
-    if (e.stage === 'I') indep++;
-    if (e.stage === 'I' || e.stage === 'P') {
-      if (!stage || (e.stage === 'I' && stage !== 'I')) stage = e.stage;
-    }
-    if (e.when) {
-      dates[e.when.toDateString()] = true;
-      if (!last || e.when > last) last = e.when;
-    }
-    // An FTO cell that cleans to '' is no officer, not one more distinct FTO.
-    if (normNameV1_(e.fto)) ftos[normNameV1_(e.fto)] = true;
+  var stageOf = function (r) { return String(evidenceCellV1_(r, ev, 'STAGE')); };
+  var progress = accepted.filter(function (r) { return String(evidenceCellV1_(r, ev, 'OUTCOME')) === 'Successful'; });
+  var successful = progress.filter(function (r) { return stageOf(r) === 'P' || stageOf(r) === 'I'; });
+  var stage = '';
+  progress.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
+  if (!stage) {
+    legacy.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
+  }
+  var last = evidenceLatestV1_(accepted.length ? accepted : legacy, ev, 'SHIFT DATE');
+  var days = {}, ftos = {};
+  successful.forEach(function (r) {
+    var k = evidenceDayKeyV1_(evidenceCellV1_(r, ev, 'SHIFT DATE'));
+    if (k) days[k] = true;
+    var f = String(evidenceCellV1_(r, ev, 'FTO') || '').trim();
+    if (f) ftos[f] = true;
   });
   return {
     successful: successful.length,
-    independent: indep,
-    distinctDates: Object.keys(dates).length,
+    independent: successful.filter(function (r) { return stageOf(r) === 'I'; }).length,
+    distinctDates: Object.keys(days).length,
     distinctFtos: Object.keys(ftos).length,
-    lastDate: last,
-    stage: stage || fallbackStage
+    lastDate: last ? evidenceCellV1_(last, ev, 'SHIFT DATE') || null : null,
+    stage: stage
   };
 }
 
@@ -1359,16 +1400,19 @@ function syncMatrixFromEvidenceUnlockedV1_() {
   if (matrix.col['TRAINEE'] === undefined) {
     throw new Error('The matrix is missing TRAINEE. Nothing was written.');
   }
-  // P9: the counts are the tracker's (ACCEPTED rows only). Without TRAINEE or
-  // VALIDATION RESULT on the log no skill can be counted, so nothing is
+  // P9, P10: the counts are the tracker's (evidenceCountsForSkillV1_). Without
+  // a column the count reads (TRAINEE, SKILL ID, SHIFT DATE, FTO, STAGE,
+  // OUTCOME, VALIDATION RESULT) no skill can be counted, so nothing is
   // written: no counts, no queue rows. Not zero, and not "nothing needed".
-  ['TRAINEE', 'VALIDATION RESULT'].forEach(function (h) {
-    if (ev.col[h] !== undefined) return;
-    throw new Error(PORTAL.TAB.EVIDENCE + ' has no ' + h + ' column, so the portal cannot tell ' +
-      (h === 'TRAINEE' ? 'whose evidence each row is' : 'which evidence the tracker accepted') +
-      ' and could not count any skill. Nothing was written: no counts, no queue rows. Put the ' + h +
-      ' header back on row ' + PORTAL.HEADER_ROW + ' of ' + PORTAL.TAB.EVIDENCE + ', then try again.');
-  });
+  var missing = evidenceCountMissingV1_(ev);
+  if (missing.length) {
+    throw new Error(PORTAL.TAB.EVIDENCE + ' has no ' + missing.join(', ') + ' column' +
+      (missing.length === 1 ? '' : 's') + ', so the portal cannot count the evidence the way the tracker ' +
+      'does (' + (missing.indexOf('VALIDATION RESULT') >= 0 ? 'which evidence the tracker accepted cannot be told'
+        : 'the tracker reads ' + (missing.length === 1 ? 'it' : 'them')) + ') and could not count any skill. ' +
+      'Nothing was written: no counts, no queue rows. Put the header' + (missing.length === 1 ? '' : 's') +
+      ' back on row ' + PORTAL.HEADER_ROW + ' of ' + PORTAL.TAB.EVIDENCE + ', then try again.');
+  }
 
   var updated = 0;
   var unknown = 0;          // P9: rows whose counts could not be read (null): nothing written to them
@@ -1388,6 +1432,8 @@ function syncMatrixFromEvidenceUnlockedV1_() {
       ? String(r[matrix.col['SKILL ID']] || '').trim() : '';
     if (!skill && !skillId) return;
 
+    // No SKILL ID: the tracker keys evidence on it, so this row cannot be
+    // counted (null below) and is reported, not matched by skill name (P10).
     var counts = evidenceCountsForSkillV1_(trainee, skill, skillId);
     if (!counts) { unknown++; return; }     // could not count: write nothing, say so below
     if (!counts.successful) {

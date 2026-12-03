@@ -1662,8 +1662,11 @@ function urgentCellV1_(v) {
 
 /** Rule U note wording (lead, round 8b; the tracker uses the same list). The
  *  normalised STATUS (Normalise, collapse spaces, lower case) BEGINS WITH one
- *  of these, as a whole word ... */
-var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![a-z0-9])/;
+ *  of these, as a whole word: the listed word is not followed by a letter
+ *  (\p{L}) or a digit (\p{N}) in any script, so 'closed\u00E9' and
+ *  'resolved\u00DF' do not begin with a listed word (the tracker's
+ *  urgentStatusReadsClosedV20_8_; this read only ASCII a-z and 0-9) ... */
+var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![\p{L}\p{N}])/u;
 /** ... and holds none of these whole words, nor a word ending in n't (with a
  *  straight or a curly apostrophe). 'cannot', 'noted', 'notified' and
  *  'opening' are not negations. What a WORD is (lead, round 8b, the same in

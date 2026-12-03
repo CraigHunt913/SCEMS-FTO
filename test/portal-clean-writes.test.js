@@ -75,8 +75,12 @@ function nameless(rt) {
   // Rows whose TRAINEE cell is blank: what a '' join key would find.
   sheet(rt, '05 SKILLS PROGRESS').grid.push(['', 'Intubation', 'I', '', '', 'Paramedic', 'READY FOR VALIDATION', '', 'Airway', 'SK-2', 4, 2, 2, 2]);
   addQueueRow(rt, '', 'SK-2', 'Intubation', 'QR-NONAME');
-  sheet(rt, '19 SKILL EVIDENCE LOG').grid.push([new Date(T0 - 9 * 86400000), '', 'Dana Whitlock', 'Intubation', 'SK-2', 'I',
-    'Successful', '', 'R-NONAME']);
+  // Laid out by the tab's own header row; ACCEPTED, so it is a row the count would take under a '' key.
+  const evg = sheet(rt, '19 SKILL EVIDENCE LOG').grid, when = new Date(T0 - 9 * 86400000);
+  const cells = { 'TIMESTAMP': when, 'SHIFT DATE': when, 'EVENT DATE': when, 'TRAINEE': '', 'FTO': 'Dana Whitlock',
+    'SKILL': 'Intubation', 'SKILL ID': 'SK-2', 'STAGE': 'I', 'OUTCOME': 'Successful', 'SOURCE RESPONSE ID': 'R-NONAME',
+    'VALIDATION RESULT': 'ACCEPTED' };
+  evg.push(evg[3].map(h => (cells[h] === undefined ? '' : cells[h])));
 }
 BLANKS.forEach(function (nm) {
   const label = show(nm);

@@ -156,5 +156,50 @@ TRACKER_DIFFERS.forEach(([st, want]) => {
               (((t.note === 'note') === want) ? ' (agrees)' : ' (TRACKER DIFFERS from the lead\'s text)'));
 });
 
+/* ================================================================== */
+section('P7a  a letter or digit in any script right after the opening word: not a listed word');
+/* ================================================================== */
+// A fixed sample of the rule U fuzz: the reviewer's reference written from
+// the contract text alone, run on 140,535 cases (the reviewer's 120,028 and
+// 20,507 more with a non-ASCII character right after the opening word): the
+// portal and the tracker cleanup's urgentConcernStateV20_8_ each differ from
+// it on 0. The portal read only ASCII a-z and 0-9 after the opening word, so
+// 'closed' + U+00E9 got the note (8,283 of those cases differed at d750e6b).
+// [RESOLUTION, STATUS, DATE CLOSED, open, note]
+const NON_ASCII = [
+  ['', 'closedé', '', true, false], ['', 'Closedñ', '', true, false], ['', 'resolvedß', '', true, false],
+  ['', 'done٣', '', true, false], ['', 'Closed²', '', true, false], ['', 'no actionж', '', true, false],
+  ['', 'case closed中', '', true, false], ['', 'completedΩ', '', true, false], ['', 'CLOSEDÉ by TCO', '', true, false],
+  ['', 'completeı', '', true, false], ['', 'Clo​sedñ', '', true, false], ['', 'ClosedÂé', '', true, false],
+  [' ', ' doneé', '', true, false], ['​', 'no action٣(case closed 7', '​', true, false],
+  [' ', 'Closed²﻿close, completeß', '', true, false],
+  ['', 'Closed é', '', true, true], ['', 'Closed·', '', true, true], ['', 'closed–é', '', true, true],
+  ['', 'closed́', '', true, true], ['', 'closedé', '11/20/2026', true, true], ['x', 'closedé', '', false, false]
+];
+NON_ASCII.forEach(([res, st, cl, open, note]) => {
+  const p = portal(res, st, cl);
+  ok(p.open === open && (p.note === 'note') === note,
+     'portal: ' + show([res, st, cl]) + ' -> ' + (open ? 'open' : 'resolved') + ', ' + (note ? 'note' : 'no note'));
+});
+// The tracker cleanup (its own branch), when its worktree is beside this one: the same answers.
+{
+  const trk = path.join(ROOT, '..', 'wt8-ctrk', 'Code.gs');
+  if (fs.existsSync(trk)) {
+    const T2 = new Function(fs.readFileSync(trk, 'utf8') +
+      '\n;return { state: urgentConcernStateV20_8_, note: URGENT_MARKED_CLOSED_NOTE_V20_8 };')();
+    const differ = NON_ASCII.filter(([res, st, cl]) => {
+      const t = T2.state([res, st, cl], { resolution: 0, status: 1, dateClosed: 2 }), p = portal(res, st, cl);
+      return !!t.open !== p.open || (t.note === T2.note) !== (p.note === 'note');
+    });
+    ok(differ.length === 0, 'the tracker cleanup\'s urgentConcernStateV20_8_ gives the same ' + NON_ASCII.length + ' answers' +
+       (differ.length ? ' (differ: ' + differ.map(x => show(x[1])).join(', ') + ')' : ''));
+  }
+}
+NON_ASCII.slice(0, 3).forEach(([res, st, cl, open, note]) => {
+  const t = tracker(res, st, cl);
+  console.log('  INFO  tracker in this checkout (8f5ad76): ' + show(st) + ' -> ' + (t.note || 'no note') +
+              (((t.note === 'note') === note) ? ' (agrees)' : ' (differs; aligned on the tracker cleanup branch)'));
+});
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
