@@ -208,18 +208,25 @@ function purgeTestRows(confirmToken) {
   var deny8 = editorOnlyV20_8_('purgeTestRows'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('DELETE TEST ROWS');
   if (denyV20_2) return denyV20_2;
+  // v20.8 (Phase 3b T-N2): 16 DECISIONS RAW by its TRAINEE header, not column D.
   var targets = [
     { tab: TAB.EVAL, col: 3 }, { tab: TAB.REFLECT, col: 2 },
-    { tab: TAB.URGENT, col: 5 }, { tab: TAB.DECISIONS, col: 4 },
+    { tab: TAB.URGENT, col: 5 }, { tab: TAB.DECISIONS, header: 'TRAINEE' },
     { tab: TAB.SKILL_EVIDENCE, col: 4 }
   ];
-  var found = [];
+  var found = [], notScanned = [];
   targets.forEach(function (t) {
     var sh = getSheetOrNullV20_1_(t.tab);
     if (!sh) return;
     var last = sh.getLastRow();
     if (last < 5) return;
-    var vals = sh.getRange(5, t.col, last - 4, 1).getValues();
+    var col = t.col;
+    if (t.header) {
+      var hi = releaseHeaderColsV20_8_({ headers: sh.getRange(4, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0] })[t.header];
+      if (hi === undefined) { notScanned.push(t.tab + ' (no ' + t.header + ' column on row 4)'); return; }
+      col = hi + 1;
+    }
+    var vals = sh.getRange(5, col, last - 4, 1).getValues();
     vals.forEach(function (v, i) {
       if (String(v[0] || '').indexOf(TEST_PREFIX) === 0) found.push({ tab: t.tab, row: 5 + i });
     });
@@ -227,6 +234,7 @@ function purgeTestRows(confirmToken) {
   if (confirmToken !== 'DELETE ZZ TEST') {
     var pv = 'ZZ TEST rows found: ' + found.length + '\n' + found.map(function (f) {
       return '  ' + f.tab + ' row ' + f.row; }).join('\n') +
+      (notScanned.length ? '\nNOT SCANNED: ' + notScanned.join('; ') : '') +
       '\n\nNothing deleted. Run purgeTestRows("DELETE ZZ TEST") to remove exactly these rows.';
     Logger.log(pv); return pv;
   }

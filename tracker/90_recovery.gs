@@ -429,33 +429,37 @@ function backfillHubTabV20_1(tabName) {
   var mirrorTab = kind === 'eval' ? TAB.EVAL : kind === 'reflect' ? TAB.REFLECT :
                   kind === 'urgent' ? TAB.URGENT : TAB.DECISIONS;
 
-  var m = getSheetOrNullV20_1_(mirrorTab);
-  var seen = {};
-  if (m && m.getLastRow() >= 5) {
-    m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
-      var d = parseDateSafeV20_1_(r[0]);
-      if (!d) return;
-      backfillRowKeysV20_1_(d, r[1], r[2]).forEach(function (k) { seen[k] = true; });
-    });
-  }
-
+  // v20.8 (Phase 3b T-N2): a Decision Record is matched on TIMESTAMP, FILED BY
+  // and ROLE found by name on both tabs (hubMatchColsV20_8_): with an Email
+  // Address column at B, columns B and C are the address and FILED BY, which
+  // match nothing on 16, so every response used to be replayed again.
+  var mk = hubMirrorKeysV20_8_(kind, mirrorTab);
   var lastRow = src.getLastRow(), lastCol = src.getLastColumn();
+  var mc = hubMatchColsV20_8_(kind, src.getRange(1, 1, 1, Math.max(lastCol, 1)).getDisplayValues()[0]);
+  if (!mk.ok || !mc) {
+    var why = !mc ? '"' + src.getName() + '" has no ' + HUB_MATCH_NAMES_V20_8 + ' column on row 1' : mk.problem;
+    systemLog_('WARN', 'HUB TAB BACKFILL REFUSED', src.getName() + ' : ' + why);
+    return 'HUB BACKFILL REFUSED : ' + why + ', so the responses already on ' + mirrorTab +
+      ' cannot be told apart from the rest. Nothing was processed.';
+  }
+  var seen = mk.keys;
+
   if (lastRow < 2) return 'No data rows on "' + src.getName() + '".';
   var disp = src.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
   var raw = src.getRange(2, 1, lastRow - 1, lastCol).getValues();
 
   var processed = 0, skipped = 0, failed = 0, out = [];
   for (var i = 0; i < disp.length; i++) {
-    var ts = parseDateSafeV20_1_(raw[i][0]);
+    var ts = parseDateSafeV20_1_(raw[i][mc[0]]);
     if (!ts) continue;
-    var keys = backfillRowKeysV20_1_(ts, raw[i][1], raw[i][2]);
+    var keys = backfillRowKeysV20_1_(ts, raw[i][mc[1]], raw[i][mc[2]]);
     if (seen[keys[0]] || seen[keys[1]] || seen[keys[2]]) { skipped++; continue; }
     var fake = { range: src.getRange(2 + i, 1, 1, lastCol), values: disp[i], source: S };
     try {
       onHubFormSubmit(fake);
       processed++;
       keys.forEach(function (k) { seen[k] = true; });
-      out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][1] || '').slice(0, 30));
+      out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][mc[1]] || '').slice(0, 30));
     } catch (e2) { failed++; out.push('FAILED source row ' + (2 + i) + ' : ' + e2); }
   }
   try { refreshHomeNowV20_1_(); } catch (eH) {}
@@ -1035,7 +1039,7 @@ function reconciliationPlanV20_8_() {
     return ts + '|' + nm(cell(r, t, 'TRAINEE')) + '|' + msKeyV20_8_(cell(r, t, 'SHIFT DATE'));
   });
   plan.dupDecisions = duplicateGroupsV20_8_(TAB.DECISIONS, function (r, t) {
-    var ts = msKeyV20_8_(r[0]); if (!ts) return '';
+    var ts = msKeyV20_8_(cell(r, t, 'TIMESTAMP')); if (!ts) return '';      // Phase 3b T-N2: by header
     return ts + '|' + nm(cell(r, t, 'FILED BY')) + '|' + nm(cell(r, t, 'TRAINEE')) + '|' +
       String(cell(r, t, 'ITEM TYPE')).trim() + '|' + String(cell(r, t, 'DECISION')).trim();
   });
@@ -1127,7 +1131,7 @@ function reconciliationPlanV20_8_() {
     var dec = readTableV20_1_(TAB.DECISIONS, 4);
     var decs = [];
     if (dec.ok) dec.rows.forEach(function (r) {
-      var ts = parseDateSafeV20_1_(r[0]);
+      var ts = parseDateSafeV20_1_(cell(r, dec, 'TIMESTAMP'));             // Phase 3b T-N2: by header
       decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0 });
     });
     if (sh && sh.getLastRow() >= 5) {

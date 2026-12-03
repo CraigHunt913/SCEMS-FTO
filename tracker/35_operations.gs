@@ -2411,12 +2411,20 @@ function dailyChecks(e) {
   }
 
   // ---- NEW: approved advancement not reflected on the master ----
-  var dec = S.getSheetByName(TAB.DECISIONS);
-  if (dec && dec.getLastRow() >= 5) {
-    var dv = dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues();
+  // v20.8 (Phase 3b T-N2): 16 DECISIONS RAW read by header, not columns A-I.
+  var dect = readTableV20_1_(TAB.DECISIONS, 4);
+  var dc = dect.ok ? releaseHeaderColsV20_8_(dect) : {};
+  var dcol = { 'TIMESTAMP': dc['TIMESTAMP'], 'TRAINEE': dc['TRAINEE'], 'ITEM TYPE': dc['ITEM TYPE'],
+               'DECISION': dc['DECISION'], 'PHASE AT DECISION': decisionPhaseColumnV20_8_(dc) };
+  var dmissing = Object.keys(dcol).filter(function (k) { return dcol[k] === undefined; });
+  if (dect.ok && dect.rows.length && dmissing.length) {
+    systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
+      TAB.DECISIONS + ' has no ' + dmissing.join(', ') + ' column, so approved advancements were not compared with ' + TAB.MASTER);
+  } else if (dect.ok && dect.rows.length) {
     var stuck = [];
-    dv.forEach(function (r) {
-      var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
+    dect.rows.forEach(function (r) {
+      var ts = r[dcol['TIMESTAMP']], trainee = r[dcol['TRAINEE']], item = r[dcol['ITEM TYPE']],
+          decision = r[dcol['DECISION']], phaseThen = r[dcol['PHASE AT DECISION']];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
       var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map

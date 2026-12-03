@@ -4,6 +4,9 @@
 //         on a filing by the Medical Director on record (rule K2, the release
 //         key's own test, mdOnRecordMismatchV20_8_), not on any filing whose
 //         chosen ROLE is Medical Director
+//   T-N2  a Decision Record form that collects verified emails (Google puts
+//         'Email Address' at column B) is read by question title, written to
+//         16 DECISIONS RAW by header, and its verified address reaches rule K2
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -131,5 +134,243 @@ S.SHEETS[TAB.QUEUE].g.push([new Date(Date.now() - DAY), 'Syn Trainee Alpha', 'NR
 submit('Form Responses 29', DEC_H, [new Date(), 'Syn Division Chief', 'Division Chief of Training', 'Syn Trainee Alpha', 'NRT outcome',
   'Extend', 'SYNTHETIC', '']);
 ok(S.SHEETS[TAB.QUEUE].g[5][5] === 'Extend' && isOpen(), 'control: an NRT outcome item closes on the Division filing; the clinical item stays open');
+
+// ================================================================= //
+section('T-N2  a Decision Record form that collects verified emails (Email Address at column B)');
+// ================================================================= //
+// The production response header with the column Google inserts at B when the
+// form collects email addresses. 16 DECISIONS RAW: the production row 4, and
+// the same with EMAIL ADDRESS inserted at B by hand.
+const DEC_H_EMAIL = ['Timestamp', 'Email Address'].concat(DEC_H.slice(1));
+const D16 = F.PROD_HEADERS[TAB.DECISIONS];
+const D16_EMAIL_B = ['TIMESTAMP', 'EMAIL ADDRESS'].concat(D16.slice(1));
+const FORM_URL = 'https://forms.example.invalid/d/SYN-DECISION/edit';
+const openByUrl0 = FormApp.openByUrl;
+/** Links a response tab to a synthetic Decision Record form whose email collection type is `collection`
+ *  (null: the type cannot be read). */
+function linkForm(sheet, collection) {
+  sheet.getFormUrl = () => FORM_URL;
+  FormApp.openByUrl = url => {
+    if (url !== FORM_URL) throw new Error('no form');
+    return { getId: () => 'SYN-DECISION', getTitle: () => 'SCEMS Training Decision Record',
+      getEmailCollectionType: () => { if (collection === null) throw new Error('not supported'); return collection; } };
+  };
+}
+/** One response on 'Form Responses 29' (created with header H on first use), delivered through onHubFormSubmit. */
+function submitTo(H, v, collection) {
+  const resp = S.SHEETS['Form Responses 29'] || tab('Form Responses 29', H, [], 1);
+  if (collection !== undefined) linkForm(resp, collection); else resp.getFormUrl = () => '';
+  resp.g.push(v);
+  const row = resp.g.length;
+  let threw = '';
+  try { onHubFormSubmit({ range: resp.getRange(row, 1, 1, v.length), values: resp.getRange(row, 1, 1, v.length).getDisplayValues()[0] }); }
+  catch (e) { threw = e.message; }
+  return { threw, row };
+}
+const hdr16 = () => S.SHEETS[TAB.DECISIONS].g[3].map(h => String(h == null ? '' : h).trim()).filter(Boolean);
+const at16 = (r, h) => (r || [])[S.SHEETS[TAB.DECISIONS].g[3].indexOf(h)];
+const ledgerState = () => S.SHEETS[TAB.LEDGER].g.slice(4).filter(r => r && r.some(Boolean))
+  .map(r => r[F.PROD_HEADERS[TAB.LEDGER].indexOf('STATE')]);
+const emailAdded = () => S.SYSLOG.filter(l => l.kind === 'DECISIONS RAW : EMAIL ADDRESS COLUMN ADDED');
+const notVerified = () => S.SYSLOG.filter(l => l.kind === 'DECISION EMAIL NOT VERIFIED : NOT USED');
+// The fake digest is constant, so the ledger key of two responses differs only by their timestamp:
+// each synthetic filing gets its own second.
+let tick = 0;
+const stamp = () => new Date(Date.now() - 3600000 + (tick++) * 1000);
+const clinicalV = (email, by) => [stamp(), email, by, 'Medical Director', 'Syn Trainee Alpha', 'Clinical disagreement',
+  'Reviewed : No Action', 'SYNTHETIC rationale', ''];
+
+// The classifier, by name.
+ok(classifySheetEventV20_1_(tab('Form Responses 29', DEC_H_EMAIL, [], 1)) === 'decision',
+   'classifier: the production decision header with Email Address at B is a decision tab');
+ok(classifySheetEventV20_1_(tab('Form Responses 29', DEC_H.concat(['Email Address']), [], 1)) === 'decision' &&
+   classifySheetEventV20_1_(tab('Form Responses 29', DEC_H, [], 1)) === 'decision' &&
+   classifySheetEventV20_1_(tab('Form Responses 29', ['Timestamp', 'Email Address', ' filed  BY ', 'Your role'], [], 1)) === 'decision',
+   'classifier: with the column anywhere, without it, and with other case and spacing');
+ok(classifySheetEventV20_1_(tab('Form Responses 31', ['Timestamp', 'Email Address', 'Your name', 'Trainee you are covering', 'Reason'], [], 1)) === '' &&
+   classifySheetEventV20_1_(tab('Form Responses 32', ['Timestamp', 'Email Address', 'Your role', 'Trainee'], [], 1)) === '',
+   'classifier: an Email Address tab without a Filed by question is not a decision tab');
+
+// End to end, 16 DECISIONS RAW as in production: intake, the 16 row, rule K2 by the verified email.
+[['16 as in production (EMAIL ADDRESS added after PHASE AT DECISION)', D16, D16.concat(['EMAIL ADDRESS'])],
+ ['16 with EMAIL ADDRESS inserted at B by hand', D16_EMAIL_B, D16_EMAIL_B]].forEach(([layout, h16, after]) => {
+  clinicalBook([MD_ROW(), DIV_ROW]);
+  tab(TAB.DECISIONS, h16, []);
+  const r = submitTo(DEC_H_EMAIL, clinicalV('  SYN.MD@example.invalid ', 'Somebody Typed This'), 'VERIFIED');
+  const rows = dataRows(TAB.DECISIONS);
+  ok(!r.threw && JSON.stringify(ledgerState()) === '["PROCESSED"]' && rows.length === 1,
+     layout + ': the response is classified, mirrored and PROCESSED (one 16 row)');
+  ok(JSON.stringify(hdr16()) === JSON.stringify(after), layout + ': 16 header is ' + JSON.stringify(after));
+  ok(rows.length === 1 && at16(rows[0], 'FILED BY') === 'Somebody Typed This' && at16(rows[0], 'ROLE') === 'Medical Director' &&
+     at16(rows[0], 'TRAINEE') === 'Syn Trainee Alpha' && at16(rows[0], 'ITEM TYPE') === 'Clinical disagreement' &&
+     at16(rows[0], 'DECISION') === 'Reviewed : No Action' && at16(rows[0], 'RATIONALE') === 'SYNTHETIC rationale' &&
+     at16(rows[0], 'EMAIL ADDRESS') === MD_MAIL && at16(rows[0], 'PHASE AT DECISION') === 'Phase 2' &&
+     /^\d{1,2}\/\d{1,2}\/\d{4} \d{1,2}:\d{2}:\d{2}$/.test(at16(rows[0], 'TIMESTAMP')),
+     layout + ': every field is in its own 16 column (the address in EMAIL ADDRESS, never in FILED BY), and the phase is stamped');
+  ok(emailAdded().length === (h16 === D16 ? 1 : 0), layout + ': the EMAIL ADDRESS column is added only when 16 has none (one log row)');
+  ok(!isOpen() && notClosedLog().length === 0 && recordedMail().length === 1,
+     layout + ': K2 by the verified email: the Medical Director\'s address closes the item although FILED BY names somebody else');
+  // a second filing: the column is there now, no second header write
+  S.SHEETS[TAB.QUEUE].g[4] = [new Date(Date.now() - DAY), 'Syn Trainee Alpha', 'Clinical disagreement : Medical Director review',
+    'Medical Director', '', '', '', '', '', ''];
+  submitTo(DEC_H_EMAIL, clinicalV('someone.else@example.invalid', MD_NAME), 'VERIFIED');
+  const rows2 = dataRows(TAB.DECISIONS);
+  ok(rows2.length === 2 && at16(rows2[1], 'EMAIL ADDRESS') === 'someone.else@example.invalid' && at16(rows2[1], 'FILED BY') === MD_NAME &&
+     emailAdded().length === (h16 === D16 ? 1 : 0) && JSON.stringify(hdr16()) === JSON.stringify(after),
+     layout + ': a second filing uses the same EMAIL ADDRESS column');
+  ok(isOpen() && notClosedLog().length === 1 &&
+     notClosedLog()[0].detail.indexOf('the verified email on the filing is not the EMAIL of an active Medical Director row') >= 0,
+     layout + ': another verified address stays open with the K2 reason, even with the Medical Director\'s name in FILED BY');
+});
+
+// Without the column: unchanged (FILED BY decides), and 16 is not widened.
+clinicalBook([MD_ROW(), DIV_ROW]);
+submitTo(DEC_H, [new Date(), MD_NAME, 'Medical Director', 'Syn Trainee Alpha', 'Clinical disagreement', 'Reviewed : No Action', 'SYNTHETIC', ''], 'DO_NOT_COLLECT');
+ok(!isOpen() && JSON.stringify(hdr16()) === JSON.stringify(D16) && emailAdded().length === 0 && notVerified().length === 0 &&
+   at16(dataRows(TAB.DECISIONS)[0], 'FILED BY') === MD_NAME,
+   'without the Email Address column: FILED BY decides as before and 16 keeps its 9 columns');
+
+// An address the form did not verify is not an identity.
+[['collection "Responder input"', 'RESPONDER_INPUT', '"RESPONDER_INPUT"'], ['the collection type cannot be read', null, 'unreadable'],
+ ['the tab is not linked to a form', undefined, 'unreadable']].forEach(([what, coll, said]) => {
+  clinicalBook([MD_ROW(), DIV_ROW]);
+  submitTo(DEC_H_EMAIL, clinicalV(MD_MAIL, 'Somebody Typed This'), coll);
+  const rows = dataRows(TAB.DECISIONS);
+  ok(rows.length === 1 && at16(rows[0], 'FILED BY') === 'Somebody Typed This' && JSON.stringify(hdr16()) === JSON.stringify(D16) &&
+     emailAdded().length === 0, what + ': the row is mirrored by header, and the address is not written to 16');
+  ok(notVerified().length === 1 && notVerified()[0].lvl === 'WARN' && notVerified()[0].detail.indexOf(said) >= 0 &&
+     notVerified()[0].detail.indexOf('@') < 0,
+     what + ': one WARN says the address is not used, and why (the address itself is not logged)');
+  ok(isOpen() && notClosedLog().length === 1 && notClosedLog()[0].detail.indexOf('FILED BY "Somebody Typed This"') >= 0,
+     what + ': K2 reads FILED BY, so a typed Medical Director address does not close the item');
+});
+
+// A question 16 has no column for is still refused, before any header is added.
+clinicalBook([MD_ROW(), DIV_ROW]);
+const before16 = JSON.stringify(S.SHEETS[TAB.DECISIONS].g);
+const rx = submitTo(DEC_H_EMAIL.concat(['New question A']), clinicalV(MD_MAIL, MD_NAME).concat(['an answer']), 'VERIFIED');
+ok(/wider than the 9-column header/.test(rx.threw) && /"New question A"/.test(rx.threw) &&
+   JSON.stringify(S.SHEETS[TAB.DECISIONS].g) === before16 && emailAdded().length === 0 && isOpen(),
+   'an unknown question is refused (named), 16 is unchanged (no row, no EMAIL ADDRESS column) and the item stays open');
+ok(S.SYSLOG.some(l => l.kind === 'RAW ROW WIDER THAN HEADER : REFUSED' && /no column for "New question A"/.test(l.detail)),
+   'and 18 SYSTEM LOG says which question');
+
+// The two release keys, end to end through the form (rule K2 on the Medical Director key).
+/** Sheets reads a typed 'M/d/yyyy H:mm:ss' (a form timestamp, as e.values carries it) as a date on appendRow;
+ *  the fake keeps the text, which the strict release-key date reader rightly refuses. */
+function parsesDates(sh) {
+  const append = sh.appendRow.bind(sh);
+  sh.appendRow = row => append(row.map(v => {
+    const m = typeof v === 'string' && /^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{1,2}):(\d{2}):(\d{2})$/.exec(v);
+    return m ? new Date(+m[3], m[1] - 1, +m[2], +m[4], +m[5], +m[6]) : v;
+  }));
+  return sh;
+}
+function medicBook(h16) {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  parsesDates(tab(TAB.DECISIONS, h16, []));
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [
+    [new Date(Date.now() - DAY), 'Syn Medic', 'Advancement review', 'Division Chief of Training', '', '', '', '', '', '']]);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Medic', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [MD_ROW(), DIV_ROW]);
+}
+const keyV = (email, by, role) => [stamp(), email, by, role, 'Syn Medic', 'Advancement review', 'Approved', 'SYNTHETIC', ''];
+[D16, D16_EMAIL_B].forEach(h16 => {
+  const layout = h16 === D16 ? '16 as in production' : '16 with EMAIL ADDRESS at B';
+  medicBook(h16);
+  submitTo(DEC_H_EMAIL, keyV('syn.division@example.invalid', 'Syn Division Chief', 'Division Chief of Training'), 'VERIFIED');
+  submitTo(DEC_H_EMAIL, keyV(MD_MAIL, 'Somebody Typed This', 'Medical Director'), 'VERIFIED');
+  const sig = signaturesOnFileV19_('Syn Medic', Date.now() - 2 * DAY);
+  ok(sig.ok && sig.keys[DUAL_ROLE_MEDICAL_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19].email === MD_MAIL &&
+     sig.keys[DUAL_ROLE_MEDICAL_V19].by === 'Somebody Typed This' && sig.keys[DUAL_ROLE_TRAINING_V19],
+     layout + ': the Medical Director key counts from the verified address on 16 (FILED BY names somebody else)');
+  ok(S.SHEETS[TAB.QUEUE].g[4][6] === 'Training + Medical Director' &&
+     S.SENT.filter(m => /^Paramedic Release Authorised : Syn Medic$/.test(subj(m))).length === 1,
+     layout + ': and the release completes (the Advancement review closes on both keys)');
+  let rk;
+  medicBook(h16);
+  submitTo(DEC_H_EMAIL, keyV('syn.division@example.invalid', 'Syn Division Chief', 'Division Chief of Training'), 'VERIFIED');
+  submitTo(DEC_H_EMAIL, keyV('someone.else@example.invalid', MD_NAME, 'Medical Director'), 'VERIFIED');
+  rk = releaseKeysV20_8_('Syn Medic');
+  ok(rk.division && !rk.medical && !rk.complete &&
+     rk.filings[DUAL_ROLE_MEDICAL_V19].whyNot.indexOf('the verified email on the filing is not the EMAIL of an active Medical Director row') >= 0,
+     layout + ': another verified address is not the Medical Director key, with the K2 reason');
+});
+medicBook(D16);
+submitTo(DEC_H_EMAIL, keyV('syn.division@example.invalid', 'Syn Division Chief', 'Division Chief of Training'), 'RESPONDER_INPUT');
+submitTo(DEC_H_EMAIL, keyV(MD_MAIL, 'Somebody Typed This', 'Medical Director'), 'RESPONDER_INPUT');
+let rkT = releaseKeysV20_8_('Syn Medic');
+ok(rkT.division && !rkT.medical && rkT.filings[DUAL_ROLE_MEDICAL_V19].email === '' &&
+   rkT.filings[DUAL_ROLE_MEDICAL_V19].whyNot.indexOf('FILED BY "Somebody Typed This" is not the DISPLAY NAME') >= 0,
+   'a typed (unverified) Medical Director address is not a key: K2 reads FILED BY');
+
+// The other readers of the response tab and of 16, with the column.
+[D16, D16_EMAIL_B].forEach(h16 => {
+  const layout = h16 === D16 ? '16 as in production' : '16 with EMAIL ADDRESS at B';
+  medicBook(h16);
+  submitTo(DEC_H_EMAIL, keyV('syn.division@example.invalid', 'Syn Division Chief', 'Division Chief of Training'), 'VERIFIED');
+  submitTo(DEC_H_EMAIL, keyV(MD_MAIL, MD_NAME, 'Medical Director'), 'VERIFIED');
+  S.ACTIVE = S.EFFECTIVE = 'owner@example.invalid';                     // the owner in the script editor
+  let rec = reconcileIngestionV20_1();
+  ok(/No missing downstream responses detected/.test(rec) && !/Form Responses 29/.test(rec),
+     layout + ': reconcile matches both responses to their 16 rows (TIMESTAMP, FILED BY, ROLE by name)');
+  const resp = S.SHEETS['Form Responses 29'];
+  resp.g.push([new Date(Date.now() - 2 * 3600000), 'syn.division@example.invalid', 'Syn Division Chief', 'Division Chief of Training',
+    'Syn Medic', 'Other', 'Noted', 'SYNTHETIC', '']);                    // arrived, never processed
+  rec = reconcileIngestionV20_1();
+  ok(/Form Responses 29 \(decision\) : 1 response\(s\) NOT ON 16 DECISIONS RAW \(rows 4\)/.test(rec) && /^1 response\(s\) need replay\./m.test(rec),
+     layout + ': the one response not on 16 is listed, and only that one');
+  const out = backfillHubTabV20_1('Form Responses 29');
+  ok(/Processed : 1/.test(out) && /Already mirrored \(skipped\) : 2/.test(out) && dataRows(TAB.DECISIONS).length === 3 &&
+     out.indexOf('@') < 0,
+     layout + ': backfill processes exactly that row (and names the filer, not the address)');
+  ok(at16(dataRows(TAB.DECISIONS)[2], 'FILED BY') === 'Syn Division Chief' &&
+     at16(dataRows(TAB.DECISIONS)[2], 'EMAIL ADDRESS') === 'syn.division@example.invalid',
+     layout + ': the backfilled row is written by header too');
+  ok(/No missing downstream responses detected/.test(reconcileIngestionV20_1()), layout + ': after which reconcile is clean');
+  // duplicates and closed-item checks of the reconciliation preview
+  const d = (dataRows(TAB.DECISIONS)[0] || h16.map(() => "")).slice();
+  S.SHEETS[TAB.DECISIONS].g.push(d);
+  const plan = reconciliationPlanV20_8_();
+  ok(plan.dupDecisions.groups.length === 1 && plan.dupDecisions.extra === 1, layout + ': the reconciliation preview finds the duplicate 16 row');
+  // ZZ TEST purge preview finds 16 rows by its TRAINEE header
+  S.SHEETS[TAB.DECISIONS].g.push(h16.map(h => h === 'TRAINEE' ? TEST_PREFIX + ' Syn' : h === 'FILED BY' ? 'Syn Chief' : ''));
+  const resolve0 = resolveAuthorizedActorV20_1_;
+  resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: ['PROGRAM_DIRECTOR'], person: null });   // the Division Chief, signed in
+  const pv = purgeTestRows();
+  resolveAuthorizedActorV20_1_ = resolve0;
+  ok(new RegExp('16 DECISIONS RAW row ' + S.SHEETS[TAB.DECISIONS].g.length + '\\b').test(pv) && !/NOT SCANNED/.test(pv),
+     layout + ': purgeTestRows finds the ZZ TEST row on 16 by its TRAINEE header');
+});
+// A 16 without one of the match columns: nothing is replayed blind.
+medicBook(D16.filter(h => h !== 'ROLE'));
+tab('Form Responses 29', DEC_H_EMAIL, [keyV('syn.division@example.invalid', 'Syn Division Chief', 'Division Chief of Training')], 1);
+S.ACTIVE = S.EFFECTIVE = 'owner@example.invalid';
+const refused = backfillHubTabV20_1('Form Responses 29');
+ok(/^HUB BACKFILL REFUSED : 16 DECISIONS RAW has no TIMESTAMP, FILED BY or ROLE column on row 4/.test(refused) &&
+   dataRows(TAB.DECISIONS).length === 0, '16 without ROLE: the backfill is refused, nothing processed');
+const recNC = reconcileIngestionV20_1();
+ok(/Form Responses 29 \(decision\) : NOT COMPARED with 16 DECISIONS RAW/.test(recNC) &&
+   /1 response tab\(s\) could NOT be compared/.test(recNC), 'and reconcile says the tab could not be compared');
+
+// The daily check "approved advancement not reflected on the master" reads 16 by header.
+[D16, D16_EMAIL_B].forEach(h16 => {
+  const layout = h16 === D16 ? '16 as in production' : '16 with EMAIL ADDRESS at B';
+  F.reset(); S.UI = false;
+  tab(TAB.CONTROL, null, [], 1); S.SHEETS[TAB.CONTROL].g[4] = ['', 14];
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Medic', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  prodTab(TAB.EVAL, []); prodTab(TAB.URGENT, []); tab('13 AUDIT - EXCEPTION LOG', ['x'], []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], []);
+  const row = { 'TIMESTAMP': new Date(Date.now() - 3 * DAY), 'EMAIL ADDRESS': 'syn.division@example.invalid', 'FILED BY': 'Syn Division Chief',
+    'ROLE': 'Division Chief of Training', 'TRAINEE': 'Syn Medic', 'ITEM TYPE': 'Advancement review', 'DECISION': 'Approved',
+    'PHASE AT DECISION': 'Phase 2' };
+  tab(TAB.DECISIONS, h16, [h16.map(h => row[h] === undefined ? '' : row[h])]);
+  engineRows_ = () => []; refreshAnalyticsV20_1_ = () => {}; homeCountersV20_1_ = () => {};
+  dailyChecks();
+  ok(S.SENT.filter(m => /Advancement Approved but Phase Not Updated : 1$/.test(subj(m))).length === 1,
+     layout + ': dailyChecks finds the approved advancement still at Phase 2 on the master');
+});
+FormApp.openByUrl = openByUrl0;
 
 F.done();

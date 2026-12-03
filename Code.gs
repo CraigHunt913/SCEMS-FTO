@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build d08161eb
+ * Build 55640a0c
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -3277,15 +3277,20 @@ function formBoundTriggerPlanV20_2_() {
 }
 
 /** Resolves the destination sheet of a Sheets form event to a stored
- *  form. Returns { formId, title } or empty strings when unknown. */
+ *  form. Returns { formId, title, emailCollection } or empty strings when
+ *  unknown. v20.8 (Phase 3b T-N2): emailCollection is the form's email
+ *  collection type as text ('VERIFIED', 'RESPONDER_INPUT', ...), or '' when it
+ *  cannot be read; only 'VERIFIED' makes an Email Address answer a verified
+ *  email (decisionResponseV20_8_). */
 function formForDestinationSheetV20_1_(sheet) {
-  var out = { formId: '', title: '' };
+  var out = { formId: '', title: '', emailCollection: '' };
   try {
     var url = sheet.getFormUrl && sheet.getFormUrl();
     if (url) {
       var f = FormApp.openByUrl(url);
       out.formId = f.getId();
       out.title = String(f.getTitle() || '').trim();
+      try { out.emailCollection = String(f.getEmailCollectionType() || ''); } catch (eT) {}
       return out;
     }
   } catch (e) {}
@@ -3312,8 +3317,125 @@ function classifySheetEventV20_1_(sheet) {
   if (h2 === 'FTO name') return 'eval';
   if (h2 === 'Trainee') return 'reflect';
   if (h2.indexOf('Have you called') === 0) return 'urgent';
-  if (h2 === 'Filed by') return 'decision';
+  // v20.8 (Phase 3b T-N2): by name, not position. A Decision Record form that
+  // collects verified emails gets an 'Email Address' column at B, and 'Filed
+  // by' moves to C; the tab read as unclassified and every filing was quarantined.
+  if (decisionColsV20_8_(headers).fields[1] !== undefined) return 'decision';
   return '';
+}
+
+/** v20.8 (Phase 3b T-N2). The Training Decision Record, field by field, in the
+ *  order of the 16 DECISIONS RAW columns decisionAlerts_ reads (v[1] FILED BY,
+ *  v[2] ROLE, v[3] TRAINEE, v[4] ITEM TYPE, v[5] DECISION). Each field lists
+ *  the names it may carry on the response tab (row 1: 'Timestamp', 'Filed by',
+ *  'Your role', ...) and on 16 DECISIONS RAW (row 4: TIMESTAMP, FILED BY,
+ *  ROLE, ...), compared as releaseHeaderColsV20_8_ reads a header: trimmed,
+ *  upper-cased, inner whitespace collapsed. */
+var DECISION_FIELDS_V20_8 = [
+  ['TIMESTAMP'], ['FILED BY'], ['ROLE', 'YOUR ROLE'], ['TRAINEE'], ['ITEM TYPE'], ['DECISION'],
+  ['RATIONALE'], ['EFFECTIVE DATE']
+];
+/** The column Google adds when a form collects email addresses ('Email
+ *  Address'), and the 16 DECISIONS RAW column the release-key reader reads it
+ *  from (signaturesOnFileV19_: EMAIL ADDRESS, else EMAIL). */
+var DECISION_EMAIL_HEADERS_V20_8 = ['EMAIL ADDRESS', 'EMAIL'];
+
+/** v20.8 (Phase 3b T-N2). Column index of each DECISION_FIELDS_V20_8 field
+ *  (undefined when absent) and of the email column, found by name in a header
+ *  row (a response tab's row 1 or 16 DECISIONS RAW row 4). */
+function decisionColsV20_8_(headers) {
+  var c = releaseHeaderColsV20_8_({ headers: headers || [] });
+  var pick = function (names) {
+    for (var j = 0; j < names.length; j++) if (c[names[j]] !== undefined) return c[names[j]];
+    return undefined;
+  };
+  return { fields: DECISION_FIELDS_V20_8.map(pick), email: pick(DECISION_EMAIL_HEADERS_V20_8) };
+}
+
+/** v20.8 (Phase 3b T-N2). A Decision Record response read by question title.
+ *  sheet is its response tab (header on row 1), vals the response row,
+ *  formInfo from formForDestinationSheetV20_1_. Returns
+ *    { values: the DECISION_FIELDS_V20_8 answers in that order,
+ *      email: the Email Address answer, normalised, ONLY when the form
+ *             collects verified emails (emailCollection 'VERIFIED'), else '',
+ *      emailSeen: the response carries an Email Address answer,
+ *      emailCollection,
+ *      unplaced: [{ title, value }] answers to any other question,
+ *      used: the response's width up to its last answer }.
+ *  An address typed by the responder (collection type 'Responder input') is
+ *  not an identity: rule K2 compares it with the Medical Director's EMAIL, so
+ *  it is not used and the caller says so. */
+function decisionResponseV20_8_(sheet, vals, formInfo) {
+  var v = vals || [];
+  var headers = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getDisplayValues()[0]
+    .map(function (h) { return String(h == null ? '' : h).trim(); });
+  var cols = decisionColsV20_8_(headers);
+  var at = function (i) { return i === undefined || v[i] == null ? '' : v[i]; };
+  var taken = {};
+  cols.fields.forEach(function (i) { if (i !== undefined) taken[i] = true; });
+  if (cols.email !== undefined) taken[cols.email] = true;
+  var unplaced = [], used = 0;
+  for (var k = 0; k < v.length; k++) {
+    if (String(v[k] == null ? '' : v[k]).trim() === '') continue;
+    used = k + 1;
+    if (!taken[k]) unplaced.push({ title: headers[k] || ('column ' + (k + 1)), value: v[k] });
+  }
+  var collection = String((formInfo && formInfo.emailCollection) || '').toUpperCase();
+  var raw = String(at(cols.email)).trim();
+  return { values: cols.fields.map(at), email: raw && collection === 'VERIFIED' ? normalizeNameV20_1_(raw) : '',
+           emailSeen: !!raw, emailCollection: collection, unplaced: unplaced, used: used };
+}
+
+/** v20.8 (Phase 3b T-N2). Appends a Decision Record to 16 DECISIONS RAW by
+ *  header: each field goes to the row-4 column of its name, the verified email
+ *  to EMAIL ADDRESS (else EMAIL). When there is a verified email and 16 has no
+ *  such column, EMAIL ADDRESS is added after the last header (one 18 SYSTEM LOG
+ *  row): the release-key reader and the portal already read it there.
+ *  As rawRowWithinHeaderV20_8_ does for the other tabs, a response that
+ *  answers a question 16 has no column for is refused: nothing is appended,
+ *  an 18 SYSTEM LOG row says why and the error (rawWidthRefused) carries the
+ *  reason to the ledger and the ACTION REQUIRED notice. */
+function mirrorDecisionV20_8_(resp) {
+  var sh = requireSheetV20_1_(TAB.DECISIONS);
+  var lastCol = Math.max(sh.getLastColumn(), 1);
+  var hdr = sh.getRange(4, 1, 1, lastCol).getValues()[0];
+  var width = 0;
+  for (var i = hdr.length - 1; i >= 0; i--) {
+    if (String(hdr[i] == null ? '' : hdr[i]).trim()) { width = i + 1; break; }
+  }
+  var cols = decisionColsV20_8_(hdr);
+  var unplaced = (resp.unplaced || []).slice();
+  cols.fields.forEach(function (c, j) {
+    var val = resp.values[j];
+    if (c === undefined && String(val == null ? '' : val).trim() !== '') {
+      unplaced.push({ title: DECISION_FIELDS_V20_8[j][0] + ' (no such column on ' + TAB.DECISIONS + ')', value: val });
+    }
+  });
+  if (unplaced.length) {
+    var titles = unplaced.map(function (u) { return '"' + u.title + '"'; }).join(', ');
+    systemLog_('ERROR', 'RAW ROW WIDER THAN HEADER : REFUSED',
+      TAB.DECISIONS + ' | ' + resp.used + ' values, header ' + width + ' columns | no column for ' + titles +
+      ' | nothing appended');
+    var err = new Error('RAW ROW REFUSED : this response has ' + resp.used + ' values, wider than the ' + width +
+      '-column header of "' + TAB.DECISIONS + '" (row 4): it has no column for ' + titles + '. Nothing was appended ' +
+      'and the tab was not widened. Check which form this response tab belongs to before any replay.');
+    err.rawWidthRefused = true;
+    err.rawTab = TAB.DECISIONS; err.rawUsed = resp.used; err.rawHeaderWidth = width;
+    throw err;
+  }
+  var iEmail = cols.email;
+  if (resp.email && iEmail === undefined) {
+    iEmail = width;
+    sh.getRange(4, width + 1).setValue('EMAIL ADDRESS');
+    width++;
+    systemLog_('INFO', 'DECISIONS RAW : EMAIL ADDRESS COLUMN ADDED',
+      TAB.DECISIONS + ' column ' + width + ' | the Decision Record form collects verified emails; rule K2 reads them here');
+  }
+  var row = [];
+  for (var w = 0; w < width; w++) row.push('');
+  cols.fields.forEach(function (c, j) { if (c !== undefined) row[c] = resp.values[j]; });
+  if (iEmail !== undefined) row[iEmail] = resp.email;
+  sh.appendRow(row.map(sanitizeCellV20_1_));
 }
 
 /** v20.8 (round 8, D4). True for a Skills Quick Log response tab (the combined
@@ -3420,8 +3542,16 @@ function onHubFormSubmit(e) {
         }
         urgentAlerts_(vals);
       } else if (kind === 'decision') {
-        if (!alreadyMirrored) { mirror_(TAB.DECISIONS, vals); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
-        decisionAlerts_(vals);
+        // v20.8 (Phase 3b T-N2): read by question title and written to 16 by header
+        var dresp = decisionResponseV20_8_(sheet, vals, formInfo);
+        if (dresp.emailSeen && !dresp.email) {
+          systemLog_('WARN', 'DECISION EMAIL NOT VERIFIED : NOT USED',
+            sheet.getName() + ' | ' + key + ' | the form\'s email collection is ' +
+            (dresp.emailCollection ? '"' + dresp.emailCollection + '"' : 'unreadable') + ', not VERIFIED, so the ' +
+            'Email Address answer is not an identity: it is not written to ' + TAB.DECISIONS + ' and rule K2 reads FILED BY');
+        }
+        if (!alreadyMirrored) { mirrorDecisionV20_8_(dresp); mirroredThisAttempt = true; if (haveLedger) ledgerSetV20_1_(ledgerRow, 'VALIDATED', 'mirrored'); }
+        decisionAlerts_(dresp.values, dresp.email);
       }
 
       if (haveLedger) ledgerSetV20_1_(ledgerRow, 'PROCESSED', kind + ' mirrored and routed', '');
@@ -3833,6 +3963,7 @@ function reconcileIngestionV20_1() {
 
   L.push('');
   L.push(missingTotal ? missingTotal + ' response(s) need replay.' : 'No missing downstream responses detected.');
+  if (hub.uncompared) L.push(hub.uncompared + ' response tab(s) could NOT be compared (NOT COMPARED above): review them by hand.');
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
@@ -3878,6 +4009,44 @@ function handoverPairsV20_8_(resps, times) {
   return matched;
 }
 
+/** v20.8 (Phase 3b T-N2). The three columns a hub response is matched on
+ *  (its timestamp and two name columns, for backfillRowKeysV20_1_), found in
+ *  a header row. The eval, reflection and urgent RAW tabs are positional
+ *  copies of their response tabs: columns A, B and C on both, as before. A
+ *  Decision Record is matched by name, on the response tab (row 1) and on 16
+ *  DECISIONS RAW (row 4) alike: TIMESTAMP, FILED BY and ROLE, wherever they
+ *  are, so an Email Address column at B moves nothing. Returns [ts, a, b], or
+ *  null when a decision column is missing. */
+var HUB_MATCH_NAMES_V20_8 = 'TIMESTAMP, FILED BY or ROLE';
+function hubMatchColsV20_8_(kind, headers) {
+  if (kind !== 'decision') return [0, 1, 2];
+  var f = decisionColsV20_8_(headers).fields;
+  return f[0] === undefined || f[1] === undefined || f[2] === undefined ? null : [f[0], f[1], f[2]];
+}
+
+/** v20.8 (Phase 3b T-N2). The backfillRowKeysV20_1_ keys of every row on a hub
+ *  RAW tab (header row 4), read through hubMatchColsV20_8_. Returns
+ *  { ok, problem, keys } (keys has no prototype); a missing tab is ok with no
+ *  keys, as before; a decision tab without its match columns is not ok. */
+function hubMirrorKeysV20_8_(kind, mirrorTab) {
+  var out = { ok: true, problem: '', keys: Object.create(null) };
+  var m = getSheetOrNullV20_1_(mirrorTab);
+  if (!m || m.getLastRow() < 4) return out;
+  var lastCol = Math.max(m.getLastColumn(), 1);
+  var mc = hubMatchColsV20_8_(kind, m.getRange(4, 1, 1, lastCol).getValues()[0]);
+  if (!mc) {
+    out.ok = false;
+    out.problem = mirrorTab + ' has no ' + HUB_MATCH_NAMES_V20_8 + ' column on row 4';
+    return out;
+  }
+  if (m.getLastRow() < 5) return out;
+  m.getRange(5, 1, m.getLastRow() - 4, lastCol).getValues().forEach(function (r) {
+    var d = parseDateSafeV20_1_(r[mc[0]]);
+    if (d) backfillRowKeysV20_1_(d, r[mc[1]], r[mc[2]]).forEach(function (k) { out.keys[k] = true; });
+  });
+  return out;
+}
+
 /** READ-ONLY. Hub-form responses that never reached their RAW tab.
  *  Two sources, and each lost response is counted ONCE:
  *    1. rows on every hub-classified response tab that have no matching row
@@ -3896,13 +4065,16 @@ function handoverPairsV20_8_(resps, times) {
  *       mirrored but never routed (v20.8 C4): it is counted, with the advice to
  *       check the alert / queue item first. A ledger row the scan cannot
  *       place is counted on its own.
- *  Returns { total, lines, unrouted }. */
+ *  Returns { total, lines, unrouted, uncompared }.
+ *  v20.8 (Phase 3b T-N2): a Decision Record is matched on its TIMESTAMP,
+ *  FILED BY and ROLE columns found by name on both tabs (hubMatchColsV20_8_),
+ *  so a response tab with an Email Address column still matches 16. */
 function hubFormGapsV20_8_(ledger) {
   var lines = [], total = 0;
   var HUB = { eval: TAB.EVAL, reflect: TAB.REFLECT, urgent: TAB.URGENT, decision: TAB.DECISIONS };
   var scanned = {};     // 'tab|row' and 'SHEET-<id>-<ts digits>' -> { tab, row, mirror, missing }
-  var tabLines = [];
-  var seenByMirror = {};
+  var tabLines = [], uncompared = 0;
+  var seenByMirror = Object.create(null);
   ss().getSheets().forEach(function (sh) {
     var name = sh.getName();
     if (Object.keys(HUB).some(function (k) { return HUB[k] === name; })) return;
@@ -3910,29 +4082,27 @@ function hubFormGapsV20_8_(ledger) {
     try { kind = classifySheetEventV20_1_(sh); } catch (eC) { return; }
     if (!HUB[kind]) return;
     var mirrorTab = HUB[kind];
-    if (!seenByMirror[mirrorTab]) {
-      var seen = {};
-      var m = getSheetOrNullV20_1_(mirrorTab);
-      if (m && m.getLastRow() >= 5) {
-        m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
-          var d = parseDateSafeV20_1_(r[0]);
-          if (d) backfillRowKeysV20_1_(d, r[1], r[2]).forEach(function (k) { seen[k] = true; });
-        });
-      }
-      seenByMirror[mirrorTab] = seen;
-    }
+    if (!seenByMirror[mirrorTab]) seenByMirror[mirrorTab] = hubMirrorKeysV20_8_(kind, mirrorTab);
     var seen2 = seenByMirror[mirrorTab];
     var last = sh.getLastRow();
     if (last < 2) return;
+    var lastCol = Math.max(sh.getLastColumn(), 1);
+    var mc = hubMatchColsV20_8_(kind, sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0]);
+    if (!seen2.ok || !mc) {
+      tabLines.push('  ' + name + ' (' + kind + ') : NOT COMPARED with ' + mirrorTab + ': ' +
+        (!mc ? 'it has no ' + HUB_MATCH_NAMES_V20_8 + ' column' : seen2.problem) + '. Review it by hand.');
+      uncompared++;
+      return;
+    }
     var miss = [];
     var shown = [], sid = '';
     try { shown = sh.getRange(2, 1, last - 1, 1).getDisplayValues(); } catch (eD) {}
     try { sid = String(sh.getSheetId()); } catch (eI) {}
-    sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r, i) {
-      var ts = parseDateSafeV20_1_(r[0]);
+    sh.getRange(2, 1, last - 1, lastCol).getValues().forEach(function (r, i) {
+      var ts = parseDateSafeV20_1_(r[mc[0]]);
       if (!ts) return;
-      var keys = backfillRowKeysV20_1_(ts, r[1], r[2]);
-      var missing = !(seen2[keys[0]] || seen2[keys[1]] || seen2[keys[2]]);
+      var keys = backfillRowKeysV20_1_(ts, r[mc[1]], r[mc[2]]);
+      var missing = !(seen2.keys[keys[0]] || seen2.keys[keys[1]] || seen2.keys[keys[2]]);
       if (missing) miss.push(2 + i);
       var at = { tab: name, row: 2 + i, mirror: mirrorTab, missing: missing };
       scanned[name + '|' + (2 + i)] = at;
@@ -3989,7 +4159,7 @@ function hubFormGapsV20_8_(ledger) {
     }
   }
   tabLines.forEach(function (x) { lines.push(x); });
-  return { total: total, lines: lines, unrouted: unrouted };
+  return { total: total, lines: lines, unrouted: unrouted, uncompared: uncompared };
 }
 
 /** v20.8 (round 8, D4). READ-ONLY. Skills Quick Log responses that have no
@@ -6590,12 +6760,20 @@ function dailyChecks(e) {
   }
 
   // ---- NEW: approved advancement not reflected on the master ----
-  var dec = S.getSheetByName(TAB.DECISIONS);
-  if (dec && dec.getLastRow() >= 5) {
-    var dv = dec.getRange(5, 1, dec.getLastRow() - 4, 9).getValues();
+  // v20.8 (Phase 3b T-N2): 16 DECISIONS RAW read by header, not columns A-I.
+  var dect = readTableV20_1_(TAB.DECISIONS, 4);
+  var dc = dect.ok ? releaseHeaderColsV20_8_(dect) : {};
+  var dcol = { 'TIMESTAMP': dc['TIMESTAMP'], 'TRAINEE': dc['TRAINEE'], 'ITEM TYPE': dc['ITEM TYPE'],
+               'DECISION': dc['DECISION'], 'PHASE AT DECISION': decisionPhaseColumnV20_8_(dc) };
+  var dmissing = Object.keys(dcol).filter(function (k) { return dcol[k] === undefined; });
+  if (dect.ok && dect.rows.length && dmissing.length) {
+    systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
+      TAB.DECISIONS + ' has no ' + dmissing.join(', ') + ' column, so approved advancements were not compared with ' + TAB.MASTER);
+  } else if (dect.ok && dect.rows.length) {
     var stuck = [];
-    dv.forEach(function (r) {
-      var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
+    dect.rows.forEach(function (r) {
+      var ts = r[dcol['TIMESTAMP']], trainee = r[dcol['TRAINEE']], item = r[dcol['ITEM TYPE']],
+          decision = r[dcol['DECISION']], phaseThen = r[dcol['PHASE AT DECISION']];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
       var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map
@@ -11947,18 +12125,25 @@ function purgeTestRows(confirmToken) {
   var deny8 = editorOnlyV20_8_('purgeTestRows'); if (deny8) return deny8;
   var denyV20_2 = denyV20_2_('DELETE TEST ROWS');
   if (denyV20_2) return denyV20_2;
+  // v20.8 (Phase 3b T-N2): 16 DECISIONS RAW by its TRAINEE header, not column D.
   var targets = [
     { tab: TAB.EVAL, col: 3 }, { tab: TAB.REFLECT, col: 2 },
-    { tab: TAB.URGENT, col: 5 }, { tab: TAB.DECISIONS, col: 4 },
+    { tab: TAB.URGENT, col: 5 }, { tab: TAB.DECISIONS, header: 'TRAINEE' },
     { tab: TAB.SKILL_EVIDENCE, col: 4 }
   ];
-  var found = [];
+  var found = [], notScanned = [];
   targets.forEach(function (t) {
     var sh = getSheetOrNullV20_1_(t.tab);
     if (!sh) return;
     var last = sh.getLastRow();
     if (last < 5) return;
-    var vals = sh.getRange(5, t.col, last - 4, 1).getValues();
+    var col = t.col;
+    if (t.header) {
+      var hi = releaseHeaderColsV20_8_({ headers: sh.getRange(4, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0] })[t.header];
+      if (hi === undefined) { notScanned.push(t.tab + ' (no ' + t.header + ' column on row 4)'); return; }
+      col = hi + 1;
+    }
+    var vals = sh.getRange(5, col, last - 4, 1).getValues();
     vals.forEach(function (v, i) {
       if (String(v[0] || '').indexOf(TEST_PREFIX) === 0) found.push({ tab: t.tab, row: 5 + i });
     });
@@ -11966,6 +12151,7 @@ function purgeTestRows(confirmToken) {
   if (confirmToken !== 'DELETE ZZ TEST') {
     var pv = 'ZZ TEST rows found: ' + found.length + '\n' + found.map(function (f) {
       return '  ' + f.tab + ' row ' + f.row; }).join('\n') +
+      (notScanned.length ? '\nNOT SCANNED: ' + notScanned.join('; ') : '') +
       '\n\nNothing deleted. Run purgeTestRows("DELETE ZZ TEST") to remove exactly these rows.';
     Logger.log(pv); return pv;
   }
@@ -16232,33 +16418,37 @@ function backfillHubTabV20_1(tabName) {
   var mirrorTab = kind === 'eval' ? TAB.EVAL : kind === 'reflect' ? TAB.REFLECT :
                   kind === 'urgent' ? TAB.URGENT : TAB.DECISIONS;
 
-  var m = getSheetOrNullV20_1_(mirrorTab);
-  var seen = {};
-  if (m && m.getLastRow() >= 5) {
-    m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
-      var d = parseDateSafeV20_1_(r[0]);
-      if (!d) return;
-      backfillRowKeysV20_1_(d, r[1], r[2]).forEach(function (k) { seen[k] = true; });
-    });
-  }
-
+  // v20.8 (Phase 3b T-N2): a Decision Record is matched on TIMESTAMP, FILED BY
+  // and ROLE found by name on both tabs (hubMatchColsV20_8_): with an Email
+  // Address column at B, columns B and C are the address and FILED BY, which
+  // match nothing on 16, so every response used to be replayed again.
+  var mk = hubMirrorKeysV20_8_(kind, mirrorTab);
   var lastRow = src.getLastRow(), lastCol = src.getLastColumn();
+  var mc = hubMatchColsV20_8_(kind, src.getRange(1, 1, 1, Math.max(lastCol, 1)).getDisplayValues()[0]);
+  if (!mk.ok || !mc) {
+    var why = !mc ? '"' + src.getName() + '" has no ' + HUB_MATCH_NAMES_V20_8 + ' column on row 1' : mk.problem;
+    systemLog_('WARN', 'HUB TAB BACKFILL REFUSED', src.getName() + ' : ' + why);
+    return 'HUB BACKFILL REFUSED : ' + why + ', so the responses already on ' + mirrorTab +
+      ' cannot be told apart from the rest. Nothing was processed.';
+  }
+  var seen = mk.keys;
+
   if (lastRow < 2) return 'No data rows on "' + src.getName() + '".';
   var disp = src.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
   var raw = src.getRange(2, 1, lastRow - 1, lastCol).getValues();
 
   var processed = 0, skipped = 0, failed = 0, out = [];
   for (var i = 0; i < disp.length; i++) {
-    var ts = parseDateSafeV20_1_(raw[i][0]);
+    var ts = parseDateSafeV20_1_(raw[i][mc[0]]);
     if (!ts) continue;
-    var keys = backfillRowKeysV20_1_(ts, raw[i][1], raw[i][2]);
+    var keys = backfillRowKeysV20_1_(ts, raw[i][mc[1]], raw[i][mc[2]]);
     if (seen[keys[0]] || seen[keys[1]] || seen[keys[2]]) { skipped++; continue; }
     var fake = { range: src.getRange(2 + i, 1, 1, lastCol), values: disp[i], source: S };
     try {
       onHubFormSubmit(fake);
       processed++;
       keys.forEach(function (k) { seen[k] = true; });
-      out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][1] || '').slice(0, 30));
+      out.push('BACKFILLED ' + dateKeyV20_1_(ts) + ' | ' + String(raw[i][mc[1]] || '').slice(0, 30));
     } catch (e2) { failed++; out.push('FAILED source row ' + (2 + i) + ' : ' + e2); }
   }
   try { refreshHomeNowV20_1_(); } catch (eH) {}
@@ -16838,7 +17028,7 @@ function reconciliationPlanV20_8_() {
     return ts + '|' + nm(cell(r, t, 'TRAINEE')) + '|' + msKeyV20_8_(cell(r, t, 'SHIFT DATE'));
   });
   plan.dupDecisions = duplicateGroupsV20_8_(TAB.DECISIONS, function (r, t) {
-    var ts = msKeyV20_8_(r[0]); if (!ts) return '';
+    var ts = msKeyV20_8_(cell(r, t, 'TIMESTAMP')); if (!ts) return '';      // Phase 3b T-N2: by header
     return ts + '|' + nm(cell(r, t, 'FILED BY')) + '|' + nm(cell(r, t, 'TRAINEE')) + '|' +
       String(cell(r, t, 'ITEM TYPE')).trim() + '|' + String(cell(r, t, 'DECISION')).trim();
   });
@@ -16930,7 +17120,7 @@ function reconciliationPlanV20_8_() {
     var dec = readTableV20_1_(TAB.DECISIONS, 4);
     var decs = [];
     if (dec.ok) dec.rows.forEach(function (r) {
-      var ts = parseDateSafeV20_1_(r[0]);
+      var ts = parseDateSafeV20_1_(cell(r, dec, 'TIMESTAMP'));             // Phase 3b T-N2: by header
       decs.push({ who: nm(cell(r, dec, 'TRAINEE')), item: String(cell(r, dec, 'ITEM TYPE')).trim(), ts: ts ? ts.getTime() : 0 });
     });
     if (sh && sh.getLastRow() >= 5) {
@@ -18333,4 +18523,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'd08161eb';
+var SCEMS_BUILD = '55640a0c';
