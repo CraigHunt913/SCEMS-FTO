@@ -560,6 +560,55 @@ ok(curStarts().length === 2 && homeBlocker() && /since liveness started/.test(bl
    '(31 h ago: dailyChecks is overdue; from the later one, 29 h ago, it would not be)');
 SCEMS_BUILD = THIS_BUILD21;
 
+section('TR28 a start row of another build interrupts only when that build also ran a job by its own trigger');
+// ---------------------------------------------------------------- //
+// Round 5 (RV3BTR4-LIVE-1). Triggers and spreadsheet opens run the latest saved Code.gs (this build), but a web-app
+// deployment pinned to another v20.8 build can still be called through google.script.run (its onOpen, or a
+// scheduled job's name, which arms before it is refused) and then writes that build's start row. Before TR28 each
+// such row was an interruption, this build started a new window at its next execution, and a dead trigger was never
+// reported. Only a genuine trigger writes "SCHEDULED JOB COMPLETED <job> | by its trigger | <build>", and triggers
+// run the latest saved code, so only such a row after it makes another build's start row an interruption.
+const OTHER28 = '1234abcd';
+/** A web visitor calls `fn` on the deployment pinned to the other build. */
+const pinned28 = fn => { SCEMS_BUILD = OTHER28; asVisitor(); try { fn(); } catch (e) {} SCEMS_BUILD = THIS_BUILD21; asClock(); };
+const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0] === 'build ' + OTHER28);
+[['onOpen every 12 h', h => h % 12 === 3, () => onOpen({})],
+ ['a forged dailyChecks call every 24 h', h => h % 24 === 5, () => dailyChecks({ triggerUid: 'forged' })]
+].forEach(([what, when, call]) => {
+  world();
+  onOpen({}); CLOCK.forEach(j => genuine(j));        // this build pasted; every job completes once; dailyChecks then dies
+  let at29 = null, at31 = null;
+  for (let h = 1; h <= 31; h++) {
+    advance(HOUR);
+    if (when(h)) pinned28(call);
+    if (h % 24 === 19) onOpen({});                   // staff open the spreadsheet (this build)
+    if (h === 29) at29 = health();
+    if (h === 31) { at31 = health(); homeStatusLineV20_8_(); }
+  }
+  ok(otherStarts28().length >= 1 && curStarts().length === 1,
+     'pinned other build, ' + what + ': it writes its start row(s) (' + otherStarts28().length + '), and this build writes no new one (its window is not restarted)');
+  ok(!healthBlocker(at29, 'dailyChecks') && healthBlocker(at31, 'dailyChecks') && homeBlocker(),
+     'pinned other build, ' + what + ': dailyChecks dead is reported at its window end (not at 29 h, at 31 h; health check and HOME)');
+});
+// The rows themselves: what the other build wrote after its start row decides.
+[['only a run by hand of the other build', 'dailyChecks | run by hand, not by its trigger (not counted for liveness) | build ' + OTHER28, false],
+ ['a completion of the other build by its own trigger', 'dailyChecks | by its trigger | build ' + OTHER28, true]
+].forEach(([what, row, interrupts]) => {
+  world();
+  startAt(40 * HOUR);
+  logAt(20 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'build ' + OTHER28 + ' | first run of this Code.gs seen (the spreadsheet was opened)');
+  logAt(19 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', row);
+  onOpen({});
+  const t = health();
+  ok(interrupts
+     ? curStarts().length === 2 && /\| first run of this Code\.gs since another build started/.test(newestStart21()) && blockerLines(t).length === 0
+     : curStarts().length === 1 && healthBlocker(t, 'dailyChecks'),
+     'another build\'s start row followed by ' + what + ': ' + (interrupts
+       ? 'an interruption; this build starts a new window, no BLOCKER'
+       : 'no interruption; no new start row, and dailyChecks (no completion in this build\'s 40 h window) is reported'));
+});
+SCEMS_BUILD = THIS_BUILD21;
+
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');
 // ---------------------------------------------------------------- //
