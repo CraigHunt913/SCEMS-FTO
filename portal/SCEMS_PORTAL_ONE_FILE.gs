@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 108f58d3
+ * Build 923f1944
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -18519,8 +18519,17 @@ var PORTAL_PAGE_HTML = [
   "d in;</b> choose them on the form.';\n",
   "  return '';\n",
   "}\n",
+  "/* Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): while the call runs, the\n",
+  "   pressed button stays where it was, disabled and reading \"Preparing\", and\n",
+  "   showDecisionLink_ holds the slot at the height it had, so the second press\n",
+  "   of a double-click or double-tap lands on the slot, never on the card or\n",
+  "   control below it. */\n",
   "function decisionLinkBodyHtml_(trainee, asked){\n",
-  "  if (asked && asked.busy) return '';\n",
+  "  if (asked && asked.busy)\n",
+  "    return '<button type=\"button\" class=\"btn ghost\" style=\"margin-top:12px\" disabled aria-",
+  "disabled=\"true\">Preparing&hellip;</button>'+\n",
+  "      '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form, with",
+  " the trainee filled in, once it is ready.</div>';\n",
   "  if (asked && asked.url)\n",
   "    return '<a class=\"btn\" href=\"'+esc(asked.url)+'\" target=\"_blank\" rel=\"noopener\" data-d",
   "link-focus style=\"margin-top:12px\">'+\n",
@@ -18557,7 +18566,15 @@ var PORTAL_PAGE_HTML = [
   "  for (var i = 0; i < slots.length; i++){\n",
   "    var body = slots[i].querySelector('.dlink-body'), st = slots[i].querySelector('.dlink-",
   "status');\n",
-  "    if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);\n",
+  "    if (body){\n",
+  "      // PJ21: busy, the slot keeps the height it had until the answer is drawn.\n",
+  "      if (body.style){\n",
+  "        if (!asked.busy) body.style.minHeight = '';\n",
+  "        else if (!body.style.minHeight && body.offsetHeight) body.style.minHeight = body.o",
+  "ffsetHeight + 'px';\n",
+  "      }\n",
+  "      body.innerHTML = decisionLinkBodyHtml_(trainee, asked);\n",
+  "    }\n",
   "    if (st) st.innerHTML = decisionLinkStatusHtml_(asked);\n",
   "  }\n",
   "  if (!focusSlot || slots.indexOf(focusSlot) < 0) return;\n",
@@ -19350,7 +19367,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '108f58d3';
+var PORTAL_BUILD = '923f1944';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

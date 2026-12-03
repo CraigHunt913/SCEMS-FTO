@@ -832,6 +832,38 @@ function pageSlots(rt, email) {
      s2.every(s => /Preparing the Training Decision Record link/.test(s.status.innerHTML)),
      'PJ19: Try again on the other card sends a new call and moves focus there (' + q.count('decisionRecordLinkV1') + ' call(s))');
 }
+{
+  // Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): pressing Try again used to empty the slot at once,
+  // so what was below moved up under the pointer. While the call runs the slot now keeps its height, and
+  // the pressed button stays, disabled, reading Preparing; the height is released with the answer.
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read';
+  const p = pageSlots(rt, DIV);
+  const s = p.mount().find(x => x.trainee === 'Sam Ledger');
+  p.press(s);
+  const c1 = p.last('decisionRecordLinkV1');
+  if (c1) c1.fail(new Error('Synthetic failure (test).'));
+  ok(!!s && /No link yet/.test(s.bodyEl.innerHTML) && />Try again</.test(s.bodyEl.innerHTML) && !s.bodyEl.style.minHeight,
+     'PJ21: after a failure the slot shows the words and Try again, at its own height');
+  s.bodyEl.offsetHeight = 158;                       // the error state's height (the reviewer measured 158 px at 1366)
+  p.press(s);
+  const busy = s.bodyEl.innerHTML;
+  ok(s.bodyEl.style.minHeight === '158px',
+     'PJ21: Try again pressed: the slot keeps the height it had while the call runs (min-height ' + show(s.bodyEl.style.minHeight) + ')');
+  ok(/<button[^>]*disabled[^>]*>Preparing/.test(busy) && !/<button(?![^>]*disabled)[^>]*>/.test(busy) && !/<a /.test(busy),
+     'PJ21: and the pressed button stays in place, disabled, reading Preparing; nothing in the slot can be pressed (' +
+     show(unhtml(busy).slice(0, 60)) + ')');
+  p.api.run('getDecisionLink_(' + JSON.stringify('Sam Ledger') + ', document.pressed)');
+  ok(p.count('decisionRecordLinkV1') === 2, 'PJ21 control: a second press while it runs sends no second call');
+  const c2 = p.last('decisionRecordLinkV1');
+  const got = rt.rpc(DIV, 'decisionRecordLinkV1', ['Sam Ledger']);
+  if (c2 && got.ok) c2.ok(got.value);
+  ok(!s.bodyEl.style.minHeight && /Record the decision<\/a>/.test(s.bodyEl.innerHTML),
+     'PJ21: the answer is drawn and the height is released (min-height ' + show(s.bodyEl.style.minHeight) + ')');
+}
 FORM_MODE = '';
 
 /* ================================================================== */

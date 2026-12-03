@@ -3117,8 +3117,15 @@ function decisionLinkStatusHtml_(asked){
   if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not filled in;</b> choose them on the form.';
   return '';
 }
+/* Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): while the call runs, the
+   pressed button stays where it was, disabled and reading "Preparing", and
+   showDecisionLink_ holds the slot at the height it had, so the second press
+   of a double-click or double-tap lands on the slot, never on the card or
+   control below it. */
 function decisionLinkBodyHtml_(trainee, asked){
-  if (asked && asked.busy) return '';
+  if (asked && asked.busy)
+    return '<button type="button" class="btn ghost" style="margin-top:12px" disabled aria-disabled="true">Preparing&hellip;</button>'+
+      '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
   if (asked && asked.url)
     return '<a class="btn" href="'+esc(asked.url)+'" target="_blank" rel="noopener" data-dlink-focus style="margin-top:12px">'+
       'Record the decision</a>'+
@@ -3147,7 +3154,14 @@ function showDecisionLink_(trainee, focusSlot){
   var slots = decisionLinkSlots_(trainee);
   for (var i = 0; i < slots.length; i++){
     var body = slots[i].querySelector('.dlink-body'), st = slots[i].querySelector('.dlink-status');
-    if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
+    if (body){
+      // PJ21: busy, the slot keeps the height it had until the answer is drawn.
+      if (body.style){
+        if (!asked.busy) body.style.minHeight = '';
+        else if (!body.style.minHeight && body.offsetHeight) body.style.minHeight = body.offsetHeight + 'px';
+      }
+      body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
+    }
     if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
   }
   if (!focusSlot || slots.indexOf(focusSlot) < 0) return;

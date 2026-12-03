@@ -1495,6 +1495,44 @@ async function main() {
               d2.focus === 'a' && d2.inView && d2.link.every(Boolean) && !d2.button.some(Boolean),
               JSON.stringify(Object.assign({ y2, doc2 }, d2)));
       }
+      // Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): a double press (two clicks 60 ms apart, or two
+      // taps 110 ms apart on a touch device) low on Try again. The slot keeps its footprint while the call
+      // runs, so the second press lands on the slot, and no other control is activated: the desk stays,
+      // on the Decide tab, and the link arrives on the card.
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+      await api(ctx, '/__staging/failnext', { n: 1 });
+      await ask().click();
+      await idle(page);
+      const retry = F(page).locator(SLOT).getByRole('button', { name: /Try again/ });
+      check('decision-link-try-again-offered', (await retry.count()) === 1, (await retry.count()) + ' button(s)');
+      if (await retry.count()) {
+        await retry.evaluate(b => b.scrollIntoView({ block: 'center' }));
+        const box = await retry.boundingBox(), fb = await page.locator('#stg-app').boundingBox();
+        const px = box.x + box.width / 2, py = box.y + box.height * 0.85;
+        const y3 = (await where()).y, touch = !!DEV[dev].hasTouch;
+        await setLatency(page, 1500);
+        if (touch) await page.touchscreen.tap(px, py); else await page.mouse.click(px, py);
+        await page.waitForTimeout(touch ? 110 : 60);
+        const under = await fr().evaluate(([x, y, sel]) => {
+          const e = document.elementFromPoint(x, y), slot = document.querySelector(sel);
+          const c = e && e.closest('button,a,input,select,textarea,[onclick],[role=tab]');
+          return { inSlot: !!slot && !!e && slot.contains(e),
+                   control: c ? c.tagName.toLowerCase() + ':' + (c.textContent || '').trim().slice(0, 30) + (c.disabled ? ' (disabled)' : '') : '' };
+        }, [px - fb.x, py - fb.y, SLOT]);
+        if (touch) await page.touchscreen.tap(px, py); else await page.mouse.click(px, py);
+        await page.waitForTimeout(200);
+        await idle(page);
+        await setLatency(page, 0);
+        const after = await fr().evaluate(sel => ({ slot: !!document.querySelector(sel), link: !!document.querySelector(sel + ' a.btn'),
+          tab: ((document.querySelector('[role=tab].on') || {}).textContent || '').trim(), y: Math.round(window.scrollY),
+          hero: ((document.querySelector('.hero') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) }), SLOT);
+        check('decision-link-try-again-double-press-lands-on-the-slot', under.inSlot && (!under.control || /\(disabled\)$/.test(under.control)),
+              JSON.stringify(Object.assign({ touch }, under)));
+        check('decision-link-try-again-double-press-activates-nothing-else', after.slot && after.link && /Decide/.test(after.tab) &&
+              Math.abs(after.y - y3) <= 2, JSON.stringify(Object.assign({ y3 }, after)));
+      }
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
