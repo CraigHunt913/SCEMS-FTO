@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build a80dfd82
+ * Build 1b44eb19
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -9991,15 +9991,17 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
   refuseIfLifecycleAmbiguousV1_(rec);
+  // P8a write guard, before the closed check (review F8): a name whose rows
+  // include an old closed row and a hidden-closed one is held with the
+  // tracker's reason and audit row, whichever row the lookup found. Before
+  // the stale check too (PR6, review ID-3): from the other row's card the
+  // stale comparison read the held row and refused in a reload loop.
+  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);
   refuseIfStaleV1_(rec, 'phase', rec.phase, expectedPhase);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
       '). Bring them onto this tracker before advancing.');
   }
-  // P8a write guard, before the closed check (review F8): a name whose rows
-  // include an old closed row and a hidden-closed one is held with the
-  // tracker's reason and audit row, whichever row the lookup found.
-  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already closed / released.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -10085,14 +10087,14 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
   refuseIfLifecycleAmbiguousV1_(rec, releaseK1DetailV1_(rec));
+  // P8a write guard, before the closed check (review F8) and the stale check
+  // (PR6, review ID-3). A name on more than one master row says that as well
+  // (ambiguous: more than one trainee row matches this name).
+  refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
   refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
-  // P8a write guard, before the closed check (review F8). A name on more than
-  // one master row says that as well (ambiguous: more than one trainee row
-  // matches this name).
-  refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -10205,11 +10207,12 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
   refuseIfLifecycleAmbiguousV1_(rec);
+  // P8a write guard, before the closed check (review F8) and the stale check (PR6, review ID-3).
+  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);
   refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
-  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);   // P8a write guard, before the closed check (review F8)
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -18142,7 +18145,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'a80dfd82';
+var PORTAL_BUILD = '1b44eb19';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

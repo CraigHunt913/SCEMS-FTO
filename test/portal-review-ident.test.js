@@ -3,6 +3,9 @@
 //
 //   ID-1  a sign-off decision checks rule K1 on the queue row it writes,
 //         whatever request the requestId argument names.
+//   ID-3  advance, close and release run the status-in-doubt hold before the
+//         stale check, so either desk card of a held name gets the hold reason
+//         ("Retype that cell") and its audit row, not a stale-refusal loop.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -136,6 +139,53 @@ section('ID-1  a sign-off decision checks K1 on the row it writes, not on the re
                   requested: other.requested || '' };
     const r2 = call(rt, DIV, 'returnSignoffV1', [other.row, REASON, other.requestId, ex2]);
     ok(r2.ok, 'control: the other trainee\'s request is returned as before' + (r2.ok ? '' : ' (' + errOf(r2) + ')'));
+  }
+}
+
+/* ================================================================== */
+section('ID-3  a held name: the hold reason from either desk card, not a stale refusal');
+/* ================================================================== */
+{
+  // One active row and one whose STATUS hides a closed word (U+200B inside
+  // "Closed"): both read as active, so K1 defers to the P8a hold.
+  const HIDDEN = 'Clo' + '​' + 'sed';
+  function heldWorld() {
+    const rt = world([]);
+    const M = tab(rt, '01 TRAINEE MASTER');
+    const base = { 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'START DATE': D('2026-07-01'), 'PHASE START DATE': D('2026-08-01') };
+    addRow(M, Object.assign({}, base, { 'TRAINEE': 'Rue Hollis', 'EMPLOYEE ID': 'STG-P6-OLD', 'ASSIGNED FTO': 'Marcus Vane',
+      'TRAINEE EMAIL': 'rue.old@' + PR.DOMAIN, 'SHIFT': 'B', 'SET STATUS': HIDDEN, 'CURRENT PHASE': 'Phase 1' }));
+    addRow(M, Object.assign({}, base, { 'TRAINEE': 'Rue Hollis', 'EMPLOYEE ID': 'STG-P6', 'ASSIGNED FTO': 'Dana Whitlock',
+      'TRAINEE EMAIL': 'rue.hollis@' + PR.DOMAIN, 'SHIFT': 'A', 'SET STATUS': 'Active', 'CURRENT PHASE': 'Phase 2' }));
+    return rt;
+  }
+  const masterRows = rt => J(rowsOf(rt, '01 TRAINEE MASTER').filter(r => r['TRAINEE'] === 'Rue Hollis'));
+  const others = rt => J(book(rt).sheets.filter(s => s.name !== 'PORTAL AUDIT').map(s => [s.name, s.grid]));
+  const audits = rt => rowsOf(rt, 'PORTAL AUDIT').map(r => J(r)).filter(x => /HELD : PROGRAM STATUS IN DOUBT/.test(x));
+  const cards = val(call(heldWorld(), DIV, 'refreshV1'), 'desk').data.people.filter(p => p.name === 'Rue Hollis');
+  ok(cards.length === 2 && cards.some(c => c.phase === 'Phase 2') && cards.some(c => c.phase === 'Phase 1'),
+     'the desk shows two cards for the name (' + J(cards.map(c => [c.phase, c.status || ''])) + ')');
+  cards.forEach(c => {
+    [['advanceTraineePhaseV1', 'ADVANCE', c.phase], ['closeTraineeV1', 'CLOSE', c.status || 'Active'],
+     ['releaseTraineeV1', 'RELEASE', c.status || 'Active']].forEach(([fn, action, shown]) => {
+      const rt = heldWorld();
+      const m0 = masterRows(rt), o0 = others(rt), a0 = audits(rt).length;
+      const r = call(rt, DIV, fn, ['Rue Hollis', REASON, shown]);
+      const msg = r.ok ? 'WROTE' : r.error.message;
+      ok(!r.ok && /Retype that cell, then try again\. Nothing was written\./.test(msg) && !/you were looking at/.test(msg),
+         fn + ' from the ' + c.phase + ' card (shows ' + J(shown) + '): the hold reason, not a stale refusal' +
+         (/Retype that cell/.test(msg) ? '' : '   [' + msg.replace(/\n/g, ' ').slice(0, 140) + ']'));
+      const held = audits(rt);
+      ok(masterRows(rt) === m0 && others(rt) === o0 && held.length === a0 + 1 && held[held.length - 1].indexOf(action + ' HELD') >= 0,
+         fn + ' from the ' + c.phase + ' card: nothing written but one ' + action + ' HELD audit row');
+    });
+  });
+  // A name with no hold still gets the stale refusal (control).
+  {
+    const rt = world([]);
+    const r = call(rt, DIV, 'advanceTraineePhaseV1', ['Jamie Rivers', REASON, 'Phase 9']);
+    ok(!r.ok && /which is not the phase you were looking at\. Nothing was written\./.test(r.error.message),
+       'control: a stale screen for a name with no hold is still refused as stale');
   }
 }
 
