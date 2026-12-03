@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 3d5da57e
+ * Build 7e944651
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1890,7 +1890,10 @@ function loadRegistryV20_1_() {
       trainsAemt: String(r[t.col['TRAINS AEMT']] || '').trim().toUpperCase() === 'Y',
       trainsPmd: String(r[t.col['TRAINS PARAMEDIC']] || '').trim().toUpperCase() === 'Y',
       role: String(r[t.col['ROLE']] || '').trim(),
-      active: String(r[t.col['ACTIVE']] || 'Y').trim().toUpperCase() !== 'N'
+      // v20.8 (review8 F3): 'N' or 'No', any case, trimmed, is inactive. It
+      // used to be 'N' only, so a row marked 'No' still granted its roles.
+      // A blank cell still reads as active, as before.
+      active: !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] || 'Y').trim())
     };
     out.rows.push(rec);
     out.byId[id] = rec;
@@ -2104,16 +2107,20 @@ function resolveFtoV20_1_(name) {
  *  Authorization : verified email → roles
  * ---------------------------------------------------------------- */
 
-/** v20.8 (D1). True when a 90 PERSON REGISTRY ROLE title names the Training
- *  Division: 'Division Chief of Training' (the title the migration writes for
- *  CONFIG.TCO_EMAIL) or 'Training Division', compared after trimming,
- *  collapsing spaces and ignoring case. 'Medical Director', 'Chief',
- *  'Assistant Chief', 'Leader' and any other title are not. */
+/** v20.8 (D1). True only when a 90 PERSON REGISTRY ROLE title, normalised,
+ *  is exactly 'division chief of training': the documented title, the one the
+ *  migration writes for CONFIG.TCO_EMAIL (DUAL_ROLE_TRAINING_V19).
+ *  Normalised: the stray U+00C2 and the invisible U+200B, U+200C, U+200D,
+ *  U+2060 and U+FEFF removed, U+00A0 read as a space, whitespace collapsed,
+ *  trimmed, case ignored. 'Training Division', 'Medical Director', 'Chief',
+ *  'Assistant Chief', 'Leader' and every other title are not (review8 F1:
+ *  which other titles mean Training Division is an owner question). */
 function registryTitleIsDivisionV20_8_(title) {
-  var t = String(title == null ? '' : title).replace(/[​-‍﻿]/g, '')
-    .replace(/[\s ]+/g, ' ').trim().toLowerCase();
-  if (!t) return false;
-  return t === String(DUAL_ROLE_TRAINING_V19).toLowerCase() || t === 'training division';
+  var t = String(title == null ? '' : title)
+    .replace(/[\u00C2\u200B\u200C\u200D\u2060\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+  return t === 'division chief of training';
 }
 
 /** Maps a VERIFIED email address to roles. The allowlist is the person
@@ -2162,8 +2169,11 @@ function resolveAuthorizedActorV20_1_(email) {
     // TRAINING_DIVISION, and never to someone CONFIG already names Medical
     // Director or Chief / Assistant Chief. It used to be any title containing
     // chief|director|leader, which handed the Medical Director and both Chiefs
-    // ADVANCE, CLOSE, CHANGE DELIVERY MODE and RUN BACKUP.
-    if (out.person.active && registryTitleIsDivisionV20_8_(out.person.role) &&
+    // ADVANCE, CLOSE, CHANGE DELIVERY MODE and RUN BACKUP. The row must also be
+    // TYPE 'LEADER' (review8 F2): the migration writes titles only on LEADER
+    // rows, and every active titled row in production is one.
+    if (out.person.active && out.person.type === 'LEADER' &&
+        registryTitleIsDivisionV20_8_(out.person.role) &&
         out.roles.indexOf('MEDICAL_DIRECTOR') < 0 && out.roles.indexOf('COMMAND') < 0) {
       if (out.roles.indexOf('TRAINING_DIVISION') < 0) out.roles.push('TRAINING_DIVISION');
     }
@@ -16554,4 +16564,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '3d5da57e';
+var SCEMS_BUILD = '7e944651';

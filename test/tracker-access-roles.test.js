@@ -8,9 +8,12 @@
 // PROTECT RECORD TABS. R2 says the Medical Director may not do any of those,
 // and the Chiefs (COMMAND) may only READ PROGRAM REPORT.
 //
-// Now only a Training Division title ('Division Chief of Training',
-// 'Training Division') on an ACTIVE row adds TRAINING_DIVISION, and never to
-// an actor that already holds MEDICAL_DIRECTOR or COMMAND from CONFIG.
+// Now only the documented Training Division title, 'Division Chief of
+// Training' (normalised: invisible characters and the stray U+00C2 removed,
+// NBSP a space, spaces collapsed, case ignored), on an ACTIVE row of TYPE
+// LEADER adds TRAINING_DIVISION, and never to an actor that already holds
+// MEDICAL_DIRECTOR or COMMAND from CONFIG. 'Training Division' and every other
+// title add nothing. ACTIVE 'N' or 'No' (any case) is inactive; blank is active.
 //
 // The leadership addresses are read from CONFIG at run time and never printed.
 // Every other person is synthetic (@example.invalid). Nothing is sent.
@@ -77,9 +80,75 @@ ok(rolesOf(ID.fto) === 'FTO' && rolesOf(ID.stranger) === '', 'an FTO stays FTO; 
 world([reg('P-MD-ALT', 'LEADER', 'Synthetic Medical Director Alt', ID.md, 'Division Chief of Training')]);
 ok(rolesOf(ID.md) === 'MEDICAL_DIRECTOR',
    'a Division title on the Medical Director\'s registry row does not add TRAINING_DIVISION — got ' + rolesOf(ID.md));
-world([reg('P-CH-ALT', 'LEADER', 'Synthetic Chief Alt', ID.chief, 'Training Division')]);
+world([reg('P-CH-ALT', 'LEADER', 'Synthetic Chief Alt', ID.chief, 'Division Chief of Training')]);
 ok(rolesOf(ID.chief) === 'COMMAND',
    'a Division title on the Chief\'s registry row does not add TRAINING_DIVISION — got ' + rolesOf(ID.chief));
+
+// ---------------------------------------------------------------- //
+section('Only the exact documented title, on an active LEADER row (review8 F1-F4)');
+// ---------------------------------------------------------------- //
+// F1: 'Training Division' is not the documented title. Until the owner names
+// other titles, it grants nothing, whatever its case or spacing.
+const TDX = { a: 'td.title@example.invalid', b: 'td.spaced@example.invalid', c: 'td.chiefword@example.invalid' };
+world([reg('P-SYN-TD-A', 'LEADER', 'Synthetic Td A', TDX.a, 'Training Division'),
+       reg('P-SYN-TD-B', 'LEADER', 'Synthetic Td B', TDX.b, '  training   DIVISION '),
+       reg('P-SYN-TD-C', 'LEADER', 'Synthetic Td C', TDX.c, 'Training Division Chief')]);
+ok(rolesOf(TDX.a) === '' && rolesOf(TDX.b) === '' && rolesOf(TDX.c) === '',
+   "an active LEADER row titled 'Training Division' (any case or spacing) or 'Training Division Chief' grants nothing — got '" +
+   [rolesOf(TDX.a), rolesOf(TDX.b), rolesOf(TDX.c)].join("' / '") + "'");
+S.ACTIVE = TDX.a; S.EFFECTIVE = TDX.a; S.UI = true;
+const tdGo = String(goLive());
+ok(/^REFUSED : CHANGE DELIVERY MODE/.test(tdGo) && S.PROPS[LIVE_FLAG_KEY] === undefined &&
+   !requireActorV20_2_('ADVANCE TRAINEE').ok && !requireActorV20_2_('RUN BACKUP').ok,
+   "that person's Go Live is refused (mode unchanged), and so are ADVANCE TRAINEE and RUN BACKUP");
+ok(registryTitleIsDivisionV20_8_('division chief of training') && registryTitleIsDivisionV20_8_(DUAL_ROLE_TRAINING_V19) &&
+   !registryTitleIsDivisionV20_8_('Training Division') && !registryTitleIsDivisionV20_8_('') && !registryTitleIsDivisionV20_8_(null),
+   "the title test accepts exactly 'division chief of training' (= DUAL_ROLE_TRAINING_V19 normalised) and nothing else");
+
+// F2: the title counts only on a TYPE 'LEADER' row (the only rows the migration
+// titles; in production the one active titled row is LEADER).
+const TYX = { trainee: 'typed.trainee@example.invalid', fto: 'typed.fto@example.invalid', none: 'typed.blank@example.invalid' };
+world([reg('P-SYN-TY-T', 'TRAINEE', 'Synthetic Typed Trainee', TYX.trainee, 'Division Chief of Training'),
+       reg('P-SYN-TY-F', 'FTO', 'Synthetic Typed Fto', TYX.fto, 'Division Chief of Training'),
+       reg('P-SYN-TY-N', '', 'Synthetic Typed Blank', TYX.none, 'Division Chief of Training')]);
+ok(rolesOf(TYX.trainee) === 'TRAINEE', "a TRAINEE-type row titled 'Division Chief of Training' stays TRAINEE only — got " + rolesOf(TYX.trainee));
+ok(rolesOf(TYX.fto) === 'FTO', "an FTO-type row titled 'Division Chief of Training' stays FTO only — got " + rolesOf(TYX.fto));
+ok(rolesOf(TYX.none) === '', "a row with no TYPE titled 'Division Chief of Training' grants nothing — got '" + rolesOf(TYX.none) + "'");
+
+// F3: ACTIVE 'N' or 'No', any case, trimmed, is inactive. Blank stays active.
+const ACX = { No: 'act.no@example.invalid', NO: 'act.caps@example.invalid', sp: 'act.spaced@example.invalid',
+              N: 'act.n@example.invalid', blank: 'act.blank@example.invalid', tr: 'act.trainee@example.invalid' };
+const regA = (id, type, email, role, active) => Object.assign(reg(id, type, 'Synthetic ' + id, email, role), { ACTIVE: active });
+world([regA('P-SYN-AC1', 'LEADER', ACX.No, 'Division Chief of Training', 'No'),
+       regA('P-SYN-AC2', 'LEADER', ACX.NO, 'Division Chief of Training', 'NO'),
+       regA('P-SYN-AC3', 'LEADER', ACX.sp, 'Division Chief of Training', ' no '),
+       regA('P-SYN-AC4', 'LEADER', ACX.N, 'Division Chief of Training', 'n'),
+       regA('P-SYN-AC5', 'LEADER', ACX.blank, 'Division Chief of Training', ''),
+       regA('P-SYN-AC6', 'TRAINEE', ACX.tr, '', 'No')]);
+ok(['No', 'NO', 'sp', 'N'].every(k => rolesOf(ACX[k]) === ''),
+   "a Division row whose ACTIVE reads 'No', 'NO', ' no ' or 'n' grants nothing — got '" +
+   ['No', 'NO', 'sp', 'N'].map(k => rolesOf(ACX[k])).join("' / '") + "'");
+ok(rolesOf(ACX.tr) === '', "a TRAINEE row whose ACTIVE reads 'No' is not a TRAINEE — got '" + rolesOf(ACX.tr) + "'");
+const regNow = loadRegistryV20_1_();
+ok(regNow.byEmail[ACX.No].active === false && regNow.byEmail[ACX.blank].active === true,
+   "the registry loader reads 'No' as inactive and a blank ACTIVE cell as active (blank unchanged)");
+ok(rolesOf(ACX.blank) === 'TRAINING_DIVISION',
+   "a blank ACTIVE cell still reads as active, as before — got '" + rolesOf(ACX.blank) + "'");
+
+// F4: the title is compared after the shared Normalise: U+00C2, U+200B-U+200D,
+// U+2060 and U+FEFF removed, NBSP a space.
+const NX = { c2: 'nz.c2@example.invalid', wj: 'nz.wj@example.invalid', nb: 'nz.nbsp@example.invalid',
+             zw: 'nz.zw@example.invalid', bom: 'nz.bom@example.invalid' };
+world([reg('P-SYN-NZ1', 'LEADER', 'Synthetic Nz One', NX.c2, '\u00C2Division Chief of Training'),
+       reg('P-SYN-NZ2', 'LEADER', 'Synthetic Nz Two', NX.wj, 'Division Chief of Training\u2060'),
+       reg('P-SYN-NZ3', 'LEADER', 'Synthetic Nz Three', NX.nb, 'Division\u00A0Chief\u00A0of Training'),
+       reg('P-SYN-NZ4', 'LEADER', 'Synthetic Nz Four', NX.zw, '\u200BDivision Chief \u200C\u200Dof Training'),
+       reg('P-SYN-NZ5', 'LEADER', 'Synthetic Nz Five', NX.bom, '\uFEFFDivision Chief of Training')]);
+['c2', 'wj', 'nb', 'zw', 'bom'].forEach(k => {
+  ok(rolesOf(NX[k]) === 'TRAINING_DIVISION',
+     "'Division Chief of Training' carrying " + { c2: 'a stray U+00C2', wj: 'a U+2060 word joiner', nb: 'NBSP between words',
+     zw: 'U+200B/U+200C/U+200D', bom: 'a leading U+FEFF' }[k] + ' still grants TRAINING_DIVISION — got ' + rolesOf(NX[k]));
+});
 
 // ---------------------------------------------------------------- //
 section('The gate, per action, against the documented matrix (R2)');
