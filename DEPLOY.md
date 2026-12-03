@@ -1,5 +1,10 @@
 # Deploying SCEMS v20.6
 
+> **Not the current release procedure.** This page describes a first-time install of an earlier version (it names an
+> old branch). For the v20.8.0 tracker and portal-2.12.0 release, follow
+> [`docs/restoration-2026-12/RELEASE.md`](docs/restoration-2026-12/RELEASE.md). On the live tracker, do **not** run
+> `START_HERE`, `ELITE_ESTATE`, `installTriggers`, `repairAllTriggersNow` or `goLive` as part of that release.
+
 One function to install. One function to make the estate elite.
 
 ```

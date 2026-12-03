@@ -1,5 +1,10 @@
 # Installing SCEMS v20.2 — every click
 
+> **Not the current release procedure.** This page describes a first-time install of an earlier version (it names an
+> old branch). For the v20.8.0 tracker and portal-2.12.0 release, follow
+> [`docs/restoration-2026-12/RELEASE.md`](docs/restoration-2026-12/RELEASE.md). On the live tracker, do **not** run
+> `START_HERE`, `ELITE_ESTATE`, `installTriggers`, `repairAllTriggersNow` or `goLive` as part of that release.
+
 About 15 minutes. Do it on a computer, not a phone.
 Nothing here can break your records, and step 3 makes a copy of the old code
 first, so you can always go back.

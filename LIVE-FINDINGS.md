@@ -1,5 +1,9 @@
 # Live system verification — updated for v20.6.0
 
+> **Historical notes (2026-08).** For the state found on 2026-12-02 and the repair, see
+> [`docs/restoration-2026-12/`](docs/restoration-2026-12/README.md). Running `ELITE_ESTATE` or any other repair
+> function on the live tracker is a separate owner decision and is not part of the v20.8.0 release.
+
 Earlier findings (2026-08-18) still describe the live Drive state until the
 operator runs `ELITE_ESTATE`. What changed in **code** is below.
 
