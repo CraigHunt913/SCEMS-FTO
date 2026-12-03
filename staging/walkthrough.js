@@ -819,6 +819,11 @@ async function main() {
             /AWAITING MEDICAL DIRECTOR/.test(t), '');
       check('md-home-has-decisions-section', /Decisions waiting for you/i.test(t), '');
       check('md-home-no-false-authority', !/requires your authority/i.test(t), '');
+      // Round 8b (H8): the sandbox's own 04 URGENT CONCERNS RAW now has production's RESOLUTION (TCO),
+      // DATE CLOSED, STATUS and OWNER, so rule U reads it with no "every one is treated as open" note,
+      // and the seeded concern (no resolution) is open.
+      check('md-default-sandbox-reads-resolution-column', !/has no RESOLUTION \(TCO\) column/.test(t) &&
+            !/could not be read/i.test(t), '');
       await shot(page, 'home');
       await shot(page, 'home-full', true);
     });

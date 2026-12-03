@@ -81,9 +81,9 @@ synthetic book, and nothing else:
      marked Resolved by STATUS with no resolution (Sam Ledger - still open,
      with "Marked closed, but no resolution is recorded"), and a concern
      filed with no trainee named. The sandbox's own `04` (from
-     `setUpStaging()`) has no RESOLUTION column, so without this fixture the
-     Medical Director's screen carries a note that every concern is treated
-     as open.
+     `setUpStaging()`) has production's `RESOLUTION (TCO)`, `DATE CLOSED`,
+     `STATUS` and `OWNER` columns (round 8b), so rule U reads it the same
+     way; its one concern has no resolution and is open.
    - `prod-shift` takes the SHIFT column off `01 TRAINEE MASTER` (as in
      production) and adds SHIFT to `22 FTO ROSTER` (Dana Whitlock A, Marcus
      Vane B). Under rule S (D10) a trainee's shift is then their FTO's: the A

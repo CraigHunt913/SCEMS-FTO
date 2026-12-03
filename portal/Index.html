@@ -1097,6 +1097,7 @@ function loadPersonDetail_(name, screen){
       }
       detailTargets_(d.name).forEach(function(p){
         p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
+        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];
         if (d.clearance) p.clearance = d.clearance;
         if (d.releaseReady != null) p.releaseReady = d.releaseReady;
         if (d.phase4 != null) p.phase4 = d.phase4;
@@ -1130,6 +1131,7 @@ function paintTraineeSheet(){
   var h = hero('Tonight', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back to Tonight</button>';
+  h += warningsHtml_(t.detailWarnings);
   h += freshRow(t.freshness);
   h += '<div class="panel">'+
        kv('Last evaluation', esc(t.lastEval))+
@@ -1749,6 +1751,7 @@ function paintPersonSheet(){
     h += t.detailError ? detailErrorHtml(t)
       : '<div class="note n-info"><b>Loading record…</b>Skills and forms are loading — the rest of the desk is already up.</div>';
   }
+  h += warningsHtml_(t.detailWarnings);
 
   h += '<div class="panel">'+
        '<div class="lab">Where they are</div>'+
@@ -2496,15 +2499,18 @@ function paintSupervisor(d){
   // Rule S: a trainee with no recorded shift is on no shift's list. Never a
   // silent 0: the count is said (no names - the Training Division has them).
   var noShift = Number(d.noShiftCount) || 0;
+  // shiftScoped false: this supervisor's own shift setting could not be read.
+  // The server lists nobody and its note says why (fail closed).
+  var unscoped = d.shiftScoped === false;
   if (noShift){
     h += '<div class="note n-warn"><b>Shift not recorded</b>'+noShift+
-         (noShift === 1 ? ' active trainee has' : ' active trainees have')+' no recorded shift, so '+
-         (d.shiftScoped === false ? 'they are listed here with everyone else.'
-                                  : 'this screen cannot tell whether '+(noShift === 1 ? 'they are' : 'any of them are')+' on yours.')+
+         (noShift === 1 ? ' active trainee has' : ' active trainees have')+' no recorded shift'+
+         (unscoped ? '.' : ', so this screen cannot tell whether '+(noShift === 1 ? 'they are' : 'any of them are')+' on yours.')+
          ' The Training Division has their names.</div>';
   }
   if (!(d.trainees||[]).length){
-    if (!noShift) h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
+    if (unscoped) { /* the server's note (above) says why nobody is listed */ }
+    else if (!noShift) h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
     else h += '<div class="note n-info"><b>Nobody listed on this shift</b>No active trainee with a recorded shift is on this one.</div>';
   } else {
     h += '<p class="sub">Swipe the strip. Red wants a look tonight. Tap a name for the next move.</p>';
@@ -2547,7 +2553,8 @@ function paintMedical(d){
   var overdue = decisions.filter(function(x){ return x && x.overdue; }).length;
   var warns = d.warnings || [];
   var queueUnread = warns.some(function(w){ return /DECISION QUEUE/i.test(String(w)); });
-  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)); });
+  // A note about the tab (no RESOLUTION column: every concern kept open) is not a failure to read it.
+  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)) && !isCaution_(w); });
 
   var bits = [];
   if (listed) bits.push(dTotal+(dTotal===1?' decision':' decisions')+' waiting for you');
@@ -3015,6 +3022,8 @@ function paintRecord(){
     '. Nothing has been removed.') + back;
 
   if (r.partial) h += '<div class="note n-info"><b>Part of the record</b>'+esc(r.scopeNote)+'</div>';
+  // A listed other spreadsheet left out of this record (D11) is said here too.
+  h += warningsHtml_(r.warnings);
   if (r.duplicates) h += '<div class="note n-warn"><b>'+r.duplicates+
     ' possible duplicate'+(r.duplicates===1?'':'s')+'</b>Two submissions of the same kind on the '+
     'same day. Both are kept and both are shown. Which one stands is your call.</div>';

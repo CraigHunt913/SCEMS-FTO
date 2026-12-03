@@ -71,6 +71,16 @@ function normNameV1_(s) {
     .toLowerCase();
 }
 
+/** Do two cells name the same person? Only when both ARE names: a cell that
+ *  normalises to '' (blank, spaces, or only invisible characters) is no name
+ *  and matches nothing, not even another blank. Comparing two normNameV1_
+ *  keys directly made '' equal '', so a nameless master or roster row was
+ *  joined to every row filed with the Trainee field left blank. */
+function sameNameV1_(a, b) {
+  var x = normNameV1_(a);
+  return x !== '' && x === normNameV1_(b);
+}
+
 /** Resolves an email to a role and, for a trainee, to their own record only.
  *
  *  Returns { email, role, name, traineeName, shift, ok, why }.
@@ -299,7 +309,7 @@ function rosterPeopleV1_(includeOtherBooks) {
   var dedup = !!includeOtherBooks;
   t.rows.forEach(function (r, i) {
     var nm = String(pickV1_(t, r, ROSTER_NAME_HEADERS_V1)).trim();
-    if (!nm) return;
+    if (!normNameV1_(nm)) return;          // no name (blank or invisible characters only): no officer
     var raw = String(pickV1_(t, r, ROSTER_ACTIVE_HEADERS_V1) || '').trim();
     out.push({
       name: nm,
@@ -398,7 +408,7 @@ function refreshDropdownsNoteV1_(L) {
 /** Is this name on the roster as somebody who has left? */
 function rosterHasRetiredV1_(name) {
   var n = normNameV1_(name);
-  return rosterRetiredPeopleV1_(true).some(function (p) { return p.norm === n; });
+  return !!n && rosterRetiredPeopleV1_(true).some(function (p) { return p.norm === n; });
 }
 
 var PEOPLE_CACHE_V1 = null;
@@ -435,7 +445,8 @@ function portalPeopleV1_() {
         'TRAINEE EMAIL', 'EMAIL ADDRESS', 'EMAIL', 'PERSONAL EMAIL', 'WORK EMAIL'
       ])).trim().toLowerCase();
       var nm = String(pickV1_(m, r, ['TRAINEE', 'TRAINEE NAME', 'NAME'])).trim();
-      if (em && nm) { out.trainees[em] = nm; out.names[em] = nm; }
+      // A name cell of only invisible characters is no name: no trainee.
+      if (em && normNameV1_(nm)) { out.trainees[em] = nm; out.names[em] = nm; }
     });
   }
   PEOPLE_CACHE_V1 = out;

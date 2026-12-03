@@ -252,7 +252,7 @@ function prefilledUrlV1_(entry, values) {
     if (f.choices && f.choices.length) {
       var match = null;
       for (var i = 0; i < f.choices.length; i++) {
-        if (normNameV1_(f.choices[i]) === normNameV1_(v)) { match = f.choices[i]; break; }
+        if (sameNameV1_(f.choices[i], v)) { match = f.choices[i]; break; }
       }
       if (!match) return;              // never prefill a choice the form does not offer
       v = match;

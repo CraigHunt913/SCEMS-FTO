@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 231ffe16
+ * Build 2b308828
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -495,11 +495,11 @@ function START() {
         formResponseTabsV1_().forEach(function (ft) {
           var fi = responseColV1_(ft, [/^(fto|your name)/i]);
           if (fi < 0) return;
-          ft.rows.forEach(function (r) { sub[normNameV1_(r[fi])] = true; });
+          ft.rows.forEach(function (r) { var k = normNameV1_(r[fi]); if (k) sub[k] = true; });
         });
         var dir = directoryEntriesV1_().filter(function (d) { return !!d.name; });
         haveHint = noAddress.some(function (n) {
-          if (sub[normNameV1_(n)]) return true;
+          if (normNameV1_(n) && sub[normNameV1_(n)]) return true;
           return dir.some(function (d) { return directoryNameMatchV1_(n, d.name); });
         });
       } catch (e) { haveHint = true; }
@@ -535,7 +535,7 @@ function START() {
     });
     var assigned = {}, asWritten = {}, orphanFto = [], leftBehind = [];
     traineesV1_().forEach(function (t) {
-      if (t.closed || !t.fto) return;
+      if (t.closed || !normNameV1_(t.fto)) return;
       var k = normNameV1_(t.fto);
       asWritten[k] = t.fto;                 // their name as somebody typed it
       (assigned[k] = assigned[k] || []).push(t.name);
@@ -995,6 +995,16 @@ function normNameV1_(s) {
     .toLowerCase();
 }
 
+/** Do two cells name the same person? Only when both ARE names: a cell that
+ *  normalises to '' (blank, spaces, or only invisible characters) is no name
+ *  and matches nothing, not even another blank. Comparing two normNameV1_
+ *  keys directly made '' equal '', so a nameless master or roster row was
+ *  joined to every row filed with the Trainee field left blank. */
+function sameNameV1_(a, b) {
+  var x = normNameV1_(a);
+  return x !== '' && x === normNameV1_(b);
+}
+
 /** Resolves an email to a role and, for a trainee, to their own record only.
  *
  *  Returns { email, role, name, traineeName, shift, ok, why }.
@@ -1223,7 +1233,7 @@ function rosterPeopleV1_(includeOtherBooks) {
   var dedup = !!includeOtherBooks;
   t.rows.forEach(function (r, i) {
     var nm = String(pickV1_(t, r, ROSTER_NAME_HEADERS_V1)).trim();
-    if (!nm) return;
+    if (!normNameV1_(nm)) return;          // no name (blank or invisible characters only): no officer
     var raw = String(pickV1_(t, r, ROSTER_ACTIVE_HEADERS_V1) || '').trim();
     out.push({
       name: nm,
@@ -1322,7 +1332,7 @@ function refreshDropdownsNoteV1_(L) {
 /** Is this name on the roster as somebody who has left? */
 function rosterHasRetiredV1_(name) {
   var n = normNameV1_(name);
-  return rosterRetiredPeopleV1_(true).some(function (p) { return p.norm === n; });
+  return !!n && rosterRetiredPeopleV1_(true).some(function (p) { return p.norm === n; });
 }
 
 var PEOPLE_CACHE_V1 = null;
@@ -1359,7 +1369,8 @@ function portalPeopleV1_() {
         'TRAINEE EMAIL', 'EMAIL ADDRESS', 'EMAIL', 'PERSONAL EMAIL', 'WORK EMAIL'
       ])).trim().toLowerCase();
       var nm = String(pickV1_(m, r, ['TRAINEE', 'TRAINEE NAME', 'NAME'])).trim();
-      if (em && nm) { out.trainees[em] = nm; out.names[em] = nm; }
+      // A name cell of only invisible characters is no name: no trainee.
+      if (em && normNameV1_(nm)) { out.trainees[em] = nm; out.names[em] = nm; }
     });
   }
   PEOPLE_CACHE_V1 = out;
@@ -1610,7 +1621,7 @@ function traineeRowsV1_() {
   if (!t.ok) return [];
   return t.rows.map(function (r, i) {
     var name = String(pickV1_(t, r, ['TRAINEE', 'TRAINEE NAME', 'NAME']) || '').trim();
-    if (!name) return null;
+    if (!normNameV1_(name)) return null;     // no name (blank or invisible characters only): no trainee
     var status = String(pickV1_(t, r, ['SET STATUS', 'PROGRAM STATUS']) || '').trim();
     var fto = String(pickV1_(t, r, ['ASSIGNED FTO', 'TRAINING OFFICER', 'FTO']) || '').trim();
     var email = String(pickV1_(t, r, [
@@ -1703,6 +1714,7 @@ function catalogMinimumsV1_() {
 }
 
 function skillsForV1_(norm) {
+  if (!norm) return [];                      // no name matches nobody's rows, not the blank ones
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
   if (!t.ok) return [];
   var catalog = null;
@@ -1774,7 +1786,7 @@ function parseEvidenceBarsV1_(text) {
 function evalHeatForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.EVAL);
   var out = { count: 0, days: -1, avg: null, lastEval: 'never' };
-  if (!t.ok) return out;
+  if (!t.ok || !norm) return out;
   var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
   var iWhen = headerIndexV1_(t, EVAL_DATE_HEADERS_V1);
   if (iWho < 0 || iWhen < 0) return out;
@@ -2163,6 +2175,7 @@ function openUrgentConcernsV1_(keepUnnamed) {
   t.rows.forEach(function (r, i) {
     if (!rowHasAnythingV1_(r)) return;
     var who = atV1_(r, iWho);
+    if (!normNameV1_(who)) who = '';         // invisible characters only: nobody is named
     if (iWho >= 0 && !who && !keepUnnamed) return;
 
     // Rule U: only a recorded resolution closes a concern.
@@ -2417,7 +2430,7 @@ function evalHeaderProblemV1_() {
 
 function lastEvalForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.EVAL);
-  if (!t.ok) return null;
+  if (!t.ok || !norm) return null;
   var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
   var iWhen = headerIndexV1_(t, EVAL_DATE_HEADERS_V1);
   if (iWho < 0 || iWhen < 0) return null;
@@ -2432,7 +2445,7 @@ function lastEvalForV1_(norm) {
 
 function coachingForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.COACHING);
-  if (!t.ok) return [];
+  if (!t.ok || !norm) return [];
   var out = [];
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
@@ -2486,7 +2499,7 @@ function traineePayloadV1_(viewer) {
 
 function ftoPayloadV1_(viewer) {
   var mine = traineesV1_().filter(function (t) {
-    return !t.closed && normNameV1_(t.fto) === normNameV1_(viewer.name); });
+    return !t.closed && sameNameV1_(t.fto, viewer.name); });
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
@@ -2531,7 +2544,7 @@ function ftoPayloadV1_(viewer) {
  *  the dropdown's own help text pasted in as a whole sentence. */
 function ftoProblemV1_(t) {
   var v = String(t.fto == null ? '' : t.fto).trim();
-  if (!v) return 'no training officer is named';
+  if (!normNameV1_(v)) return 'no training officer is named';
   if (!looksLikeANameV1_(v)) return 'that cell holds a sentence, not a name';
   var n = normNameV1_(v);
   var hit = null;
@@ -2726,8 +2739,8 @@ function archivedTraineesV1_(masterRows) {
   var by = {}, order = [];
   t.rows.forEach(function (r) {
     var name = atV1_(r, iName);
-    if (!name) return;
     var norm = normNameV1_(name);
+    if (!norm) return;
     var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
     var at = when ? when.getTime() : 0;
     var e = by[norm];
@@ -2801,11 +2814,11 @@ function personDetailV1(traineeName) {
   }
   var who = String(traineeName || '').trim();
   var want = normNameV1_(who);
+  if (!want) throw new Error('No name was given.');
   var rec = null;
   traineesV1_().forEach(function (t) { if (t.norm === want) rec = t; });
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
-  if (viewer.role === PORTAL.ROLE.FTO &&
-      normNameV1_(rec.fto) !== normNameV1_(viewer.name)) {
+  if (viewer.role === PORTAL.ROLE.FTO && !sameNameV1_(rec.fto, viewer.name)) {
     throw new Error('That trainee is not assigned to you.');
   }
   var clear = clearanceAssessmentV1_(rec);
@@ -2823,6 +2836,8 @@ function personDetailV1(traineeName) {
     clearance: clear,
     releaseReady: !!clear.canClear,
     phase4: !!clear.phase4,
+    // A listed other spreadsheet left out of this sheet is said on it (no file id).
+    warnings: otherBookWarningsV1_(),
     detailLoaded: true
   };
 }
@@ -2840,7 +2855,7 @@ function rosterShiftByNameV1_() {
     if (!p.norm) return;
     var e = seen[p.norm] || (seen[p.norm] = {});
     var sh = String(p.shift || '').trim();
-    if (sh) e[normNameV1_(sh)] = sh;
+    if (normNameV1_(sh)) e[normNameV1_(sh)] = sh;   // invisible characters only: no shift
   });
   var out = {};
   Object.keys(seen).forEach(function (n) {
@@ -2856,7 +2871,7 @@ function rosterShiftByNameV1_() {
  *  source 'master' | 'roster' | ''. */
 function traineeShiftV1_(t, rosterShift) {
   var own = String((t && t.shift) || '').trim();
-  if (own) return { shift: own, source: 'master' };
+  if (normNameV1_(own)) return { shift: own, source: 'master' };   // blank after Normalise: not recorded
   var f = normNameV1_(t && t.fto);
   var r = f && rosterShift && rosterShift[f] ? rosterShift[f] : '';
   return r ? { shift: r, source: 'roster' } : { shift: '', source: '' };
@@ -2878,11 +2893,14 @@ function supervisorPayloadV1_(viewer) {
   // Never a silent 0 (rule S): trainees whose shift is not recorded are not on
   // any shift's list, so the screen says how many there are. A count only -
   // supervisors open no records (R3), and the names go to the Division.
+  // A supervisor whose PORTAL_SUPERVISORS shift reads as nothing (spaces or
+  // invisible characters) sees nobody: that used to be "All shifts", every
+  // active trainee by name, which nothing documents. Fail closed, and say why.
   var noShift = 0;
   var mine = active.filter(function (t) {
     var sh = traineeShiftV1_(t, rosterShift).shift;
-    if (!sh) { noShift++; return !shift; }
-    return !shift || normNameV1_(sh) === shift;
+    if (!sh) { noShift++; return false; }
+    return !!shift && normNameV1_(sh) === shift;
   });
   var trainees = mine.map(function (t) {
     var heat = evalHeatForV1_(t.norm);
@@ -2914,8 +2932,12 @@ function supervisorPayloadV1_(viewer) {
   });
   return {
     product: PORTAL.PRODUCT,
-    shift: viewer.shift || 'All shifts',
+    shift: shift ? viewer.shift : 'Shift not set',
     shiftScoped: !!shift,
+    shiftUnread: !shift,
+    warnings: shift ? [] : ['Your shift setting could not be read: the portal\'s supervisor list (PORTAL_SUPERVISORS) ' +
+      'gives your shift as blank, spaces or invisible characters, so no trainees are listed here. Ask the owner of ' +
+      'this portal to set it.'],
     noShiftCount: noShift,
     hotCount: hot,
     trainees: trainees,
@@ -2966,6 +2988,20 @@ function urgentCellV1_(v) {
     .trim();
 }
 
+/** Rule U note wording (lead, round 8b; the tracker uses the same list). The
+ *  normalised STATUS (Normalise, collapse spaces, lower case) BEGINS WITH one
+ *  of these, as a whole word ... */
+var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![a-z0-9])/;
+/** ... and holds none of these whole words, nor a word ending in n't (with a
+ *  straight or a curly apostrophe). 'cannot', 'noted', 'notified' and
+ *  'opening' are not negations. */
+var URGENT_NOT_CLOSED_RE_V1 = /\b(not|never|open|opened|reopen|reopened|re-opened|pending)\b|n['\u2019]t\b/;
+
+/** STATUS as the note rule reads it: Normalise, collapse spaces, lower case. */
+function urgentStatusTextV1_(v) {
+  return urgentCellV1_(v).replace(/\s+/g, ' ').toLowerCase();
+}
+
 /** Shared rule U (D9; R7 is the documented rule, and the tracker's HOME
  *  totals and dailyChecks sweep use the same one): a row on 04 URGENT
  *  CONCERNS RAW is RESOLVED when its RESOLUTION (TCO) cell is non-blank after
@@ -2973,12 +3009,15 @@ function urgentCellV1_(v) {
  *  portal used to close a concern on DATE CLOSED or a closing STATUS word
  *  alone, so the Medical Director stopped seeing one the tracker was still
  *  escalating, and kept seeing one the TCO had resolved in words only.
- *  { open, note }: note is 'Marked closed, but no resolution is recorded'
- *  when STATUS reads a closing word or DATE CLOSED is filled on an open row. */
+ *  { open, note }: note is 'Marked closed, but no resolution is recorded' on
+ *  an open row when DATE CLOSED is non-blank after Normalise, or when the
+ *  STATUS begins with a closing word and negates nothing (the lists above).
+ *  The note is information only: it never changes open or closed. */
 function urgentRowStateV1_(r, iRes, iStat, iShut) {
   if (iRes >= 0 && urgentCellV1_(r[iRes]) !== '') return { open: false, note: '' };
+  var st = urgentStatusTextV1_(iStat < 0 ? '' : r[iStat]);
   var marked = (iShut >= 0 && urgentCellV1_(r[iShut]) !== '') ||
-    /^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(urgentCellV1_(iStat < 0 ? '' : r[iStat]).toUpperCase());
+    (URGENT_CLOSING_START_RE_V1.test(st) && !URGENT_NOT_CLOSED_RE_V1.test(st));
   return { open: true, note: marked ? URGENT_MARKED_CLOSED_NOTE_V1 : '' };
 }
 
@@ -3111,7 +3150,7 @@ function medicalRoutedItemsV1_() {
 /** Trainees with an open item routed to the Medical Director, by name. */
 function medicalOpenItemTraineesV1_() {
   var out = {};
-  medicalRoutedItemsV1_().items.forEach(function (it) { out[it.norm] = true; });
+  medicalRoutedItemsV1_().items.forEach(function (it) { if (it.norm) out[it.norm] = true; });
   return out;
 }
 
@@ -3127,6 +3166,7 @@ var EVAL_FLAG_HEADERS_V1 = {
  *  guessed at: when no row fits, the list is empty. */
 function decisionEvidenceV1_(item) {
   var out = [];
+  if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
            : (/advancement/i.test(item.item) ? 'advancement' : '');
   var limit = item.raisedAt ? item.raisedAt.getTime() + 24 * 3600000 : Infinity;
@@ -3543,7 +3583,9 @@ function recordV1(traineeName) {
   if (!viewer.ok) throw new Error(viewer.why || 'This account is not recognised.');
 
   var name = String(traineeName || '').trim();
-  if (!name) throw new Error('No name was given.');
+  // A name of only invisible characters is no name: it would match every row
+  // filed with the Trainee field blank.
+  if (!normNameV1_(name)) throw new Error('No name was given.');
 
   var scope = recordScopeV1_(viewer, name);
   if (!scope) throw new Error('You are not able to open that record.');
@@ -3552,6 +3594,9 @@ function recordV1(traineeName) {
   rec.partial = scope.length < PORTAL_SOURCES.length;
   rec.scopeNote = rec.partial
     ? 'You are seeing only the parts of this record your role covers.' : '';
+  // A listed other spreadsheet that was left out (trashed, cannot be opened,
+  // a tab that failed to read) is said on this screen too, never by file id.
+  rec.warnings = otherBookWarningsV1_();
   auditV1_('RECORD OPENED', viewer.email, name + ' | ' + scope.join(','));
   return rec;
 }
@@ -3977,7 +4022,7 @@ function prefilledUrlV1_(entry, values) {
     if (f.choices && f.choices.length) {
       var match = null;
       for (var i = 0; i < f.choices.length; i++) {
-        if (normNameV1_(f.choices[i]) === normNameV1_(v)) { match = f.choices[i]; break; }
+        if (sameNameV1_(f.choices[i], v)) { match = f.choices[i]; break; }
       }
       if (!match) return;              // never prefill a choice the form does not offer
       v = match;
@@ -4963,6 +5008,7 @@ function dayKeyV1_(d) {
 /** Every submission in one tab belonging to one person, newest first.
  *  Undated rows sort last rather than being dropped. */
 function submissionsFromV1_(source, norm) {
+  if (!norm) return [];                      // no name is nobody's: not the rows with a blank Trainee
   var t = readTabAllV1_(source.tab);
   if (!t.ok) return [];
 
@@ -5152,6 +5198,7 @@ function freshnessForV1_(name) {
 function recordScopeV1_(viewer, name) {
   var norm = normNameV1_(name);
   var all = PORTAL_SOURCES.map(function (s) { return s.key; });
+  if (!norm) return null;                    // no name: no record to open
 
   if (viewer.role === PORTAL.ROLE.DIVISION) return all;
 
@@ -5160,7 +5207,7 @@ function recordScopeV1_(viewer, name) {
   }
   if (viewer.role === PORTAL.ROLE.FTO) {
     var mine = traineesV1_().filter(function (t) {
-      return normNameV1_(t.fto) === normNameV1_(viewer.name) && t.norm === norm; });
+      return sameNameV1_(t.fto, viewer.name) && t.norm === norm; });
     return mine.length ? all : null;
   }
   if (viewer.role === PORTAL.ROLE.MEDICAL) {
@@ -6402,7 +6449,17 @@ function runMergeForReal() {
   }
   var plans = mergePlanAllV1_();
   var due = plans.reduce(function (n, p) { return n + p.missing.length; }, 0);
+  // A book in the trash or that cannot be opened (or a tab that could not be
+  // read) is said, as mergeBeforeAndAfter says it - never "already here".
+  var cannot = [];
+  plans.forEach(function (p) {
+    if (p.problem) cannot.push(p.tab + '   from ' + p.source, 'CANNOT BRING ACROSS: ' + p.problem, '');
+  });
   if (!due && !plans.some(function (p) { return p.blocked.length; })) {
+    if (cannot.length) {
+      return noteV1_(['Nothing was brought across.', ''].concat(cannot).concat([
+        'Everything else in the other spreadsheets that could be read is already here.']).join('\n'));
+    }
     return noteV1_('Nothing to bring across. Everything in the other ' +
       'spreadsheets is already here.');
   }
@@ -6424,7 +6481,8 @@ function runMergeForReal() {
     'Run by : ' + (whoIsAskingV1_() || 'unidentified'), ''];
 
   plans.forEach(function (p) {
-    if (p.problem || !p.missing.length) return;
+    if (!p.problem && !p.missing.length) return;
+    if (p.problem) { report.push(p.tab + '   from ' + p.source, 'CANNOT BRING ACROSS: ' + p.problem, ''); return; }
     var sh = targetBookV1_().getSheetByName(p.tab);
     if (!sh) { report.push(p.tab + ' : SKIPPED, it is not there'); return; }
 
@@ -6688,7 +6746,7 @@ function traineeReportHtmlV1(traineeName) {
     throw new Error('Only the Training Division may pull a training report.');
   }
   var name = String(traineeName || '').trim();
-  if (!name) throw new Error('Pick a trainee.');
+  if (!normNameV1_(name)) throw new Error('Pick a trainee.');
 
   var person = null;
   traineesV1_().forEach(function (t) {
@@ -6697,6 +6755,8 @@ function traineeReportHtmlV1(traineeName) {
   if (!person) throw new Error('No trainee named "' + name + '" on the master.');
 
   var rec = recordForV1_(person.name);
+  // A listed other spreadsheet left out of this report is said on it (no file id).
+  var leftOut = otherBookWarningsV1_();
   var skills = [];
   try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
   var clear = clearanceAssessmentV1_(person);
@@ -6826,6 +6886,9 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<p class="doc-type">Training record summary</p>');
   bits.push('<h1>' + esc(person.name) + '</h1>');
   bits.push('<p class="pulled">Pulled ' + esc(pulled) + ' by ' + esc(viewer.email) + '</p>');
+  leftOut.forEach(function (w) {
+    bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
+  });
   bits.push('</div>');
 
   bits.push('<div class="status-strip">');
@@ -7107,10 +7170,13 @@ function setUpStaging(forceNew) {
     [[d('2026-08-11'),'Jamie Rivers','The arrest finally felt like it clicked.',
       'Radio reports still rush me.','Slowing down my handover.']]);
 
-  tab(PORTAL.TAB.URGENT, ['TIMESTAMP','CALLED?','YOUR NAME','TRAINEE INVOLVED','WHAT HAPPENED','ACTION TAKEN'],
+  // The last four columns are production's (rule U reads RESOLUTION (TCO));
+  // OWNER is stamped the way the tracker stamps it on every new concern.
+  tab(PORTAL.TAB.URGENT, ['TIMESTAMP','CALLED?','YOUR NAME','TRAINEE INVOLVED','WHAT HAPPENED','ACTION TAKEN',
+                          'RESOLUTION (TCO)','DATE CLOSED','STATUS','OWNER'],
     [[d('2026-08-17'),'Yes','Dana Whitlock','Alex Bramble',
       'Drew the correct medication at the wrong concentration. Caught on the second check before administration. No patient harm; the trainee identified it himself.',
-      'Held from medication administration pending review.']]);
+      'Held from medication administration pending review.','','','','Division Chief of Training']]);
 
   tab(PORTAL.TAB.COACHING, ['DATE','TRAINEE','FROM','NOTE','ACKNOWLEDGED'],
     [[d('2026-08-18'),'Jamie Rivers','Dana Whitlock',
@@ -8718,6 +8784,7 @@ function cancelOpenSkillQueueForV1_(traineeName) {
   if (!t.ok || t.col['TRAINEE'] === undefined) return 0;
   if (t.col['RECORD STATUS'] === undefined) return 0;
   var want = normNameV1_(traineeName);
+  if (!want) return 0;                       // no name: never the rows with a blank TRAINEE
   var n = 0;
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== want) return;
@@ -8818,7 +8885,7 @@ function ackRowsV1_() {
   var out = [];
   t.rows.forEach(function (r) {
     var who = atV1_(r, iWho);
-    if (!who) return;
+    if (!normNameV1_(who)) return;           // no name (blank or invisible characters only)
     out.push({
       norm: normNameV1_(who),
       finding: atV1_(r, iWhat),
@@ -9011,7 +9078,7 @@ function assignRequestsV1_() {
     if (m.length !== 2) return;
     var who = m[0].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
     var fto = m[1].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!who || !fto) return;
+    if (!normNameV1_(who) || !normNameV1_(fto)) return;   // invisible characters only: no name
     out.push({ trainee: who, fto: fto });
   });
   return out;
@@ -9427,7 +9494,7 @@ function waitingFormResponsesV1_() {
     ev.rows.forEach(function (r) {
       var who = String(r[ev.col['TRAINEE']] || '').trim();
       var when = evidenceEventDateV1_(ev, r);
-      if (who && when) knownDate[normNameV1_(who) + '|' + when.toDateString()] = true;
+      if (normNameV1_(who) && when) knownDate[normNameV1_(who) + '|' + when.toDateString()] = true;
       var sid = '';
       if (ev.col['SOURCE RESPONSE ID'] !== undefined) {
         sid = String(r[ev.col['SOURCE RESPONSE ID']] || '').trim();
@@ -9664,7 +9731,7 @@ function formResponseDetailV1_(tabName, sheetRow) {
       var day = when.toDateString();
       dayHint = ev.rows.some(function (er) {
         var d = evidenceEventDateV1_(ev, er);
-        return normNameV1_(er[ev.col['TRAINEE']]) === normNameV1_(trainee) &&
+        return sameNameV1_(er[ev.col['TRAINEE']], trainee) &&
           d && d.toDateString() === day;
       });
     }
@@ -10028,7 +10095,7 @@ function nameEmailPairsV1_(raw) {
       // column marker, not a middle initial anyone would want kept
       var name = pending.filter(function (x) { return x.length > 1; }).join(' ');
       pending = [];
-      if (name) out.push({ name: name, email: bare.toLowerCase() });
+      if (normNameV1_(name)) out.push({ name: name, email: bare.toLowerCase() });
       return;
     }
     pending.push(w);
@@ -10422,7 +10489,7 @@ function renamePairsV1_() {
     if (m.length !== 2) return;
     var from = m[0].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
     var to   = m[1].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!from || !to || normNameV1_(from) === normNameV1_(to)) return;
+    if (!normNameV1_(from) || !normNameV1_(to) || normNameV1_(from) === normNameV1_(to)) return;
     out.push({ from: from, to: to });
   });
   return out;
@@ -10800,7 +10867,7 @@ function retireRequestsV1_() {
     var at = text.indexOf(':');
     if (at > 0) { reason = text.slice(at + 1).trim(); text = text.slice(0, at).trim(); }
     var name = text.replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!name) return;
+    if (!normNameV1_(name)) return;          // invisible characters only: no name
     out.push({ name: name, reason: reason });
   });
   return out;
@@ -10810,6 +10877,7 @@ function retireRequestsV1_() {
 function whatIsAttachedV1_(name) {
   var n = normNameV1_(name);
   var out = { activeTrainees: [], closedTrainees: [], rows: {} };
+  if (!n) return out;                        // no name: nothing is attached to it
 
   try {
     traineesV1_().forEach(function (t) {
@@ -11223,8 +11291,9 @@ function parseAddFtoRequestV1_(piece) {
     }
     var sh = String(piece.shift || '').trim().toUpperCase();
     if (sh && !/^[A-D]$/.test(sh)) sh = '';
+    var nm = String(piece.name || '').replace(/\s+/g, ' ').trim();
     return {
-      name: String(piece.name || '').replace(/\s+/g, ' ').trim(),
+      name: normNameV1_(nm) ? nm : '',     // invisible characters only: no name
       email: String(piece.email || '').trim().toLowerCase(),
       shift: sh,
       level: lvl
@@ -11248,7 +11317,7 @@ function parseAddFtoRequestV1_(piece) {
     }
     if (!req.name) { req.name = v; return; }
   });
-  return req.name ? req : null;
+  return normNameV1_(req.name) ? req : null;
 }
 
 /** Who to add from the script property (editor path). */
@@ -11728,8 +11797,9 @@ function canonicalTraineePhaseV1_(raw) {
  */
 function parseAddTraineeRequestV1_(piece) {
   if (piece && typeof piece === 'object' && !Array.isArray(piece)) {
+    var nm = String(piece.name || '').replace(/\s+/g, ' ').trim();
     return {
-      name: String(piece.name || '').replace(/\s+/g, ' ').trim(),
+      name: normNameV1_(nm) ? nm : '',     // invisible characters only: no name
       email: String(piece.email || '').trim().toLowerCase(),
       level: canonicalTraineeLevelV1_(piece.level),
       phase: canonicalTraineePhaseV1_(piece.phase || 'Phase 1'),
@@ -11765,7 +11835,7 @@ function parseAddTraineeRequestV1_(piece) {
     if (!req.fto && looksLikeANameV1_(v)) { req.fto = v; return; }
   });
   if (!req.phase) req.phase = 'Phase 1';
-  if (!req.name) return null;
+  if (!normNameV1_(req.name)) return null;
   return req;
 }
 
@@ -13477,6 +13547,7 @@ var PORTAL_PAGE_HTML = [
   "      }\n",
   "      detailTargets_(d.name).forEach(function(p){\n",
   "        p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;\n",
+  "        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];\n",
   "        if (d.clearance) p.clearance = d.clearance;\n",
   "        if (d.releaseReady != null) p.releaseReady = d.releaseReady;\n",
   "        if (d.phase4 != null) p.phase4 = d.phase4;\n",
@@ -13512,6 +13583,7 @@ var PORTAL_PAGE_HTML = [
   "    lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+\n",
   "    '<button class=\"back\" onclick=\"S.screen=\\'main\\';render()\">&larr; Back to Tonight</but",
   "ton>';\n",
+  "  h += warningsHtml_(t.detailWarnings);\n",
   "  h += freshRow(t.freshness);\n",
   "  h += '<div class=\"panel\">'+\n",
   "       kv('Last evaluation', esc(t.lastEval))+\n",
@@ -14208,6 +14280,7 @@ var PORTAL_PAGE_HTML = [
   "      : '<div class=\"note n-info\"><b>Loading record…</b>Skills and forms are loading — the",
   " rest of the desk is already up.</div>';\n",
   "  }\n",
+  "  h += warningsHtml_(t.detailWarnings);\n",
   "\n",
   "  h += '<div class=\"panel\">'+\n",
   "       '<div class=\"lab\">Where they are</div>'+\n",
@@ -15035,18 +15108,21 @@ var PORTAL_PAGE_HTML = [
   "  // Rule S: a trainee with no recorded shift is on no shift's list. Never a\n",
   "  // silent 0: the count is said (no names - the Training Division has them).\n",
   "  var noShift = Number(d.noShiftCount) || 0;\n",
+  "  // shiftScoped false: this supervisor's own shift setting could not be read.\n",
+  "  // The server lists nobody and its note says why (fail closed).\n",
+  "  var unscoped = d.shiftScoped === false;\n",
   "  if (noShift){\n",
   "    h += '<div class=\"note n-warn\"><b>Shift not recorded</b>'+noShift+\n",
   "         (noShift === 1 ? ' active trainee has' : ' active trainees have')+' no recorded s",
-  "hift, so '+\n",
-  "         (d.shiftScoped === false ? 'they are listed here with everyone else.'\n",
-  "                                  : 'this screen cannot tell whether '+(noShift === 1 ? 't",
-  "hey are' : 'any of them are')+' on yours.')+\n",
+  "hift'+\n",
+  "         (unscoped ? '.' : ', so this screen cannot tell whether '+(noShift === 1 ? 'they ",
+  "are' : 'any of them are')+' on yours.')+\n",
   "         ' The Training Division has their names.</div>';\n",
   "  }\n",
   "  if (!(d.trainees||[]).length){\n",
-  "    if (!noShift) h += '<div class=\"note n-ok\"><b>Nobody on shift</b>No active trainees ar",
-  "e assigned to this shift.</div>';\n",
+  "    if (unscoped) { /* the server's note (above) says why nobody is listed */ }\n",
+  "    else if (!noShift) h += '<div class=\"note n-ok\"><b>Nobody on shift</b>No active traine",
+  "es are assigned to this shift.</div>';\n",
   "    else h += '<div class=\"note n-info\"><b>Nobody listed on this shift</b>No active traine",
   "e with a recorded shift is on this one.</div>';\n",
   "  } else {\n",
@@ -15096,8 +15172,10 @@ var PORTAL_PAGE_HTML = [
   "  var overdue = decisions.filter(function(x){ return x && x.overdue; }).length;\n",
   "  var warns = d.warnings || [];\n",
   "  var queueUnread = warns.some(function(w){ return /DECISION QUEUE/i.test(String(w)); });\n",
-  "  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)); })",
-  ";\n",
+  "  // A note about the tab (no RESOLUTION column: every concern kept open) is not a failure",
+  " to read it.\n",
+  "  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)) && ",
+  "!isCaution_(w); });\n",
   "\n",
   "  var bits = [];\n",
   "  if (listed) bits.push(dTotal+(dTotal===1?' decision':' decisions')+' waiting for you');\n",
@@ -15632,6 +15710,8 @@ var PORTAL_PAGE_HTML = [
   "\n",
   "  if (r.partial) h += '<div class=\"note n-info\"><b>Part of the record</b>'+esc(r.scopeNote",
   ")+'</div>';\n",
+  "  // A listed other spreadsheet left out of this record (D11) is said here too.\n",
+  "  h += warningsHtml_(r.warnings);\n",
   "  if (r.duplicates) h += '<div class=\"note n-warn\"><b>'+r.duplicates+\n",
   "    ' possible duplicate'+(r.duplicates===1?'':'s')+'</b>Two submissions of the same kind ",
   "on the '+\n",
@@ -15935,7 +16015,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '231ffe16';
+var PORTAL_BUILD = '2b308828';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

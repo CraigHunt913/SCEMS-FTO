@@ -16,7 +16,7 @@ function traineeReportHtmlV1(traineeName) {
     throw new Error('Only the Training Division may pull a training report.');
   }
   var name = String(traineeName || '').trim();
-  if (!name) throw new Error('Pick a trainee.');
+  if (!normNameV1_(name)) throw new Error('Pick a trainee.');
 
   var person = null;
   traineesV1_().forEach(function (t) {
@@ -25,6 +25,8 @@ function traineeReportHtmlV1(traineeName) {
   if (!person) throw new Error('No trainee named "' + name + '" on the master.');
 
   var rec = recordForV1_(person.name);
+  // A listed other spreadsheet left out of this report is said on it (no file id).
+  var leftOut = otherBookWarningsV1_();
   var skills = [];
   try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
   var clear = clearanceAssessmentV1_(person);
@@ -154,6 +156,9 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<p class="doc-type">Training record summary</p>');
   bits.push('<h1>' + esc(person.name) + '</h1>');
   bits.push('<p class="pulled">Pulled ' + esc(pulled) + ' by ' + esc(viewer.email) + '</p>');
+  leftOut.forEach(function (w) {
+    bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
+  });
   bits.push('</div>');
 
   bits.push('<div class="status-strip">');

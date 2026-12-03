@@ -425,6 +425,7 @@ function cancelOpenSkillQueueForV1_(traineeName) {
   if (!t.ok || t.col['TRAINEE'] === undefined) return 0;
   if (t.col['RECORD STATUS'] === undefined) return 0;
   var want = normNameV1_(traineeName);
+  if (!want) return 0;                       // no name: never the rows with a blank TRAINEE
   var n = 0;
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== want) return;

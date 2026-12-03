@@ -131,11 +131,11 @@ function START() {
         formResponseTabsV1_().forEach(function (ft) {
           var fi = responseColV1_(ft, [/^(fto|your name)/i]);
           if (fi < 0) return;
-          ft.rows.forEach(function (r) { sub[normNameV1_(r[fi])] = true; });
+          ft.rows.forEach(function (r) { var k = normNameV1_(r[fi]); if (k) sub[k] = true; });
         });
         var dir = directoryEntriesV1_().filter(function (d) { return !!d.name; });
         haveHint = noAddress.some(function (n) {
-          if (sub[normNameV1_(n)]) return true;
+          if (normNameV1_(n) && sub[normNameV1_(n)]) return true;
           return dir.some(function (d) { return directoryNameMatchV1_(n, d.name); });
         });
       } catch (e) { haveHint = true; }
@@ -171,7 +171,7 @@ function START() {
     });
     var assigned = {}, asWritten = {}, orphanFto = [], leftBehind = [];
     traineesV1_().forEach(function (t) {
-      if (t.closed || !t.fto) return;
+      if (t.closed || !normNameV1_(t.fto)) return;
       var k = normNameV1_(t.fto);
       asWritten[k] = t.fto;                 // their name as somebody typed it
       (assigned[k] = assigned[k] || []).push(t.name);

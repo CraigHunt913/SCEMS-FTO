@@ -197,10 +197,13 @@ function setUpStaging(forceNew) {
     [[d('2026-08-11'),'Jamie Rivers','The arrest finally felt like it clicked.',
       'Radio reports still rush me.','Slowing down my handover.']]);
 
-  tab(PORTAL.TAB.URGENT, ['TIMESTAMP','CALLED?','YOUR NAME','TRAINEE INVOLVED','WHAT HAPPENED','ACTION TAKEN'],
+  // The last four columns are production's (rule U reads RESOLUTION (TCO));
+  // OWNER is stamped the way the tracker stamps it on every new concern.
+  tab(PORTAL.TAB.URGENT, ['TIMESTAMP','CALLED?','YOUR NAME','TRAINEE INVOLVED','WHAT HAPPENED','ACTION TAKEN',
+                          'RESOLUTION (TCO)','DATE CLOSED','STATUS','OWNER'],
     [[d('2026-08-17'),'Yes','Dana Whitlock','Alex Bramble',
       'Drew the correct medication at the wrong concentration. Caught on the second check before administration. No patient harm; the trainee identified it himself.',
-      'Held from medication administration pending review.']]);
+      'Held from medication administration pending review.','','','','Division Chief of Training']]);
 
   tab(PORTAL.TAB.COACHING, ['DATE','TRAINEE','FROM','NOTE','ACKNOWLEDGED'],
     [[d('2026-08-18'),'Jamie Rivers','Dana Whitlock',

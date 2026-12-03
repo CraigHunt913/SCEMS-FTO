@@ -138,7 +138,7 @@ function waitingFormResponsesV1_() {
     ev.rows.forEach(function (r) {
       var who = String(r[ev.col['TRAINEE']] || '').trim();
       var when = evidenceEventDateV1_(ev, r);
-      if (who && when) knownDate[normNameV1_(who) + '|' + when.toDateString()] = true;
+      if (normNameV1_(who) && when) knownDate[normNameV1_(who) + '|' + when.toDateString()] = true;
       var sid = '';
       if (ev.col['SOURCE RESPONSE ID'] !== undefined) {
         sid = String(r[ev.col['SOURCE RESPONSE ID']] || '').trim();
@@ -375,7 +375,7 @@ function formResponseDetailV1_(tabName, sheetRow) {
       var day = when.toDateString();
       dayHint = ev.rows.some(function (er) {
         var d = evidenceEventDateV1_(ev, er);
-        return normNameV1_(er[ev.col['TRAINEE']]) === normNameV1_(trainee) &&
+        return sameNameV1_(er[ev.col['TRAINEE']], trainee) &&
           d && d.toDateString() === day;
       });
     }

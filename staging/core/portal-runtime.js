@@ -398,11 +398,12 @@
   /* ---------------------------------------------------------------------- *
    *  Optional fixtures — synthetic rows in PRODUCTION-SHAPED tabs
    * ---------------------------------------------------------------------- */
-  /* setUpStaging() builds 04 URGENT CONCERNS RAW with a six-column invented
-     header. The live tab's header row (verified from the 2026-12-02 snapshot
-     by header name only) has fourteen, including CATEGORY, DATE CLOSED and
-     STATUS, which is what decides what the Medical Director sees. This
-     fixture replaces that one tab with the production header row and
+  /* setUpStaging() builds 04 URGENT CONCERNS RAW with an invented header that
+     ends in production's RESOLUTION (TCO), DATE CLOSED, STATUS and OWNER. The
+     live tab's header row (verified from the 2026-12-02 snapshot by header
+     name only) has fourteen, including CATEGORY, which the Medical Director's
+     screen also shows. This fixture replaces that one tab with the production
+     header row and
      invented rows that exercise each branch of rule U (D9: only a non-blank
      RESOLUTION (TCO) closes a concern): open, resolved (Jamie Rivers),
      marked Resolved by STATUS with no resolution - still open, with a note

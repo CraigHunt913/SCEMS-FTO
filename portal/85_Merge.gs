@@ -526,7 +526,17 @@ function runMergeForReal() {
   }
   var plans = mergePlanAllV1_();
   var due = plans.reduce(function (n, p) { return n + p.missing.length; }, 0);
+  // A book in the trash or that cannot be opened (or a tab that could not be
+  // read) is said, as mergeBeforeAndAfter says it - never "already here".
+  var cannot = [];
+  plans.forEach(function (p) {
+    if (p.problem) cannot.push(p.tab + '   from ' + p.source, 'CANNOT BRING ACROSS: ' + p.problem, '');
+  });
   if (!due && !plans.some(function (p) { return p.blocked.length; })) {
+    if (cannot.length) {
+      return noteV1_(['Nothing was brought across.', ''].concat(cannot).concat([
+        'Everything else in the other spreadsheets that could be read is already here.']).join('\n'));
+    }
     return noteV1_('Nothing to bring across. Everything in the other ' +
       'spreadsheets is already here.');
   }
@@ -548,7 +558,8 @@ function runMergeForReal() {
     'Run by : ' + (whoIsAskingV1_() || 'unidentified'), ''];
 
   plans.forEach(function (p) {
-    if (p.problem || !p.missing.length) return;
+    if (!p.problem && !p.missing.length) return;
+    if (p.problem) { report.push(p.tab + '   from ' + p.source, 'CANNOT BRING ACROSS: ' + p.problem, ''); return; }
     var sh = targetBookV1_().getSheetByName(p.tab);
     if (!sh) { report.push(p.tab + ' : SKIPPED, it is not there'); return; }
 

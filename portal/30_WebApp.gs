@@ -299,7 +299,9 @@ function recordV1(traineeName) {
   if (!viewer.ok) throw new Error(viewer.why || 'This account is not recognised.');
 
   var name = String(traineeName || '').trim();
-  if (!name) throw new Error('No name was given.');
+  // A name of only invisible characters is no name: it would match every row
+  // filed with the Trainee field blank.
+  if (!normNameV1_(name)) throw new Error('No name was given.');
 
   var scope = recordScopeV1_(viewer, name);
   if (!scope) throw new Error('You are not able to open that record.');
@@ -308,6 +310,9 @@ function recordV1(traineeName) {
   rec.partial = scope.length < PORTAL_SOURCES.length;
   rec.scopeNote = rec.partial
     ? 'You are seeing only the parts of this record your role covers.' : '';
+  // A listed other spreadsheet that was left out (trashed, cannot be opened,
+  // a tab that failed to read) is said on this screen too, never by file id.
+  rec.warnings = otherBookWarningsV1_();
   auditV1_('RECORD OPENED', viewer.email, name + ' | ' + scope.join(','));
   return rec;
 }

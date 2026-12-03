@@ -46,7 +46,7 @@ function retireRequestsV1_() {
     var at = text.indexOf(':');
     if (at > 0) { reason = text.slice(at + 1).trim(); text = text.slice(0, at).trim(); }
     var name = text.replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!name) return;
+    if (!normNameV1_(name)) return;          // invisible characters only: no name
     out.push({ name: name, reason: reason });
   });
   return out;
@@ -56,6 +56,7 @@ function retireRequestsV1_() {
 function whatIsAttachedV1_(name) {
   var n = normNameV1_(name);
   var out = { activeTrainees: [], closedTrainees: [], rows: {} };
+  if (!n) return out;                        // no name: nothing is attached to it
 
   try {
     traineesV1_().forEach(function (t) {

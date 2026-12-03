@@ -63,8 +63,9 @@ function canonicalTraineePhaseV1_(raw) {
  */
 function parseAddTraineeRequestV1_(piece) {
   if (piece && typeof piece === 'object' && !Array.isArray(piece)) {
+    var nm = String(piece.name || '').replace(/\s+/g, ' ').trim();
     return {
-      name: String(piece.name || '').replace(/\s+/g, ' ').trim(),
+      name: normNameV1_(nm) ? nm : '',     // invisible characters only: no name
       email: String(piece.email || '').trim().toLowerCase(),
       level: canonicalTraineeLevelV1_(piece.level),
       phase: canonicalTraineePhaseV1_(piece.phase || 'Phase 1'),
@@ -100,7 +101,7 @@ function parseAddTraineeRequestV1_(piece) {
     if (!req.fto && looksLikeANameV1_(v)) { req.fto = v; return; }
   });
   if (!req.phase) req.phase = 'Phase 1';
-  if (!req.name) return null;
+  if (!normNameV1_(req.name)) return null;
   return req;
 }
 
