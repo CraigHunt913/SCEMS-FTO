@@ -38,7 +38,10 @@ node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00 --fixtures prod
 node staging/server.js --fresh --fixtures prod-shift               # no SHIFT on 01; each FTO's SHIFT on 22 (rule S)
 node staging/server.js --fresh --fixtures archive                  # 17 TRAINEE ARCHIVE for the Division's Archived list
 node staging/server.js --fresh --fixtures other-book               # a second synthetic book in PORTAL_OTHER_SPREADSHEET_IDS
+node staging/server.js --fresh --fixtures dup-names                # two people, one name; a re-enrolment; PERSON ID on 19
 node staging/server.js --fresh --book trashed                       # the tracker in the Drive trash
+node staging/server.js --fresh --book no-master                     # opens, but 01 TRAINEE MASTER renamed: NOT_A_TRACKER
+node staging/server.js --fresh --book not-tracker                   # pointed at another invented spreadsheet: NOT_A_TRACKER
 node staging/server.js --source onefile   # run portal/SCEMS_PORTAL_ONE_FILE.gs instead of the split files
 
 # 2. The single-file demo. Open the file in any browser; no server needed.
@@ -128,6 +131,27 @@ synthetic book, and nothing else:
      after his Advancement review was raised) and closes that review on 12,
      so a two-key release can be walked to the end. The walkthrough also
      clears Priya Okafor, an Advanced EMT, on the Division key alone.
+   - `dup-names` is a name that picks more than one row of `01 TRAINEE
+     MASTER` (post-3b addendum, rule K1). Alex Bramble is re-enrolled: a
+     Cleared / Independent row (Marcus Vane, Phase 4, shift B) sits ABOVE their
+     active row, and every screen and write uses the one active row (Dana
+     Whitlock, Phase 3, shift A); Marcus Vane is not their officer through the
+     cleared row. Kai Fern is two people on two ACTIVE rows (an EMT with Dana
+     Whitlock on A shift, `kai.fern.one@staging.invalid`; a Paramedic with
+     Marcus Vane on B shift, `kai.fern.two@staging.invalid`), with a record
+     under the shared name on `02` (one evaluation from each officer, the same
+     day), `03`, `04` and `PORTAL COACHING`. Both Kai Ferns, both officers and
+     both supervisors get a red "Record held back" notice and nothing of
+     either enrolment; the Training Division and the Medical Director get the
+     record under a red "Two people, one name" caution; every write keyed by
+     the name is refused ("More than one active trainee row matches this
+     name. ...") and writes nothing. `19 SKILL EVIDENCE LOG` gains a `PERSON
+     ID` column and `90 PERSON REGISTRY` two TRAINEE rows: one 19 row says
+     TRAINEE Jamie Rivers but carries Theo Marsh's PERSON ID, and it is
+     Theo's, as the tracker counts it. On 19, one combined skills-log
+     response (three skills for Alex Bramble written in one batch) is not on
+     the Inbox Settle list, and one response written twice (the same
+     Tourniquet row again ten minutes later) is.
 
 ### Test identities
 
@@ -139,6 +163,7 @@ synthetic book, and nothing else:
 | Supervisor (A shift) | `supervisor.a@staging.invalid` | SUPERVISOR |
 | Medical Director | `medical.director@staging.invalid` | MEDICAL_DIRECTOR |
 | Trainee — Alex Bramble / Sam Ledger, FTO — Marcus Vane, Supervisor (B shift) | `…@staging.invalid` | as named |
+| Trainee — Kai Fern #1 / #2 (dup-names fixture) | `kai.fern.one@staging.invalid`, `kai.fern.two@staging.invalid` | TRAINEE under `dup-names`; NONE without it |
 | Unrecognised account | `stranger@staging.invalid` | NONE |
 | Google does not name the visitor | (empty) | NONE |
 
@@ -178,7 +203,9 @@ refresh, a new browser, or a server restart sees what was written.
 
 Server endpoints (all under `/__staging/`, localhost only, POSTs need
 `x-staging: 1` and a JSON body): `doget`, `rpc`, `identity`, `reset`, `mode`,
-`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured" | "unconfirmed"}`),
+`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured" | "unconfirmed" | "no-master" | "not-tracker"}`;
+the last two are the PR1 cases: a book that opens but has no `01 TRAINEE MASTER` tab, and a target that is
+another invented spreadsheet - every role gets the blocking "not pointed at the tracker" screen and every write refuses),
 `sandbox` (`{"remembered": false}` makes the portal forget which book is the sandbox, so STAGING is
 pointed at a book that is not the remembered sandbox and the server treats it as read only;
 `{"remembered": true}` puts it back), `summary`, `outbox`, `state`.

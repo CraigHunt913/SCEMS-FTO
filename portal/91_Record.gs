@@ -38,15 +38,21 @@ function flushPortalWritesV1_() {
  *  shared rule V): { trainee, skill, skillId, requestId, requested }. */
 function approveSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
-    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);   // rule K1 inside
   });
 }
 
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId, expect) {
   return withPortalWriteLockV1_(function () {
-    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);   // rule K1 inside
   });
+}
+
+/** Rule K1 for a write keyed by a trainee name, for the Training Division. */
+function refuseIfDivisionTraineeAmbiguousV1_(name) {
+  if (resolveViewerV1_(whoIsVisitingV1_()).role !== PORTAL.ROLE.DIVISION) return;
+  refuseIfTraineeAmbiguousV1_(name);
 }
 
 /* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
@@ -370,6 +376,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     throw new Error(PORTAL_SIGNOFF_CHANGED_V1 + ' Row ' + r + ' on ' + PORTAL.TAB.QUEUE +
       ' now holds ' + changed + '.');
   }
+  // Rule K1 (Phase 3b I1; review ID-1): the trainee on the row this call
+  // writes, read here under the lock once rule V has matched it to the page.
+  // It used to be the trainee of the request the requestId argument named,
+  // so a call naming another open request wrote this row unchecked.
+  refuseIfTraineeAmbiguousV1_(t.col['TRAINEE'] === undefined ? '' : live[t.col['TRAINEE']]);
 
   var decided = signoffRowDecidedV1_(t, live);
   if (decided) throw new Error(decided);
@@ -491,6 +502,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  *  Approve as override; an older page sends nothing (signoffGateIntentV1_). */
 function acceptSkillV1(traineeName, skillId, skillName, reason, expect) {
   return withPortalWriteLockV1_(function () {
+    refuseIfDivisionTraineeAmbiguousV1_(traineeName);   // rule K1 (Phase 3b I1)
     return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect);
   });
 }
@@ -1051,7 +1063,7 @@ function appendSignoffLogV1_(f) {
     if (H === 'SOURCE QUEUE ROW') return f.sourceRow || '';
     if (H === 'REQUEST ID') return f.requestId || '';
     if (H === 'SUPERSEDES') return '';
-    if (H === 'STANDARD / CATALOG VERSION') return '';
+    if (H === 'STANDARD / CATALOG VERSION') return trackerSkillStandardV1_(t);   // PR5 (20_Data.gs)
     // The registry PERSON ID when the signed-in account maps to exactly one
     // active 90 PERSON REGISTRY row; otherwise the verified email, which is
     // what the tracker's own writer puts here (recordDecisionForRowV20_1_,
@@ -1187,6 +1199,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   if (text.length < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
+  refuseIfTraineeAmbiguousV1_(who);     // rule K1: two active rows of the name, nothing is written
 
   var rec = null;
   try {
@@ -1304,6 +1317,8 @@ function assignFtoUnlockedV1_(traineeName, ftoName) {
   var fto = String(ftoName || '').trim();
   if (!trainee) throw new Error('Pick a trainee.');
   if (!fto) throw new Error('Pick a training officer.');
+  // Rule K1, before anything is written (the plan property included).
+  refuseIfTraineeAmbiguousV1_(trainee);
 
   PropertiesService.getScriptProperties()
     .setProperty(PORTAL_ASSIGN_PROPERTY, trainee + ' -> ' + fto);

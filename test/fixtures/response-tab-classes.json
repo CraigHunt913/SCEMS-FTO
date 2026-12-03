@@ -1,0 +1,96 @@
+{
+  "about": "Row-1 headers of Google Forms response tabs and the class the tracker gives each (classifySheetEventV20_1_, with the TR12 decision rule). In order: skills-shaped ('Attestation' plus a skills question) -> skill-combined; column B 'FTO name' -> eval, 'Trainee' -> reflect, starting 'Have you called' -> urgent; 'Filed by' at column B, or at column C when column B is 'Email Address' -> decision (these two compared trimmed, upper-cased, inner whitespace collapsed); otherwise ''. Header names only; no response values. Read by test/portal-response-tab-classes.test.js (portal responseTabClassV1_) and meant for the tracker-side parity test.",
+  "classes": ["skill-combined", "eval", "reflect", "urgent", "decision", ""],
+  "vectors": [
+    {
+      "name": "Decision Record, production layout (Form Responses 29 / 7)",
+      "headers": ["Timestamp", "Filed by", "Your role", "Trainee", "Item type", "Decision", "Rationale", "Effective date"],
+      "class": "decision"
+    },
+    {
+      "name": "Decision Record with email collection on (Email Address at B, Filed by at C)",
+      "headers": ["Timestamp", "Email Address", "Filed by", "Your role", "Trainee", "Item type", "Decision", "Rationale", "Effective date"],
+      "class": "decision"
+    },
+    {
+      "name": "Decision Record, Email Address after the last question",
+      "headers": ["Timestamp", "Filed by", "Your role", "Trainee", "Item type", "Decision", "Rationale", "Effective date", "Email Address"],
+      "class": "decision"
+    },
+    {
+      "name": "Decision Record, Email Address at B, Filed by spaced and cased differently",
+      "headers": ["Timestamp", "Email Address", " filed  BY ", "Your role", "Trainee", "Item type", "Decision", "Rationale", "Effective date"],
+      "class": "decision"
+    },
+    {
+      "name": "skills tab with a Filed by question (Email Address at B, a grid column, Attestation)",
+      "headers": ["Timestamp", "Email Address", "FTO name", "Trainee", "Filed by", "Airway [Bag-valve-mask]", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "combined skills log with a Filed by question, no Email Address",
+      "headers": ["Timestamp", "FTO name", "Trainee", "Shift date", "Filed by", "Skills performed [IV access]", "Skills performed [Intubation]", "Skills performed [Tourniquet]", "Any skill above unsuccessful or unsafe", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "combined skills log with Filed by at B",
+      "headers": ["Timestamp", "Filed by", "Trainee", "Shift date", "Skills performed [IV access]", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "combined skills log with Email Address at B and Filed by at C",
+      "headers": ["Timestamp", "Email Address", "Filed by", "Trainee", "Shift date", "Skills performed [IV access]", "Any skill above unsuccessful or unsafe", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "per-level skills log (v19 Skill column)",
+      "headers": ["Timestamp", "FTO name", "Trainee", "Shift date", "Skill", "Stage", "Outcome", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "skills log with a repetitions answer",
+      "headers": ["Timestamp", "FTO name", "Trainee", "IV access : repetitions", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "skills lab grid with Trainee at B",
+      "headers": ["Timestamp", "Trainee", "Classroom or skills lab [IV access]", "Attestation"],
+      "class": "skill-combined"
+    },
+    {
+      "name": "skills-looking tab with no Attestation (column B decides)",
+      "headers": ["Timestamp", "FTO name", "Trainee", "Shift date", "Skill", "Stage", "Outcome"],
+      "class": "eval"
+    },
+    {
+      "name": "shift evaluation with a Filed by question",
+      "headers": ["Timestamp", "FTO name", "Trainee", "Shift date", "Assessment", "Strength", "Filed by"],
+      "class": "eval"
+    },
+    {
+      "name": "self-reflection with a Filed by question",
+      "headers": ["Timestamp", "Trainee", "What went well", "What was hard", "Filed by"],
+      "class": "reflect"
+    },
+    {
+      "name": "urgent concern with a Filed by question",
+      "headers": ["Timestamp", "Have you called the on-duty supervisor?", "Your name", "Trainee involved", "What happened", "Filed by"],
+      "class": "urgent"
+    },
+    {
+      "name": "shift evaluation with Email Address at B and Filed by at E (not the Decision Record)",
+      "headers": ["Timestamp", "Email Address", "FTO name", "Trainee", "Filed by", "Strength"],
+      "class": ""
+    },
+    {
+      "name": "Filed by at column D, no Email Address (not the Decision Record)",
+      "headers": ["Timestamp", "Your name", "Your role", "Filed by", "Reason"],
+      "class": ""
+    },
+    {
+      "name": "Email Address tab with no Filed by",
+      "headers": ["Timestamp", "Email Address", "Your name", "Trainee you are covering", "Reason"],
+      "class": ""
+    }
+  ]
+}

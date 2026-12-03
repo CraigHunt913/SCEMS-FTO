@@ -71,6 +71,15 @@ function settledDuplicateKeysV1_() {
  * @param {number=} keepRow required when KEEP_ROW
  */
 function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+  // Phase 3b I4: under the portal lock, like every other write, so the
+  // "already settled?" check and the append are one step: a second Division
+  // tab cannot pass the check while the first is still writing.
+  return withPortalWriteLockV1_(function () {
+    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle);
+  });
+}
+
+function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
   requireWritableV1_('settle a duplicate submission');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -87,6 +96,15 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   }
   if (why.length < 8) {
     throw new Error('Type why. It goes on the permanent record in your name.');
+  }
+
+  // Rule K1: a name on two active master rows cannot be settled until the
+  // Training Division corrects 01 TRAINEE MASTER.
+  refuseIfTraineeAmbiguousV1_(trainee);
+
+  // PR6 (review RV3BI-N1): a whole response written twice, settled once.
+  if (key.indexOf('RESP:') === 0) {
+    return settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle);
   }
 
   var id = settlementIdV1_(trainee, tab, key);
@@ -147,6 +165,128 @@ function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepR
   return { ok: true, message: msg };
 }
 
+/** PR6 (review RV3BI-N1). The flagged rows of one response written twice,
+ *  for one person on one source: every doubled skill of it ('ID:<rid>|<item>'
+ *  keys), the ones not yet settled (open, openKeys), and the source. */
+function responseGroupRowsV1_(trainee, tab, key) {
+  var rid = String(key).slice('RESP:'.length);
+  var person = null;
+  traineesV1_().forEach(function (t) {
+    if (!person && normNameV1_(t.name) === normNameV1_(trainee)) person = t;
+  });
+  if (!person) throw new Error('No trainee named "' + trainee + '".');
+  var src = null;
+  PORTAL_SOURCES.forEach(function (x) { if (!src && x.tab === tab) src = x; });
+  if (!src) throw new Error('Unknown source tab ' + tab);
+  var list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
+  var settled = settledDuplicateKeysV1_();
+  var flagged = list.filter(function (s) {
+    return rid && s.possibleDuplicate && String(s.dupKey).indexOf('ID:') === 0 && responseIdOfV1_(s) === rid;
+  });
+  var open = flagged.filter(function (s) { return !settledForV1_(settled, person.name, tab, s); });
+  var openKeys = [];
+  open.forEach(function (s) { if (openKeys.indexOf(s.dupKey) < 0) openKeys.push(s.dupKey); });
+  return { person: person, src: src, rid: rid, flagged: flagged, open: open, openKeys: openKeys };
+}
+
+/** Which write each row came from: rows sorted by TIMESTAMP, a new write after
+ *  a gap of more than PORTAL_ONE_WRITE_GAP_MS_V1 (as responseWritesV1_ counts
+ *  them). null when a row has no TIMESTAMP: the writes cannot be told apart. */
+function responseWriteIndexV1_(rows) {
+  var timed = rows.map(function (s) {
+    return { s: s, t: (s.when instanceof Date && !isNaN(s.when.getTime())) ? s.when.getTime() : null };
+  });
+  if (timed.some(function (x) { return x.t === null; })) return null;
+  timed.sort(function (a, b) { return a.t - b.t; });
+  var w = 0, out = [];
+  timed.forEach(function (x, i) {
+    if (i && x.t - timed[i - 1].t > PORTAL_ONE_WRITE_GAP_MS_V1) w++;
+    out.push({ s: x.s, write: w });
+  });
+  return out;
+}
+
+/** Settles every doubled skill of one response with one judgment: one
+ *  PORTAL SETTLEMENTS row per skill key (the record format as before), all
+ *  written in one step under the lock. "This one stands" (KEEP_ROW) keeps
+ *  the write the marked row belongs to: each skill's row is its first row in
+ *  that write; refused when the writes cannot be told apart. */
+function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle) {
+  var g = responseGroupRowsV1_(trainee, tab, key);
+  if (g.flagged.length && !g.openKeys.length) {
+    return { ok: true, message: 'Already settled. Reload if it still shows on Settle.' };
+  }
+  if (g.open.length < 2) throw new Error('That pair is no longer flagged. Reload Settle.');
+  trainee = g.person.name;
+
+  var keepFor = {};
+  if (dec === 'KEEP_ROW') {
+    var keep = String(keepRow == null ? '' : keepRow).trim();
+    var marked = null;
+    g.open.forEach(function (s) { if (!marked && Number(s.row) > 0 && String(s.row) === keep) marked = s; });
+    if (!keep || !marked) throw new Error('Pick which row on this book stands.');
+    var idx = responseWriteIndexV1_(g.open);
+    if (!idx) {
+      throw new Error('A row of this response has no TIMESTAMP, so which write each row came from cannot be told. ' +
+        'Pick Both stand or Not a conflict. Nothing was written.');
+    }
+    var w = -1;
+    idx.forEach(function (x) { if (x.s === marked) w = x.write; });
+    var missing = [];
+    g.openKeys.forEach(function (k) {
+      var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })
+        .map(function (x) { return Number(x.s.row); }).sort(function (a, b) { return a - b; });
+      if (rowsOf.length) keepFor[k] = String(rowsOf[0]);
+      else missing.push(k);
+    });
+    if (missing.length) {
+      throw new Error('The write that row belongs to has no row on this book for ' + missing.length +
+        ' of the skills written twice, so it cannot stand for all of them. Pick Both stand or Not a conflict. ' +
+        'Nothing was written.');
+    }
+  }
+
+  if (!ensureSettlementsLogV1_()) {
+    throw new Error('Could not open or create ' + PORTAL_SETTLEMENTS_TAB + '. Nothing was written.');
+  }
+  var t = readTabV1_(PORTAL_SETTLEMENTS_TAB);
+  if (!t.ok) throw new Error('No settlements log.');
+  if (t.col['DUP KEY'] === undefined || t.col['TRAINEE'] === undefined) {
+    throw new Error(PORTAL_SETTLEMENTS_TAB + ' is missing its header row. Nothing was written.');
+  }
+  var when = new Date();
+  var lines = g.openKeys.map(function (k) {
+    return t.headers.map(function (h) {
+      var H = String(h || '').trim().toUpperCase();
+      if (H === 'WHEN') return when;
+      if (H === 'TRAINEE') return trainee;
+      if (H === 'TRAINEE NORM') return normNameV1_(trainee);
+      if (H === 'TAB') return tab;
+      if (H === 'DUP KEY') return k;
+      if (H === 'DECISION') return dec;
+      if (H === 'KEEP ROW') return keepFor[k] || '';
+      if (H === 'SOURCE') return String(sourceTitle || g.src.title || '').trim();
+      if (H === 'BY') return viewer.email;
+      if (H === 'REASON') return clean_(why);
+      if (H === 'VERSION') return PORTAL.VERSION;
+      return '';
+    });
+  });
+  // One write for every key, so the response is settled whole or not at all.
+  t.sheet.getRange(t.sheet.getLastRow() + 1, 1, lines.length, lines[0].length).setValues(lines);
+  forgetTabsV1_();
+  auditRequiredV1_('DUPLICATE SETTLED', viewer.email,
+    dec + ' | ' + trainee + ' | ' + tab + ' | one response, ' + lines.length + ' skills | ' + why.slice(0, 100),
+    'The settlement for ' + trainee + ' was recorded.');
+
+  var n = lines.length + ' skills of this response';
+  var msg = 'Settled for ' + n + '. Both submissions stay on file.';
+  if (dec === 'BOTH_STAND') msg = 'Both stand, for ' + n + '. Recorded — Settle will stop raising it.';
+  else if (dec === 'KEEP_ROW') msg = 'The write with row ' + String(keepRow).trim() + ' stands, for ' + n + '. Every row stays on file.';
+  else if (dec === 'NOT_A_CONFLICT') msg = 'Marked not a conflict, for ' + n + '. Settle will stop raising it.';
+  return { ok: true, message: msg };
+}
+
 /** One pair with both sides shaped for the settle screen (server → UI). */
 function duplicatePairDetailV1(traineeName, tabName, dupKey) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
@@ -173,22 +313,28 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
   });
   if (!src) throw new Error('Unknown source tab ' + tab);
 
-  var list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
-  var sides = list.filter(function (s) { return s.dupKey === key; });
+  var list, sides, group = null;
+  if (key.indexOf('RESP:') === 0) {
+    // PR6 (review RV3BI-N1): a whole response written twice - every doubled
+    // skill of it not yet settled.
+    group = responseGroupRowsV1_(person.name, tab, key);
+    sides = group.open;
+  } else {
+    list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
+    // Only a group still raised is a pair: the rows of one combined response
+    // share a response id and are not one (I7).
+    sides = list.filter(function (s) { return s.dupKey === key && s.possibleDuplicate; });
+  }
   if (sides.length < 2) {
     throw new Error('That pair is no longer flagged. Reload Settle.');
   }
 
-  return {
+  var out = {
     trainee: person.name,
     tab: tab,
     source: src.title,
     dupKey: key,
-    why: String(key).indexOf('ID:') === 0
-      ? 'the SAME form response, written twice'
-      : (String(key).indexOf('DAY:') === 0
-          ? 'two of these for one day, and there should be one'
-          : 'identical in every field, same author, same day'),
+    why: dupWhyV1_(key),
     sides: sides.map(function (s) {
       return {
         row: s.row,
@@ -200,4 +346,17 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
       };
     })
   };
+  // PR6 (review RV3BI-N2): a name on two active rows - the two sides may be
+  // two people's. The caution goes with the pair; settling it is refused (K1).
+  var caution = k1CautionV1_(traineeK1V1_(person.name));
+  if (caution) { out.ambiguous = true; out.caution = caution; }
+  if (group) {
+    out.keys = group.openKeys.slice();
+    out.skills = group.openKeys.map(function (k) {
+      var one = null;
+      group.open.forEach(function (s) { if (!one && s.dupKey === k) one = s; });
+      return (one && one.group) || '';
+    });
+  }
+  return out;
 }

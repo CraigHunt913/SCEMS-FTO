@@ -24,7 +24,12 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function (GE) {
   'use strict';
 
-  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed'];
+  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed', 'no-master', 'not-tracker'];
+  /** Phase 3b PR1: what 'no-master' renames 01 TRAINEE MASTER to, and the
+   *  invented spreadsheet 'not-tracker' points the portal at. */
+  var NO_MASTER_TAB_NAME = '01 TRAINEE MASTER (renamed)';
+  var NOT_TRACKER_BOOK_ID = 'STG-NOT-A-TRACKER';
+  var NOT_TRACKER_BOOK_NAME = 'STG Some other spreadsheet (invented)';
   var OTHER_BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfirmed'];
 
   /** The order test/portal.test.js evals the split sources in. */
@@ -57,6 +62,8 @@
     { key: 'trainee3',   role: 'TRAINEE',           label: 'Trainee — Sam Ledger (no FTO)', email: 'sam.ledger@' + DOMAIN },
     { key: 'fto2',       role: 'FTO',               label: 'FTO — Marcus Vane',        email: 'marcus.vane@' + DOMAIN },
     { key: 'supervisorb',role: 'SUPERVISOR',        label: 'Supervisor (B shift)',     email: 'supervisor.b@' + DOMAIN },
+    { key: 'traineek1',  role: 'TRAINEE',           label: 'Trainee — Kai Fern #1 (dup-names fixture)', email: 'kai.fern.one@' + DOMAIN },
+    { key: 'traineek2',  role: 'TRAINEE',           label: 'Trainee — Kai Fern #2 (dup-names fixture)', email: 'kai.fern.two@' + DOMAIN },
     { key: 'stranger',   role: 'NONE',              label: 'Unrecognised account',     email: 'stranger@' + DOMAIN },
     { key: 'unnamed',    role: 'NONE',              label: 'Google does not name the visitor', email: '' }
   ];
@@ -99,6 +106,23 @@
       throw new Error('The portal sources did not compile: ' + e.message);
     }
     var failNext = 0;
+
+    /** Phase 3b PR1: an invented spreadsheet that opens but is not the
+     *  tracker (a budget sheet, say). Made once; 'not-tracker' points at it. */
+    function notTrackerBook() {
+      var id = NOT_TRACKER_BOOK_ID;
+      if (state.books[id]) return state.books[id];
+      var other = { id: id, name: NOT_TRACKER_BOOK_NAME, tz: GE.DEFAULT_TZ, trashed: false,
+                    created: new GE.RealDate(), sheets: [] };
+      other.sheets.push({ sheetId: 7101, name: 'Sheet1',
+        grid: [['STAGING (invented): a spreadsheet that is not the tracker.'], ['ITEM', 'QTY'], ['Gloves', 4]],
+        maxRows: 1000, maxCols: 26, frozenRows: 0, frozenCols: 0, hidden: false,
+        validations: {}, formulas: {}, notes: {} });
+      state.books[id] = other;
+      state.drive.files[id] = { id: id, name: other.name, mimeType: 'application/vnd.google-apps.spreadsheet',
+                                parents: ['root'], trashed: false };
+      return other;
+    }
 
     function clockFn() {
       var c = state.harness.clock;
@@ -227,6 +251,13 @@
        *                   the file (a service error), so the portal cannot
        *                   confirm it is not in the trash - the non-blocking
        *                   warning every role's screen should carry;
+       *    'no-master'    the book opens, but its 01 TRAINEE MASTER tab has
+       *                   been renamed (to NO_MASTER_TAB_NAME), so it is not
+       *                   the tracker as far as the portal can tell (PR1);
+       *    'not-tracker'  PORTAL_TARGET_SPREADSHEET_ID points at another
+       *                   invented spreadsheet that opens but has none of the
+       *                   tracker's tabs (PR1; the sandbox is kept, so
+       *                   'available' can point back at it);
        *    'available'    all of the above undone.
        *  Synthetic book only: the target is always the sandbox seedStaging built. */
       setBookState: function (want) {
@@ -234,12 +265,22 @@
         if (BOOK_STATES.indexOf(s) < 0) throw new Error('Unknown book state: ' + s);
         var props = state.scriptProperties;
         var prev = state.harness.book || null;
-        var target = props.PORTAL_TARGET_SPREADSHEET_ID || (prev && prev.target) || '';
+        var target = (prev && prev.state === 'not-tracker' && prev.target) ||
+          props.PORTAL_TARGET_SPREADSHEET_ID || (prev && prev.target) || '';
         if (!target || !state.books[target]) throw new Error('There is no sandbox target book to change.');
         var book = state.books[target], file = state.drive.files[target] || null;
         book.trashed = false; delete book.unavailable;
         if (file) { file.trashed = false; delete file.unavailable; delete file.driveSilent; }
         props.PORTAL_TARGET_SPREADSHEET_ID = target;
+        var renamed = sheetByName(book, NO_MASTER_TAB_NAME);
+        if (renamed && !sheetByName(book, '01 TRAINEE MASTER')) renamed.name = '01 TRAINEE MASTER';
+        if (s === 'no-master') {
+          var master = sheetByName(book, '01 TRAINEE MASTER');
+          if (!master) throw new Error('The sandbox has no 01 TRAINEE MASTER tab to rename.');
+          master.name = NO_MASTER_TAB_NAME;
+        } else if (s === 'not-tracker') {
+          props.PORTAL_TARGET_SPREADSHEET_ID = notTrackerBook().id;
+        }
         if (s === 'trashed') { book.trashed = true; if (file) file.trashed = true; }
         else if (s === 'unavailable') { book.unavailable = true; if (file) file.unavailable = true; }
         else if (s === 'unconfigured') { delete props.PORTAL_TARGET_SPREADSHEET_ID; }
@@ -793,6 +834,111 @@
                                 parents: ['root'], trashed: false };
       state.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS = id;
       state.harness.otherBook = { id: id, state: 'available' };
+    },
+
+    /* Names that pick more than one row of 01 TRAINEE MASTER (post-3b
+     * addendum I1-I3 and I7). Every person and word is invented.
+     *  - Alex Bramble re-enrolled: a Cleared / Independent row (STG-02-OLD,
+     *    Marcus Vane, Phase 4, shift B) ABOVE the active one. Every reader
+     *    and writer uses the one ACTIVE row (Dana Whitlock, Phase 3, shift
+     *    A); Marcus Vane is not Alex's officer through the cleared row.
+     *  - Kai Fern twice: two ACTIVE rows, two people (STG-09 EMT, Dana
+     *    Whitlock, shift A, kai.fern.one; STG-10 Paramedic, Marcus Vane,
+     *    shift B, kai.fern.two), with name-joined records on 02 (one per FTO,
+     *    the same day), 03, 04 and PORTAL COACHING. The trainee, an FTO and a
+     *    supervisor get a notice and nothing of the record; the Training
+     *    Division and the Medical Director see the record under a caution;
+     *    every write keyed by the name is refused and writes nothing.
+     *  - 19 SKILL EVIDENCE LOG gains a PERSON ID column and 90 PERSON
+     *    REGISTRY two TRAINEE rows (Jamie Rivers STG-T1, Theo Marsh STG-T3).
+     *    One 19 row says TRAINEE Jamie Rivers but carries Theo Marsh's PERSON
+     *    ID: it is counted, shown and reported as Theo's, as the tracker
+     *    counts it (I3).
+     *  - One combined skills-log response (STG-RESP-CMB: three skills for
+     *    Alex Bramble, one batch, milliseconds apart), which is not a Settle
+     *    item (I7), and one response written twice (STG-RESP-DBL: the same
+     *    Tourniquet row again ten minutes later), which is. */
+    'dup-names': function (book) {
+      var m = sheetByName(book, '01 TRAINEE MASTER');
+      if (!m) throw new Error('fixture dup-names: no 01 TRAINEE MASTER tab');
+      var hm = (m.grid[3] || []).map(function (h) { return String(h == null ? '' : h).trim().toUpperCase(); });
+      var ti = hm.indexOf('TRAINEE');
+      var at = -1;
+      for (var i = 4; i < m.grid.length; i++) if (m.grid[i] && m.grid[i][ti] === 'Alex Bramble') { at = i; break; }
+      if (at < 0) throw new Error('fixture dup-names: no Alex Bramble row on 01 TRAINEE MASTER');
+      m.grid.splice(at, 0, rowByHeader(m, {
+        'TRAINEE': 'Alex Bramble', 'EMPLOYEE ID': 'STG-02-OLD', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A',
+        'ASSIGNED FTO': 'Marcus Vane', 'START DATE': nyDate(2025, 1, 6, 12, 0), 'CURRENT PHASE': 'Phase 4',
+        'SET STATUS': 'Cleared / Independent', 'TRAINEE EMAIL': 'alex.bramble@' + DOMAIN,
+        'PHASE START DATE': nyDate(2025, 3, 3, 12, 0), 'SHIFT': 'B' }));
+      m.grid.push(rowByHeader(m, {
+        'TRAINEE': 'Kai Fern', 'EMPLOYEE ID': 'STG-09', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'ASSIGNED FTO': 'Dana Whitlock',
+        'START DATE': nyDate(2026, 7, 1, 12, 0), 'CURRENT PHASE': 'Phase 2', 'SET STATUS': 'Active',
+        'TRAINEE EMAIL': 'kai.fern.one@' + DOMAIN, 'PHASE START DATE': nyDate(2026, 8, 3, 12, 0), 'SHIFT': 'A' }));
+      m.grid.push(rowByHeader(m, {
+        'TRAINEE': 'Kai Fern', 'EMPLOYEE ID': 'STG-10', 'LEVEL': 'Paramedic', 'ENTRY PROFILE': 'B', 'ASSIGNED FTO': 'Marcus Vane',
+        'START DATE': nyDate(2026, 6, 1, 12, 0), 'CURRENT PHASE': 'Phase 3', 'SET STATUS': 'Active',
+        'TRAINEE EMAIL': 'kai.fern.two@' + DOMAIN, 'PHASE START DATE': nyDate(2026, 7, 15, 12, 0), 'SHIFT': 'B' }));
+
+      function add(tab, values) {
+        var sd = sheetByName(book, tab);
+        if (!sd) throw new Error('fixture dup-names: no ' + tab + ' tab');
+        sd.grid.push(rowByHeader(sd, values));
+        return sd;
+      }
+      add('02 FTO SHIFT EVAL RAW', { 'TIMESTAMP': nyDate(2026, 8, 17, 19, 0), 'FTO': 'Dana Whitlock', 'TRAINEE': 'Kai Fern',
+        'LEVEL': 'EMT', 'PHASE': 'Phase 2', 'SHIFT DATE': nyDate(2026, 8, 17, 12, 0), 'ASSESSMENT': 3, 'TREATMENT': 3,
+        'COMMUNICATION': 4, 'DOCUMENTATION': 3, 'SCENE LEADERSHIP': 3, 'PROFESSIONALISM': 4,
+        'STRENGTH': 'STAGING (invented): Kai Fern probe - an evaluation filed by Dana Whitlock.',
+        'IMPROVE': 'STAGING (invented): slow the primary survey down.',
+        'CLINICAL DISAGREEMENT': 'No', 'ADVANCEMENT REVIEW': 'No' });
+      add('02 FTO SHIFT EVAL RAW', { 'TIMESTAMP': nyDate(2026, 8, 17, 20, 0), 'FTO': 'Marcus Vane', 'TRAINEE': 'Kai Fern',
+        'LEVEL': 'Paramedic', 'PHASE': 'Phase 3', 'SHIFT DATE': nyDate(2026, 8, 17, 12, 0), 'ASSESSMENT': 4, 'TREATMENT': 4,
+        'COMMUNICATION': 3, 'DOCUMENTATION': 4, 'SCENE LEADERSHIP': 4, 'PROFESSIONALISM': 4,
+        'STRENGTH': 'STAGING (invented): Kai Fern probe - an evaluation filed by Marcus Vane.',
+        'IMPROVE': 'STAGING (invented): talk the plan out before acting.',
+        'CLINICAL DISAGREEMENT': 'No', 'ADVANCEMENT REVIEW': 'No' });
+      add('03 SELF-REFLECTION RAW', { 'TIMESTAMP': nyDate(2026, 8, 16, 21, 0), 'TRAINEE': 'Kai Fern',
+        'WHAT WENT WELL': 'STAGING (invented): Kai Fern probe - a reflection.', 'WHAT WAS HARD': 'Radio traffic.',
+        'WHAT I WANT TO WORK ON': 'Handover.' });
+      add('04 URGENT CONCERNS RAW', { 'TIMESTAMP': nyDate(2026, 8, 18, 8, 15), 'CALLED?': 'Yes', 'YOUR NAME': 'Dana Whitlock',
+        'TRAINEE INVOLVED': 'Kai Fern',
+        'WHAT HAPPENED': 'STAGING (invented): Kai Fern probe - an urgent concern filed under the shared name.',
+        'ACTION TAKEN': 'Held from medication administration pending review.', 'OWNER': 'Division Chief of Training' });
+      add('PORTAL COACHING', { 'DATE': nyDate(2026, 8, 18, 12, 0), 'TRAINEE': 'Kai Fern', 'FROM': 'Dana Whitlock',
+        'NOTE': 'STAGING (invented): Kai Fern probe - a coaching note.', 'ACKNOWLEDGED': '' });
+
+      // PERSON ID on 19 (I3), and the registry TRAINEE rows it points at.
+      var ev = sheetByName(book, '19 SKILL EVIDENCE LOG');
+      if (!ev) throw new Error('fixture dup-names: no 19 SKILL EVIDENCE LOG tab');
+      var he = (ev.grid[3] || []).map(function (h) { return String(h == null ? '' : h).trim().toUpperCase(); });
+      if (he.indexOf('PERSON ID') < 0) ev.grid[3] = (ev.grid[3] || []).concat(['PERSON ID']);
+      add('90 PERSON REGISTRY', { 'PERSON ID': 'STG-T1', 'TYPE': 'TRAINEE', 'DISPLAY NAME': 'Jamie Rivers',
+        'NORMALIZED NAME': 'jamie rivers', 'EMAIL': 'jamie.rivers@' + DOMAIN, 'ACTIVE': 'Y', 'SOURCE': 'STAGING (invented)' });
+      add('90 PERSON REGISTRY', { 'PERSON ID': 'STG-T3', 'TYPE': 'TRAINEE', 'DISPLAY NAME': 'Theo Marsh',
+        'NORMALIZED NAME': 'theo marsh', 'EMAIL': 'theo.marsh@' + DOMAIN, 'ACTIVE': 'Y', 'SOURCE': 'STAGING (invented)' });
+      function evRow(values, ms) {
+        var o = { 'SHIFT DATE': nyDate(2026, 8, 17, 12, 0), 'FTO': 'Dana Whitlock', 'STAGE': 'P', 'OUTCOME': 'Successful',
+                  'VALIDATION RESULT': 'ACCEPTED' };
+        Object.keys(values).forEach(function (k) { o[k] = values[k]; });
+        if (ms !== undefined) o['TIMESTAMP'] = new GE.RealDate(o['TIMESTAMP'].getTime() + ms);
+        add('19 SKILL EVIDENCE LOG', o);
+      }
+      evRow({ 'TIMESTAMP': nyDate(2026, 8, 15, 18, 0), 'SHIFT DATE': nyDate(2026, 8, 15, 12, 0), 'TRAINEE': 'Jamie Rivers',
+        'FTO': 'Marcus Vane', 'SKILL': '12-lead acquisition', 'SKILL ID': 'SK-3', 'PERSON ID': 'STG-T3',
+        'NOTE': 'STAGING (invented): PERSON ID probe - filed under Jamie Rivers\' name with Theo Marsh\'s PERSON ID.',
+        'SOURCE RESPONSE ID': 'STG-RESP-PID' });
+      // One combined response: three skills, one batch.
+      [['IV access', 'SK-1', 0], ['Intubation', 'SK-2', 4], ['Tourniquet', 'SK-6', 9]].forEach(function (s) {
+        evRow({ 'TIMESTAMP': nyDate(2026, 8, 17, 21, 0), 'TRAINEE': 'Alex Bramble', 'SKILL': s[0], 'SKILL ID': s[1],
+          'NOTE': 'STAGING (invented): combined skills log - ' + s[0] + '.', 'SOURCE RESPONSE ID': 'STG-RESP-CMB' }, s[2]);
+      });
+      // One response written twice: the same row again ten minutes later.
+      [0, 10].forEach(function (mins) {
+        evRow({ 'TIMESTAMP': nyDate(2026, 8, 17, 21, 30 + mins), 'TRAINEE': 'Alex Bramble', 'SKILL': 'Tourniquet',
+          'SKILL ID': 'SK-6', 'NOTE': 'STAGING (invented): response written twice - Tourniquet.',
+          'SOURCE RESPONSE ID': 'STG-RESP-DBL' });
+      });
     }
   };
 

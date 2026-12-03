@@ -160,26 +160,62 @@ function formLinksLiveV1_() {
 
 /* ---------------- URLs ---------------- */
 
+/* PR6 (review RV3BI-N3). A lookup that failed (the form could not be read,
+ * or a readable form gave no usable answer) is remembered in CacheService for
+ * ten minutes, so a page load does not open the form again on every screen,
+ * and a passing failure is still retried soon. Successes stay in script
+ * properties as before. warmFormCache looks again whatever is remembered;
+ * clearFormCache forgets both. */
+var PORTAL_FORM_FAIL_SECONDS_V1 = 600;
+function formFailKeyV1_(what, entry) { return 'portal-form-fail|' + what + '|' + entry.key; }
+function formFailRememberedV1_(what, entry) {
+  if (typeof CacheService === 'undefined' || !CacheService) return false;
+  try { return CacheService.getScriptCache().get(formFailKeyV1_(what, entry)) != null; } catch (e) { return false; }
+}
+function rememberFormFailV1_(what, entry) {
+  if (typeof CacheService === 'undefined' || !CacheService) return;
+  try { CacheService.getScriptCache().put(formFailKeyV1_(what, entry), '1', PORTAL_FORM_FAIL_SECONDS_V1); } catch (e) {}
+}
+function forgetFormFailV1_(what, entry) {
+  if (typeof CacheService === 'undefined' || !CacheService) return;
+  try { CacheService.getScriptCache().remove(formFailKeyV1_(what, entry)); } catch (e) {}
+}
+
 /** The published URL, cached. Falls back to the document URL, which resolves
  *  for anyone in the county domain, so a forms-scope failure costs prefill
- *  but never costs the link. */
-function formUrlV1_(entry) {
+ *  but never costs the link. Only a published URL read from the form is
+ *  cached (v6 N2): the fallback is answered, not written to script
+ *  properties, so a moment when FormApp could not read the form is not
+ *  remembered as the answer. A failure is remembered for ten minutes in
+ *  CacheService (PR6); recheck (warmFormCache) looks again regardless. */
+function formUrlV1_(entry, recheck) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_URL_' + entry.key;
   var hit = props.getProperty(cacheKey);
   if (hit) return hit;
+  var fallback = 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
+  if (!recheck && formFailRememberedV1_('url', entry)) return fallback;
   var url = '';
-  try { url = FormApp.openById(entry.id).getPublishedUrl(); } catch (e) { url = ''; }
-  if (!url) url = 'https://docs.google.com/forms/d/' + entry.id + '/viewform';
+  try { url = String(FormApp.openById(entry.id).getPublishedUrl() || '').trim(); } catch (e) { url = ''; }
+  if (!url) { rememberFormFailV1_('url', entry); return fallback; }
   try { props.setProperty(cacheKey, url); } catch (e) {}
+  forgetFormFailV1_('url', entry);
   return url;
 }
 
 /** entry.NNN ids for the fields this portal knows how to prefill, cached.
  *  Discovery reads the form and builds an unsubmitted response to see which
  *  parameter carries which item. It never calls submit(). recheck (round 8b,
- *  warmFormCache): look again for the fields cached as null (not found, or the
- *  form could not be read then), keeping the ids already found. */
+ *  warmFormCache): look again for the fields cached as null (not found),
+ *  keeping the ids already found.
+ *
+ *  What is written to script properties (v6 N2): only a lookup that read the
+ *  form and found at least one id. A field the readable form has no item for
+ *  is kept as null beside them (so a page load does not open the form again
+ *  for it; warmFormCache looks again). A lookup that could not read the form,
+ *  a field whose matching item could not be probed, and a lookup that found
+ *  nothing at all are answered (as null) but not written, so the next load
+ *  looks again. */
 function formFieldsV1_(entry, recheck) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_FIELDS_' + entry.key;
@@ -189,37 +225,66 @@ function formFieldsV1_(entry, recheck) {
   var wanted = entry.prefill || {};
   // Round 8: a cache written before a field was added to entry.prefill is
   // topped up once for that field; the ids already cached are kept. A field
-  // looked for and not found is cached as null, so a page load does not look
-  // for it again; warmFormCache (recheck) does.
+  // looked for on a readable form and not found is cached as null, so a page
+  // load does not look for it again; warmFormCache (recheck) does.
   var todo = Object.keys(wanted).filter(function (field) {
     return !cached || !(field in cached) || (recheck && !cached[field]);
   });
   if (cached && !todo.length) return cached;
+  // PR6 (review RV3BI-N3): a lookup that failed in the last ten minutes is
+  // answered as it was (null for what is still unknown), without the form.
+  if (!recheck && todo.length && formFailRememberedV1_('fields', entry)) {
+    var held = {};
+    if (cached) Object.keys(cached).forEach(function (k) { held[k] = cached[k]; });
+    todo.forEach(function (field) { if (!(field in held)) held[field] = null; });
+    return held;
+  }
 
-  var map = cached || {};
+  var map = {};
+  if (cached) Object.keys(cached).forEach(function (k) { map[k] = cached[k]; });
+  var read = false;
   try {
     var form = FormApp.openById(entry.id);
     var items = form.getItems();
+    read = true;
     todo.forEach(function (field) {
-      var re = wanted[field];
+      var re = wanted[field], why = { failed: false }, found = null;
       for (var i = 0; i < items.length; i++) {
-        var found = probeItemV1_(form, items[i], re);
-        if (found) { map[field] = found; break; }
+        found = probeItemV1_(form, items[i], re, why);
+        if (found) break;
       }
+      if (found) map[field] = found;
+      else if (!why.failed) map[field] = null;     // the readable form has no such item
     });
-  } catch (e) { if (!cached) map = {}; }
-  todo.forEach(function (field) { if (!(field in map)) map[field] = null; });
+  } catch (e) { read = false; }
 
-  try { props.setProperty(cacheKey, JSON.stringify(map)); } catch (e) {}
-  return map;
+  var anyId = false;
+  if (read) {
+    anyId = Object.keys(map).some(function (k) { return !!map[k]; });
+    var json = JSON.stringify(map);
+    if (anyId && json !== hit) {
+      try { props.setProperty(cacheKey, json); } catch (e) {}
+    }
+  }
+  // A failure: the form could not be read, nothing usable was found, or a
+  // field still has no answer (its item could not be probed). Remembered for
+  // ten minutes, so the next loads do not open the form for it again.
+  var unresolved = todo.some(function (field) { return !(field in map); });
+  if (!read || !anyId || unresolved) rememberFormFailV1_('fields', entry);
+  else forgetFormFailV1_('fields', entry);
+  var out = {};
+  Object.keys(map).forEach(function (k) { out[k] = map[k]; });
+  todo.forEach(function (field) { if (!(field in out)) out[field] = null; });
+  return out;
 }
 
 /** One item: does its title match, and if so what is its entry id?
  *  Text items prefill with anything. Choice items prefill only with a value
  *  the form already offers, so the choices come back with the id. */
-function probeItemV1_(form, item, re) {
+function probeItemV1_(form, item, re, why) {
+  var fail = function () { if (why) why.failed = true; return null; };   // v6 N2: not "not found"
   var title = '';
-  try { title = String(item.getTitle() || ''); } catch (e) { return null; }
+  try { title = String(item.getTitle() || ''); } catch (e) { return fail(); }
   if (!re.test(title)) return null;
 
   var type = String(item.getType());
@@ -240,12 +305,12 @@ function probeItemV1_(form, item, re) {
     } else {
       return null;
     }
-  } catch (e) { return null; }
+  } catch (e) { return fail(); }
 
   var url = '';
-  try { url = form.createResponse().withItemResponse(response).toPrefilledUrl(); } catch (e) { return null; }
+  try { url = String(form.createResponse().withItemResponse(response).toPrefilledUrl() || ''); } catch (e) { return fail(); }
   var m = url.match(/[?&](entry\.[0-9]+(?:_sentinel)?)=/);
-  if (!m) return null;
+  if (!m) return fail();
   return { id: m[1], type: type, choices: choices, title: title };
 }
 
@@ -486,7 +551,7 @@ function warmFormCache() {
   var lines = [];
   PORTAL_FORMS.forEach(function (f) {
     var url = '', fields = {}, err = '';
-    try { url = formUrlV1_(f); fields = formFieldsV1_(f, true); }   // round 8b: null fields are looked for again
+    try { url = formUrlV1_(f, true); fields = formFieldsV1_(f, true); }   // round 8b: null fields are looked for again; PR6: so are remembered failures
     catch (e) { err = String(e.message || e); }
     lines.push(f.key + '\n  url    : ' + (url || '(could not read)') +
       '\n  prefill: ' + (Object.keys(fields).filter(function (k) { return fields[k]; }).join(', ') || 'none found') +
@@ -503,6 +568,8 @@ function clearFormCache() {
   PORTAL_FORMS.forEach(function (f) {
     props.deleteProperty('PORTAL_FORM_URL_' + f.key);
     props.deleteProperty('PORTAL_FORM_FIELDS_' + f.key);
+    forgetFormFailV1_('url', f);       // PR6: and the remembered failures
+    forgetFormFailV1_('fields', f);
   });
   return noteV1_('Form cache cleared. It rebuilds on the next page load.');
 }

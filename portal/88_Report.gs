@@ -18,10 +18,10 @@ function traineeReportHtmlV1(traineeName) {
   var name = String(traineeName || '').trim();
   if (!normNameV1_(name)) throw new Error('Pick a trainee.');
 
-  var person = null;
-  traineesV1_().forEach(function (t) {
-    if (!person && normNameV1_(t.name) === normNameV1_(name)) person = t;
-  });
+  // Rule K1 (Phase 3b I1): the one active row of the name; with none, the
+  // first row as before; with more than one, the report says so (caution).
+  var k1 = traineeK1V1_(name);
+  var person = k1.rec || (k1.ambiguous ? k1.active[0] : k1.rows[0]) || null;
   if (!person) throw new Error('No trainee named "' + name + '" on the master.');
 
   var rec = recordForV1_(person.name);
@@ -188,6 +188,10 @@ function traineeReportHtmlV1(traineeName) {
   notes.forEach(function (w) {
     bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
+  if (k1.ambiguous) {
+    bits.push('<p class="pulled" data-k1="caution" style="color:var(--stop);margin-top:8px;font-weight:600">' +
+      esc(k1CautionV1_(k1)) + ' Status, level, phase and officer below are row ' + esc(String(person.row)) + '\'s.</p>');
+  }
   bits.push('</div>');
 
   bits.push('<div class="status-strip">');

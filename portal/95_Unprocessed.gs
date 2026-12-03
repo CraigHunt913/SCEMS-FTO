@@ -30,7 +30,18 @@
  *  urgent concern, decision record) do not collect addresses either, but
  *  their answers go to 02/03/04/16, never to the skill evidence log, so a
  *  response-id match could never mark them processed and every one of them
- *  would show as waiting on the Division desk. */
+ *  would show as waiting on the Division desk.
+ *
+ *  Phase 3b I8 (tracker T-N2): the Training Decision Record's response tab is
+ *  never one of these, recognised by header (decisionResponseTabV1_) the way
+ *  the tracker recognises it. Its answers go to 16 DECISIONS RAW. When the
+ *  form collects email addresses, Google adds "Email Address" at column B; the
+ *  tab used to pass the Email Address test above, and every filing on it
+ *  showed as a waiting response on the Division Inbox.
+ *
+ *  PR6 (review ID-2): only a tab the tracker itself would call the Decision
+ *  Record is skipped (responseTabClassV1_, in the tracker's order). A skills
+ *  tab that happens to ask "Filed by" is still a skills tab and is listed. */
 function formResponseTabsV1_() {
   var out = [];
   var book = targetBookV1_();
@@ -49,6 +60,7 @@ function formResponseTabsV1_() {
 
     if (!headers.length) return;
     if (bareV1_(headers[0]) !== 'TIMESTAMP') return;
+    if (decisionResponseTabV1_({ name: name, headers: headers })) return;   // I8: with or without Email Address
     var hasEmail = headers.some(function (h) { return bareV1_(h) === 'EMAILADDRESS'; });
     if (!hasEmail && !skillsResponseTabV1_({ name: name, headers: headers })) return;
 
@@ -60,7 +72,7 @@ function formResponseTabsV1_() {
       return r.some(function (v) { return v !== '' && v !== null && v !== undefined; });
     });
 
-    out.push({ name: name, headers: headers, col: col, rows: rows });
+    out.push({ name: name, headers: headers, col: col, rows: rows, sheet: sh });
   });
   return out;
 }
@@ -98,20 +110,26 @@ function unprocessedResponses() {
     lines.push('=======================================================');
     if (!t.total) { lines.push('  nothing in it'); lines.push(''); return; }
     (t.responses || []).forEach(function (r) {
-      var tag = r.inLog ? 'in the log ' : (r.dayHint ? 'day hint  ' : 'WAITING    ');
-      lines.push('  ' + tag +
+      lines.push('  ' + waitingTagV1_(r) +
         (r.when || 'no date') + '   ' +
         (r.trainee || '(no trainee named)') +
         (r.by ? '   by ' + r.by : '') +
-        (r.email ? '   ' + r.email : ''));
+        (r.email ? '   ' + r.email : '') +
+        (r.copyOf ? '   (same response as ' + r.copyOf + '; counted once)' : ''));
     });
     lines.push('');
   });
 
+  // Phase 3b PR2: these add up to the tags above, one response once.
+  var c = report.counts;
   lines.push('=======================================================');
-  lines.push(report.total + ' response(s) on file, ' + report.waiting +
-             ' with nothing matching them');
-  lines.push('in ' + PORTAL.TAB.EVIDENCE + '.');
+  lines.push(report.rows + ' row(s) on file: ' + report.total + ' response(s)' +
+             (report.copies ? ', ' + report.copies + ' row(s) being a copy of a response on another tab' +
+              ' (counted once)' : '') + '.');
+  lines.push('  ' + c.inLog + ' in the log, ' + c.evidence + ' with evidence, ' + c.cleared +
+             ' cleared from the desk.');
+  lines.push('  ' + report.waiting + ' waiting: ' + c.nothing + ' with nothing matching them in ' +
+             PORTAL.TAB.EVIDENCE + ', ' + c.dayHint + ' with only a day hint.');
   lines.push('');
   lines.push('These are NOT lost. They are in this spreadsheet, in the tabs above,');
   lines.push('exactly as they were submitted. What has not happened is the step');
@@ -119,9 +137,14 @@ function unprocessedResponses() {
   lines.push('tracker\'s own ingestion job and not something this portal does.');
   lines.push('');
   lines.push('"in the log" means the same source response id is on the evidence log.');
+  lines.push('"evidence" (skills responses) is the tracker\'s own join (reconciliation');
+  lines.push('preview item 7): a Skills Quick Log row for the same trainee and FTO,');
+  lines.push('written from 2 minutes before to 60 minutes after the response, or on its');
+  lines.push('shift day. One response is one submit time on any skills tab.');
+  lines.push('"cleared" means the Training Division cleared it from the desk.');
   lines.push('"day hint" means the same trainee has evidence that day — a strong hint,');
-  lines.push('not a proof that this specific response was ingested.');
-  lines.push('"WAITING" means neither. Clear from Field Training Home, or Sync matrix');
+  lines.push('not a proof that this specific response was ingested. It is still waiting.');
+  lines.push('"WAITING" means none of these. Clear from Field Training Home, or Sync matrix');
   lines.push('from evidence when skills are logged but the matrix is stuck.');
   return noteV1_(lines.join('\n'));
 }
@@ -129,6 +152,21 @@ function unprocessedResponses() {
 /**
  * Structured waiting list for Field Training Division.
  * Read only. Same matching rules as unprocessedResponses().
+ *
+ * Phase 3b PR2. A skills response is matched to its evidence the way the
+ * tracker matches it (skillsEvidenceJoinV1_), so this counts what the
+ * tracker's reconciliation preview item 7 counts. It used to match only by a
+ * response-ID column that no Form Responses tab has, so on the live book
+ * every response was "waiting" (57 of 57), and a response copied onto two
+ * tabs counted twice. Now one response is one submit time, counted once, and
+ * every row says why it is or is not waiting:
+ *   inLog     its response id is on 19 SKILL EVIDENCE LOG;
+ *   evidence  (skills) the tracker's join finds its evidence;
+ *   cleared   (deskCleared) the Division cleared it from the desk;
+ *   dayHint   still waiting, but the trainee has evidence that day;
+ *   waiting   none of those (true on the one row a response is counted on);
+ *   copyOf    'tab row N' when this row is a copy of a response listed there.
+ * total counts responses, rows counts rows; counts{} adds up to total.
  */
 function waitingFormResponsesV1_() {
   var tabs = formResponseTabsV1_();
@@ -146,8 +184,11 @@ function waitingFormResponsesV1_() {
       if (sid) knownId[sid] = true;
     });
   }
+  var join = skillsEvidenceJoinV1_(tabs, ev, knownId);
 
-  var outTabs = [], total = 0, waiting = 0, skillsWaiting = 0;
+  var outTabs = [], rowsTotal = 0;
+  var counts = { inLog: 0, evidence: 0, cleared: 0, dayHint: 0, nothing: 0 };
+  var waiting = 0, skillsWaiting = 0, responsesTotal = 0;
   var reviewed = reviewedFormKeysV1_();
   tabs.forEach(function (t) {
     var iWho  = responseColV1_(t, [/^trainee/i]);
@@ -158,7 +199,7 @@ function waitingFormResponsesV1_() {
     var kind = skillsResponseTabV1_(t) ? 'skills' : 'other';
     var responses = [];
     t.rows.forEach(function (r, i) {
-      total++;
+      rowsTotal++;
       var who = iWho >= 0 ? String(r[iWho] || '').trim() : '';
       var when = iWhen >= 0 ? asDateV1_(r[iWhen]) : null;
       if (!when && iTs >= 0) when = asDateV1_(r[iTs]);
@@ -166,13 +207,28 @@ function waitingFormResponsesV1_() {
       var email = iMail >= 0 ? String(r[iMail] || '').trim() : '';
       var sheetRow = i + 2; // header on row 1
       var responseId = formResponseIdGuessV1_(t, r);
+      // One response: a skills row joins the others of its submit time; any
+      // other row is a response of its own.
+      var rec = join.byRow[t.name + '|' + sheetRow] || null;
+      var rowsOf = rec ? rec.rows : [t.name + '|' + sheetRow];
+      var counted = rowsOf[0] === t.name + '|' + sheetRow;
       // Response-id match is authoritative. Same-day trainee match is only a
       // hint — one skill logged that day must not hide every other form.
-      var idInLog = !!(responseId && knownId[responseId]);
-      var dayHint = !!(who && when && knownDate[normNameV1_(who) + '|' + when.toDateString()]);
-      var inLog = idInLog;
-      var deskCleared = !!reviewed[t.name + '|' + sheetRow];
-      if (!inLog && !deskCleared) {
+      var inLog = rec ? rec.how === 'id' : !!(responseId && knownId[responseId]);
+      var evidence = !!(rec && rec.how === 'name');
+      var deskCleared = rowsOf.some(function (k) { return !!reviewed[k]; });
+      var dayHint = !inLog && !evidence && !deskCleared &&
+        !!(who && when && knownDate[normNameV1_(who) + '|' + when.toDateString()]);
+      var isWaiting = counted && !inLog && !evidence && !deskCleared;
+      if (counted) {
+        responsesTotal++;
+        if (inLog) counts.inLog++;
+        else if (evidence) counts.evidence++;
+        else if (deskCleared) counts.cleared++;
+        else if (dayHint) counts.dayHint++;
+        else counts.nothing++;
+      }
+      if (isWaiting) {
         waiting++;
         if (kind === 'skills') skillsWaiting++;
       }
@@ -185,10 +241,13 @@ function waitingFormResponsesV1_() {
         when: when ? when.toDateString() : '',
         stamp: iTs >= 0 && asDateV1_(r[iTs]) ? asDateV1_(r[iTs]).toDateString() : '',
         inLog: inLog,
+        evidence: evidence,
         dayHint: dayHint,
         deskCleared: deskCleared,
+        waiting: isWaiting,
+        copyOf: counted ? '' : rowsOf[0].replace('|', ' row '),
         kind: kind,
-        responseId: responseId || ''
+        responseId: responseId || (rec && rec.rid) || ''
       });
     });
     outTabs.push({
@@ -196,7 +255,7 @@ function waitingFormResponsesV1_() {
       kind: kind,
       total: t.rows.length,
       questions: t.headers.filter(String).length,
-      waiting: responses.filter(function (x) { return !x.inLog && !x.deskCleared; }).length,
+      waiting: responses.filter(function (x) { return x.waiting; }).length,
       responses: responses
     });
   });
@@ -204,7 +263,7 @@ function waitingFormResponsesV1_() {
   var waitingList = [];
   outTabs.forEach(function (t) {
     t.responses.forEach(function (r) {
-      if (!r.inLog && !r.deskCleared) waitingList.push(r);
+      if (r.waiting) waitingList.push(r);
     });
   });
   // Newest first when we have a date string we can sort loosely
@@ -214,11 +273,131 @@ function waitingFormResponsesV1_() {
 
   return {
     tabs: outTabs,
-    total: total,
+    total: responsesTotal,
+    rows: rowsTotal,
+    copies: rowsTotal - responsesTotal,
     waiting: waiting,
     skillsWaiting: skillsWaiting,
+    counts: counts,
     waitingList: waitingList.slice(0, 40)
   };
+}
+
+/** The tag unprocessedResponses() prints for one row of waitingFormResponsesV1_. */
+function waitingTagV1_(r) {
+  return r.inLog ? 'in the log ' : r.evidence ? 'evidence   ' : r.deskCleared ? 'cleared    ' :
+    r.dayHint ? 'day hint   ' : 'WAITING    ';
+}
+
+/** Phase 3b PR2. The tracker's join of Skills Quick Log responses to their
+ *  evidence (skillsEvidenceGapsV20_8_, behind reconciliation preview item 7),
+ *  on the skills response tabs among `tabs`:
+ *   - one response is one submit time (to the second) on any skills tab: a
+ *     form moved to a new tab copies its old responses there, so the same
+ *     response can sit on two tabs; its rows are taken together, in tab order;
+ *   - its trainee, FTO and shift date are the first non-blank "Trainee",
+ *     "FTO name" and "Shift date" column of any form version (Trainee 2 ...);
+ *   - when the tab's form can be opened, its response id joins it to
+ *     evidence by SOURCE RESPONSE ID, which is exact (how 'id'). A Response
+ *     ID column on the tab, the old rule, still counts;
+ *   - otherwise it has evidence when a 19 row from a Skills Quick Log form
+ *     (the tab's own form when its title can be read) names the same trainee
+ *     and FTO (normalised) and was written from 2 minutes before to 60
+ *     minutes after the response, or holds the same shift day (how 'name').
+ *  Returns { byRow: 'tab|row' -> { rows, how, rid } }. Reads; writes nothing. */
+var PORTAL_SKILLS_FORM_TITLE_V1 = 'SCEMS Skills Quick Log';
+function skillsEvidenceJoinV1_(tabs, ev, knownId) {
+  var evRows = [];
+  if (ev && ev.ok) {
+    var at = function (r, h) { return ev.col[h] !== undefined ? r[ev.col[h]] : ''; };
+    ev.rows.forEach(function (r) {
+      var src = String(at(r, 'SOURCE FORM') || '').trim();
+      if (src.indexOf(PORTAL_SKILLS_FORM_TITLE_V1) !== 0) return;
+      var ts = asDateV1_(at(r, 'TIMESTAMP'));
+      evRows.push({ who: normNameV1_(at(r, 'TRAINEE')), fto: normNameV1_(at(r, 'FTO')), src: src,
+        ts: ts ? ts.getTime() : 0, day: shiftDayKeyV1_(at(r, 'SHIFT DATE')) });
+    });
+  }
+  var byKey = Object.create(null), byRow = Object.create(null), order = [];   // no prototype (P11)
+  var links = Object.create(null);
+  tabs.forEach(function (t) {
+    if (!skillsResponseTabV1_(t)) return;
+    var cols = function (re) { var o = []; t.headers.forEach(function (h, i) { if (re.test(h)) o.push(i); }); return o; };
+    var cT = cols(/^Trainee( \d+)?$/), cF = cols(/^FTO name( \d+)?$/), cS = cols(/^Shift date( \d+)?$/);
+    var first = function (r, list) {
+      for (var i = 0; i < list.length; i++) if (String(r[list[i]] == null ? '' : r[list[i]]).trim() !== '') return r[list[i]];
+      return '';
+    };
+    var link = skillsTabFormLinkV1_(t, links);
+    t.rows.forEach(function (r, i) {
+      var when = asDateV1_(r[0]);
+      if (!when) return;
+      var key = String(Math.floor(when.getTime() / 1000));
+      var rec = byKey[key];
+      if (!rec) {
+        rec = byKey[key] = { ms: when.getTime(), who: '', fto: '', day: '', titles: Object.create(null),
+                             rid: '', rows: [], how: '' };
+        order.push(key);
+      }
+      rec.rows.push(t.name + '|' + (i + 2));
+      byRow[t.name + '|' + (i + 2)] = rec;
+      if (!rec.rid && link.ridBySec[key]) rec.rid = link.ridBySec[key];
+      if (!rec.rid) rec.rid = formResponseIdGuessV1_(t, r);
+      if (!rec.who) rec.who = normNameV1_(first(r, cT));
+      if (!rec.fto) rec.fto = normNameV1_(first(r, cF));
+      if (!rec.day) rec.day = shiftDayKeyV1_(first(r, cS));
+      if (link.title) rec.titles[link.title] = true;
+    });
+  });
+  order.forEach(function (key) {
+    var rec = byKey[key];
+    if (rec.rid && knownId[rec.rid]) { rec.how = 'id'; return; }
+    var titled = Object.keys(rec.titles).length > 0;
+    var hit = evRows.some(function (e) {
+      // a trainee or FTO name that cleans to '' matches nothing, not a blank name
+      if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
+      if (titled && !rec.titles[e.src]) return false;
+      return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
+    });
+    rec.how = hit ? 'name' : '';
+  });
+  return { byRow: byRow };
+}
+
+/** The form a skills response tab is linked to, as the tracker reads it
+ *  (formForDestinationSheetV20_1_): its title and its responses' ids by
+ *  submit second. Nothing when the link cannot be read; each form is opened
+ *  once per call (memo by address). */
+function skillsTabFormLinkV1_(t, memo) {
+  var none = { title: '', ridBySec: Object.create(null) };
+  var url = '';
+  try { url = (t.sheet && t.sheet.getFormUrl) ? String(t.sheet.getFormUrl() || '') : ''; } catch (e) { url = ''; }
+  if (!url) return none;
+  if (memo[url]) return memo[url];
+  var out = { title: '', ridBySec: Object.create(null) };   // no prototype (P11)
+  try {
+    var f = FormApp.openByUrl(url);
+    out.title = String(f.getTitle() || '').trim();
+    try {
+      f.getResponses().forEach(function (fr) {
+        out.ridBySec[String(Math.floor(fr.getTimestamp().getTime() / 1000))] = String(fr.getId());
+      });
+    } catch (eR) {}
+  } catch (eF) { out = none; }
+  memo[url] = out;
+  return out;
+}
+
+/** The shift day a cell means, as the tracker keys it (shiftDayKeyV20_8_): a
+ *  value at UTC midnight that is not local midnight was stored by the
+ *  pre-v20.8 parse and is read on its UTC day. */
+function shiftDayKeyV1_(v) {
+  var d = asDateV1_(v);
+  if (!d) return '';
+  if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && (d.getHours() !== 0 || d.getMinutes() !== 0)) {
+    d = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+  return dayKeyV1_(d);
 }
 
 /** Keys Division has already reviewed so Waiting on you stops nagging. */
@@ -257,6 +436,14 @@ function ensureFormReviewsLogV1_() {
  * The Form Responses tab is untouched. Tracker ingest remains separate.
  */
 function reviewFormResponseV1(tabName, sheetRow, reason) {
+  // Phase 3b I4: under the portal lock, so the "already cleared?" check and
+  // the append are one step (a second tab cannot write a second review row).
+  return withPortalWriteLockV1_(function () {
+    return reviewFormResponseUnlockedV1_(tabName, sheetRow, reason);
+  });
+}
+
+function reviewFormResponseUnlockedV1_(tabName, sheetRow, reason) {
   requireWritableV1_('review a form response');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -299,8 +486,65 @@ function reviewFormResponseV1(tabName, sheetRow, reason) {
   return { ok: true, message: 'Cleared from Waiting on you. The form-response tab is unchanged.' };
 }
 
-/** Skills-grid response tabs tend to carry many skill/stage columns. */
+/** Phase 3b I8. The Training Decision Record's response tab, by header, as
+ *  the tracker reads it. Its live header is Timestamp, Filed by, Your role,
+ *  Trainee, Item type, Decision, Rationale, Effective date; with email
+ *  collection on, Email Address sits at B and Filed by at C.
+ *  PR6 (review ID-2): it used to be any tab with a "Filed by" header,
+ *  tested before anything else, so a skills tab carrying that question
+ *  vanished from every waiting count. It is now the tracker's own answer. */
+function decisionResponseTabV1_(tab) {
+  return responseTabClassV1_(tab.headers) === 'decision';
+}
+
+/** PR6 (review ID-2). What the tracker calls a form-response tab, in the
+ *  tracker's order (classifySheetEventV20_1_):
+ *    'skill-combined'  skills-shaped (skillsResponseHeadersV20_8_): an
+ *                      'Attestation' column and a skills question;
+ *    'eval' / 'reflect' / 'urgent'  column B is 'FTO name' / 'Trainee' /
+ *                      starts 'Have you called';
+ *    'decision'        (tracker TR12) 'Filed by' at column B, or at C when B
+ *                      is 'Email Address'; these two compared trimmed,
+ *                      upper-cased, inner whitespace collapsed, as the
+ *                      tracker's decision reader compares them;
+ *    ''                anything else.
+ *  The other headers are compared trimmed, as the tracker compares them.
+ *  test/fixtures/response-tab-classes.json holds the header rows and classes
+ *  both sides are tested against. */
+var PORTAL_LAB_GRID_TITLE_V1 = 'Classroom or skills lab';   // tracker LAB_GRID_TITLE_V20
+var PORTAL_REPS_SUFFIX_V1 = ' : repetitions';              // tracker REPS_SUFFIX_V20
+function responseTabClassV1_(headers) {
+  var hs = (headers || []).map(function (h) { return String(h == null ? '' : h).trim(); });
+  var up = function (h) { return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase(); };
+  var h2 = hs[1] || '';
+  if (skillsResponseHeadersV1_(hs)) return 'skill-combined';
+  if (h2 === 'FTO name') return 'eval';
+  if (h2 === 'Trainee') return 'reflect';
+  if (h2.indexOf('Have you called') === 0) return 'urgent';
+  if (up(hs[1]) === 'FILED BY' || (up(hs[1]) === 'EMAIL ADDRESS' && up(hs[2]) === 'FILED BY')) return 'decision';
+  return '';
+}
+
+/** The tracker's skillsResponseHeadersV20_8_: every version of the Skills
+ *  Quick Log ends with 'Attestation', and carries a skills question (the v19
+ *  'Skill' column, a 'Category [Skill]' grid column, a '... : repetitions'
+ *  answer or the unsafe-outcome question). */
+function skillsResponseHeadersV1_(headers) {
+  var hs = (headers || []).map(function (h) { return String(h == null ? '' : h).trim(); });
+  if (hs.indexOf('Attestation') < 0) return false;
+  return hs.some(function (h) {
+    return h === 'Skill' || h === 'Any skill above unsuccessful or unsafe' ||
+      h.indexOf(PORTAL_LAB_GRID_TITLE_V1 + ' [') === 0 ||
+      (h.length > PORTAL_REPS_SUFFIX_V1.length && h.slice(-PORTAL_REPS_SUFFIX_V1.length) === PORTAL_REPS_SUFFIX_V1) ||
+      /^[^\[\]]+ \[[^\[\]]+\]$/.test(h);
+  });
+}
+
+/** Skills-grid response tabs tend to carry many skill/stage columns. A tab
+ *  the tracker reads as a skills log (Attestation plus a skills question,
+ *  PR6 / review ID-2) is one too, whatever else it asks. */
 function skillsResponseTabV1_(tab) {
+  if (skillsResponseHeadersV1_(tab.headers)) return true;
   var n = 0;
   (tab.headers || []).forEach(function (h) {
     if (/skill|stage|independent|assisted|successful|unsuccessful|rep\b|grid/i.test(h)) n++;

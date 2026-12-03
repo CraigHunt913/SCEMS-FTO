@@ -196,6 +196,10 @@ function world(mode, opts) {
     [[D('2026-08-18'),'Jamie Rivers','Dana Whitlock','IV access','Independent','Successful','','R-106']]);
 
   tabIn('PROD-BOOK', PORTAL.TAB.AUDIT, ['WHEN','WHAT','WHO','DETAIL','VERSION'], []);
+  // The tracker always has its roster tab; without it the portal now refuses
+  // the book as NOT_A_TRACKER (Phase 3b PR1). Empty here; sections that need
+  // officers put their own rows in.
+  tabIn('PROD-BOOK', PORTAL.TAB.ROSTER, ['FTO NAME','EMAIL','ACTIVE'], []);
 
   // the stray book: one row already here, three that never made it
   tabIn('STRAY-BOOK', PORTAL.TAB.EVIDENCE, STRAY, opts.strayRows || [

@@ -169,14 +169,22 @@ function assignPlanV1_() {
     t.rows.forEach(function (r, i) {
       if (normNameV1_(r[t.col['TRAINEE']]) === tn) {
         rows.push({ row: realRowV1_(t, i),
-                    now: String(r[t.col[c.header]] == null ? '' : r[t.col[c.header]]).trim() });
+                    now: String(r[t.col[c.header]] == null ? '' : r[t.col[c.header]]).trim(),
+                    closed: masterStatusClosedV1_(pickV1_(t, r, ['SET STATUS', 'PROGRAM STATUS'])) });
       }
     });
     if (!rows.length) { plan.noTrainee.push(req); return; }
+    // Rule K1 (Phase 3b I1): of several rows of the name, exactly one active
+    // row is the trainee (a re-enrolment beside a cleared row). None, or more
+    // than one, is refused as before.
     if (rows.length > 1) {
-      plan.twoRows.push({ name: req.trainee,
-        rows: rows.map(function (x) { return x.row; }) });
-      return;
+      var live = rows.filter(function (x) { return !x.closed; });
+      if (live.length !== 1) {
+        plan.twoRows.push({ name: req.trainee,
+          rows: rows.map(function (x) { return x.row; }) });
+        return;
+      }
+      rows = live;
     }
 
     // The officer has to be somebody who works here. Writing a name the

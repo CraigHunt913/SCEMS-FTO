@@ -543,6 +543,18 @@ function readTabAllV1_(tabName) {
   var idCol = '', noteCol = '';
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
+  // PR6 (review RV3BI-L3): on 19 SKILL EVIDENCE LOG one response is many rows
+  // (one per skill, reps, each with its own EVENT ID), so a row from another
+  // book is already here only when THIS book has a row with the same response
+  // id, item (SKILL ID, else the skill's name) and EVENT ID. It used to be the
+  // response id alone, and the other book's first row of a response then hid
+  // that book's own second and later rows. Only this book's rows count.
+  var perRow = tabName === PORTAL.TAB.EVIDENCE;
+  var evidenceKey = function (rid, get) {
+    var sid = String(get('SKILL ID') == null ? '' : get('SKILL ID')).trim().toLowerCase();
+    return 'EV:' + rid + '|' + (sid || normNameV1_(get('SKILL'))) + '|' +
+      String(get('EVENT ID') == null ? '' : get('EVENT ID')).trim();
+  };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
@@ -552,7 +564,9 @@ function readTabAllV1_(tabName) {
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
     if (idCol) {
       var v = String(r[here.col[idCol.toUpperCase()]] || '').trim();
-      if (v) seen[v] = true;
+      if (v && perRow) {
+        seen[evidenceKey(v, function (H) { return here.col[H] === undefined ? '' : r[here.col[H]]; })] = true;
+      } else if (v) seen[v] = true;
     }
   });
 
@@ -592,8 +606,13 @@ function readTabAllV1_(tabName) {
         ? String(r[src.col[srcIdCol.toUpperCase()]] || '').trim() : '';
       var fp = '';
       try { fp = sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader); } catch (e) {}
-      if ((own && seen[own]) || (fp && seen[fp])) return;
-      if (own) seen[own] = true;
+      var ownSeen = own && (perRow
+        ? seen[evidenceKey(own, function (H) {
+            return here.col[H] === undefined ? '' : byHeader[here.headers[here.col[H]]];
+          })]
+        : seen[own]);
+      if (ownSeen || (fp && seen[fp])) return;
+      if (own && !perRow) seen[own] = true;
       if (fp) seen[fp] = true;
 
       rows.push(here.headers.map(function (h) {

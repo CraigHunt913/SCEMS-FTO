@@ -8,7 +8,9 @@
  * Besides every role's main journey it walks, on each device: the Medical
  * Director's decision queue against the production-shaped 12 DECISION QUEUE
  * (fixtures prod-urgent + md-decisions), the two-key release (dual-keys),
- * and the tracker book in the Drive trash / unopenable / not configured
+ * and the tracker book in the Drive trash / unopenable / not configured, or
+ * opening but not the tracker - 01 TRAINEE MASTER renamed, or pointed at
+ * another invented spreadsheet (no-master / not-tracker, Phase 3b PR1)
  * (Staging controls > Tracker book). Round 8 adds: rule U on the urgent
  * concerns (prod-urgent), rule S for shifts (prod-shift: supervisors see a
  * count, the Division the names), the Division's read-only 17 TRAINEE
@@ -40,8 +42,19 @@
  * against .app's and the screen's (the page scrollWidth alone could not see
  * past 700 px, where .app clips); the check is shown to catch a 1600 px
  * block on every device, and the top bar stays on screen while a long page
- * scrolls. Checks that depend on the server side of CONTRACT.md fail against
- * a server that predates it; the report says what the screen showed.
+ * scrolls.
+ * The post-3b addendum adds (fixture
+ * dup-names): rule K1 on each device - the two Kai Ferns, their officer and the A
+ * supervisor see a red "Record held back" notice and nothing of either enrolment (on
+ * screen, inside the width, no sideways scroll), the Training Division's person sheet
+ * and record and the Medical Director's concern and record carry the "Two people, one
+ * name" caution, writes keyed by the name refuse and write nothing; the re-enrolled
+ * Alex Bramble's home reads their ACTIVE row and the officer on their cleared row cannot
+ * open their record (I2); a 19 row's PERSON ID decides whose record holds it (I3); and
+ * the Inbox Settle list leaves out a combined skills-log response while still listing
+ * one written twice (I7). Checks that depend on the server side
+ * of CONTRACT.md fail against a server that predates it; the report says
+ * what the screen showed.
  *
  * Starts its own server on a free port with a throwaway state directory,
  * resets the sandbox before each device pass, and writes:
@@ -76,6 +89,7 @@ const ID = {
   fto2: 'marcus.vane@staging.invalid', division: 'division.lead@staging.invalid',
   supervisor: 'supervisor.a@staging.invalid', medical: 'medical.director@staging.invalid',
   supervisorb: 'supervisor.b@staging.invalid',
+  traineek1: 'kai.fern.one@staging.invalid', traineek2: 'kai.fern.two@staging.invalid',
   stranger: 'stranger@staging.invalid', unnamed: ''
 };
 
@@ -1395,6 +1409,230 @@ async function main() {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
+    /* ---- post-3b I1-I3 and I7 (fixture dup-names): two ACTIVE rows for one
+       name (Kai Fern), a re-enrolment with the cleared row above the active
+       one (Alex Bramble), a 19 row carrying another trainee's PERSON ID, and
+       a combined skills-log response next to a response written twice. ---- */
+    await step('dup-names', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['dup-names'] });
+      const K1_TEXT = 'More than one active trainee row matches this name. The Training Division must correct 01 TRAINEE MASTER first. Nothing was written.';
+      const NOTICE = /shares its name with another active enrolment on 01 TRAINEE MASTER/;
+      const CAUTION = /active enrolments on 01 TRAINEE MASTER share this name/;
+      const PROBE = /Kai Fern probe/;
+      /** The K1 note on the page: on screen, inside the width, an alert, readable type. */
+      const k1Box = kind => appFrame(page).evaluate(k => {
+        const n = document.querySelector('#view [data-k1="' + k + '"]');
+        if (!n) return null;
+        const r = n.getBoundingClientRect(), cs = getComputedStyle(n), b = n.querySelector('b');
+        return { n: document.querySelectorAll('#view [data-k1="' + k + '"]').length, left: r.left, right: r.right,
+                 top: r.top + window.scrollY, vw: window.innerWidth, vh: window.innerHeight, role: n.getAttribute('role'),
+                 font: parseFloat(cs.fontSize), head: b ? b.innerText : '', headColor: b ? getComputedStyle(b).color : '',
+                 border: cs.borderLeftColor, text: n.innerText };
+      }, kind);
+      const clear = (b, maxTop) => !!b && b.role === 'alert' && b.left >= 0 && b.right <= b.vw + 1 && b.font >= 13 &&
+        (maxTop === undefined || b.top < maxTop);
+      const boxNote = b => b ? JSON.stringify({ n: b.n, l: Math.round(b.left), r: Math.round(b.right), vw: b.vw,
+        top: Math.round(b.top), font: b.font, head: b.head }) : 'no note';
+      /** The whole record has painted (PR6, review RV3BI-N4). idle() can read
+       *  "nothing in flight" before recordV1 has started, so on a slow device the
+       *  checks met "Reading the record...". Wait for the record's K1 caution or
+       *  its "submissions on file" line; on a timeout the checks report the screen. */
+      const recordPainted = async () => {
+        try {
+          await appFrame(page).waitForFunction(() => {
+            const v = document.getElementById('view');
+            const t = (v && v.innerText) || '';
+            return /the whole record/i.test(t) && !/Reading the record/.test(t) &&
+              (!!v.querySelector('[data-k1="caution"]') || /submissions? on file/.test(t));
+          }, null, { timeout: 20000 });
+        } catch (e) { /* not painted: the checks below say what is on screen */ }
+        await idle(page);
+      };
+
+      // The two Kai Ferns: the notice and nothing of either enrolment.
+      CUR.role = 'trainee-kai';
+      for (const who of (dev === 'desktop' ? ['traineek1', 'traineek2'] : ['traineek1'])) {
+        await as(ctx, page, who);
+        const t = await viewText(page);
+        const b = await k1Box('notice');
+        check('k1-trainee-home-notice-' + who, NOTICE.test(t) && /Training Division must correct/.test(t) && /Record held back/i.test(t),
+              t.slice(0, 200).replace(/\n/g, ' '));
+        check('k1-trainee-home-nothing-else-' + who, !PROBE.test(t) && !/Waiting on you|Dana Whitlock|Marcus Vane|Phase \d|Paramedic|My whole record/.test(t),
+              t.slice(0, 200).replace(/\n/g, ' '));
+        check('k1-trainee-notice-clear-' + who, clear(b, b && b.vh), boxNote(b));
+        check('k1-trainee-no-sideways-scroll-' + who, await noSideways(page), '');
+        await shot(page, 'k1-trainee-home-' + who, true);
+      }
+      const ownRec = await rpcIn(page, 'recordV1', ['Kai Fern']);
+      check('k1-trainee-record-is-notice-only', ownRec.ok && ownRec.v.ambiguous === true && ownRec.v.sections.length === 0 &&
+            !PROBE.test(JSON.stringify(ownRec.v)), JSON.stringify(ownRec).slice(0, 160));
+      await appFrame(page).evaluate(() => openRecord('Kai Fern'));
+      await idle(page);
+      const tr = await viewText(page);
+      check('k1-trainee-record-page-notice', NOTICE.test(tr) && !/submissions? on file|Nothing on file/.test(tr) && !PROBE.test(tr),
+            tr.slice(0, 200).replace(/\n/g, ' '));
+      check('k1-trainee-record-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'k1-trainee-record', true);
+      if (dev === 'desktop') {
+        const w = await rpcIn(page, 'submitReflectionV1', [{ wentWell: 'Staging test.', wasHard: 'b', workOn: 'c' }, 'walk-k1-refl']);
+        check('k1-trainee-reflection-refused', !w.ok && w.m === K1_TEXT, JSON.stringify(w).slice(0, 200));
+      }
+
+      // Dana Whitlock (Kai Fern #1's officer): one notice, not a card that opens the trainee.
+      CUR.role = 'fto';
+      await as(ctx, page, 'fto');
+      {
+        const t = await viewText(page);
+        const b = await k1Box('notice');
+        const kaiButtons = await appFrame(page).evaluate(() =>
+          Array.from(document.querySelectorAll('#view button')).filter(x => /Kai Fern/.test(x.innerText)).length);
+        check('k1-fto-list-notice', NOTICE.test(t) && /Kai Fern · Record held back/i.test(t) && b && b.n === 1, boxNote(b));
+        check('k1-fto-list-no-kai-card', kaiButtons === 0 && !PROBE.test(t), 'buttons naming Kai Fern: ' + kaiButtons);
+        check('k1-fto-notice-clear', clear(b), boxNote(b));
+        check('k1-fto-still-lists-alex', /Alex Bramble/.test(t), '');
+        check('k1-fto-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'k1-fto-list', true);
+        const pd = await rpcIn(page, 'personDetailV1', ['Kai Fern']);
+        check('k1-fto-detail-is-notice-only', pd.ok && pd.v.ambiguous === true && !PROBE.test(JSON.stringify(pd.v)),
+              JSON.stringify(pd).slice(0, 160));
+      }
+      if (dev === 'desktop') {
+        // I2: Marcus Vane is on Alex Bramble's CLEARED row only: not Alex's officer.
+        CUR.role = 'fto2';
+        await as(ctx, page, 'fto2');
+        const t = await viewText(page);
+        check('k1-fto2-list-leaves-out-cleared-row', !/Alex Bramble/.test(t) && /Kai Fern · Record held back/i.test(t),
+              t.slice(0, 200).replace(/\n/g, ' '));
+        const a = await rpcIn(page, 'recordV1', ['Alex Bramble']);
+        check('k1-fto2-cannot-open-through-cleared-row', !a.ok, JSON.stringify(a).slice(0, 140));
+      }
+
+      // Supervisor (A shift): a notice in Everyone, no tile in the strip.
+      CUR.role = 'supervisor';
+      await as(ctx, page, 'supervisor');
+      {
+        const t = await viewText(page);
+        const b = await k1Box('notice');
+        const tiles = await appFrame(page).evaluate(() =>
+          Array.from(document.querySelectorAll('#view .strip .tile')).filter(x => /Kai Fern/.test(x.innerText)).length);
+        check('k1-supervisor-notice', NOTICE.test(t) && /Kai Fern · Record held back/i.test(t) && !PROBE.test(t) && b && b.n === 1, boxNote(b));
+        check('k1-supervisor-no-tile', tiles === 0, 'tiles naming Kai Fern: ' + tiles);
+        check('k1-supervisor-notice-clear', clear(b), boxNote(b));
+        check('k1-supervisor-alex-on-active-rows-shift', /Alex Bramble/.test(t), '');
+        check('k1-supervisor-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'k1-supervisor', true);
+      }
+
+      // The Training Division: the record, under the caution.
+      CUR.role = 'division';
+      await as(ctx, page, 'division');
+      if (await openPersonByName(page, 'Kai Fern')) {
+        await idle(page);
+        const t = await viewText(page);
+        const b = await k1Box('caution');
+        check('k1-division-person-caution', CAUTION.test(t) && /Two people, one name/i.test(t) && /Nothing has been merged/.test(t), boxNote(b));
+        check('k1-division-person-caution-clear', clear(b, b && b.vh), boxNote(b));
+        check('k1-division-person-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'k1-division-person', true);
+        await F(page).getByRole('button', { name: /Their whole record/ }).click();
+        await idle(page);
+        await recordPainted();
+        const r = await viewText(page);
+        const rb = await k1Box('caution');
+        check('k1-division-record-caution-above-records', CAUTION.test(r) && PROBE.test(r) && !!rb && r.search(CAUTION) < r.search(PROBE),
+              r.slice(0, 200).replace(/\n/g, ' '));
+        check('k1-division-record-caution-clear', clear(rb, rb && rb.vh), boxNote(rb));
+        check('k1-division-record-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'k1-division-record', true);
+      } else check('k1-division-person-picker-has-kai', false, '');
+      // I3: the 19 row filed under Jamie Rivers' name with Theo Marsh's PERSON ID is Theo's.
+      {
+        const jr = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
+        const th = await rpcIn(page, 'recordV1', ['Theo Marsh']);
+        check('pid-row-not-in-jamies-record', jr.ok && !/PERSON ID probe/.test(JSON.stringify(jr.v)), '');
+        check('pid-row-in-theos-record', th.ok && /PERSON ID probe/.test(JSON.stringify(th.v)), '');
+      }
+      // I7: the Inbox Settle list - a combined response is not a pair; a response written twice is.
+      await as(ctx, page, 'division');
+      await F(page).getByRole('tab', { name: /Inbox/ }).click();
+      await idle(page); await idle(page);
+      {
+        const ib = await rpcIn(page, 'divisionInboxV1', []);
+        const subs = ib.ok ? (ib.v.duplicateSubs || []) : [];
+        check('i7-combined-response-not-on-settle', ib.ok && !subs.some(d => /^(ID|RESP):STG-RESP-CMB/.test(d.dupKey)),
+              JSON.stringify(subs.map(d => [d.trainee, d.tab, d.dupKey, d.count])));
+        check('i7-double-write-still-on-settle', subs.filter(d => /^ID:STG-RESP-DBL/.test(d.dupKey) && d.count === 2).length === 1, '');
+        check('k1-settle-lists-kai-once', subs.filter(d => d.trainee === 'Kai Fern').length === 1, '');
+        const opts = await F(page).locator('#pick-sameday option').allTextContents();
+        const alexEv = opts.filter(o => /^Alex Bramble — Skill logged/.test(o));
+        check('i7-inbox-picker-shows-only-the-double-write', opts.length === subs.length + 1 && alexEv.length === 1 &&
+              /Tourniquet/.test(alexEv[0]) && /\(2\)$/.test(alexEv[0]), JSON.stringify(opts).slice(0, 300));
+        await shot(page, 'i7-inbox', true);
+        const i = opts.findIndex(o => /^Alex Bramble — Skill logged/.test(o));
+        if (i > 0) {
+          await F(page).locator('#pick-sameday').selectOption({ index: i });
+          await idle(page); await idle(page);
+          const s = await viewText(page);
+          check('i7-double-write-pair-opens', /the SAME form response, written twice/.test(s) && /response written twice/.test(s) &&
+                !/combined skills log/.test(s), s.slice(0, 200).replace(/\n/g, ' '));
+          check('i7-settle-no-sideways-scroll', await noSideways(page), '');
+          await shot(page, 'i7-settle-double-write', true);
+        }
+      }
+      if (dev === 'desktop') {
+        // Writes keyed by the name refuse and write nothing.
+        const snap = async () => {
+          const st = await serverState(ctx);
+          return JSON.stringify(['01 TRAINEE MASTER', 'PORTAL COACHING', 'PORTAL SETTLEMENTS', 'PORTAL AUDIT'].map(n => tabRows(st, n)));
+        };
+        const before = await snap();
+        const co = await rpcIn(page, 'createCoachingV1', ['Kai Fern', 'Staging test: duplicate-name coaching probe.', 'walk-k1-co']);
+        const adv = await rpcIn(page, 'advanceTraineePhaseV1', ['Kai Fern', 'Staging test: requirements reviewed.', 'Phase 2']);
+        check('k1-division-writes-refused', !co.ok && co.m === K1_TEXT && !adv.ok && adv.m.indexOf(K1_TEXT) === 0,
+              JSON.stringify([co.m, adv.m]).slice(0, 240));
+        check('k1-division-refusals-write-nothing', before === (await snap()), '');
+      }
+
+      // The Medical Director: the caution above Kai Fern's concern.
+      CUR.role = 'medical';
+      await as(ctx, page, 'medical');
+      {
+        const t = await viewText(page);
+        const b = await k1Box('caution');
+        const nextIsKai = await appFrame(page).evaluate(() => {
+          const n = document.querySelector('#view [data-k1="caution"]');
+          const x = n && n.nextElementSibling;
+          return !!x && /Kai Fern/.test(x.innerText);
+        });
+        check('k1-md-caution-above-concern', CAUTION.test(t) && nextIsKai, boxNote(b));
+        check('k1-md-caution-clear', clear(b), boxNote(b));
+        check('k1-md-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'k1-md-home', true);
+        const card = F(page).locator('button.card.act', { hasText: 'Kai Fern' });
+        if (await card.count()) {
+          await card.first().click();
+          await idle(page);
+          await recordPainted();
+          const r = await viewText(page);
+          check('k1-md-record-caution', CAUTION.test(r) && PROBE.test(r) && /urgent concern/i.test(r), r.slice(0, 200).replace(/\n/g, ' '));
+          check('k1-md-record-no-sideways-scroll', await noSideways(page), '');
+          await shot(page, 'k1-md-record', true);
+        } else check('k1-md-kai-case-card', false, t.slice(0, 200).replace(/\n/g, ' '));
+      }
+
+      // Alex Bramble re-enrolled: the ACTIVE row, not the cleared row above it.
+      CUR.role = 'trainee2';
+      await as(ctx, page, 'trainee2');
+      {
+        const t = await viewText(page);
+        check('k1-reenrolled-home-active-row', /Alex Bramble/.test(t) && /Phase 3/.test(t) && !/Phase 4/.test(t) &&
+              !/Record held back|Two people, one name/i.test(t), t.slice(0, 200).replace(/\n/g, ' '));
+        check('k1-reenrolled-no-sideways-scroll', await noSideways(page), '');
+        await shot(page, 'k1-reenrolled-home', true);
+      }
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
     /* ---- D11: a listed other spreadsheet in the trash, unopenable or unconfirmed ---- */
     if (dev === 'desktop') {
       await step('other-book', async () => {
@@ -1452,7 +1690,7 @@ async function main() {
         await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
         for (const mode of ['LIVE', 'STAGING']) {
           await api(ctx, '/__staging/mode', { mode });
-          for (const state of ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed']) {
+          for (const state of ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed', 'no-master', 'not-tracker']) {
             await api(ctx, '/__staging/book', { state });
             for (const who of ['unnamed', 'stranger', 'division']) {
               CUR.role = who;
@@ -1627,13 +1865,19 @@ async function main() {
     const BOOK = {
       trashed: { title: /tracker is in the Drive trash/i, fix: /Restore/ },
       unavailable: { title: /tracker cannot be opened/i, fix: /deleted|sharing/i },
-      unconfigured: { title: /not connected to a tracker/i, fix: /Apps Script editor/i }
+      unconfigured: { title: /not connected to a tracker/i, fix: /Apps Script editor/i },
+      // Phase 3b PR1: it opens, but it is not the tracker (NOT_A_TRACKER).
+      'no-master': { title: /not pointed at the tracker/i, fix: /Version history/i },
+      'not-tracker': { title: /not pointed at the tracker/i, fix: /point the portal at the tracker/i }
     };
-    const EMPTY = /Division desk|Queue clear|in training|Tonight|My Line|Clinical review|not set up yet/i;
+    const EMPTY = /Division desk|Queue clear|in training|Tonight|My Line|Clinical review|My shift|not set up yet/i;
+    const PR1_STATES = ['no-master', 'not-tracker'];
     for (const state of Object.keys(BOOK)) {
       await step('book-' + state, async () => {
         await api(ctx, '/__staging/book', { state });
-        for (const who of (state === 'trashed' ? ['division', 'medical', 'fto', 'trainee'] : ['division', 'medical'])) {
+        for (const who of (state === 'trashed' || PR1_STATES.indexOf(state) >= 0
+          ? ['division', 'medical', 'fto', 'trainee'].concat(PR1_STATES.indexOf(state) >= 0 ? ['supervisor'] : [])
+          : ['division', 'medical'])) {
           CUR.role = who;
           await as(ctx, page, who);
           const t = await viewText(page);
@@ -1642,6 +1886,29 @@ async function main() {
           check('book-' + state + '-no-empty-desk', !EMPTY.test(t), (t.match(EMPTY) || [''])[0]);
           check('book-' + state + '-no-sideways-scroll', await noSideways(page), '');
           await shot(page, 'book-' + state);
+        }
+        if (PR1_STATES.indexOf(state) >= 0) {
+          // A write sent anyway is refused with the reason, and writes nothing.
+          CUR.role = 'division';
+          await as(ctx, page, 'division');
+          const before = JSON.stringify((await (await ctx.request.get(BASE + '/__staging/summary', { headers: { 'x-staging': '1' } })).json()).tabs || []);
+          const w = await rpcIn(page, 'refreshValidationQueueV1', []);
+          const wm = w.ok ? JSON.stringify(w.v) : String(w.m || '');
+          // no-master: the sandbox itself, where STAGING writes - only the
+          // missing tab stops it. not-tracker: another book, so the sandbox
+          // rule may refuse first; either refusal is right.
+          const why = state === 'no-master' ? /not the Field Training tracker/
+            : /not the Field Training tracker|not pointed at the remembered staging sandbox/;
+          check('book-' + state + '-write-refused', !w.ok && why.test(wm), wm.slice(0, 120));
+          const after = JSON.stringify((await (await ctx.request.get(BASE + '/__staging/summary', { headers: { 'x-staging': '1' } })).json()).tabs || []);
+          check('book-' + state + '-nothing-written', before === after && before !== '[]', '');
+          await api(ctx, '/__staging/book', { state: 'available' });
+          // Put back, Try again brings the desk back.
+          await F(page).getByRole('button', { name: /Try again/ }).click();
+          await settle(page);
+          const t2 = await viewText(page);
+          check('book-' + state + '-try-again-brings-desk-back', /Division desk/i.test(t2) && !/not pointed at the tracker/i.test(t2),
+                t2.slice(0, 80).replace(/\n/g, ' '));
         }
         await api(ctx, '/__staging/book', { state: 'available' });
       });

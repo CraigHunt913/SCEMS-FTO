@@ -137,6 +137,27 @@ function refuseIfStatusInDoubtV1_(rec, action, viewer) {
     'refusal: ' + fail + '.)' : ''));
 }
 
+/** Rule K1 (Phase 3b I1) for advance, release and close: a name on more than
+ *  one active 01 TRAINEE MASTER row is refused with the K1 words, before
+ *  anything else is read against the row, and nothing is written. The P8a
+ *  write hold keeps precedence: when it applies to the name, its own reason
+ *  and audit row follow (refuseIfStatusInDoubtV1_). `detail` (optional) adds
+ *  a second paragraph after the K1 words. */
+function refuseIfLifecycleAmbiguousV1_(rec, detail) {
+  var k = traineeK1V1_(rec.name);
+  if (!k.ambiguous || lifecycleWriteHoldV1_(rec)) return;
+  throw new Error(K1_WRITE_REFUSAL_V1 + (detail ? '\n\n' + detail(k) : ''));
+}
+/** The release's second paragraph for a K1 refusal: which rows, and that no
+ *  two authorisations on file can count for either enrolment. */
+function releaseK1DetailV1_(rec) {
+  return function (k) {
+    var note = dualReleaseDupNoteV1_(dualReleaseTraineeV1_(rec)) || DUAL_RELEASE_DUP_PHRASE_V1;
+    return rec.name + ': ' + note + ', and ' + k.active.length + ' of them are active, so no row can be ' +
+      'cleared and no two authorisations on file can count for either enrolment.';
+  };
+}
+
 /** Round 8b (hard guard). '' when `dual` (dualAuthForV1_) was read from the
  *  very master row a release would write, else why not. A release clears
  *  exactly the row its two keys were judged on, or nothing. */
@@ -198,15 +219,18 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfLifecycleAmbiguousV1_(rec);
+  // P8a write guard, before the closed check (review F8): a name whose rows
+  // include an old closed row and a hidden-closed one is held with the
+  // tracker's reason and audit row, whichever row the lookup found. Before
+  // the stale check too (PR6, review ID-3): from the other row's card the
+  // stale comparison read the held row and refused in a reload loop.
+  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);
   refuseIfStaleV1_(rec, 'phase', rec.phase, expectedPhase);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book (' + rec.from +
       '). Bring them onto this tracker before advancing.');
   }
-  // P8a write guard, before the closed check (review F8): a name whose rows
-  // include an old closed row and a hidden-closed one is held with the
-  // tracker's reason and audit row, whichever row the lookup found.
-  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already closed / released.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -291,14 +315,15 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfLifecycleAmbiguousV1_(rec, releaseK1DetailV1_(rec));
+  // P8a write guard, before the closed check (review F8) and the stale check
+  // (PR6, review ID-3). A name on more than one master row says that as well
+  // (ambiguous: more than one trainee row matches this name).
+  refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
   refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
-  // P8a write guard, before the closed check (review F8). A name on more than
-  // one master row says that as well (ambiguous: more than one trainee row
-  // matches this name).
-  refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
@@ -410,11 +435,13 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var who = String(traineeName || '').trim();
   var rec = findTraineeOnMasterV1_(who);
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
+  refuseIfLifecycleAmbiguousV1_(rec);
+  // P8a write guard, before the closed check (review F8) and the stale check (PR6, review ID-3).
+  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);
   refuseIfStaleV1_(rec, 'status', rec.status, expectedStatus);
   if (rec.from) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
-  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);   // P8a write guard, before the closed check (review F8)
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 

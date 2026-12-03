@@ -110,10 +110,69 @@ function traineeRowsV1_() {
       phaseStart: phaseStart,
       phaseStartCell: phaseStartCell,
       status: status,
-      closed: /closed|released|cleared|independent|withdraw|archiv/i.test(status),
+      closed: masterStatusClosedV1_(status),
       setupComplete: !!(level && phase && fto && started)
     };
   }).filter(Boolean);
+}
+
+/** The portal's one reading of SET STATUS / PROGRAM STATUS (round 8b F4):
+ *  closed when the cell, as it reads, holds one of these words. */
+function masterStatusClosedV1_(status) {
+  return /closed|released|cleared|independent|withdraw|archiv/i.test(String(status == null ? '' : status));
+}
+
+/* ---------------- rule K1: which master row a name means (Phase 3b I1) ----------------
+ *
+ * Everywhere a name picks ONE 01 TRAINEE MASTER row (traineesV1_: this book's
+ * rows win by name):
+ *   - exactly one ACTIVE row of the name: that row, whatever cleared or
+ *     closed rows of the name sit above or below it;
+ *   - no active row: as before (each caller keeps its own pick);
+ *   - MORE THAN ONE active row: fail closed. Two people are enrolled under one
+ *     name and every record joined by name belongs to either. A write keyed by
+ *     the name refuses with K1_WRITE_REFUSAL_V1 and writes nothing; the trainee,
+ *     an FTO and a supervisor get K1_NOTICE_V1 and nothing of either row; the
+ *     Training Division and the Medical Director get the record under the
+ *     caution (k1CautionV1_). Nothing is merged. */
+var K1_WRITE_REFUSAL_V1 = 'More than one active trainee row matches this name. The Training Division must correct ' +
+  '01 TRAINEE MASTER first. Nothing was written.';
+var K1_NOTICE_V1 = 'This record shares its name with another active enrolment on 01 TRAINEE MASTER, so it cannot be ' +
+  'shown: the records filed under the name cannot be told apart. The Training Division must correct the master ' +
+  'first. Nothing from either enrolment is shown here.';
+
+/** { norm, rows, active, rec, ambiguous, noActive } for a name. rows: every
+ *  traineesV1_ row of the name, in sheet order; active: those not closed; rec:
+ *  the one active row, or null. */
+function traineeK1V1_(name) {
+  var norm = normNameV1_(name);
+  var rows = norm ? traineesV1_().filter(function (t) { return t.norm === norm; }) : [];
+  var active = rows.filter(function (t) { return !t.closed; });
+  return { norm: norm, rows: rows, active: active, rec: active.length === 1 ? active[0] : null,
+           ambiguous: active.length > 1, noActive: !active.length };
+}
+
+/** The caution the Training Division and the Medical Director read above a
+ *  record whose name is on more than one active row ('' when it is not). */
+function k1CautionV1_(k) {
+  if (!k || !k.ambiguous) return '';
+  var rows = k.active.map(function (t) { return t.row + (t.from ? ' (in ' + t.from + ')' : ''); });
+  return 'Caution: ' + k.active.length + ' active enrolments on 01 TRAINEE MASTER share this name (rows ' +
+    rows.join(', ') + '). The records below are joined by name, so they cannot be told apart: any of them may ' +
+    'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
+}
+
+/** For a name on more than one active row: which row a row-specific part
+ *  of a screen (status, level, phase, officer, clearance, forms) was read
+ *  from - the words the printable report uses. '' otherwise. */
+function k1RowNoteV1_(k, t) {
+  if (!k || !k.ambiguous || !t) return '';
+  return 'Status, level, phase and officer below are row ' + t.row + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+}
+
+/** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
+function refuseIfTraineeAmbiguousV1_(name) {
+  if (traineeK1V1_(name).ambiguous) throw new Error(K1_WRITE_REFUSAL_V1);
 }
 
 /** Catalog threshold helpers — four convictions that make a skill ready. */
@@ -1141,7 +1200,13 @@ function coachingForV1_(norm) {
 /* ---------------- role payloads ---------------- */
 
 function traineePayloadV1_(viewer) {
-  var me = traineesV1_().filter(function (t) { return t.norm === normNameV1_(viewer.traineeName); })[0];
+  // Rule K1: the one active row of the name; with none, the first row as before.
+  var k = traineeK1V1_(viewer.traineeName);
+  if (k.ambiguous) {
+    return { product: PORTAL.PRODUCT, name: k.rows[0].name, ambiguous: true, notice: K1_NOTICE_V1,
+             warnings: [], forms: [] };
+  }
+  var me = k.rec || k.rows[0];
   if (!me) return { error: 'No training record found for ' + viewer.email + '.' };
   var skills = skillsForV1_(me.norm);
   var signed = skills.filter(function (s) { return s.signed; }).length;
@@ -1177,11 +1242,18 @@ function traineePayloadV1_(viewer) {
 function ftoPayloadV1_(viewer) {
   var mine = traineesV1_().filter(function (t) {
     return !t.closed && sameNameV1_(t.fto, viewer.name); });
+  // Rule K1: a name on more than one active row is one notice, nothing of either row.
+  var noticed = Object.create(null);   // no prototype (P11)
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
     name: viewer.name,
     trainees: mine.map(function (t) {
+      if (traineeK1V1_(t.name).ambiguous) {
+        if (noticed[t.norm]) return null;
+        noticed[t.norm] = true;
+        return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '' };
+      }
       var heat = evalHeatForV1_(t.norm);
       var waiting = openQueueV1_().filter(function (q) { return q.norm === t.norm && !q.decision; });
       var urgency = '';
@@ -1202,7 +1274,7 @@ function ftoPayloadV1_(viewer) {
         freshness: null,
         detailLoaded: false
       };
-    }),
+    }).filter(Boolean),
     forms: safeFormsV1_(function () {
       return generalFormsForV1_(PORTAL.ROLE.FTO, { fto: viewer.name });
     }),
@@ -1271,8 +1343,9 @@ function divisionPayloadV1_() {
   var acks = safeFormsV1_(function () { return ackRowsV1_(); }) || [];
 
   var seen = Object.create(null), dupes = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  var seenTwice = Object.create(null);
   active.forEach(function (t) {
-    if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
+    if (seen[t.norm]) { dupes.push(t.name); seenTwice[t.norm] = true; } else seen[t.norm] = true;
   });
 
   // Rule S: the shift each person is on, and who has none recorded.
@@ -1316,7 +1389,13 @@ function divisionPayloadV1_() {
                           warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
     var shiftNow = traineeShiftV1_(t, rosterShift);
-    return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
+    // Rule K1: a name on more than one active row is shown, under the caution.
+    // Each entry is one row: its master row goes with it, so the record the
+    // sheet loads is that row's (PR6, review RV3BI-L1).
+    var k1 = seenTwice[t.norm] ? traineeK1V1_(t.name) : null;
+    var caution = k1 ? k1CautionV1_(k1) : '';
+    var entry = { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
+             ambiguous: !!caution, caution: caution,
              fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
              nextPhase: next,
@@ -1328,6 +1407,12 @@ function divisionPayloadV1_() {
              nextMove: move,
              // Filled by personDetailV1 when the record opens.
              skills: null, forms: null, freshness: null, detailLoaded: false };
+    if (caution) {
+      entry.masterRow = t.row;
+      entry.masterFrom = t.from || '';
+      entry.rowNote = k1RowNoteV1_(k1, t);
+    }
+    return entry;
   });
 
   return {
@@ -1506,8 +1591,18 @@ function divisionInboxV1() {
 /**
  * Skills / forms / freshness for one trainee — loaded when Division opens
  * their record, not when the desk first paints.
+ *
+ * PR6 (review RV3BI-L1). For a name on more than one active row the desk
+ * lists one entry per row, and the page sends the entry's master row
+ * (masterRow, and masterFrom for a row in another book). Clearance, Phase 4,
+ * release readiness and the level's forms are read from THAT row, and the
+ * answer says which (row, from, rowNote). They used to come from the first
+ * active row whichever entry was open, so one sheet mixed two enrolments.
+ * No row sent (an older page): the first active row, named the same way.
+ * A row sent that is no longer one of the name's active rows: refused, so
+ * the sheet says so and offers Try again instead of another row's state.
  */
-function personDetailV1(traineeName) {
+function personDetailV1(traineeName, masterRow, masterFrom) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (!viewer.ok) throw new Error(viewer.why || 'This account is not recognised.');
   if (viewer.role !== PORTAL.ROLE.DIVISION && viewer.role !== PORTAL.ROLE.FTO) {
@@ -1516,15 +1611,34 @@ function personDetailV1(traineeName) {
   var who = String(traineeName || '').trim();
   var want = normNameV1_(who);
   if (!want) throw new Error('No name was given.');
-  var rec = null;
-  traineesV1_().forEach(function (t) { if (t.norm === want) rec = t; });
+  // Rule K1 (I1, I2): the one active row of the name; with none, the last row
+  // as before. An FTO reaches the record only through that row.
+  var k = traineeK1V1_(who);
+  var picked = null;
+  if (k.ambiguous && masterRow !== undefined && masterRow !== null && masterRow !== '') {
+    var pickRow = Number(masterRow), pickFrom = String(masterFrom == null ? '' : masterFrom);
+    k.active.forEach(function (t) {
+      if (!picked && t.row === pickRow && String(t.from || '') === pickFrom) picked = t;
+    });
+    if (!picked && viewer.role === PORTAL.ROLE.DIVISION) {
+      throw new Error('Row ' + pickRow + (pickFrom ? ' (in ' + pickFrom + ')' : '') + ' of ' + PORTAL.TAB.MASTER +
+        ' is no longer one of the active rows named "' + who + '". Reload to see the master as it is now.');
+    }
+  }
+  var rec = k.rec || (k.ambiguous ? (picked || k.active[0]) : k.rows[k.rows.length - 1]) || null;
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
-  if (viewer.role === PORTAL.ROLE.FTO && !sameNameV1_(rec.fto, viewer.name)) {
+  var mineVia = k.ambiguous ? k.active : [rec];
+  if (viewer.role === PORTAL.ROLE.FTO && !mineVia.some(function (t) { return sameNameV1_(t.fto, viewer.name); })) {
     throw new Error('That trainee is not assigned to you.');
   }
+  if (k.ambiguous && viewer.role !== PORTAL.ROLE.DIVISION) {
+    return { name: rec.name, ambiguous: true, notice: K1_NOTICE_V1, skills: [], forms: [], freshness: [],
+             warnings: otherBookWarningsV1_(), detailLoaded: true };
+  }
   var clear = clearanceAssessmentV1_(rec);
-  return {
+  var out = {
     name: rec.name,
+    ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
@@ -1541,6 +1655,12 @@ function personDetailV1(traineeName) {
     warnings: otherBookWarningsV1_(),
     detailLoaded: true
   };
+  if (k.ambiguous) {
+    out.row = rec.row;
+    out.from = rec.from || '';
+    out.rowNote = k1RowNoteV1_(k, rec);
+  }
+  return out;
 }
 
 /* ---------------- shared rule S: a trainee's shift (D10) ---------------- */
@@ -1598,12 +1718,29 @@ function supervisorPayloadV1_(viewer) {
   // invisible characters) sees nobody: that used to be "All shifts", every
   // active trainee by name, which nothing documents. Fail closed, and say why.
   var noShift = 0;
+  // Rule K1: a name on more than one active row is one notice on each shift
+  // any of its rows is on, and counted shiftless only when none of them has a
+  // shift; nothing of either row is shown.
+  var k1Rows = Object.create(null);   // no prototype (P11)
+  active.forEach(function (t) { (k1Rows[t.norm] = k1Rows[t.norm] || []).push(t); });
+  var k1Done = Object.create(null);
   var mine = active.filter(function (t) {
+    if (k1Rows[t.norm].length > 1) {
+      if (k1Done[t.norm]) return false;
+      k1Done[t.norm] = true;
+      var shifts = k1Rows[t.norm].map(function (x) { return traineeShiftV1_(x, rosterShift).shift; })
+        .filter(function (x) { return !!x; });
+      if (!shifts.length) { noShift++; return false; }
+      return !!shift && shifts.some(function (x) { return normNameV1_(x) === shift; });
+    }
     var sh = traineeShiftV1_(t, rosterShift).shift;
     if (!sh) { noShift++; return false; }
     return !!shift && normNameV1_(sh) === shift;
   });
   var trainees = mine.map(function (t) {
+    if (k1Rows[t.norm].length > 1) {
+      return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '', why: '' };
+    }
     var heat = evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
@@ -1743,11 +1880,25 @@ function medicalPayloadV1_(viewer) {
   // "(nobody is named on this row)", and marked named:false so the page does
   // not offer a record for nobody.
   var open = openUrgentConcernsV1_(true);
+  // Rule K1: a concern about a name on more than one active row carries the caution.
+  var k1Memo = Object.create(null);   // no prototype (P11)
+  var cautionFor = function (name) {
+    var n = normNameV1_(name);
+    if (!n) return '';
+    if (!(n in k1Memo)) k1Memo[n] = k1CautionV1_(traineeK1V1_(name));
+    return k1Memo[n];
+  };
   var cases = open.cases.map(function (c) {
+    var caution = c.named ? cautionFor(c.trainee) : '';
     return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
-             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '' };
+             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '',
+             ambiguous: !!caution, caution: caution };
   });
   var dq = medicalDecisionsV1_(viewer);
+  dq.decisions.forEach(function (d) {
+    d.caution = cautionFor(d.trainee);
+    d.ambiguous = !!d.caution;
+  });
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
   return {
@@ -2087,4 +2238,26 @@ function safeFormsV1_(fn) {
 }
 function safeBoolV1_(fn) {
   try { return !!fn(); } catch (e) { return false; }
+}
+
+/** Phase 3b PR5. The skill standard for a 21 SKILL SIGN-OFF LOG row
+ *  ("Standard used", STANDARD / CATALOG VERSION). The tracker stamps
+ *  CONFIG.SKILL_STANDARD on every row it writes (recordDecisionForRowV20_1_);
+ *  portal rows were left blank. The portal holds no copy of the tracker's
+ *  config, and the value is nowhere else in the workbook (15 SKILL CATALOG's
+ *  STANDARD / SOURCE is a different thing; the control tab does not hold it),
+ *  so it is read back from the newest row the tracker itself wrote (WRITER
+ *  VERSION "SCEMS ...") that carries one. With no such row it is '' - a
+ *  standard is never guessed, and older unversioned rows are not used (they
+ *  hold earlier standards). `t` is the sign-off log as readTabV1_ reads it. */
+function trackerSkillStandardV1_(t) {
+  if (!t || !t.ok) return '';
+  var cs = t.col['STANDARD / CATALOG VERSION'], cw = t.col['WRITER VERSION'];
+  if (cs === undefined || cw === undefined) return '';
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    if (!/^SCEMS\b/.test(String(t.rows[i][cw] == null ? '' : t.rows[i][cw]).trim())) continue;
+    var v = String(t.rows[i][cs] == null ? '' : t.rows[i][cs]).trim();
+    if (v) return clean_(v);
+  }
+  return '';
 }

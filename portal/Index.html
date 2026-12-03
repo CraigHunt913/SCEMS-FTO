@@ -713,10 +713,12 @@ function footHtml_(){
    the roster" would each be a false statement about a book nobody can read. */
 function bookErrorKind(code, msg){
   var c = String(code || '').toUpperCase();
-  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED') return c;
+  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED' ||
+      c === 'NOT_A_TRACKER') return c;
   // A server older than the code still says it in words.
   var m = String(msg || '');
   if (/drive trash|in the trash/i.test(m)) return 'BOOK_TRASHED';
+  if (/opened, but it has no .* tab/i.test(m)) return 'NOT_A_TRACKER';
   if (/not pointed at a spreadsheet/i.test(m)) return 'NOT_CONFIGURED';
   if (/tracker spreadsheet cannot be opened/i.test(m)) return 'BOOK_UNAVAILABLE';
   return '';
@@ -737,6 +739,15 @@ function paintBookError(){
       'or its sharing changed.';
     fix = 'Tell the owner of this portal. They check in Google Drive that the tracker still exists '+
       'and is shared with the account the portal runs as, then press Try again.';
+  } else if (kind === 'NOT_A_TRACKER'){
+    title = 'The portal is not pointed at the tracker';
+    what = 'The spreadsheet this portal reads opened, but it is missing a tab every screen starts from '+
+      '(01 TRAINEE MASTER or 22 FTO ROSTER). Either it is a different spreadsheet, or that tab was '+
+      'renamed or deleted. Showing an empty programme would be wrong, so nothing is shown and nothing '+
+      'can be saved.';
+    fix = 'Tell the owner of this portal. They put the tab back under its exact name '+
+      '(File &gt; Version history can restore it) or point the portal at the tracker, as the details '+
+      'below say, then press Try again.';
   } else if (kind === 'NOT_CONFIGURED'){
     title = 'Field Training is not connected to a tracker';
     what = 'This portal has not been pointed at a tracker spreadsheet, so there is nothing it can show.';
@@ -804,9 +815,22 @@ function clockHtml(hoursLeft, pct){
     '<div class="nums"><b style="color:'+color+'">'+esc(String(hoursLeft))+'</b><span>hrs</span></div></div>';
 }
 
+/* Rule K1 (Phase 3b I1): a name on more than one active 01 TRAINEE MASTER
+   row. The trainee, an FTO and a supervisor see the notice and nothing of
+   either enrolment; the Training Division and the Medical Director see the
+   record under the caution. Both are the server's own words, in a red note. */
+function k1NoticeHtml_(text, name){
+  return '<div class="note n-stop" data-k1="notice" role="alert"><b>'+
+    (name ? esc(name)+' &middot; ' : '')+'Record held back</b>'+esc(text||'')+'</div>';
+}
+function k1CautionHtml_(text, rowNote){
+  return text ? '<div class="note n-stop" data-k1="caution" role="alert"><b>Two people, one name</b>'+
+    esc(text)+(rowNote ? ' <span data-k1="row">'+esc(rowNote)+'</span>' : '')+'</div>' : '';
+}
 function paintTrainee(d){
   if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+
     '<div class="note n-stop"><b>Not found</b>'+esc(d.error)+'</div>');
+  if (d.ambiguous) return paint(hero('My Line', d.name, '')+noticeRow(d.warnings)+k1NoticeHtml_(d.notice));
   var h = hero('My Line', d.name,
     lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));
   h += noticeRow(d.warnings);
@@ -1069,6 +1093,7 @@ function paintFto(d){
   }
   list.forEach(function(t){
     var i = d.trainees.indexOf(t);
+    if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }
     var chip = t.urgency==='due'
       ? '<span class="chip c-stop">'+(t.daysSinceEval<0?'Never evaluated':(t.daysSinceEval+'d silent'))+'</span>'
       : (t.urgency==='soon' ? '<span class="chip c-warn">Due soon</span>' : '');
@@ -1090,14 +1115,14 @@ function openPerson(i){
   if (!t) return;
   if (!t.detailLoaded) t.detailError = '';
   S.ctx = t; S.screen = 'person'; render();
-  if (!t.detailLoaded) loadPersonDetail_(t.name, 'person');
+  if (!t.detailLoaded) loadPersonDetail_(t.name, 'person', t);
 }
 function openTrainee(i){
   var t = (BOOT.data.trainees||[])[i];
   if (!t) return;
   if (!t.detailLoaded) t.detailError = '';
   S.ctx = t; S.screen = 'trainee'; render();
-  if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee');
+  if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee', t);
 }
 /* Every sheet object for this person: the list entries and the open sheet. */
 function detailTargets_(name){
@@ -1115,37 +1140,52 @@ function onSheetFor_(name){
 /* Skills and forms for one person, after the sheet is already up. One request
    per person at a time - a second person opened meanwhile gets their own -
    and a failure is said on the sheet with a way to try again, instead of
-   "Loading…" for ever. */
-function loadPersonDetail_(name, screen){
+   "Loading…" for ever.
+   Rule K1 (PR6, review RV3BI-L1): an entry of a name on more than one active
+   row carries its master row; the server reads that row, and the answer goes
+   on that entry only, never on the other enrolment's. */
+function loadPersonDetail_(name, screen, entry){
   S.detailPending = S.detailPending || {};
-  var key = String(name || '').toLowerCase().replace(/\s+/g, '');
+  var pick = entry && entry.ambiguous && entry.masterRow ? entry : null;
+  var key = String(name || '').toLowerCase().replace(/\s+/g, '') +
+            (pick ? '#' + pick.masterRow + '@' + (pick.masterFrom || '') : '');
   if (S.detailPending[key]) return;
   S.detailPending[key] = true;
-  google.script.run
-    .withSuccessHandler(function(d){
+  var targets = function(nm){
+    return detailTargets_(nm).filter(function(p){
+      return !pick || p === pick || (p.masterRow === pick.masterRow && (p.masterFrom || '') === (pick.masterFrom || ''));
+    });
+  };
+  var onDetail = function(d){
       delete S.detailPending[key];
       if (!d || !d.name) {
-        detailTargets_(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'; });
+        targets(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'; });
         if (onSheetFor_(name)) render();
         return;
       }
-      detailTargets_(d.name).forEach(function(p){
+      targets(d.name).forEach(function(p){
         p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
         p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];
         if (d.clearance) p.clearance = d.clearance;
+        if (d.caution != null) p.caution = d.caution;
+        if (d.rowNote != null) p.rowNote = d.rowNote;
+        if (d.ambiguous) { p.ambiguous = true; p.notice = d.notice || p.notice; }
         if (d.releaseReady != null) p.releaseReady = d.releaseReady;
         if (d.phase4 != null) p.phase4 = d.phase4;
         p.detailError = '';
         p.detailLoaded = true;
       });
       if (onSheetFor_(d.name)) render();
-    })
-    .withFailureHandler(function(e){
+  };
+  var onDetailFailed = function(e){
       delete S.detailPending[key];
       var msg = (e && e.message) || String(e);
-      detailTargets_(name).forEach(function(p){ p.detailError = msg; });
+      targets(name).forEach(function(p){ p.detailError = msg; });
       if (onSheetFor_(name)) render();
-    })
+  };
+  if (pick) google.script.run.withSuccessHandler(onDetail).withFailureHandler(onDetailFailed)
+    .personDetailV1(name, pick.masterRow, pick.masterFrom || '');
+  else google.script.run.withSuccessHandler(onDetail).withFailureHandler(onDetailFailed)
     .personDetailV1(name);
 }
 function retryDetail(){
@@ -1153,7 +1193,7 @@ function retryDetail(){
   if (!t || !t.name) return;
   t.detailError = '';
   render();
-  loadPersonDetail_(t.name, S.screen);
+  loadPersonDetail_(t.name, S.screen, t);
 }
 function detailErrorHtml(t){
   return '<div class="note n-stop"><b>Could not load</b>Skills and forms for '+esc(t.name)+
@@ -1162,6 +1202,8 @@ function detailErrorHtml(t){
 }
 function paintTraineeSheet(){
   var t = S.ctx || {};
+  if (t.ambiguous) return paint(hero('Tonight', t.name, '')+
+    '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back to Tonight</button>'+k1NoticeHtml_(t.notice));
   var h = hero('Tonight', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back to Tonight</button>';
@@ -1785,7 +1827,9 @@ function housekeeping(d){
     h += picker('pick-sameday', subs.length+' to settle\u2026', subs.map(function(x,i){
       return { value: String(i),
                label: x.trainee + ' \u2014 ' + x.source + (x.group ? ' \u00b7 ' + x.group : '') +
-                      ' \u00b7 ' + x.when + ' (' + x.count + ')' };
+                      ' \u00b7 ' + x.when + ' (' + x.count + ')' +
+                      (x.keys && x.keys.length > 1 ? ' \u00b7 one response, ' + x.keys.length + ' skills' : '') +
+                      (x.ambiguous ? ' \u00b7 two people, one name' : '') };
     }), 'pickSettle');
   }
   if (dupes.length){
@@ -1841,6 +1885,7 @@ function paintPersonSheet(){
   var h = hero('Trainee record', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
+  h += k1CautionHtml_(t.caution, t.rowNote);
 
   if (!t.detailLoaded){
     h += t.detailError ? detailErrorHtml(t)
@@ -2809,6 +2854,7 @@ function paintSupervisor(d){
     h += '<p class="sub">Swipe the strip. Red wants a look tonight. Each name carries its next move.</p>';
     h += '<div class="strip">';
     d.trainees.forEach(function(t){
+      if (t.ambiguous) return;                       // rule K1: the notice below, not a tile
       h += '<div class="tile '+(t.urgency||'')+'">'+
            '<div class="h">'+esc(t.name)+'</div>'+
            '<div class="m">'+esc(t.phase||'')+' &middot; '+esc(short(t.fto,18)||'no FTO')+'</div>'+
@@ -2819,6 +2865,7 @@ function paintSupervisor(d){
     h += '</div>';
     h += sec('Everyone', d.trainees.length);
     d.trainees.forEach(function(t){
+      if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }
       h += '<div class="card"'+spine(t.urgency||'')+'>'+
         '<div class="hd"><span class="h">'+esc(t.name)+'</span>'+lvlChip(t.levelKey,t.level)+'</div>'+
         '<div class="m">'+esc(t.phase)+' &middot; '+esc(t.fto||'no FTO')+
@@ -2881,6 +2928,7 @@ function paintMedical(d){
       : '<div class="note n-ok"><b>None open</b>No urgent concern is open.</div>';
   }
   cases.forEach(function(c){
+    h += k1CautionHtml_(c.caution);                  // rule K1: above the concern it is about
     var inner = '<span class="bd">'+
       '<span class="hd"><span class="h">'+esc(c.trainee)+'</span>'+
       (c.category ? '<span class="chip c-pmd">'+esc(c.category)+'</span>' : '')+'</span>'+
@@ -2924,7 +2972,7 @@ function mdDecisionCard(x, desk){
     : (dl === 'due' && hrs !== null ? '<span class="chip '+(soon ? 'c-warn' : 'c-mute')+'">Due &middot; '+hrs+' h left</span>'
                                     : '<span class="chip c-mute">No due date</span>');
   // Red only when the window has passed, amber inside its last day.
-  var h = '<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
+  var h = k1CautionHtml_(x.caution)+'<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
     '<div class="hd"><span class="h">'+esc(x.trainee)+'</span>'+clock+'</div>'+
     (theirs ? '<div class="m"><span class="chip c-mute">Waiting on the Medical Director</span></div>' : '')+
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
@@ -3212,10 +3260,23 @@ function paintSettle(){
 
   var p = c.settle;
   var hasLocal = (p.sides || []).some(function(s){ return Number(s.row) > 0; });
+  // PR6 (review RV3BI-N1): one response written twice, every doubled skill.
+  var many = !!(p.keys && p.keys.length > 1);
   var h = hero('Settle', p.trainee,
-    esc(p.source)+(p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group) : ''))+back;
+    esc(p.source)+(many ? ' · '+esc((p.skills || []).join(', ')) :
+                   (p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group) : '')))+back;
+  // Rule K1 (PR6, review RV3BI-N2): the two sides may be two people's. The
+  // caution, and no settle buttons: the server refuses a settlement anyway.
+  var k1 = p.ambiguous || meta.ambiguous;
+  if (k1) h += k1CautionHtml_(p.caution || meta.caution);
   h += '<div class="note n-info"><b>Both stay on file</b>'+esc(p.why)+
        '. Your call is who stands for the record — nothing is deleted.</div>';
+  if (many){
+    h += '<div class="note n-info" data-settle="response"><b>One response, '+p.keys.length+' skills</b>'+
+         'This response was written twice, and each of these skills has a row from each write: '+
+         esc((p.skills || []).join(', '))+'. One judgment settles all of them. '+
+         '\u201cThis one stands\u201d keeps the write the marked row belongs to.</div>';
+  }
 
   (p.sides || []).forEach(function(s){
     var local = Number(s.row) > 0;
@@ -3231,7 +3292,7 @@ function paintSettle(){
       h += '<div class="fld"><div class="l">'+esc(f.label)+'</div>'+
            '<div class="v">'+esc(f.value)+'</div></div>';
     });
-    if (canWrite() && local){
+    if (canWrite() && local && !k1){
       h += '<button class="btn '+(picked?'':'ghost')+'" style="margin-top:10px" '+
            'onclick="S.ctx.keepRow='+jsStr(String(s.row))+';render()">'+
            (picked ? 'This row stands' : 'Mark this row as the one that stands')+'</button>';
@@ -3241,6 +3302,12 @@ function paintSettle(){
 
   if (!canWrite()){
     h += '<div class="flag" style="--accent:var(--warn);margin-top:14px">'+readOnlyWhy_('settle from Field Training')+'</div>';
+    return paint(h);
+  }
+  if (k1){
+    h += '<div class="note n-warn" data-k1="settle" style="margin-top:14px"><b>Not offered</b>'+
+         'This name is on more than one active row of 01 TRAINEE MASTER, so this pair cannot be settled until '+
+         'the master is corrected. Nothing has been written.</div>';
     return paint(h);
   }
 
@@ -3318,7 +3385,7 @@ function backFromRecord(){
   render();
   var t = S.ctx;
   if ((S.screen === 'trainee' || S.screen === 'person') && t && t.name && !t.detailLoaded && !t.detailError)
-    loadPersonDetail_(t.name, S.screen);
+    loadPersonDetail_(t.name, S.screen, t);
 }
 
 function paintRecord(){
@@ -3329,9 +3396,14 @@ function paintRecord(){
   if (!c.rec) return paint(hero('The whole record', c.name, 'Reading the record&hellip;')+back);
 
   var r = c.rec;
+  // Rule K1: the notice and nothing else - no count, no "Nothing on file".
+  if (r.ambiguous && !r.sections.length && r.notice){
+    return paint(hero('The whole record', r.name, '')+back+warningsHtml_(r.warnings)+k1NoticeHtml_(r.notice));
+  }
   var h = hero('The whole record', r.name,
     r.total+(r.total===1?' submission on file':' submissions on file')+
     '. Nothing has been removed.') + back;
+  h += k1CautionHtml_(r.caution);
 
   if (r.partial) h += '<div class="note n-info"><b>Part of the record</b>'+esc(r.scopeNote)+'</div>';
   // A listed other spreadsheet left out of this record (D11) is said here too.
