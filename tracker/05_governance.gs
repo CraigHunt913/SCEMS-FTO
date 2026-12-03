@@ -347,12 +347,19 @@ var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Open Triggers and Executions in the s
  *  "SCHEDULED JOB COMPLETED" row on 18 SYSTEM LOG, "<job> | by its trigger"
  *  when its own clock trigger fired it (triggerEventIsGenuineV20_8_), else
  *  "<job> | run by hand, not by its trigger". A job that throws or stops
- *  early writes none. Never throws. */
+ *  early writes none. Never throws.
+ *  v20.8 (Phase 3b TR14). The third part is the build stamp
+ *  ('build <SCEMS_BUILD>'): "<job> | by its trigger | build <stamp>[ | note]".
+ *  Liveness counts only rows of the current build, so after a rollback and a
+ *  re-paste the rows of the earlier run (or of builds before TR14, which
+ *  have no stamp) never count. */
 function scheduledJobDoneV20_8_(job, e, note) {
   var how = SCHEDULED_JOB_BY_TRIGGER_V20_8;
   try { if (!triggerEventIsGenuineV20_8_(job, e)) how = 'run by hand, not by its trigger (not counted for liveness)'; }
   catch (err) { how = 'run by hand, not by its trigger (not counted for liveness)'; }
-  try { systemLog_('INFO', SCHEDULED_JOB_DONE_V20_8, job + ' | ' + how + (note ? ' | ' + note : '')); } catch (e2) {}
+  try {
+    systemLog_('INFO', SCHEDULED_JOB_DONE_V20_8, job + ' | ' + how + ' | ' + livenessBuildStampV20_8_() + (note ? ' | ' + note : ''));
+  } catch (e2) {}
 }
 
 /** v20.8 (Phase 3b TR13). 'build <SCEMS_BUILD>', or 'build (none)' when
@@ -404,7 +411,8 @@ function armLivenessStartV20_8_(source, recheck) {
  *  500 rows at a time, and stops after the chunk that holds the start row of
  *  build `stamp` (everything above it is older), or once every job has a
  *  completion. Collects the earliest start row of that build, the latest
- *  "SCHEDULED JOB COMPLETED <job> | by its trigger" row per job, the
+ *  "SCHEDULED JOB COMPLETED <job> | by its trigger | <stamp>" row per job
+ *  (TR14: a row of another build, or with no stamp, never counts), the
  *  earliest such row, and per job the latest refused call whose triggerUid
  *  matches no trigger of this project. */
 function livenessScanV20_8_(sh, stamp) {
@@ -433,6 +441,7 @@ function livenessScanV20_8_(sh, stamp) {
         continue;
       }
       if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;
+      if (String(parts[2] || '').trim() !== stamp) continue;                       // TR14
       if (!out.earliestDone || when < out.earliestDone) out.earliestDone = when;
       if (!out.lastByJob[head]) { out.lastByJob[head] = when; found++; }
     }
@@ -442,9 +451,10 @@ function livenessScanV20_8_(sh, stamp) {
   return out;
 }
 
-/** v20.8 (Phase 3b TR1, TR13). READ-ONLY unless `arm`. A job is overdue when
- *  its last completion by its own trigger, or this build's liveness start if
- *  it has none, is older than its interval plus margin. Only the current
+/** v20.8 (Phase 3b TR1, TR13, TR14). READ-ONLY unless `arm`. A job is
+ *  overdue when its last completion by its own trigger in this build, or
+ *  this build's liveness start if it has none, is older than its interval
+ *  plus margin. Only the current
  *  build's start row counts (TR13). With no such row and `arm`, it arms
  *  liveness now (armLivenessStartV20_8_, naming `source`). A refused call
  *  whose triggerUid matches no trigger of this project, after the job's

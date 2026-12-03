@@ -60,6 +60,8 @@ const startRows = () => LOG().filter(r => r[2] === 'SCHEDULED JOB LIVENESS START
 const logAt = (msAgo, sev, ev, detail) => S.SHEETS[TAB.LOG].g.push([new Date(Date.now() - msAgo), sev, ev, detail, '(unknown)']);
 // TR13: only the current build's start row counts, so a synthetic start row carries the build stamp.
 const startAt = (msAgo, note) => logAt(msAgo, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', livenessBuildStampV20_8_() + ' | ' + (note || 'synthetic'));
+// TR14: only the current build's completion rows count, so a synthetic one carries the build stamp too.
+const doneAt = (msAgo, job, how) => logAt(msAgo, 'INFO', 'SCHEDULED JOB COMPLETED', job + ' | ' + (how || 'by its trigger') + ' | ' + livenessBuildStampV20_8_());
 const asClock = () => { S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = false; };          // a time-driven run
 const asVisitor = () => { S.ACTIVE = VISITOR; S.EFFECTIVE = OWNER; S.UI = false; };   // google.script.run from the web app
 const asOwner = () => { S.ACTIVE = OWNER; S.EFFECTIVE = OWNER; S.UI = false; };       // the owner in the script editor
@@ -148,8 +150,9 @@ CLOCK.forEach(job => {
   let threw = '';
   try { genuine(job); } catch (e) { threw = e.message; }
   const d = doneRows();
-  ok(!threw && d.length === 1 && d[0][1] === 'INFO' && d[0][3] === job + ' | by its trigger',
-     job + ': fired by its trigger, it completes and writes "SCHEDULED JOB COMPLETED ' + job + ' | by its trigger"' + (threw ? ' (threw ' + threw + ')' : ''));
+  // TR14 (round 3, declared): the detail ends with the build stamp.
+  ok(!threw && d.length === 1 && d[0][1] === 'INFO' && d[0][3] === job + ' | by its trigger | ' + livenessBuildStampV20_8_(),
+     job + ': fired by its trigger, it completes and writes "SCHEDULED JOB COMPLETED ' + job + ' | by its trigger | build <stamp>"' + (threw ? ' (threw ' + threw + ')' : ''));
   world(); asOwner();
   try { eval(job)(); } catch (e) { threw = e.message; }
   ok(doneRows().length === 1 && /^run by hand, not by its trigger/.test(doneRows()[0][3].split(' | ')[1]),
@@ -181,29 +184,29 @@ ok(blockerLines(hc).length === 1 && /Scheduled job dailyChecks has not completed
 // Last completion 31 h ago, then 20 h ago.
 world();
 startAt(72 * HOUR);
-logAt(31 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger');
+doneAt(31 * HOUR, 'dailyChecks');
 homeStatusLineV20_8_();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\)/.test(h3()), 'last completed by its trigger 31 hours ago: BLOCKER');
-logAt(20 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger');
+doneAt(20 * HOUR, 'dailyChecks');
 homeStatusLineV20_8_();
 ok(!/^BLOCKER/.test(h3()) && blockerLines(health()).length === 0, 'last completed by its trigger 20 hours ago: no BLOCKER');
 // Only a run by hand.
 world();
 startAt(72 * HOUR);
-logAt(2 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | run by hand, not by its trigger (not counted for liveness)');
+doneAt(2 * HOUR, 'dailyChecks', 'run by hand, not by its trigger (not counted for liveness)');
 homeStatusLineV20_8_();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\)/.test(h3()), 'a run by hand 2 hours ago does not count: still a BLOCKER');
 // The weekly jobs, 10 days after the start.
 world();
 startAt(240 * HOUR);
-logAt(1 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger');
+doneAt(1 * HOUR, 'dailyChecks');
 homeStatusLineV20_8_();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(systemHeartbeat, weeklyRollup, traineeStatusCards, supervisorDigest\)/.test(h3()),
    'ten days on, the four weekly jobs that never completed are overdue; dailyChecks and monthlySnapshot are not: ' + h3().slice(0, 110));
 // Many refusals, every job healthy.
 world();
 startAt(240 * HOUR);
-CLOCK.forEach(j => logAt(2 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', j + ' | by its trigger'));
+CLOCK.forEach(j => doneAt(2 * HOUR, j));
 asVisitor();
 for (let i = 0; i < 30; i++) CLOCK.forEach(j => eval(j)({ triggerUid: 'forged-' + i }));
 asClock();
@@ -352,5 +355,38 @@ ok(snapOthers() === others0 && LOG().length === 1 && curStarts().length === 1 &&
    JSON.stringify(Object.keys(S.PROPS)) === '["SCEMS_LIVENESS_STARTED_BUILD"]' && S.SENT.length === 0,
    'onOpen from a web visitor: only this build\'s start row, the HOME line and the liveness property change');
 ok(S.SENT.length === 0, 'none of this sends mail');
+
+// ---------------------------------------------------------------- //
+section('TR14 only completion rows of the current build count (rollback, then re-paste)');
+// ---------------------------------------------------------------- //
+// v20.8 ran all six jobs by their triggers, was rolled back (the old code writes no such rows) and is re-pasted
+// 35 days later: its completion rows are unstamped (before TR14) or carry the earlier build's stamp.
+[['unstamped (written before TR14)', j => j + ' | by its trigger'],
+ ['stamped with an earlier build', j => j + ' | by its trigger | build 0000aaaa']].forEach(([what, det]) => {
+  world();
+  logAt(36 * 24 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'build 0000aaaa | the earlier paste');
+  CLOCK.forEach(j => logAt(35 * 24 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', det(j)));
+  genuine('dailyChecks');                                                     // the first run after the re-paste
+  let hc14 = health();
+  ok(!/^BLOCKER/.test(h3()) && blockerLines(hc14).length === 0,
+     what + ': right after the re-paste, no false BLOCKER on HOME or in the health check: ' + h3().slice(0, 60));
+  // 25 days on, the weekly jobs run, then dailyChecks (which refreshes HOME).
+  advance(25 * 24 * HOUR); CLOCK.slice(1, 5).forEach(j => genuine(j)); genuine('dailyChecks');
+  hc14 = health();
+  ok(!/^BLOCKER/.test(h3()) && blockerLines(hc14).length === 0,
+     what + ': 25 days on, monthlySnapshot is still inside 744 + 48 h of this build\'s start: no BLOCKER');
+  advance(9 * 24 * HOUR); CLOCK.slice(1, 5).forEach(j => genuine(j)); genuine('dailyChecks');   // 34 days, no monthly run in this build
+  ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(monthlySnapshot\)/.test(h3()) && blockerLines(health()).length === 1,
+     what + ': 34 days on with no monthly run in this build, it is overdue (the earlier rows did not hide it): ' + h3().slice(0, 120));
+});
+world();
+startAt(40 * HOUR);
+logAt(20 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger | build 0000aaaa');
+homeStatusLineV20_8_();
+ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\)/.test(h3()),
+   'a completion row of another build after this build\'s start does not count either');
+doneAt(20 * HOUR, 'dailyChecks');
+homeStatusLineV20_8_();
+ok(!/^BLOCKER/.test(h3()), 'one of this build counts');
 
 F.done();
