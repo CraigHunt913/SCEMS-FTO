@@ -2771,6 +2771,46 @@ async function main() {
       check('demo-makes-no-external-requests', ext.length === 0, ext.slice(0, 5).join(' '));
       await ctx.close();
     }
+    // Joint review PJ36 (RVW-1-TZ-CHIPS). The demo seeds its workbook in the browser and its sandbox clock is a fixed
+    // instant, so what the Medical Director sees must not depend on the viewer's time zone: the same summary line and
+    // the same Theo Marsh and Jamie Rivers chips in UTC (where this walkthrough runs) and in Eastern time (the portal's
+    // own zone), with one decision overdue and one due at the sandbox clock.
+    const mdIn = {};
+    for (const tz of ['UTC', 'America/New_York']) {
+      CUR = { device: 'desktop', role: 'demo-medical', step: 'demo-time-zone' };
+      const ctx = await browser.newContext(Object.assign({}, DEV.desktop, { timezoneId: tz }));
+      const p = await ctx.newPage();
+      p.on('dialog', d => d.accept());
+      await p.goto('file://' + DEMO);
+      await p.frameLocator('#stg-app').locator('#view .hero').first().waitFor({ timeout: 20000 });
+      const settled = () => p.waitForFunction(() => { const d = document.getElementById('stg-app').contentDocument;
+        const v = d && d.getElementById('view'); return v && !/Opening\u2026|Loading Field Training|Starting\u2026/.test(v.innerText)
+          && document.documentElement.getAttribute('data-stg-inflight') === '0'; }, null, { timeout: 20000 });
+      await p.click('#stg-more summary');
+      await p.selectOption('#stg-clock', 'sandbox');
+      await p.waitForTimeout(300);
+      await settled();
+      await p.selectOption('#stg-role', ID.medical);
+      await p.waitForTimeout(300);
+      await settled();
+      const v = p.frameLocator('#stg-app').locator('#view');
+      await v.locator('.card', { hasText: 'Theo Marsh' }).locator('.hd .chip', { hasText: /due/i }).first().waitFor({ timeout: 20000 });
+      const flat = s => String(s).replace(/\s+/g, ' ').trim();
+      const chip = async who => flat(await v.locator('.card', { hasText: who }).locator('.hd .chip', { hasText: /due/i }).first().innerText());
+      mdIn[tz] = { summary: flat(await v.locator('.hero .sub').first().innerText()), theo: await chip('Theo Marsh'),
+                   jamie: await chip('Jamie Rivers') };
+      const file = name('md-' + tz.replace(/\W+/g, '-').toLowerCase());
+      await p.screenshot({ path: file });
+      report.screenshots.push(file);
+      await ctx.close();
+    }
+    CUR = { device: 'desktop', role: 'demo-medical', step: 'demo-time-zone' };
+    check('demo-md-chips-same-in-every-time-zone',
+          JSON.stringify(mdIn.UTC) === JSON.stringify(mdIn['America/New_York']), JSON.stringify(mdIn));
+    const et = mdIn['America/New_York'];
+    check('demo-md-one-overdue-one-due-in-eastern-time',
+          / \u00b7 1 overdue$/i.test(et.summary) && /^overdue \u00b7 \d+ h past due$/i.test(et.theo) && /^due \u00b7 \d+ h left$/i.test(et.jamie),
+          JSON.stringify(et));
   } else {
     note('dist/scems-staging-demo.html not built; run node staging/build-demo.js first');
   }

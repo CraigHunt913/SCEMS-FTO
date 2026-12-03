@@ -816,9 +816,9 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
      out.slice(0, 120) + ')');
 
   // 5. The queue moves after the portal writes the row and before it reads it back (a skills submission adds an
-  //    OPEN request for Abe Synthetic, which the tracker's sort puts at row 6, above Ben Early): the read-back of
-  //    row 6 does not show the request, so the answer does not claim the queue was closed, and no other row is
-  //    written to put it right.
+  //    OPEN request for Abe Synthetic, which the tracker's sort puts at row 6, above Ben Early). Joint review PJ34
+  //    (RVPJ31-5): the request is found again by its REQUEST ID to decide whether it was closed, so the answer says
+  //    the queue was closed, which it was (QR-1, now row 7), and no other row is written.
   twoRows(true);
   as('chief@example.invalid');
   let g5 = null;
@@ -830,11 +830,13 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
   };
   out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
   delete global.SpreadsheetApp.flush;
-  ok(!/queue closed/.test(out) && /NOT closed/.test(out) && /read back/.test(out) &&
+  ok(out === 'Accepted on the tracker: queue closed, permanent sign-off log written, matrix SIGNED OFF.' &&
+     JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Approve sign-off', 'chief@example.invalid', WHY, 'RECORDED']) &&
+     G()[HR + 2] === rowOf('Ben Early') &&
      JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'OPEN']) &&
      JSON.stringify(five(rowOf('Abe Synthetic'))) === JSON.stringify(['', '', '', 'OPEN']),
-     'PJ31 moved after the write: the read-back does not show the request where it was written, so the answer says the ' +
-     'queue row was not closed, and nothing else is written (' + out.slice(0, 300) + ')');
+     'PJ31 moved after the write (PJ34): QR-1 is found again on row 7 with the decision on it, so the answer says the ' +
+     'queue was closed, and nothing else is written (' + out.slice(0, 300) + ')');
 
   // 6. Control: the normal path is unchanged (one OPEN row, nothing moves).
   world(PORTAL.MODE_LIVE);
@@ -846,6 +848,179 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
      r6[ci('DECISION DATE')] instanceof Date && r6[ci('EXPIRATION')] === '' && log21().length === 1 &&
      rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
      'PJ31 control: the normal path closes the row with the same five cells (EXPIRATION untouched) and the same answer (' + out + ')');
+
+  // Joint review PJ32 (RVPJ31-1, RVPJ31-2). What the not-closed answer asks of the Training Division. (a) The request's
+  // row is still OPEN: the decision cells as on the SD-P- row of 21, then RECORD STATUS, no RECORD tick, and for an
+  // Approve before the tracker's next matrix rebuild, whose queue sweep would otherwise cancel the row or mail a
+  // refusal. (b) The row was decided or cancelled meanwhile: 21 now also holds this decision, the Division decides which
+  // one stands, and nothing tells them to mark it RECORDED.
+  section('PJ32  The not-closed answer says what to enter, or that the request was decided or cancelled meanwhile');
+  const QT = PORTAL.TAB.QUEUE, ST = PORTAL.TAB.SIGNOFF;
+  const sdp = () => { const h = BOOKS['PROD-BOOK'].sheets[ST].g[HR - 1]; return String((log21()[0] || [])[h.indexOf('DECISION ID')]); };
+  const after21 = fn => { appendSignoffLogV1_ = function () { const o = realAppend.apply(this, arguments); fn(); return o; }; };
+  // (a) Approve, no REQUEST ID, the sort of case 2: the request's row (now row 5) is still OPEN with a blank DECISION.
+  twoRows(false);
+  as('chief@example.invalid');
+  tracker('sort');
+  out = run(() => approveSignoffV1(6, WHY, '', BEN6_NOID));
+  let id32 = sdp();
+  ok(/^SD-P-\d+$/.test(id32) && out === 'Accepted on the tracker: permanent sign-off log written (' + id32 + '), but queue row ' +
+     'NOT closed, matrix SIGNED OFF. The queue row was not closed: row 6 no longer holds that trainee and skill (the queue has ' +
+     'moved). Do not decide it again. The Training Division should check the OPEN row of this trainee and skill (row 6 when it ' +
+     'was read) on ' + QT + '. While its row is OPEN, set DECISION there to Approve sign-off, and DECIDED BY, DECISION DATE and ' +
+     'the reason to match ' + id32 + ' on ' + ST + ', then set RECORD STATUS to RECORDED. Do not tick RECORD. Do this before the ' +
+     'tracker\'s next matrix rebuild, which may otherwise mark the row CANCELLED : CRITERIA CHANGED or send a \'queue sweep ' +
+     'refused\' alert.',
+     'PJ32 (a) approve, row still OPEN: the answer says what to enter, not to tick RECORD, and to do it before the next matrix ' +
+     'rebuild (' + out + ')');
+  // (a) The same on the return path: RETURNED, and no matrix-rebuild sentence (the skill is not signed off).
+  twoRows(false);
+  as('chief@example.invalid');
+  tracker('sort');
+  out = run(() => returnSignoffV1(6, WHY, '', BEN6_NOID));
+  id32 = sdp();
+  ok(/^SD-P-\d+$/.test(id32) && /^Returned on the tracker: sign-off log written \(SD-P-\d+\), but queue NOT marked RETURNED/.test(out) &&
+     out.endsWith(' The queue row was not closed: row 6 no longer holds that trainee and skill (the queue has moved). Do not ' +
+     'decide it again. The Training Division should check the OPEN row of this trainee and skill (row 6 when it was read) on ' +
+     QT + '. While its row is OPEN, set DECISION there to Return for more evidence, and DECIDED BY, DECISION DATE and the ' +
+     'reason to match ' + id32 + ' on ' + ST + ', then set RECORD STATUS to RETURNED. Do not tick RECORD.'),
+     'PJ32 (a) return, row still OPEN: the same instruction with RETURNED, and no matrix-rebuild sentence (' + out + ')');
+  // (b) The request's row is cancelled after the 21 append (the reviewer's C1).
+  twoRows(true);
+  as('chief@example.invalid');
+  after21(() => { rowOf('Ben Early')[ci('RECORD STATUS')] = 'CANCELLED : CRITERIA CHANGED'; });
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  id32 = sdp();
+  ok(out === 'Accepted on the tracker: permanent sign-off log written (' + id32 + '), but queue row NOT closed, matrix SIGNED ' +
+     'OFF. The queue row was not closed: row 6 is no longer OPEN with a blank DECISION (CANCELLED : CRITERIA CHANGED). Do not ' +
+     'decide it again. Request QR-1 was decided or cancelled on ' + QT + ' meanwhile, so ' + ST + ' now also holds this decision (' +
+     id32 + '). The Training Division should check request QR-1 (row 6 when it was read) on ' + QT + ' and decide which one ' +
+     'stands.' && JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['', '', '', 'CANCELLED : CRITERIA CHANGED']),
+     'PJ32 (b) cancelled meanwhile: the answer says so and that the Division decides which one stands; the row is left as it is (' +
+     out + ')');
+  // (b) Another decider returns the request in the tracker after the 21 append (the reviewer's C2).
+  twoRows(true);
+  as('chief@example.invalid');
+  after21(() => { const b = rowOf('Ben Early'); b[ci('DECISION')] = 'Return for more evidence'; b[ci('DECIDED BY')] = OTHER;
+    b[ci('Reason for the decision')] = OTHER_WHY; b[ci('RECORD STATUS')] = 'RETURNED'; });
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  id32 = sdp();
+  ok(out === 'Accepted on the tracker: permanent sign-off log written (' + id32 + '), but queue row NOT closed, matrix SIGNED ' +
+     'OFF. The queue row was not closed: row 6 is no longer OPEN with a blank DECISION (RETURNED, DECISION Return for more ' +
+     'evidence). Do not decide it again. Request QR-1 was decided or cancelled on ' + QT + ' meanwhile, so ' + ST + ' now also ' +
+     'holds this decision (' + id32 + '). The Training Division should check request QR-1 (row 6 when it was read) on ' + QT +
+     ' and decide which one stands.' && !/RECORD STATUS to|mark the request|RECORDED there/.test(out) &&
+     JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Return for more evidence', OTHER, OTHER_WHY, 'RETURNED']),
+     'PJ32 (b) returned by another decider meanwhile: no instruction to mark it RECORDED over that decision (' + out + ')');
+  untrack();
+
+  // Joint review PJ33 (RVPJ31-3). A REQUEST ID already on two rows when the portal first reads the queue (a hand
+  // copy; the reviewer's D1: row 5 another trainee, row 6 Ben Early, both OPEN with QR-1) is refused before anything
+  // is written, in the tracker's words (round 6 TR36, queueRequestDuplicateV20_8_), on both paths.
+  section('PJ33  A REQUEST ID on two rows is refused before the permanent log is written');
+  for (const [label, call] of [['approve', () => approveSignoffV1(6, WHY, 'QR-1', BEN6)], ['return', () => returnSignoffV1(6, WHY, 'QR-1', BEN6)]]) {
+    twoRows(true);
+    const g33 = G();
+    g33[HR][ci('REQUEST ID')] = 'QR-1'; g33[HR][ci('DECISION')] = ''; g33[HR][ci('DECIDED BY')] = ''; g33[HR][ci('Reason for the decision')] = '';
+    const rows33 = JSON.stringify(g33.slice(HR, HR + 2));
+    as('chief@example.invalid');
+    out = run(call);
+    ok(out === 'THREW REQUEST ID QR-1 is on two rows of ' + QT + ' (rows 5, 6); nothing recorded. Fix the duplicate there first.' &&
+       log21().length === 0 && JSON.stringify(G().slice(HR, HR + 2)) === rows33 &&
+       !rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
+       'PJ33 ' + label + ', QR-1 on rows 5 and 6: refused in the tracker\'s words, nothing on 21, both rows as they were, no ' +
+       'SIGN-OFF RECORDED audit (' + out.slice(0, 160) + ', 21 rows ' + log21().length + ')');
+  }
+
+  // Joint review PJ34 (RVPJ31-5; the reviewer's W1). The tracker sorts 20 between the re-find's fresh read and the
+  // write: QR-0 (row 5) was just recorded by its decider, and the sort puts Ben Early's OPEN QR-1 on row 5, so the
+  // cells land on row 6, now QR-0's. Found again by its REQUEST ID, QR-1 is still OPEN, so the answer says the queue
+  // row was not closed; the read-back of row 6 is used only to name the request that row now holds.
+  section('PJ34  Whether the request was closed is decided by finding it again by its REQUEST ID');
+  {
+    twoRows(true);
+    const g34 = G();
+    g34[HR][ci('RECORD STATUS')] = 'RECORDED';
+    as('chief@example.invalid');
+    const realUnc = readTabUncachedV1_;
+    readTabUncachedV1_ = function (name) {
+      const o = realUnc.apply(this, arguments);
+      if (name === QT && log21().length) { readTabUncachedV1_ = realUnc; const x = g34[HR]; g34[HR] = g34[HR + 1]; g34[HR + 1] = x; }
+      return o;
+    };
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    readTabUncachedV1_ = realUnc;
+    ok(/NOT closed/.test(out) && !/queue closed/.test(out) &&
+       out.includes(' The queue row was not closed: it was written to row 6, but read back request QR-1 (row 5) does not show ' +
+       'this decision (the queue may have moved as it was written). ') &&
+       out.includes(' The Training Division should check request QR-1 and row 6 (written; it now holds request QR-0) on ' + QT + '.') &&
+       G()[HR] === rowOf('Ben Early') && JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['', '', '', 'OPEN']),
+       'PJ34 sort between the re-find and the write: QR-1, found again on row 5, is still OPEN, so the answer says the queue ' +
+       'row was not closed and names QR-0 as the request row 6 now holds (' + out.slice(0, 600) + ')');
+  }
+
+  // Joint review PJ35 (RVPJ31-4). The SIGN-OFF RECORDED audit detail says what happened on 20: nothing written to it,
+  // written to a row whose read-back shows another REQUEST ID (the reviewer's W1), or closed on the row the request
+  // was found on. It used to read 'row 6 | QR-1 | queue row NOT closed' both when nothing was written and when another
+  // request's row was.
+  section('PJ35  The sign-off audit detail says whether 20 was written, and on which row the request was closed');
+  {
+    const detail = () => String((rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).filter(r => r[1] === 'SIGN-OFF RECORDED').pop() || [])[3]);
+    const realUnc = readTabUncachedV1_;
+    // Nothing written: the request is cancelled after the 21 append.
+    twoRows(true);
+    as('chief@example.invalid');
+    after21(() => { rowOf('Ben Early')[ci('RECORD STATUS')] = 'CANCELLED : CRITERIA CHANGED'; });
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    let d35 = detail();
+    ok(d35 === 'Approve sign-off | ' + sdp() + ' | row 6 | QR-1 | queue row NOT closed: nothing written to ' + QT +
+       ' | identity ACTIVE | ' + WHY,
+       'PJ35 nothing written to 20: the audit detail says so (' + d35 + ')');
+    // Written to row 6, which reads back as QR-0's (the W1 sort between the re-find and the write).
+    twoRows(true);
+    const g35 = G();
+    g35[HR][ci('RECORD STATUS')] = 'RECORDED';
+    as('chief@example.invalid');
+    readTabUncachedV1_ = function (name) {
+      const o = realUnc.apply(this, arguments);
+      if (name === QT && log21().length) { readTabUncachedV1_ = realUnc; const x = g35[HR]; g35[HR] = g35[HR + 1]; g35[HR + 1] = x; }
+      return o;
+    };
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    readTabUncachedV1_ = realUnc;
+    d35 = detail();
+    ok(d35 === 'Approve sign-off | ' + sdp() + ' | row 6 | QR-1 | queue row NOT closed: written to row 6, read back shows ' +
+       'QR-0 there | identity ACTIVE | ' + WHY,
+       'PJ35 written to another request\'s row: the audit detail names the row and the REQUEST ID read back there (' + d35 + ')');
+    // Closed on row 7: written on row 6, then moved down by a new OPEN request sorted in above it (case 5).
+    twoRows(true);
+    as('chief@example.invalid');
+    let moved35 = false;
+    global.SpreadsheetApp.flush = () => {
+      if (moved35) return; moved35 = true;
+      const abe = G()[HR].slice(); abe[1] = 'Abe Synthetic'; abe[ci('REQUEST ID')] = 'QR-3';
+      abe[ci('DECISION')] = ''; abe[ci('DECIDED BY')] = ''; abe[ci('Reason for the decision')] = ''; abe[ci('RECORD STATUS')] = 'OPEN';
+      G().splice(HR + 1, 0, abe);
+    };
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    delete global.SpreadsheetApp.flush;
+    d35 = detail();
+    ok(d35 === 'Approve sign-off | ' + sdp() + ' | row 6 | QR-1 | queue closed on row 7 | identity ACTIVE | ' + WHY,
+       'PJ35 closed after the queue moved: the audit detail names the row the request was closed on (' + d35 + ')');
+    // The normal path, approve and return, with and without a REQUEST ID.
+    for (const [label, call, want] of [
+      ['approve', () => approveSignoffV1(5, WHY, 'QR-1', BEN), 'Approve sign-off | ID | row 5 | QR-1 | queue closed on row 5'],
+      ['return', () => returnSignoffV1(5, WHY, 'QR-1', BEN), 'Return for more evidence | ID | row 5 | QR-1 | queue closed on row 5'],
+      ['no REQUEST ID', () => approveSignoffV1(5, WHY, '', Object.assign({}, BEN, { requestId: '' })), 'Approve sign-off | ID | row 5 | queue closed on row 5']]) {
+      world(PORTAL.MODE_LIVE);
+      if (label === 'no REQUEST ID') G()[HR][ci('REQUEST ID')] = '';
+      as('chief@example.invalid');
+      out = run(call);
+      d35 = detail();
+      ok(d35 === want.replace('ID', sdp()) + ' | identity ACTIVE | ' + WHY,
+         'PJ35 normal path, ' + label + ': the audit detail says the queue was closed and on which row (' + d35 + ')');
+    }
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

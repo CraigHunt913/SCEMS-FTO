@@ -178,8 +178,9 @@ Under **Staging controls** in the bar:
 
 - **Portal mode**: sets `PORTAL_MODE` on the synthetic book to STAGING, LIVE or PRODUCTION, so you can see the
   LIVE and read-only screens without any real data;
-- **Clock**: the real clock, or the sandbox's own date (2026-08-19 10:00 ET). The setUpStaging data is dated
-  August 2026, so with the real clock everyone reads "100+ days ago";
+- **Clock**: the real clock, or the sandbox's own date (2026-08-19 14:00 ET). The setUpStaging data is dated
+  August 2026, so with the real clock everyone reads "100+ days ago". The sandbox clock runs on from the moment it
+  is set (Reset sandbox sets it again), so hours left count down;
 - **Latency**: how long each `google.script.run` call takes to come back (0 to 4 s), for testing loading states and
   double taps;
 - **Fail next call**: the next server call fails before it runs (nothing written), for testing error handling;
@@ -262,7 +263,10 @@ walkthrough.js          Playwright walk of every role on three devices.
   runtime prefixes it ("Error: …") is unverified.
 - `Date`-in-return → `null` follows Google's documented restriction on legal return types and widely reported
   behaviour; it has not been re-checked against the live runtime from here.
-- The demo runs in the **browser's** time zone; the server and the walkthrough use `America/New_York`.
+- The demo runs in the **browser's** time zone; the server and the walkthrough use `America/New_York`. The seed
+  dates each item at noon Eastern and the sandbox clock is a fixed instant, so the Medical Director's summary and
+  hours-left chips read the same in any zone (the walkthrough compares UTC and Eastern time); other local-time
+  sums in the portal code, such as the start of today, still follow the browser's zone.
 - The demo removes the page's Google Fonts `<link>` tags (system fonts are used instead); the server serves
   the page byte-for-byte and the walkthrough blocks and records the font request.
 - Google's own chrome around a web app (the "created by another user" banner, account chooser, OAuth consent)
