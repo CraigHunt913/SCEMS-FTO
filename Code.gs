@@ -2093,6 +2093,18 @@ function resolveFtoV20_1_(name) {
  *  Authorization : verified email → roles
  * ---------------------------------------------------------------- */
 
+/** v20.8 (D1). True when a 90 PERSON REGISTRY ROLE title names the Training
+ *  Division: 'Division Chief of Training' (the title the migration writes for
+ *  CONFIG.TCO_EMAIL) or 'Training Division', compared after trimming,
+ *  collapsing spaces and ignoring case. 'Medical Director', 'Chief',
+ *  'Assistant Chief', 'Leader' and any other title are not. */
+function registryTitleIsDivisionV20_8_(title) {
+  var t = String(title == null ? '' : title).replace(/[​-‍﻿]/g, '')
+    .replace(/[\s ]+/g, ' ').trim().toLowerCase();
+  if (!t) return false;
+  return t === String(DUAL_ROLE_TRAINING_V19).toLowerCase() || t === 'training division';
+}
+
 /** Maps a VERIFIED email address to roles. The allowlist is the person
  *  registry's EMAIL column plus the configured leadership addresses.
  *  A typed name is never an identity; only this function grants roles. */
@@ -2135,7 +2147,13 @@ function resolveAuthorizedActorV20_1_(email) {
     out.person = reg.byEmail[e];
     if (out.person.type === 'FTO' && out.person.active) out.roles.push('FTO');
     if (out.person.type === 'TRAINEE' && out.person.active) out.roles.push('TRAINEE');
-    if (out.person.role && /chief|director|leader/i.test(out.person.role)) {
+    // v20.8 (D1, R2): only an active row titled for the Training Division adds
+    // TRAINING_DIVISION, and never to someone CONFIG already names Medical
+    // Director or Chief / Assistant Chief. It used to be any title containing
+    // chief|director|leader, which handed the Medical Director and both Chiefs
+    // ADVANCE, CLOSE, CHANGE DELIVERY MODE and RUN BACKUP.
+    if (out.person.active && registryTitleIsDivisionV20_8_(out.person.role) &&
+        out.roles.indexOf('MEDICAL_DIRECTOR') < 0 && out.roles.indexOf('COMMAND') < 0) {
       if (out.roles.indexOf('TRAINING_DIVISION') < 0) out.roles.push('TRAINING_DIVISION');
     }
   }
