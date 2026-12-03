@@ -24,6 +24,14 @@
 //     its interval plus a margin (counted from the liveness start row the
 //     HOME status line writes once);
 //   - refusals appear in the health check as INFO only.
+// TR13 (round 3): the liveness start row is written once per build
+// ('build <SCEMS_BUILD> | ...') by the first execution of the new Code.gs:
+// any scheduled-job call (run or refused), onOpen, the health check, the
+// skill matrix rebuild preview or the HOME line. Only this build's start row
+// counts. A refused call whose triggerUid matches no trigger of this project
+// is a WARN naming when the liveness BLOCKER falls due, never a BLOCKER. A
+// refusal that writes its 18 row refreshes HOME, and so does opening the
+// spreadsheet (each at most once every 10 minutes).
 // Synthetic people only (@example.invalid). No mail is sent by any of it.
 //   node test/tracker-clock-refusal.test.js
 process.env.TZ = 'America/New_York';
@@ -50,6 +58,8 @@ const refusalRows = () => LOG().filter(r => r[2] === 'CLOCK JOB CALL REFUSED');
 const doneRows = () => LOG().filter(r => r[2] === 'SCHEDULED JOB COMPLETED');
 const startRows = () => LOG().filter(r => r[2] === 'SCHEDULED JOB LIVENESS STARTED');
 const logAt = (msAgo, sev, ev, detail) => S.SHEETS[TAB.LOG].g.push([new Date(Date.now() - msAgo), sev, ev, detail, '(unknown)']);
+// TR13: only the current build's start row counts, so a synthetic start row carries the build stamp.
+const startAt = (msAgo, note) => logAt(msAgo, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', livenessBuildStampV20_8_() + ' | ' + (note || 'synthetic'));
 const asClock = () => { S.ACTIVE = ''; S.EFFECTIVE = OWNER; S.UI = false; };          // a time-driven run
 const asVisitor = () => { S.ACTIVE = VISITOR; S.EFFECTIVE = OWNER; S.UI = false; };   // google.script.run from the web app
 const asOwner = () => { S.ACTIVE = OWNER; S.EFFECTIVE = OWNER; S.UI = false; };       // the owner in the script editor
@@ -74,6 +84,7 @@ function world() {
 }
 const genuine = job => eval(job)({ triggerUid: uidOf(job), authMode: 'FULL' });
 const h3 = () => String((S.SHEETS.HOME.g[2] || [])[7] || '');
+const setH3 = v => { (S.SHEETS.HOME.g[2] = S.SHEETS.HOME.g[2] || [])[7] = v; };
 const health = () => { const who = [S.ACTIVE, S.EFFECTIVE, S.UI]; asOwner(); const t = healthCheckV20_2(); [S.ACTIVE, S.EFFECTIVE, S.UI] = who; return t; };
 const blockerLines = t => t.split('\n').filter(l => /^BLOCKER/.test(l) && !/TEST MODE/.test(l));
 
@@ -160,7 +171,7 @@ ok(hc.split('\n').some(l => /^INFO  1 call\(s\) to scheduled jobs were refused i
    'the refusal is listed as INFO, with its count');
 // A job that never ran.
 world();
-logAt(72 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'synthetic start, three days ago');
+startAt(72 * HOUR, 'synthetic start, three days ago');
 homeStatusLineV20_8_();
 hc = health();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\) : /.test(h3()) && /DELIVERY : TEST MODE/.test(h3()),
@@ -169,7 +180,7 @@ ok(blockerLines(hc).length === 1 && /Scheduled job dailyChecks has not completed
    'and the health check has one BLOCKER for it (the weekly and monthly jobs are still inside their windows)');
 // Last completion 31 h ago, then 20 h ago.
 world();
-logAt(72 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'synthetic');
+startAt(72 * HOUR);
 logAt(31 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger');
 homeStatusLineV20_8_();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\)/.test(h3()), 'last completed by its trigger 31 hours ago: BLOCKER');
@@ -178,20 +189,20 @@ homeStatusLineV20_8_();
 ok(!/^BLOCKER/.test(h3()) && blockerLines(health()).length === 0, 'last completed by its trigger 20 hours ago: no BLOCKER');
 // Only a run by hand.
 world();
-logAt(72 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'synthetic');
+startAt(72 * HOUR);
 logAt(2 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | run by hand, not by its trigger (not counted for liveness)');
 homeStatusLineV20_8_();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\)/.test(h3()), 'a run by hand 2 hours ago does not count: still a BLOCKER');
 // The weekly jobs, 10 days after the start.
 world();
-logAt(240 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'synthetic');
+startAt(240 * HOUR);
 logAt(1 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger');
 homeStatusLineV20_8_();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(systemHeartbeat, weeklyRollup, traineeStatusCards, supervisorDigest\)/.test(h3()),
    'ten days on, the four weekly jobs that never completed are overdue; dailyChecks and monthlySnapshot are not: ' + h3().slice(0, 110));
 // Many refusals, every job healthy.
 world();
-logAt(240 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'synthetic');
+startAt(240 * HOUR);
 CLOCK.forEach(j => logAt(2 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', j + ' | by its trigger'));
 asVisitor();
 for (let i = 0; i < 30; i++) CLOCK.forEach(j => eval(j)({ triggerUid: 'forged-' + i }));
@@ -202,15 +213,144 @@ ok(ACC().filter(r => r[accCol('AUTHORIZED')] === 'NO').length === 180 && !/^BLOC
    '180 refused calls to all six jobs, every job completing: no BLOCKER on HOME or in the health check');
 ok(hc.split('\n').some(l => /^INFO  180 call\(s\) to scheduled jobs were refused/.test(l)), 'the health check lists the 180 refusals as INFO');
 // A fresh book: the start row, once; the health check stays read-only.
+// TR13 (round 3, declared): the health check now writes this build's one start
+// row when nothing has; it still reports no BLOCKER and nothing else changes.
 world();
 const before = LOG().length;
 const hcFresh = health();
-ok(LOG().length === before && blockerLines(hcFresh).length === 0 &&
-   hcFresh.split('\n').some(l => /^INFO  Scheduled-job liveness has not started yet/.test(l)),
-   'a book with no completion row: the read-only health check writes nothing and reports no BLOCKER (INFO: not started)');
+ok(LOG().length === before + 1 && startRows().length === 1 && blockerLines(hcFresh).length === 0 &&
+   !hcFresh.split('\n').some(l => /^INFO  Scheduled-job liveness has not started/.test(l)),
+   'a book with no completion row: the health check writes only this build\'s start row and reports no BLOCKER');
 homeStatusLineV20_8_(); homeStatusLineV20_8_();
 ok(startRows().length === 1 && !/^BLOCKER/.test(h3()),
-   'the HOME status line writes the liveness start row once, and no BLOCKER before any job had its chance');
+   'the HOME status line writes no second start row, and no BLOCKER before any job had its chance');
+ok(S.SENT.length === 0, 'none of this sends mail');
+
+// ---------------------------------------------------------------- //
+section('TR13 liveness starts at the first execution of the new build, one start row per build');
+// ---------------------------------------------------------------- //
+const stamp = livenessBuildStampV20_8_();
+ok(/^build [0-9a-f]{8}$/.test(stamp) && stamp === 'build ' + SCEMS_BUILD, 'the stamp is the SCEMS_BUILD of this Code.gs: ' + stamp);
+const curStarts = () => startRows().filter(r => String(r[3]).split(' | ')[0] === stamp);
+const startText = () => String((curStarts()[0] || [])[3] || '');
+/** Time passes: every 18 and 93 timestamp moves back by ms, and the 10-minute windows expire. */
+const advance = ms => {
+  S.SHEETS[TAB.LOG].g.forEach((r, i) => { if (i >= 4 && r && r[0] instanceof Date) r[0] = new Date(r[0].getTime() - ms); });
+  S.SHEETS[TAB.ACCESS].g.forEach((r, i) => { const c = accCol('TIMESTAMP'); if (i >= 4 && r && r[c] instanceof Date) r[c] = new Date(r[c].getTime() - ms); });
+  CACHE = {};
+};
+/** A scheduled run whose triggerUid the check does not find: how a genuine run refused after a paste looks. */
+const refusedRun = job => { asClock(); return eval(job)({ triggerUid: 'uid-not-found', authMode: 'FULL' }); };
+const evidence = (t, job) => t.split('\n').filter(l => /^WARN/.test(l) && l.indexOf('Scheduled job ' + job + ': a call whose triggerUid matches no trigger') >= 0);
+const homeBlocker = () => /^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks/.test(h3());
+const healthBlocker = (t, job) => blockerLines(t).some(l => l.indexOf('Scheduled job ' + job + ' has not completed from its own trigger') >= 0);
+
+// Each kind of execution arms it, once.
+[['a refused scheduled run', () => refusedRun('dailyChecks'), /\(a call to dailyChecks\)/],
+ ['a forged web call', () => { asVisitor(); weeklyRollup({ triggerUid: 'forged' }); }, /\(a call to weeklyRollup\)/],
+ ['a genuine run', () => genuine('monthlySnapshot'), /\(a call to monthlySnapshot\)/],
+ ['onOpen', () => onOpen({}), /\(the spreadsheet was opened\)/],
+ ['the health check', () => health(), /\(the health check\)/],
+ ['the skill matrix rebuild preview', () => { asOwner(); previewSkillMatrixRebuildV20_8(); }, /\(the skill matrix rebuild preview\)/],
+ ['the HOME status line', () => homeStatusLineV20_8_(), /\(the HOME status line\)/]].forEach(([what, run, src]) => {
+  world();
+  run();
+  ok(curStarts().length === 1 && startRows().length === 1 && src.test(startText()) && (curStarts()[0] || [])[1] === 'INFO' &&
+     /Liveness counts from here: each scheduled job must complete from its own trigger within its interval plus a margin \(dailyChecks 24\+6 h/.test(startText()),
+     what + ' writes this build\'s start row (stamped, naming what ran first): ' + startText().slice(0, 60));
+});
+world();
+CLOCK.forEach(j => refusedRun(j)); onOpen({}); health(); asOwner(); previewSkillMatrixRebuildV20_8(); homeStatusLineV20_8_(); genuine('dailyChecks');
+ok(startRows().length === 1 && S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === stamp,
+   'all of them together: still one start row for the build (the script property records it)');
+delete S.PROPS.SCEMS_LIVENESS_STARTED_BUILD;
+refusedRun('weeklyRollup'); health();
+ok(startRows().length === 1, 'with the property lost, the row on 18 SYSTEM LOG is found and none is added');
+// A start row of an earlier build does not count, nor does an unstamped one.
+world();
+logAt(400 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'build 0000aaaa | an earlier paste');
+logAt(300 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'No scheduled job has a completion row yet. (written before TR13)');
+homeStatusLineV20_8_();
+let hc13 = health();
+ok(curStarts().length === 1 && startRows().length === 3 && !/^BLOCKER/.test(h3()) && blockerLines(hc13).length === 0,
+   'start rows of an earlier build (or unstamped) do not count: this build starts its own window, no false BLOCKER');
+
+// The reviewer's scenario, strictly: paste, nothing runs until the first scheduled run, every scheduled run is
+// refused, no form, no menu.
+world();
+refusedRun('dailyChecks');                                                    // T1: the first refused run (07:00)
+hc13 = health();
+ok(curStarts().length === 1 && /\(a call to dailyChecks\)/.test(startText()) && blockerLines(hc13).length === 0 && !homeBlocker(),
+   'T1, the first refused run: liveness starts there; no BLOCKER yet (the job has had one chance)');
+ok(evidence(hc13, 'dailyChecks').length === 1 && /If that call was its scheduled run, the job is not running/.test(evidence(hc13, 'dailyChecks')[0]) &&
+   /so the BLOCKER comes from liveness: from \d{4}-\d{2}-\d{2}/.test(evidence(hc13, 'dailyChecks')[0]),
+   'the health check has a WARN: the refusal is evidence the job is not completing, and it names when the BLOCKER falls due');
+ok(/A refused call did not run its job\. Whether the scheduled runs complete is shown by the liveness check/.test(hc13) &&
+   !/do not stop the scheduled runs/.test(hc13),
+   'the INFO on refusals says a refused call did not run, and that liveness shows whether the runs complete');
+ok(/The job did not run for this call\. Whether its scheduled runs complete is shown by the liveness check/.test(refusalRows()[0][3]) &&
+   !/its scheduled runs are not affected/.test(refusalRows()[0][3]),
+   'and so does the 18 SYSTEM LOG refusal row');
+advance(24 * HOUR); refusedRun('dailyChecks');                               // T1 + 24 h
+ok(blockerLines(health()).length === 0 && !homeBlocker() && /^DELIVERY : TEST MODE/.test(h3()),
+   'T1 + 24 h, refused again: still inside 24 + 6 h, no BLOCKER (the refusal refreshed HOME)');
+advance(6 * HOUR + 60000);                                                    // T1 + 30 h + 1 min
+hc13 = health();
+ok(healthBlocker(hc13, 'dailyChecks') && /no completion since liveness started/.test(blockerLines(hc13)[0]),
+   'T1 + 30 h + 1 min: the health check has the dailyChecks BLOCKER (interval plus margin of the first refused run)');
+onOpen({});
+ok(homeBlocker(), 'and anyone who opens the spreadsheet (no menu, no form) sees it on HOME: ' + h3().slice(0, 60));
+// Strictly with nobody opening it: the cell changes at the next execution, the refused run at T1 + 48 h.
+world();
+refusedRun('dailyChecks'); advance(24 * HOUR); refusedRun('dailyChecks'); advance(24 * HOUR);
+ok(!homeBlocker(), 'with nobody opening it, HOME still shows the line written at T1 + 24 h');
+refusedRun('dailyChecks');
+ok(homeBlocker() && healthBlocker(health(), 'dailyChecks'),
+   'the refused run at T1 + 48 h refreshes HOME with the BLOCKER (no form, no menu, no open)');
+// The release flow: the spreadsheet is opened after the paste (no menu, no form), then every run is refused.
+world();
+onOpen({});                                                                   // T0, after the paste (14:00)
+advance(17 * HOUR); refusedRun('dailyChecks');                                // T1, 07:00 next day
+ok(!homeBlocker() && /\(the spreadsheet was opened\)/.test(startText()), 'opened after the paste: liveness starts at the open');
+advance(24 * HOUR); refusedRun('dailyChecks');                                // T1 + 24 h = T0 + 41 h
+ok(homeBlocker() && healthBlocker(health(), 'dailyChecks'),
+   'the second refused run, 24 h after the first, puts the BLOCKER on HOME and in the health check');
+advance(7 * 24 * HOUR); CLOCK.forEach(j => refusedRun(j));
+ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks, systemHeartbeat, weeklyRollup, traineeStatusCards, supervisorDigest\)/.test(h3()),
+   'a week on, every weekly job refused too: HOME names all five (monthlySnapshot is still inside 744 + 48 h)');
+
+// A forged call is never an instant BLOCKER, and a genuine run clears the WARN.
+world();
+asVisitor(); dailyChecks({ triggerUid: 'forged-x' });
+hc13 = health();
+ok(blockerLines(hc13).length === 0 && !homeBlocker() && evidence(hc13, 'dailyChecks').length === 1,
+   'a forged call with an unknown triggerUid: a WARN, no BLOCKER on HOME or in the health check');
+advance(60000); genuine('dailyChecks');
+hc13 = health();
+ok(evidence(hc13, 'dailyChecks').length === 0 && blockerLines(hc13).length === 0,
+   'the genuine run completes after it: the WARN is gone');
+asVisitor(); dailyChecks({});
+ok(evidence(health(), 'dailyChecks').length === 0, 'a call with no triggerUid (a web call) is not evidence');
+
+// The refused path refreshes HOME at most once per job every 10 minutes; so does onOpen.
+world();
+asVisitor(); dailyChecks({ triggerUid: 'f1' });
+setH3('MARK   |   LAST FORM RECEIVED : 12/01 9:00 AM');
+for (let i = 0; i < 4; i++) dailyChecks({ triggerUid: 'f' + (i + 2) });
+ok(h3() === 'MARK   |   LAST FORM RECEIVED : 12/01 9:00 AM', 'refusals inside the 10-minute window do not rewrite HOME');
+advance(11 * 60000); dailyChecks({ triggerUid: 'f9' });
+ok(/^DELIVERY : TEST MODE.*LAST FORM RECEIVED : 12\/01 9:00 AM$/.test(h3()),
+   'the next refusal after it does, keeping the last form time: ' + h3());
+onOpen({}); setH3('MARK2'); onOpen({});
+ok(h3() === 'MARK2', 'a second open within 10 minutes does not rewrite HOME');
+// onOpen is public, so a web visitor can call it: it writes the start row (once per build) and HOME H3, nothing else.
+world();
+const snapOthers = () => JSON.stringify(Object.keys(S.SHEETS).filter(n => n !== TAB.LOG && n !== 'HOME').sort().map(n => [n, S.SHEETS[n].g]));
+const others0 = snapOthers();
+asVisitor(); onOpen({});
+ok(snapOthers() === others0 && LOG().length === 1 && curStarts().length === 1 && /^DELIVERY : TEST MODE/.test(h3()) &&
+   JSON.stringify(Object.keys(S.PROPS)) === '["SCEMS_LIVENESS_STARTED_BUILD"]' && S.SENT.length === 0,
+   'onOpen from a web visitor: only this build\'s start row, the HOME line and the liveness property change');
 ok(S.SENT.length === 0, 'none of this sends mail');
 
 F.done();

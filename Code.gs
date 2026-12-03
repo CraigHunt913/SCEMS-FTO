@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 4ba78e1b
+ * Build 1ab1a1d7
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -935,8 +935,16 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  real trigger ran. 93 ACCESS LOG keeps one row per call (R2); 18 SYSTEM LOG
  *  keeps at most one row per job every 10 minutes, with a count
  *  (logClockCallRefusedV20_8_). Whether a job really runs is the liveness
- *  check (scheduledJobLivenessV20_8_). The triggerUid check is not relaxed. */
+ *  check (scheduledJobLivenessV20_8_). The triggerUid check is not relaxed.
+ *
+ *  v20.8 (Phase 3b TR13). Every call, whether it then runs or is refused,
+ *  first arms liveness for this build (armLivenessStartV20_8_): a refused
+ *  scheduled run is the first sign that the new Code.gs is live, so the
+ *  liveness clock starts there, not at the first HOME refresh. A refusal
+ *  that writes its 18 SYSTEM LOG row also refreshes the HOME status line, so
+ *  at most once per job every 10 minutes. */
 function clockTriggerOnlyV20_8_(handler, e) {
+  armLivenessStartV20_8_('a call to ' + handler);
   if (triggerEventIsGenuineV20_8_(handler, e)) return '';
   var g = editorOnlyGateV20_8_(handler);
   if (g.allowed) {
@@ -944,8 +952,12 @@ function clockTriggerOnlyV20_8_(handler, e) {
     return '';
   }
   var why = g.why + ' | ' + CLOCK_CALL_REFUSED_TAG_V20_8 + clockCallRefusalReasonV20_8_(handler, e);
-  logClockCallRefusedV20_8_(handler, why);
+  var wrote = logClockCallRefusedV20_8_(handler, why);
   accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, false, why);
+  // TR13 (d): the line is computed from 18 SYSTEM LOG alone (liveness, the
+  // stored delivery flag, the last form time it already shows), so a forged
+  // call cannot put words on it; the 10-minute de-dup bounds the writes.
+  if (wrote) { try { homeStatusLineV20_8_(); } catch (eH) {} }
   Logger.log(g.msg);
   return g.msg;
 }
@@ -954,6 +966,9 @@ function clockTriggerOnlyV20_8_(handler, e) {
 var CLOCK_CALL_REFUSED_V20_8 = 'CLOCK JOB CALL REFUSED';
 /** What the 93 ACCESS LOG DETAIL of such a refusal carries before its reason. */
 var CLOCK_CALL_REFUSED_TAG_V20_8 = 'clock call refused: ';
+/** The reason a genuine clock trigger would get if the triggerUid check
+ *  failed it after a paste (TR13: evidence, never a BLOCKER on its own). */
+var CLOCK_CALL_NO_TRIGGER_V20_8 = 'its triggerUid matches no trigger of this project';
 /** 18 SYSTEM LOG takes at most one refusal row per job in this window. */
 var CLOCK_CALL_REFUSED_WINDOW_MS_V20_8 = 10 * 60000;
 
@@ -973,7 +988,7 @@ function clockCallRefusalReasonV20_8_(handler, e) {
       }
     } catch (e2) {}
   }
-  return 'its triggerUid matches no trigger of this project';
+  return CLOCK_CALL_NO_TRIGGER_V20_8;
 }
 
 /** v20.8 (Phase 3b TR1). Writes a refused clock call to 18 SYSTEM LOG at most
@@ -1000,7 +1015,8 @@ function logClockCallRefusedV20_8_(job, detail) {
     systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
       (held ? held + ' more refused call(s) to ' + job + ' came within 10 minutes of the previous row and were counted here, not written'
             : 'further refused calls to ' + job + ' in the next 10 minutes are counted on the next row, not written') +
-      '; 93 ACCESS LOG has one row per call. The job did not run for this call; its scheduled runs are not affected.');
+      '; 93 ACCESS LOG has one row per call. The job did not run for this call. Whether its scheduled runs ' +
+      'complete is shown by the liveness check (HOME status line, health check).');
   } catch (e3) {}
   try { if (cache) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}
   return true;
@@ -1027,10 +1043,15 @@ var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
 /** Its DETAIL's second part when the job's own trigger fired it. Only those
  *  rows count for liveness; a run by hand says so and does not count. */
 var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
-/** Written once, the first time the HOME status line finds no completion row
- *  and no earlier start row: liveness is counted from here, so a new Code.gs
- *  is not reported overdue before its jobs have had their first chance. */
+/** Written once per build (TR13), at the first execution of a new Code.gs
+ *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
+ *  liveness is counted from here, so a new Code.gs is not reported overdue
+ *  before its jobs have had their first chance, and a start row of an
+ *  earlier build never counts. */
 var SCHEDULED_JOB_LIVENESS_STARTED_V20_8 = 'SCHEDULED JOB LIVENESS STARTED';
+/** The script property holding the build stamp whose start row is already on
+ *  18 SYSTEM LOG, so an execution need not read the log to know (TR13). */
+var LIVENESS_STARTED_PROP_V20_8 = 'SCEMS_LIVENESS_STARTED_BUILD';
 /** What the HOME status line and the health check tell the operator. */
 var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Open Triggers and Executions in the script editor to see why. ' +
   'If its trigger is missing, run repairAllTriggersNow(); if its runs fail or are refused, roll back to the ' +
@@ -1048,56 +1069,124 @@ function scheduledJobDoneV20_8_(job, e, note) {
   try { systemLog_('INFO', SCHEDULED_JOB_DONE_V20_8, job + ' | ' + how + (note ? ' | ' + note : '')); } catch (e2) {}
 }
 
-/** v20.8 (Phase 3b TR1). READ-ONLY unless `arm`. Reads 18 SYSTEM LOG from the
- *  bottom up for each job's latest "SCHEDULED JOB COMPLETED ... by its trigger"
- *  row. It stops once every job has one; otherwise it reads on to the top for
- *  the liveness start (the earliest start row or completion row of any job).
- *  A job is overdue when its last completion by its trigger, or the liveness
- *  start if it never completed, is older than its interval plus margin.
- *  Refused calls play no part. With no start found and `arm`, it writes the
- *  start row (only the HOME status line arms; the health check stays read-only).
- *  Returns { started, startedAt, justStarted, jobs: [{ job, everyHours,
- *  marginHours, last, overdue }], overdue: [the overdue entries] }. */
-function scheduledJobLivenessV20_8_(arm) {
-  var now = new Date().getTime();
-  var lastByJob = Object.create(null), found = 0, earliest = null;
+/** v20.8 (Phase 3b TR13). 'build <SCEMS_BUILD>', or 'build (none)' when
+ *  Code.gs was not built by tools/build-tracker.js. The liveness start row
+ *  carries it, and only the current build's start row counts. */
+function livenessBuildStampV20_8_() {
+  return 'build ' + ((typeof SCEMS_BUILD === 'string' && SCEMS_BUILD) ? SCEMS_BUILD : '(none)');
+}
+
+/** Date and time for the liveness lines, in the programme's time zone. */
+function livenessWhenV20_8_(d) {
+  try { return Utilities.formatDate(d, Session.getScriptTimeZone() || 'America/New_York', 'yyyy-MM-dd HH:mm'); }
+  catch (e) { return String(d); }
+}
+
+/** v20.8 (Phase 3b TR13). Arms liveness for this build. Every execution of a
+ *  new Code.gs calls it: each scheduled job on entry (clockTriggerOnlyV20_8_,
+ *  whether the call then runs or is refused), onOpen, the health check, the
+ *  skill matrix rebuild preview and the HOME status line. The first of them
+ *  writes the build's one INFO "SCHEDULED JOB LIVENESS STARTED" row
+ *  ('build <stamp> | ...'); after that the script property says it is
+ *  there and nothing is read or written. `recheck` reads the log even when
+ *  the property says so (the HOME line and the health check, when they find
+ *  no start row). Two executions in the same second could both write one;
+ *  the earliest counts. Returns true when it wrote the row. Never throws. */
+function armLivenessStartV20_8_(source, recheck) {
+  try {
+    var stamp = livenessBuildStampV20_8_(), props = null;
+    try { props = PropertiesService.getScriptProperties(); } catch (e0) { props = null; }
+    if (!recheck && props) {
+      try { if (props.getProperty(LIVENESS_STARTED_PROP_V20_8) === stamp) return false; } catch (e1) {}
+    }
+    var sh = getSheetOrNullV20_1_(TAB.LOG);
+    if (!sh) return false;
+    var have = !!livenessScanV20_8_(sh, stamp).startedAt;
+    if (!have) {
+      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | first run of this Code.gs seen (' +
+        String(source || 'an execution') + '). Liveness counts from here: each scheduled job must complete from its ' +
+        'own trigger within its interval plus a margin (' +
+        SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
+        '), or the HOME status line and the health check report it.');
+    }
+    if (props) { try { props.setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (e2) {} }
+    return !have;
+  } catch (err) { return false; }
+}
+
+/** v20.8 (Phase 3b TR13). READ-ONLY. Reads 18 SYSTEM LOG from the bottom up,
+ *  500 rows at a time, and stops after the chunk that holds the start row of
+ *  build `stamp` (everything above it is older), or once every job has a
+ *  completion. Collects the earliest start row of that build, the latest
+ *  "SCHEDULED JOB COMPLETED <job> | by its trigger" row per job, the
+ *  earliest such row, and per job the latest refused call whose triggerUid
+ *  matches no trigger of this project. */
+function livenessScanV20_8_(sh, stamp) {
+  var out = { startedAt: null, lastByJob: Object.create(null), earliestDone: null, refusedByJob: Object.create(null) };
   var jobs = SCHEDULED_JOBS_V20_8.map(function (j) { return j.job; });
-  var sh = getSheetOrNullV20_1_(TAB.LOG);
-  var end = sh ? sh.getLastRow() : 0;
+  var found = 0, end = sh ? sh.getLastRow() : 0;
   while (sh && end >= 5 && found < jobs.length) {
     var start = Math.max(5, end - 499);
     var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
     for (var i = rows.length - 1; i >= 0; i--) {
       var ev = String(rows[i][2] || '').trim();
-      if (ev !== SCHEDULED_JOB_DONE_V20_8 && ev !== SCHEDULED_JOB_LIVENESS_STARTED_V20_8) continue;
+      if (ev !== SCHEDULED_JOB_DONE_V20_8 && ev !== SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && ev !== CLOCK_CALL_REFUSED_V20_8) continue;
       var when = parseDateSafeV20_1_(rows[i][0]);
       if (!when) continue;
-      if (!earliest || when < earliest) earliest = when;
-      if (ev !== SCHEDULED_JOB_DONE_V20_8) continue;
       var parts = String(rows[i][3] || '').split(' | ');
-      var job = String(parts[0] || '').trim();
-      if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8 || jobs.indexOf(job) < 0) continue;
-      if (!lastByJob[job]) { lastByJob[job] = when; found++; }
+      var head = String(parts[0] || '').trim();
+      if (ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8) {
+        if (head === stamp && (!out.startedAt || when < out.startedAt)) out.startedAt = when;
+        continue;
+      }
+      if (jobs.indexOf(head) < 0) continue;
+      if (ev === CLOCK_CALL_REFUSED_V20_8) {
+        if (!out.refusedByJob[head] && String(rows[i][3] || '').indexOf(CLOCK_CALL_REFUSED_TAG_V20_8 + CLOCK_CALL_NO_TRIGGER_V20_8) >= 0) {
+          out.refusedByJob[head] = when;
+        }
+        continue;
+      }
+      if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;
+      if (!out.earliestDone || when < out.earliestDone) out.earliestDone = when;
+      if (!out.lastByJob[head]) { out.lastByJob[head] = when; found++; }
     }
+    if (out.startedAt) break;
     end = start - 1;
   }
-  var justStarted = false;
-  if (!earliest && arm && sh) {
-    try {
-      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, 'No scheduled job has a completion row yet. ' +
-        'From now on each must complete from its own trigger within its interval plus a margin (' +
-        SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
-        '), or the HOME status line and the health check report it.');
-      earliest = new Date(now); justStarted = true;
-    } catch (eW) {}
+  return out;
+}
+
+/** v20.8 (Phase 3b TR1, TR13). READ-ONLY unless `arm`. A job is overdue when
+ *  its last completion by its own trigger, or this build's liveness start if
+ *  it has none, is older than its interval plus margin. Only the current
+ *  build's start row counts (TR13). With no such row and `arm`, it arms
+ *  liveness now (armLivenessStartV20_8_, naming `source`). A refused call
+ *  whose triggerUid matches no trigger of this project, after the job's
+ *  last completion (or this build's start), is reported as `refusedAt`:
+ *  evidence for a WARN, never a BLOCKER on its own, since anyone can send
+ *  one; the BLOCKER still comes only from the interval plus margin.
+ *  Returns { started, startedAt, justStarted, jobs: [{ job, everyHours,
+ *  marginHours, last, overdue, dueBy, refusedAt }], overdue: [the overdue
+ *  entries] }. */
+function scheduledJobLivenessV20_8_(arm, source) {
+  var now = new Date().getTime();
+  var sh = getSheetOrNullV20_1_(TAB.LOG);
+  var sc = livenessScanV20_8_(sh, livenessBuildStampV20_8_());
+  var startedAt = sc.startedAt || sc.earliestDone, justStarted = false;
+  if (!startedAt && arm && sh) {
+    if (armLivenessStartV20_8_(source || 'the HOME status line', true)) { startedAt = new Date(now); justStarted = true; }
   }
   var out = SCHEDULED_JOBS_V20_8.map(function (j) {
-    var last = lastByJob[j.job] || null;
-    var from = last || earliest;
-    var overdue = !!from && now - from.getTime() > (j.everyHours + j.marginHours) * 3600000;
-    return { job: j.job, everyHours: j.everyHours, marginHours: j.marginHours, last: last, overdue: overdue };
+    var last = sc.lastByJob[j.job] || null;
+    var from = last || startedAt;
+    var span = (j.everyHours + j.marginHours) * 3600000;
+    var overdue = !!from && now - from.getTime() > span;
+    var ref = sc.refusedByJob[j.job] || null;
+    if (ref && from && ref.getTime() < from.getTime()) ref = null;
+    return { job: j.job, everyHours: j.everyHours, marginHours: j.marginHours, last: last, overdue: overdue,
+             dueBy: from ? new Date(from.getTime() + span) : null, refusedAt: ref };
   });
-  return { started: !!earliest, startedAt: earliest, justStarted: justStarted, jobs: out,
+  return { started: !!startedAt, startedAt: startedAt, justStarted: justStarted, jobs: out,
            overdue: out.filter(function (j) { return j.overdue; }) };
 }
 
@@ -1272,10 +1361,10 @@ function homeStatusLineV20_8_(lastForm) {
   var m = String(was || '').match(/LAST FORM RECEIVED : .*$/);
   // v20.8 (Phase 3b TR1): a scheduled job that has not completed from its own
   // trigger within its interval plus a margin leads the line (liveness). A
-  // refused call to a job never does: anyone can send one. This is the one
-  // caller that may write the liveness start row.
+  // refused call to a job never does: anyone can send one. TR13: like every
+  // execution of a new build, it arms liveness if nothing has yet.
   var late = [];
-  try { late = scheduledJobLivenessV20_8_(true).overdue.map(function (r) { return r.job; }); } catch (e) {}
+  try { late = scheduledJobLivenessV20_8_(true, 'the HOME status line').overdue.map(function (r) { return r.job; }); } catch (e) {}
   var line = (late.length
       ? 'BLOCKER : SCHEDULED JOB NOT COMPLETING (' + late.join(', ') + ') : ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '   |   '
       : '') +
@@ -1773,9 +1862,13 @@ var HEALTH_RANK_V20_2 = { BLOCKER: 0, WARN: 1, INFO: 2, CLEAR: 3 };
 /** Runs the cheap read-only detectors and returns what needs attention,
  *  worst first, each naming the exact function to run. This exists because
  *  every gap-detector in this system is otherwise editor-only and invisible:
- *  the checks were already written, nobody could find them. Writes nothing. */
+ *  the checks were already written, nobody could find them. Writes nothing,
+ *  except (TR13) the one liveness start row of a new build when no execution
+ *  of that build has written it yet (armLivenessStartV20_8_), once the
+ *  editor-only gate has passed. */
 function healthCheckV20_2() {
   var deny8 = editorOnlyV20_8_('healthCheckV20_2'); if (deny8) return deny8;
+  armLivenessStartV20_8_('the health check');
   var items = [];
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }
@@ -1800,13 +1893,14 @@ function healthCheckV20_2() {
 
   // v20.8 (Phase 3b TR1): liveness. A scheduled job that has not completed
   // from its own trigger within its interval plus a margin is a BLOCKER: while
-  // it lasts the job is not doing its work. Read-only here (no start row).
+  // it lasts the job is not doing its work. TR13: counted from this build's
+  // start row (the first execution of the new Code.gs writes it).
   guard(function () {
-    var lv = scheduledJobLivenessV20_8_(false);
+    var lv = scheduledJobLivenessV20_8_(true, 'the health check');
     if (!lv.started) {
-      add('INFO', 'Scheduled-job liveness has not started yet: no scheduled job has a completion row on ' +
-        TAB.LOG + '. The HOME status line starts it; after that each job must complete from its own trigger ' +
-        'within its interval plus a margin.', '');
+      add('INFO', 'Scheduled-job liveness has not started for this Code.gs (' + livenessBuildStampV20_8_() +
+        '): its start row could not be written to ' + TAB.LOG + '. Until it is, a scheduled job that does not ' +
+        'complete is not reported.', '');
     }
     lv.overdue.forEach(function (r) {
       add('BLOCKER', 'Scheduled job ' + r.job + ' has not completed from its own trigger within its interval ' +
@@ -1814,16 +1908,30 @@ function healthCheckV20_2() {
         (r.last ? 'last completed ' + dateKeyV20_1_(r.last) : 'no completion since liveness started ' +
           dateKeyV20_1_(lv.startedAt)) + '. ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
     });
+    // TR13 (b): a refused call whose triggerUid matches no trigger of this
+    // project is how a genuine run refused after a paste looks. It is
+    // evidence, a WARN: anyone can send such a call, so the BLOCKER still
+    // comes only from liveness, at the time named here.
+    lv.jobs.forEach(function (r) {
+      if (r.overdue || !r.refusedAt) return;
+      add('WARN', 'Scheduled job ' + r.job + ': a call whose triggerUid matches no trigger of this project was refused ' +
+        livenessWhenV20_8_(r.refusedAt) + ', and the job has not completed from its own trigger since. If that call ' +
+        'was its scheduled run, the job is not running. A refused call alone does not prove it (anyone can send ' +
+        'one), so the BLOCKER comes from liveness: from ' + livenessWhenV20_8_(r.dueBy) + ' if ' + r.job +
+        ' has still not completed from its own trigger. ' + SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
+    });
   });
 
   // v20.8 (Phase 3b TR1): refused calls are information, never a BLOCKER. A
-  // web visitor can send one; it changes nothing and does not stop the job.
+  // web visitor can send one. TR13 (c): a refused call did not run its job;
+  // whether the scheduled runs complete is what the liveness check shows.
   guard(function () {
     var rf = recentClockCallRefusalsV20_8_(48);
     if (rf.total) {
       add('INFO', rf.total + ' call(s) to scheduled jobs were refused in the last 48 hours because they did ' +
         'not come from their trigger (' + rf.byJob.map(function (r) { return r.job + ' ' + r.count; }).join(', ') +
-        '). They changed nothing and do not stop the scheduled runs (see the liveness check). ' +
+        '). A refused call did not run its job. Whether the scheduled runs complete is shown by the liveness ' +
+        'check (a BLOCKER when a job has not completed from its own trigger within its interval plus margin). ' +
         TAB.ACCESS + ' has one row per call.', '');
     }
   });
@@ -2012,10 +2120,28 @@ function healthCheckV20_2() {
  *  ids so old instructions still run; the labels a human reads are plain.
  * ---------------------------------------------------------------- */
 
+/** v20.8 (Phase 3b TR13). The HOME status line, refreshed when the
+ *  spreadsheet is opened: at most once every 10 minutes (script cache; with
+ *  no cache, every open). A cell only changes when something runs, and
+ *  opening the spreadsheet is what everyone who reads HOME does. */
+function homeRefreshOnOpenV20_8_() {
+  var cache = null, key = 'SCEMS_HOME_REFRESHED_ON_OPEN';
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  try { if (cache && cache.get(key)) return false; } catch (e1) {}
+  homeStatusLineV20_8_();
+  try { if (cache) cache.put(key, '1', 600); } catch (e2) {}
+  return true;
+}
+
 /** THE ONLY onOpen IN THIS PROJECT. The two earlier definitions were deleted
  *  in v20.2 — the first had been dead since the second was appended, which is
  *  exactly the failure mode of editing by pasting at the bottom. */
 function onOpen(e) {
+  // v20.8 (Phase 3b TR13): opening the spreadsheet is an execution of the new
+  // build, so it arms liveness, and it refreshes the HOME status line (at
+  // most once every 10 minutes) so whoever looks at HOME sees it current.
+  try { armLivenessStartV20_8_('the spreadsheet was opened'); } catch (eA) {}
+  try { homeRefreshOnOpenV20_8_(); } catch (eH) {}
   try {
     var ui = SpreadsheetApp.getUi();
     ui.createMenu('SCEMS')
@@ -7661,9 +7787,12 @@ function skillMatrixHealthItemsV20_8_() {
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
  *  05 SKILLS PROGRESS, in counts: rows it would add, change, leave and
  *  remove, which fields and readiness values change, and whether every hold
- *  and sign-off on the matrix now would be kept. Nothing is written. */
+ *  and sign-off on the matrix now would be kept. Nothing is written, except
+ *  (TR13) the one liveness start row of a new build when no execution of
+ *  that build has written it yet, once the editor-only gate has passed. */
 function previewSkillMatrixRebuildV20_8() {
   var deny8 = editorOnlyV20_8_('previewSkillMatrixRebuildV20_8'); if (deny8) return deny8;
+  armLivenessStartV20_8_('the skill matrix rebuild preview');
   var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED', ''];
   var d;
   try { d = skillMatrixDiffV20_8_(); } catch (e) {
@@ -19302,4 +19431,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '4ba78e1b';
+var SCEMS_BUILD = '1ab1a1d7';

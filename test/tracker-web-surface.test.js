@@ -112,7 +112,11 @@ ok(missing.length === 0, 'the guard is the first statement of every listed entry
 // "_") must be in exactly one of these classes, or this test fails:
 //   CLOCK     a time-driven trigger handler; first statement clockTriggerOnlyV20_8_
 //   EVENT     a form-submit / edit trigger handler; first statement eventTriggerOnlyV20_8_
-//   SIMPLE    the onOpen simple trigger (builds the menu, nothing else)
+//   SIMPLE    the onOpen simple trigger (builds the menu; TR13: also arms
+//             scheduled-job liveness, one start row per build, and refreshes
+//             the HOME status line at most every 10 minutes, both computed
+//             from the log alone; this stub book has no sheets, so those are
+//             tested with sheets in tracker-clock-refusal.test.js)
 //   WEB       the tracker web app entry (doGet) and the functions its page calls
 //   EDITOR    first statement editorOnlyV20_8_('<own name>')
 //   ROLE      first statement a role gate (gateV20_2_ / denyV20_2_)
@@ -266,19 +270,35 @@ section('Trigger handlers: the platform can fire them, a web visitor cannot');
 // ---------------------------------------------------------------- //
 let PROJECT_TRIGGERS = [];
 ScriptApp.getProjectTriggers = () => { TOUCH.push('triggers'); return PROJECT_TRIGGERS; };
+// TR13 (round 3, declared): every call to a clock job now first arms
+// scheduled-job liveness for the build (armLivenessStartV20_8_: reads
+// 18 SYSTEM LOG, writes its one start row per build), and a refusal that
+// writes its 18 row refreshes the HOME status line. Those two are recorded
+// here, checked to be the only additions, and exercised with sheets in
+// tracker-clock-refusal.test.js. Everything else must stay untouched.
+const realArm13 = armLivenessStartV20_8_, realHome13 = homeStatusLineV20_8_;
+let ARMED = [], HOMED = 0;
+armLivenessStartV20_8_ = src => { ARMED.push(src); return false; };
+homeStatusLineV20_8_ = () => { HOMED++; return ''; };
+const armLeaks = [];
 const trig = (uid, handler) => ({ getUniqueId: () => uid, getHandlerFunction: () => handler });
 const forged = { triggerUid: '7001', authMode: 'FULL', range: { getSheet: 'x' }, response: { getId: 'x' }, values: ['x'] };
 const trigLeaks = [];
 CLOCK.concat(EVENT).forEach(fn => {
   [undefined, {}, forged].forEach((evt, k) => {
-    ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7002', fn)];
+    ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7002', fn)]; ARMED = []; HOMED = 0;
     const out = callAs(fn, [evt]);
     const bad = TOUCH.filter(t => t !== 'triggers');
+    const isClock = CLOCK.indexOf(fn) >= 0, logged = SYSLOG.some(e => e.k === 'CLOCK JOB CALL REFUSED');
+    if (isClock ? !(ARMED.length === 1 && ARMED[0] === 'a call to ' + fn && HOMED === (logged ? 1 : 0)) : (ARMED.length || HOMED))
+      armLeaks.push(fn + ' (event ' + k + ') armed ' + ARMED.length + ', HOME ' + HOMED);
     if (!/REFUSED/.test(String(out)) || bad.length) trigLeaks.push(fn + ' (event ' + k + ')' + (bad.length ? ' touched ' + bad.join('/') : ' returned ' + String(out).slice(0, 40)));
   });
 });
 ok(trigLeaks.length === 0, 'called with no event, an empty event or a forged one (made-up triggerUid, plain-data "range"), each of the ' +
    CLOCK.concat(EVENT).length + ' handlers refuses and touches nothing' + (trigLeaks.length ? ' — leaked: ' + trigLeaks.join('; ') : ''));
+ok(armLeaks.length === 0, 'TR13: besides that, each clock job arms liveness once ("a call to <job>") and refreshes HOME once ' +
+   'when it writes its refusal row; the form and edit handlers do neither' + (armLeaks.length ? ' — ' + armLeaks.join('; ') : ''));
 const clockRuns = [];
 CLOCK.forEach(fn => {
   ctx('', OWNER, false); PROJECT_TRIGGERS = [trig('7001', fn)];
@@ -290,6 +310,7 @@ CLOCK.forEach(fn => {
 });
 ok(clockRuns.length === 0, 'fired by its own time-driven trigger (verified triggerUid, no user, no UI) each clock job runs; ' +
    'a trigger id that belongs to a different job is refused' + (clockRuns.length ? ' — ' + clockRuns.join('; ') : ''));
+armLivenessStartV20_8_ = realArm13; homeStatusLineV20_8_ = realHome13;
 ctx(OWNER, OWNER, false); PROJECT_TRIGGERS = [];
 ok(!/REFUSED/.test(String(callAs('dailyChecks', [])).slice(0, 7)) && !SYSLOG.some(e => e.k === 'EDITOR-ONLY ACTION REFUSED'),
    'and the owner can still run a clock job by hand from the script editor');
