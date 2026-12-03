@@ -178,12 +178,35 @@ var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was writt
  * request has changed since the page read it (the rule V refusal, so the page
  * reads the desk again). With 'override', it is an override and the marker is
  * stored in canonical form. A call without expect.gate (an older page) is an
- * override exactly when its reason carries the bracketed marker. */
+ * override exactly when its reason carries the bracketed marker.
+ * Re-review R3: the gate is exactly the string 'ready' or 'override', or
+ * absent (undefined or null). Another case, padding, '', an array, an object,
+ * a number or a boolean is no approval this page sends: the unknown-gate
+ * refusal, whatever the reason says. */
 function signoffGateIntentV1_(expect) {
-  if (!expect || typeof expect !== 'object' || expect.gate == null || expect.gate === '') return '';
-  var g = String(expect.gate).trim().toLowerCase();
-  if (g === 'ready' || g === 'override') return g;
+  if (!expect || typeof expect !== 'object' || expect.gate === undefined || expect.gate === null) return '';
+  if (expect.gate === 'ready' || expect.gate === 'override') return expect.gate;
   throw new Error('This screen sent an approval of a kind the portal does not know. ' + PORTAL_SIGNOFF_RELOAD_V1);
+}
+/** Re-review R1: for a plain approval (expect.gate 'ready'), the rule V
+ *  refusal when the gate no longer opens for the request the page showed,
+ *  read BEFORE the reason is checked, so it is the answer whatever the reason
+ *  says. '' while the gate opens, and '' where the row cannot be read as that
+ *  request here: the full path refuses those in its own words. */
+function signoffReadyGateStaleV1_(row, requestId, expect) {
+  var t = readTabV1_(PORTAL.TAB.QUEUE);
+  if (!t.ok || t.col['TRAINEE'] === undefined || t.col['SKILL'] === undefined) return '';
+  var r;
+  try { r = requireLocalRowV1_(t, row, 'decide that sign-off'); } catch (e) { return ''; }
+  var live = t.rows[r - t.firstDataRow] || [];
+  var want = String(expect.requestId == null || expect.requestId === '' ?
+    (requestId == null ? '' : requestId) : expect.requestId).trim();
+  if (signoffExpectMismatchV1_(t, live, expect, want)) return '';
+  var trainee = String(live[t.col['TRAINEE']] || '').trim();
+  if (!normNameV1_(trainee)) return '';
+  var skill = String(live[t.col['SKILL']] || '').trim();
+  var skillId = t.col['SKILL ID'] !== undefined ? String(live[t.col['SKILL ID']] || '').trim() : '';
+  return portalEvidenceGateV1_('Approve sign-off', trainee, skill, skillId, '', 'ready');
 }
 /** Whether an approval with this intent ('ready', 'override' or '') and
  *  reason is an override. */
@@ -250,6 +273,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     throw new Error('Only the Training Division may decide a sign-off.');
   }
   var why = String(reason || '').trim();
+  // Review F1: what kind of approval the page sent (expect.gate), and so
+  // whether this is an override. Read before the reason (re-review R1, R3):
+  // a gate of no known kind is refused, and a plain approval whose gate no
+  // longer opens is the rule V refusal, whatever the reason says.
+  var intent = decision === 'Approve sign-off' && signoffExpectGivenV1_(expect) ?
+    signoffGateIntentV1_(expect) : '';
+  if (intent === 'ready') {
+    var stale = signoffReadyGateStaleV1_(row, requestId, expect);
+    if (stale) throw new Error(stale);
+  }
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are deciding this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
@@ -258,10 +291,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   if (!signoffExpectGivenV1_(expect)) {
     throw new Error('This screen did not say which request it was showing. ' + PORTAL_SIGNOFF_RELOAD_V1);
   }
-  // Review F1: what kind of approval the page sent (expect.gate), and so
-  // whether this is an override. An override is stored with one canonical
-  // marker in front (P6a); a plain approval is stored as typed.
-  var intent = decision === 'Approve sign-off' ? signoffGateIntentV1_(expect) : '';
+  // An override is stored with one canonical marker in front (P6a); a plain
+  // approval is stored as typed.
   if (decision === 'Approve sign-off' && signoffIsOverrideV1_(intent, why)) why = overrideCanonicalV1_(why);
 
   var t = readTabV1_(PORTAL.TAB.QUEUE);
@@ -433,15 +464,24 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
   // trainee: it would match every nameless row (P1).
   if (!normNameV1_(trainee)) throw new Error('Missing trainee.');
   if (!normNameV1_(skill) && !sid) throw new Error('Missing skill.');
-  var reasonProblem = signoffReasonProblemV1_(why,
-    'Type why you are accepting this. It goes on the permanent record in your name.');
-  if (reasonProblem) throw new Error(reasonProblem);
+  // The kind of approval, read before the reason (re-review R3): exactly
+  // 'ready' or 'override', or none (an older page).
   var intent = signoffGateIntentV1_(expect);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
   // The row the gate reads (an exact SKILL ID first).
   var hit = portalGateSkillRowV1_(skills, skill, sid);
+  // Re-review R1: Accept on tracker ('ready') on a skill the gate no longer
+  // opens is the rule V refusal, whatever the reason says.
+  if (intent === 'ready') {
+    var stale = portalEvidenceGateV1_('Approve sign-off', trainee, skill || (hit ? hit.skill : ''),
+      sid || (hit ? hit.skillId || '' : ''), '', 'ready');
+    if (stale) throw new Error(stale);
+  }
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are accepting this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
   if (hit && hit.signed) {
     throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
   }
