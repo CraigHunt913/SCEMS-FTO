@@ -419,9 +419,13 @@ function queueRequestDuplicateV20_8_(t, id) {
  *  (writeQueueDecisionV20_1_, from that same read) only when RECORD STATUS is
  *  OPEN and DECISION is blank. Every writer that sorts or rewrites the queue's
  *  rows holds this lock too (round 6 TR34: the matrix rebuild from the menu,
- *  the editor and the runners included), so none can run in between. As a
- *  last check, the row is read again just before the cells are written: if it
- *  no longer holds this REQUEST ID, trainee and skill, or is no longer OPEN
+ *  the editor and the runners included), so none can run in between. That is
+ *  every writer in this project only: the portal is a separate Apps Script
+ *  project, a script lock is per project, and the portal's own sign-off
+ *  writes to the queue rows are not covered by this lock (round 6b TR45; the
+ *  portal side is being fixed in the portal, PJ31). As a last check, the
+ *  row is read again just before the cells are written: if it no longer
+ *  holds this REQUEST ID, trainee and skill, or is no longer OPEN
  *  with a blank DECISION, nothing is written. Returns '' when it wrote them;
  *  else the reason, and then nothing was written: QUEUE_REQUEST_MOVED_V20_8
  *  when the request is not found, or no longer names the same trainee and
@@ -1047,7 +1051,8 @@ function statusForDecisionV20_1_(decision) {
 }
 
 /** Menu action: records every OPEN row whose four fields are complete.
- *  One lock for the batch; sequential, no per-cell storms; per-row report.
+ *  One lock per row, the single writer's (round 6b TR45); sequential, no
+ *  per-cell storms; per-row report.
  *
  *  v20.8 (round 6b TR40): the single writer takes the script lock for each
  *  row, and each record rebuilds the matrix, which re-sorts the queue, so the
