@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build fe21ab81
+ * Build 5a384f73
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1595,6 +1595,20 @@ function readTabAllV1_(tabName) {
   // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
   // book, so two rows of one other book can be told apart (sourceRowV1_).
   var srcRows = [];
+  // JI10 (lead check on the OTHERBOOK counts): on 01 TRAINEE MASTER the
+  // status column says who is still in training (masterStatusClosedV1_), and
+  // a status that is not there reads as active. A listed book whose master
+  // has no column that lines up with this book's status column (a second
+  // tracker says 'Set Status' where this book says 'Program status') had every row
+  // read as active: trainees it shows as cleared came back as active, with no
+  // officer. Such a master is left out, as a tab that cannot be read is, and
+  // every screen says so (otherBookMasterStatusUnreadV1_). This book's own
+  // master is read as before.
+  var statusH = '';
+  if (tabName === PORTAL.TAB.MASTER) {
+    var si = headerIndexV1_(here, ['SET STATUS', 'PROGRAM STATUS']);
+    statusH = si < 0 ? '' : here.headers[si];
+  }
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
@@ -1623,6 +1637,14 @@ function readTabAllV1_(tabName) {
     try { src = readTabInV1_(bookId, tabName); }
     catch (e) { otherBookReadFailedV1_(bookId, tabName, e); return; }
     if (!src || !src.ok) return;   // that book has no such tab: nothing of it to merge
+    if (tabName === PORTAL.TAB.MASTER && !(statusH && src.headers.some(function (h) {
+      var target = '';
+      try { target = h ? matchHeaderV1_(h, here.headers) : ''; } catch (e) { target = ''; }
+      return target === statusH;
+    }))) {
+      otherBookMasterStatusUnreadV1_(bookId, tabName, statusH);
+      return;
+    }
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
@@ -1671,7 +1693,8 @@ function readTabAllV1_(tabName) {
  *  LOG rows of THIS book a row from another book is already here as. add()
  *  takes each of this book's rows; has() asks for the other book's row. It is
  *  here when this book has a row of the same response id and item:
- *    - the same SKILL ID; or
+ *    - the same SKILL ID, compared as the duplicate rule compares it
+ *      (skillItemKeyV1_, JI11); or
  *    - when either side's SKILL ID is blank, the same skill name (normNameV1_)
  *      - the rule markCurrentV1_ keys a response's skill by (PR6 L2,
  *      blankId), so a row the record would call the same skill written twice
@@ -1680,7 +1703,9 @@ function readTabAllV1_(tabName) {
  *  so they agree on what is already here. */
 function evidenceMergeIndexV1_() {
   var byId = Object.create(null), byName = Object.create(null), blankName = Object.create(null);   // no prototype (P11)
-  var sidOf = function (v) { return String(v == null ? '' : v).trim().toLowerCase(); };
+  // JI11 (review JI8-SKILLID-NORM): the SKILL ID as responseItemOfV1_ keys it
+  // (inner whitespace, NBSP included, as one space), not trimmed alone.
+  var sidOf = skillItemKeyV1_;
   return {
     add: function (rid, skillId, skill) {
       var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
@@ -6255,7 +6280,14 @@ function responseIdOfV1_(s) {
  *  parts of it, not two copies (I7). */
 function responseItemOfV1_(s) {
   var id = fieldValueOfV1_(s, /^skill\s+id$/i);
-  return String(id || s.group || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return skillItemKeyV1_(id || s.group || '');
+}
+/** A SKILL ID (or skill) as the duplicate rule compares it: any run of
+ *  whitespace, a no-break space included, as one space, trimmed, lower case.
+ *  JI11 (review JI8-SKILLID-NORM): evidenceMergeIndexV1_ keys a SKILL ID with
+ *  this too, so 'SK 1' and 'SK  1' are one item there as they are here. */
+function skillItemKeyV1_(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 /** The skill a row records, by name (normNameV1_), for a response whose rows
  *  of that skill do not all carry a SKILL ID (PR6, review RV3BI-L2): keyed by
@@ -7364,6 +7396,19 @@ function otherBookReadFailedV1_(id, tabName, e) {
   var st = otherBookStateV1_(id);
   var line = st.label + ' opened, but its tab ' + tabName + ' could not be read (' +
     withoutIdV1_((e && e.message) || e, id).slice(0, 160) + '), so rows from that tab are left out.';
+  if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
+}
+
+/** JI10: a listed book's 01 TRAINEE MASTER with no column that lines up with
+ *  this book's status column (statusH, as this book labels it; '' when this
+ *  book has none). Every row of it would read as active, so its rows are left
+ *  out (readTabAllV1_), and that is said like a tab that could not be read. */
+function otherBookMasterStatusUnreadV1_(id, tabName, statusH) {
+  var st = otherBookStateV1_(id);
+  var line = st.label + ' opened, but its tab ' + tabName + ' has no column that lines up with ' +
+    (statusH ? 'this spreadsheet\'s "' + statusH + '" column' : 'a status column here (this spreadsheet\'s ' +
+      tabName + ' has none)') + ', so whether its trainees are still in training cannot be told, and rows ' +
+    'from that tab are left out. Tell the owner of this portal.';
   if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
 }
 
@@ -19443,7 +19488,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'fe21ab81';
+var PORTAL_BUILD = '5a384f73';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

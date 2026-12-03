@@ -225,7 +225,14 @@ function responseIdOfV1_(s) {
  *  parts of it, not two copies (I7). */
 function responseItemOfV1_(s) {
   var id = fieldValueOfV1_(s, /^skill\s+id$/i);
-  return String(id || s.group || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return skillItemKeyV1_(id || s.group || '');
+}
+/** A SKILL ID (or skill) as the duplicate rule compares it: any run of
+ *  whitespace, a no-break space included, as one space, trimmed, lower case.
+ *  JI11 (review JI8-SKILLID-NORM): evidenceMergeIndexV1_ keys a SKILL ID with
+ *  this too, so 'SK 1' and 'SK  1' are one item there as they are here. */
+function skillItemKeyV1_(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 /** The skill a row records, by name (normNameV1_), for a response whose rows
  *  of that skill do not all carry a SKILL ID (PR6, review RV3BI-L2): keyed by

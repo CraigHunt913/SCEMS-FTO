@@ -44,6 +44,18 @@
 //         "Reload the page" refusal) the Settle screen reads the pair again,
 //         keeping the typed reason, so the next press covers what it shows;
 //         the JI1 refusal ends "Nothing was written."
+//   JI10  a listed book's 01 TRAINEE MASTER with no column that lines up
+//         with this book's status column (the second tracker says 'Set
+//         Status' where this one says 'Program status') is left out, and
+//         every screen says so: its rows read as active before, so a trainee
+//         it shows as cleared was an active trainee here. This book's own
+//         master is read as before; a book whose status column does line up
+//         is read as before.
+//   JI11  the SKILL ID key of that index is normalised as the duplicate rule
+//         keys it (responseItemOfV1_: inner whitespace, NBSP included, to one
+//         space, trimmed, lower case): 'SK 1' here and 'SK  1' or 'SK'+NBSP+'1'
+//         in the other book are one item, shown once, off Settle, present in
+//         the plan.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -933,6 +945,182 @@ section('JI9  after a "changed" refusal the Settle page reads the pair again and
     ok(!r.ok && fns(p, n0).indexOf('duplicatePairDetailV1') < 0 && p.api.run('S.screen') === 'main',
        'control: after leaving the screen, the refusal is shown and nothing is re-read over the new screen');
   }
+}
+
+/* ================================================================== */
+section('JI10  a listed book\'s master whose status column does not line up with this one\'s is left out, and said');
+/* ================================================================== */
+{
+  // Row 4 of this book's 01 TRAINEE MASTER in the live tracker's plain-English labels, and row 4 of the other
+  // book's in the tracker's own names, as the second spreadsheet has them.
+  const PRETTY = { 'ENTRY PROFILE': 'How they came in', 'ASSIGNED FTO': 'Training officer', 'START DATE': 'Started',
+    'SET STATUS': 'Program status', 'TRAINEE EMAIL': 'Email address', 'PHASE START DATE': 'Phase started' };
+  const TWIN = { 'ENTRY PROFILE': 'Entry Profile', 'ASSIGNED FTO': 'Assigned FTO', 'START DATE': 'Start Date',
+    'SET STATUS': 'Set Status', 'TRAINEE EMAIL': 'Trainee Email', 'PHASE START DATE': 'PHASE START DATE' };
+  const nyD = (y, m, d) => new GE.RealDate(GE.zonedToUtc(y, m, d, 12, 0, 0, GE.DEFAULT_TZ));
+  const SUPA = PR.identityByKey('supervisor').email, MDE = PR.identityByKey('medical').email;
+  const FTOE = PR.identityByKey('fto').email, TRE = PR.identityByKey('trainee').email;
+  const UNREAD = /its tab 01 TRAINEE MASTER has no column that lines up with this spreadsheet's "Program status" column, so whether its trainees are still in training cannot be told, and rows from that tab are left out\./;
+  // Morgan Tally is on this book's 17 TRAINEE ARCHIVE (archive fixture) and not on its master; the other book has
+  // Morgan Tally as cleared, Indigo Marsh as active, and an old cleared row of Alex Bramble.
+  function world10(hereLabels, otherLabels) {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book', 'archive'] });
+    const st = rt.state(), other = st.books[st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS];
+    const M = tab(rt, '01 TRAINEE MASTER'), MH = M.grid[3].map(h => String(h).trim().toUpperCase());
+    if (hereLabels === 'pretty') M.grid[3] = MH.map(h => PRETTY[h] || h);
+    if (otherLabels) {
+      const keep = MH.map(h => !(otherLabels === 'no-status' && h === 'SET STATUS'));
+      const OH = MH.map(h => (otherLabels === 'twin' ? (TWIN[h] || h) : otherLabels === 'pretty' ? (PRETTY[h] || h) : h))
+        .filter((h, i) => keep[i]);
+      const orow = o => MH.map(h => (o[h] === undefined ? '' : o[h])).filter((v, i) => keep[i]);
+      other.sheets.push({ sheetId: 7301, name: '01 TRAINEE MASTER',
+        grid: [['STAGING - invented data. Not a personnel record.'], [], [], OH,
+          orow({ 'TRAINEE': 'Morgan Tally', 'EMPLOYEE ID': 'STG-J10-1', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'ASSIGNED FTO': 'Dana Whitlock',
+                 'START DATE': nyD(2026, 1, 5), 'CURRENT PHASE': 'Phase 4', 'SET STATUS': 'Cleared to Independent Practice',
+                 'TRAINEE EMAIL': 'morgan.tally@example.invalid', 'PHASE START DATE': nyD(2026, 4, 1), 'SHIFT': 'A' }),
+          orow({ 'TRAINEE': 'Indigo Marsh', 'EMPLOYEE ID': 'STG-J10-2', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'ASSIGNED FTO': 'Dana Whitlock',
+                 'START DATE': nyD(2026, 7, 6), 'CURRENT PHASE': 'Phase 2', 'SET STATUS': 'Active',
+                 'TRAINEE EMAIL': 'indigo.marsh@example.invalid', 'PHASE START DATE': nyD(2026, 8, 3), 'SHIFT': 'A' }),
+          orow({ 'TRAINEE': 'Alex Bramble', 'EMPLOYEE ID': 'STG-J10-3', 'LEVEL': 'EMT', 'ENTRY PROFILE': 'A', 'ASSIGNED FTO': 'Marcus Vane',
+                 'START DATE': nyD(2025, 1, 6), 'CURRENT PHASE': 'Phase 4', 'SET STATUS': 'Cleared / Independent',
+                 'TRAINEE EMAIL': 'alex.bramble.old@example.invalid', 'PHASE START DATE': nyD(2025, 3, 3), 'SHIFT': 'B' })],
+        maxRows: 1000, maxCols: 26, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} });
+    }
+    return { rt, bookName: other.name };
+  }
+  const names = a => (a || []).map(x => x.name).sort();
+  function views(rt) {
+    const d = val(call(rt, DIV, 'refreshV1'), 'division').data;
+    const arch = (d.archived || []).filter(a => a.name === 'Morgan Tally')[0] || {};
+    return {
+      people: names(d.people), incomplete: names(d.incomplete), stranded: names(d.stranded),
+      archivedOnMaster: !!arch.onMaster, archivedListed: !!arch.name,
+      supA: names(val(call(rt, SUPA, 'refreshV1'), 'supervisor').data.trainees),
+      fto: names(val(call(rt, FTOE, 'refreshV1'), 'fto').data.trainees),
+      warn: {
+        division: (d.warnings || []).filter(w => UNREAD.test(w)).length,
+        supervisor: (val(call(rt, SUPA, 'refreshV1'), 'supervisor').data.warnings || []).filter(w => UNREAD.test(w)).length,
+        fto: (val(call(rt, FTOE, 'refreshV1'), 'fto').data.warnings || []).filter(w => UNREAD.test(w)).length,
+        medical: (val(call(rt, MDE, 'refreshV1'), 'medical').data.warnings || []).filter(w => UNREAD.test(w)).length,
+        trainee: (val(call(rt, TRE, 'refreshV1'), 'trainee').data.warnings || []).filter(w => UNREAD.test(w)).length,
+        record: (val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record').warnings || []).filter(w => UNREAD.test(w)).length
+      }
+    };
+  }
+  const base = views(world10('pretty', '').rt);
+  const baseCanon = views(world10('canonical', '').rt);
+  ok(J(base.people) === J(baseCanon.people) && J(base.supA) === J(baseCanon.supA) && J(base.fto) === J(baseCanon.fto) &&
+     base.people.indexOf('Morgan Tally') < 0 && base.archivedListed && !base.archivedOnMaster,
+     'control: this book read under the plain-English labels is the same as under the tracker\'s names; Morgan Tally is archived, not on the master (' +
+     J({ people: base.people.length, supA: base.supA.length, fto: base.fto.length }) + ')');
+
+  // The production shape: this book in plain English, the other book in the tracker's own names.
+  {
+    const { rt } = world10('pretty', 'twin');
+    const v = views(rt);
+    ok(J(v.people) === J(base.people) && J(v.incomplete) === J(base.incomplete) && J(v.stranded) === J(base.stranded),
+       'the other book\'s master is left out: the Division\'s list, setup and stranded lists are this book\'s alone (' +
+       J({ people: v.people.filter(n => /Morgan|Indigo/.test(n)), incomplete: v.incomplete.filter(n => /Morgan|Indigo/.test(n)) }) + ')');
+    ok(v.supA.indexOf('Morgan Tally') < 0 && J(v.supA) === J(base.supA),
+       'the A-shift supervisor is not shown the cleared trainee as an active one (' + J(v.supA) + ')');
+    ok(J(v.fto) === J(base.fto), 'the officer\'s desk is as before (' + J(v.fto) + ')');
+    ok(v.archivedListed && !v.archivedOnMaster, 'the archive entry is not called "also on the trainee master"');
+    ok(J(v.warn) === J({ division: 1, supervisor: 1, fto: 1, medical: 1, trainee: 1, record: 1 }),
+       'every role, and the record, is told once that the other book\'s master was left out and why (' + J(v.warn) + ')');
+    const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Alex Bramble']);
+    ok(rep.ok && /lines up with this spreadsheet(&#39;|')s (&quot;|")Program status(&quot;|") column/.test(String(rep.value.html || rep.value)),
+       'and the printable report lists it among what was left out');
+    const b0 = bookSnap(rt);
+    const co = call(rt, DIV, 'createCoachingV1', ['Morgan Tally', 'Synthetic probe: a coaching note for the cleared trainee.']);
+    ok(!co.ok && /No active trainee named "Morgan Tally"/.test(co.error.message) && bookSnap(rt) === b0,
+       'a coaching note for the cleared trainee is refused, nothing written (' + errOf(co).slice(0, 90) + ')');
+    const b1 = bookSnap(rt);
+    const rl = call(rt, DIV, 'releaseTraineeV1', ['Morgan Tally', REASON, '']);
+    ok(!rl.ok && bookSnap(rt) === b1, 'clearing them is refused (as before), nothing written (' + errOf(rl).slice(0, 90) + ')');
+    const signIn = ['morgan.tally@example.invalid', 'indigo.marsh@example.invalid', 'alex.bramble.old@example.invalid']
+      .map(e => val(call(rt, e, 'refreshV1'), 'sign-in').viewer.role);
+    ok(J(signIn) === J(['NONE', 'NONE', 'NONE']), 'no address from the left-out master signs in (' + J(signIn) + ')');
+  }
+
+  // A master with no status column at all is left out the same way.
+  {
+    const { rt } = world10('pretty', 'no-status');
+    const v = views(rt);
+    ok(J(v.people) === J(base.people) && v.warn.division === 1 && v.warn.trainee === 1,
+       'another book\'s master with no status column: left out, and said (' + J({ extra: v.people.filter(n => /Morgan|Indigo/.test(n)), warn: v.warn.division }) + ')');
+  }
+
+  // Controls: where the status column lines up, the other book's master is read as before.
+  [['pretty', 'pretty', 'both books in plain English'], ['canonical', 'twin', 'this book in the tracker\'s names, the other as the second tracker has them']]
+    .forEach(([h, o, label]) => {
+      const { rt } = world10(h, o);
+      const d = val(call(rt, DIV, 'refreshV1'), 'division').data;
+      const im = (d.people || []).filter(p => p.name === 'Indigo Marsh');
+      const sup = names(val(call(rt, SUPA, 'refreshV1'), 'supervisor').data.trainees);
+      const warned = (d.warnings || []).some(w => /01 TRAINEE MASTER has no column that lines up/.test(w));
+      ok(names(d.people).indexOf('Morgan Tally') < 0 && im.length === 1 && im[0].status === 'Active' && sup.indexOf('Indigo Marsh') >= 0 &&
+         sup.indexOf('Morgan Tally') < 0 && !warned,
+         'control, ' + label + ': the cleared trainee reads as cleared, the active one is listed from the other book, nothing is said (' +
+         J({ indigo: im.map(p => p.status), supA: sup.filter(n => /Morgan|Indigo/.test(n)), warned }) + ')');
+    });
+}
+
+/* ================================================================== */
+section('JI11  a twin row whose SKILL ID differs only in inner whitespace is the same item');
+/* ================================================================== */
+{
+  function obWorld11() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS;
+    const sd = { sheetId: 7111, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    st.books[otherId].sheets.push(sd);
+    return { rt, other: sd, otherId };
+  }
+  const row11 = o => {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0),
+      'SKILL': 'IV access' }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  };
+  function look11(w, rid) {
+    const rec = val(call(w.rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    const got = sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+    const pr = w.rt.editorRun(PR.OWNER, 'mergePlanV1_', [w.otherId, EV_TAB]);
+    if (pr.error) throw new Error('mergePlanV1_: ' + (pr.error.message || pr.error));
+    const p = pr.result;
+    return { got, flagged: got.filter(x => x.possibleDuplicate).length, items: ofRid(evItems(w.rt), rid).length,
+             plan: [p.total, p.present, p.missing.length], where: got.map(x => x.row > 0 ? 'here' : 'other') };
+  }
+  const NB = ' ';
+  // [here SKILL ID, other book's SKILL ID, ms after this book's row, label]
+  [['SK-1', 'SK-1', 2000, 'control \'SK-1\' / \'SK-1\''],
+   ['SK 1', 'SK  1', 2000, '\'SK 1\' / \'SK  1\' (two spaces)'],
+   ['SK 1', 'SK' + NB + '1', 2000, '\'SK 1\' / \'SK\'+NBSP+\'1\''],
+   ['SK  1', ' sk 1 ', 2000, '\'SK  1\' / \' sk 1 \' (case and outer spaces too)'],
+   ['SK 1', 'SK  1', 0, '\'SK 1\' / \'SK  1\' written at the same moment']].forEach(([idH, idO, dt, label], n) => {
+    const w = obWorld11(), rid = 'R-S11-' + n;
+    tab(w.rt, EV_TAB).grid.push(row11({ 'EVENT ID': 'STG-S11-H' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': idH, 'SOURCE RESPONSE ID': rid }));
+    w.other.grid.push(row11({ 'EVENT ID': 'STG-S11-T' + n, 'TIMESTAMP': AT(21, 0, 0, dt), 'SKILL ID': idO, 'SOURCE RESPONSE ID': rid }));
+    const r = look11(w, rid);
+    ok(J(r.where) === J(['here']) && r.flagged === 0 && r.items === 0 && J(r.plan) === J([1, 1, 0]),
+       label + ': shown once from this book, unflagged, no Settle item; the plan says 1 present (' +
+       J({ where: r.where, flagged: r.flagged, items: r.items, plan: r.plan }) + ')');
+  });
+  // Controls: two different SKILL IDs are two items, with or without inner spaces.
+  [['SK 1', 'SK 2'], ['SK-1', 'SK-11']].forEach(([idH, idO], n) => {
+    const w = obWorld11(), rid = 'R-S11-C' + n;
+    tab(w.rt, EV_TAB).grid.push(row11({ 'EVENT ID': 'STG-S11-HC' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': idH, 'SOURCE RESPONSE ID': rid }));
+    w.other.grid.push(row11({ 'EVENT ID': 'STG-S11-TC' + n, 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': idO, 'SOURCE RESPONSE ID': rid }));
+    const r = look11(w, rid);
+    ok(J(r.where.slice().sort()) === J(['here', 'other']) && r.flagged === 0 && J(r.plan) === J([1, 0, 1]),
+       'control, \'' + idH + '\' / \'' + idO + '\': two items - shown from both books, unflagged, the plan adds it (' +
+       J({ where: r.where, flagged: r.flagged, plan: r.plan }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
