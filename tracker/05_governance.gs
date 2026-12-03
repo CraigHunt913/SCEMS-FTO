@@ -338,10 +338,13 @@ var SCHEDULED_JOB_LIVENESS_STARTED_V20_8 = 'SCHEDULED JOB LIVENESS STARTED';
 /** The script property holding the build stamp whose start row is already on
  *  18 SYSTEM LOG, so an execution need not read the log to know (TR13). */
 var LIVENESS_STARTED_PROP_V20_8 = 'SCEMS_LIVENESS_STARTED_BUILD';
-/** What the HOME status line and the health check tell the operator. */
-var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Open Triggers and Executions in the script editor to see why. ' +
-  'If its trigger is missing, run repairAllTriggersNow(); if its runs fail or are refused, roll back to the ' +
-  'previous Code.gs (see the release notes) and report it';
+/** What the HOME status line and the health check tell the operator.
+ *  v20.8 (Phase 3b TR15): look, do not change; changing the triggers is not
+ *  the operator's call. The same advice closes the health check's
+ *  missing-trigger and unbound-form lines. No final full stop: the HOME line
+ *  ends with it, the health check adds one. */
+var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Look at Triggers (do not change them) and tell the Training Division; ' +
+  'during a release, roll back as RELEASE.md says (repairAllTriggersNow is an owner decision)';
 
 /** v20.8 (Phase 3b TR1). The last statement of every scheduled job: one INFO
  *  "SCHEDULED JOB COMPLETED" row on 18 SYSTEM LOG, "<job> | by its trigger"
@@ -1235,7 +1238,9 @@ function healthCheckV20_2() {
   guard(function () {
     var have = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
     var missing = MANAGED_TRIGGER_HANDLERS.filter(function (h) { return have.indexOf(h) < 0; });
-    if (missing.length) add('BLOCKER', 'Trigger(s) not installed: ' + missing.join(', '), 'repairAllTriggersNow');
+    // TR15: the advice, not a function to run (repairAllTriggersNow is an owner decision).
+    if (missing.length) add('BLOCKER', 'Trigger(s) not installed: ' + missing.join(', ') + '. ' +
+      SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
   });
 
   // A form-bound trigger cannot be checked by handler name alone: one handler
@@ -1258,8 +1263,8 @@ function healthCheckV20_2() {
     if (unbound.length) {
       add('BLOCKER', unbound.length + ' live form(s) have NO trigger bound: ' + unbound.join(', ') +
         '. Submissions to them are dropped — onHubFormSubmit refuses them as form-trigger-owned, ' +
-        'and the ledger records the loss as SKIPPED_OWNED. Nothing reaches the evidence log.',
-        'repairAllTriggersNow');
+        'and the ledger records the loss as SKIPPED_OWNED. Nothing reaches the evidence log. ' +
+        SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 + '.', '');
     }
   });
 

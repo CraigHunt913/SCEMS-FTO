@@ -179,8 +179,14 @@ homeStatusLineV20_8_();
 hc = health();
 ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks\) : /.test(h3()) && /DELIVERY : TEST MODE/.test(h3()),
    'dailyChecks never completed in the 3 days since liveness started: the HOME line leads with the BLOCKER: ' + h3().slice(0, 70));
+// TR15: look, do not change; tell the Training Division; roll back per RELEASE.md during a release.
+const ADVICE15 = 'Look at Triggers (do not change them) and tell the Training Division; during a release, roll back as RELEASE.md says (repairAllTriggersNow is an owner decision)';
+ok(h3().indexOf(' : ' + ADVICE15 + '   |   ') > 0 && !/run repairAllTriggersNow\(\)/.test(h3()),
+   'TR15: the HOME BLOCKER gives the advice (look at Triggers, do not change them, tell the Training Division) and does not say to run repairAllTriggersNow');
 ok(blockerLines(hc).length === 1 && /Scheduled job dailyChecks has not completed from its own trigger within its interval \(every 24 h, plus 6 h margin\): no completion since liveness started/.test(blockerLines(hc)[0]),
    'and the health check has one BLOCKER for it (the weekly and monthly jobs are still inside their windows)');
+ok(blockerLines(hc)[0].indexOf(ADVICE15 + '.') > 0 && !/repairAllTriggersNow\(\)/.test(hc),
+   'TR15: so does the health check, and nothing in it says to run repairAllTriggersNow()');
 // Last completion 31 h ago, then 20 h ago.
 world();
 startAt(72 * HOUR);
@@ -228,6 +234,25 @@ homeStatusLineV20_8_(); homeStatusLineV20_8_();
 ok(startRows().length === 1 && !/^BLOCKER/.test(h3()),
    'the HOME status line writes no second start row, and no BLOCKER before any job had its chance');
 ok(S.SENT.length === 0, 'none of this sends mail');
+
+// ---------------------------------------------------------------- //
+section('TR15 the trigger lines of the health check advise looking, not repairing');
+// ---------------------------------------------------------------- //
+world();
+TRIGGERS = TRIGGERS.filter(t => t.getHandlerFunction() !== 'weeklyRollup');
+let hc15 = health();
+const missing15 = blockerLines(hc15).filter(l => /Trigger\(s\) not installed: weeklyRollup/.test(l));
+ok(missing15.length === 1 && missing15[0].indexOf(ADVICE15 + '.') > 0 && !/run: repairAllTriggersNow|repairAllTriggersNow\(\)/.test(hc15),
+   'a missing trigger: the BLOCKER gives the advice, with no "run: repairAllTriggersNow()" line: ' + (missing15[0] || '').slice(0, 60));
+world();
+const realIds15 = storedFormIdsV20_1_;
+storedFormIdsV20_1_ = () => ['F-HANDOVER'];
+S.FORMS['F-HANDOVER'] = { getTitle: () => FORM_TITLES.HANDOVER, getId: () => 'F-HANDOVER' };
+hc15 = health();
+storedFormIdsV20_1_ = realIds15; delete S.FORMS['F-HANDOVER'];
+const unbound15 = blockerLines(hc15).filter(l => /live form\(s\) have NO trigger bound/.test(l));
+ok(unbound15.length === 1 && unbound15[0].indexOf(ADVICE15 + '.') > 0 && !/run: repairAllTriggersNow|repairAllTriggersNow\(\)/.test(hc15),
+   'a form with no trigger bound: the same advice, no "run: repairAllTriggersNow()" line');
 
 // ---------------------------------------------------------------- //
 section('TR13 liveness starts at the first execution of the new build, one start row per build');
