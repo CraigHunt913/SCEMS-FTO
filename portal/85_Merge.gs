@@ -153,17 +153,64 @@ function otherBookReadFailedV1_(id, tabName, e) {
   if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
 }
 
-/** JI10: a listed book's 01 TRAINEE MASTER with no column that lines up with
- *  this book's status column (statusH, as this book labels it; '' when this
- *  book has none). Every row of it would read as active, so its rows are left
- *  out (readTabAllV1_), and that is said like a tab that could not be read. */
-function otherBookMasterStatusUnreadV1_(id, tabName, statusH) {
+/** JI10, JI12: a listed book's 01 TRAINEE MASTER whose status this book cannot
+ *  read (gap from otherMasterStatusGapV1_; statusH is this book's status
+ *  column as it labels it, '' when it has none). Every row of it would read
+ *  as active, so its rows are left out (readTabAllV1_), and that is said like
+ *  a tab that could not be read.
+ *  JI14: the line ends with what the owner does about it (no file id, no
+ *  personnel value): rename that book's own status column to this book's
+ *  label - not add one, which is what JI12 closes - or stop listing it. */
+function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
-  var line = st.label + ' opened, but its tab ' + tabName + ' has no column that lines up with ' +
-    (statusH ? 'this spreadsheet\'s "' + statusH + '" column' : 'a status column here (this spreadsheet\'s ' +
-      tabName + ' has none)') + ', so whether its trainees are still in training cannot be told, and rows ' +
-    'from that tab are left out. Tell the owner of this portal.';
+  var stray = (gap && gap.stray && statusH) ? gap.stray : '';
+  var remedy = statusH
+    ? 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
+      'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
+    : 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
+      'of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
+  var line = stray
+    ? st.label + ' opened, but its tab ' + tabName + ' has a status column "' + stray + '" that lines up with ' +
+      'no status column here (this spreadsheet\'s is "' + statusH + '"), so whether its trainees are still in ' +
+      'training cannot be told, and rows from that tab are left out. ' + remedy
+    : st.label + ' opened, but its tab ' + tabName + ' has no column that lines up with ' +
+      (statusH ? 'this spreadsheet\'s "' + statusH + '" column' : 'a status column here (this spreadsheet\'s ' +
+        tabName + ' has none)') + ', so whether its trainees are still in training cannot be told, and rows ' +
+      'from that tab are left out. ' + remedy;
   if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
+}
+
+/** JI12: is this row-4 label one this portal knows as the master's status
+ *  column - SET STATUS, or a label HEADER_ALIASES_BY_TAB_V1 maps onto it
+ *  ('Program status') - compared on letters and digits as matchHeaderV1_
+ *  compares, so 'Set-Status' and 'Program\u00A0status' are too. */
+function masterStatusLabelV1_(h) {
+  var b = bareV1_(h);
+  if (!b) return false;
+  if (b === bareV1_('SET STATUS')) return true;
+  var plan = HEADER_ALIASES_BY_TAB_V1[PORTAL.TAB.MASTER] || {};
+  return Object.keys(plan).some(function (k) { return plan[k] === 'SET STATUS' && bareV1_(k) === b; });
+}
+
+/** JI10, JI12: can this book read the status of another book's 01 TRAINEE
+ *  MASTER? statusCols are this book's columns traineeRowsV1_ reads status
+ *  from, as labelled here. null when it can. { stray: '' } when none of that
+ *  book's columns lines up with one of them (JI10). { stray: label } when one
+ *  does, but another of its status columns (masterStatusLabelV1_) lines up
+ *  with none: its values would be dropped while the one that lines up, which
+ *  may be empty, is read (JI12). Labels only, not cells: a stray status
+ *  column that is empty leaves the master out too. */
+function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols) {
+  var lined = false, stray = '';
+  (srcHeaders || []).forEach(function (h) {
+    if (!h) return;
+    var target = '';
+    try { target = matchHeaderV1_(h, hereHeaders); } catch (e) { target = ''; }
+    if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
+    else if (!stray && masterStatusLabelV1_(h)) stray = String(h).trim();
+  });
+  if (!lined) return { stray: '' };
+  return stray ? { stray: stray } : null;
 }
 
 /** Every problem and caution about the listed books, for every role's screen. */

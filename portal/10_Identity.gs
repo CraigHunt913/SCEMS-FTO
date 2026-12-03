@@ -568,10 +568,19 @@ function readTabAllV1_(tabName) {
   // officer. Such a master is left out, as a tab that cannot be read is, and
   // every screen says so (otherBookMasterStatusUnreadV1_). This book's own
   // master is read as before.
-  var statusH = '';
+  // JI12: a status column of that book which lines up with no status column
+  // here is left out too, even beside one that does (otherMasterStatusGapV1_).
+  // JI13: "a status column here" is any column traineeRowsV1_ reads status
+  // from (pickV1_ over SET STATUS, then PROGRAM STATUS), not only the first,
+  // so a book that has both reads another book lined up with either.
+  var statusH = '', statusCols = [];
   if (tabName === PORTAL.TAB.MASTER) {
     var si = headerIndexV1_(here, ['SET STATUS', 'PROGRAM STATUS']);
     statusH = si < 0 ? '' : here.headers[si];
+    ['SET STATUS', 'PROGRAM STATUS'].forEach(function (k) {
+      var ci = here.col[k];
+      if (ci !== undefined && here.headers[ci] && statusCols.indexOf(here.headers[ci]) < 0) statusCols.push(here.headers[ci]);
+    });
   }
   here.rows.forEach(function (r) {
     rows.push(r);
@@ -601,13 +610,9 @@ function readTabAllV1_(tabName) {
     try { src = readTabInV1_(bookId, tabName); }
     catch (e) { otherBookReadFailedV1_(bookId, tabName, e); return; }
     if (!src || !src.ok) return;   // that book has no such tab: nothing of it to merge
-    if (tabName === PORTAL.TAB.MASTER && !(statusH && src.headers.some(function (h) {
-      var target = '';
-      try { target = h ? matchHeaderV1_(h, here.headers) : ''; } catch (e) { target = ''; }
-      return target === statusH;
-    }))) {
-      otherBookMasterStatusUnreadV1_(bookId, tabName, statusH);
-      return;
+    if (tabName === PORTAL.TAB.MASTER) {
+      var gap = otherMasterStatusGapV1_(src.headers, here.headers, statusCols);
+      if (gap) { otherBookMasterStatusUnreadV1_(bookId, tabName, statusH, gap); return; }
     }
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
