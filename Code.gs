@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build beb95caf
+ * Build 93ef0ed5
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -9889,8 +9889,8 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  re-sorted the queue. When the request is not found, no longer names the
  *  same trainee and skill, or its DECISION is not the one the decider chose,
  *  nothing is recorded and the reason is returned (and logged as SKILL
- *  DECISION BLOCKED). Callers without `expect` (recordPending, the
- *  stranded migration, a witnessed skill) are unchanged.
+ *  DECISION BLOCKED). Callers without `expect` (the stranded migration, a
+ *  witnessed skill) are unchanged.
  *
  *  v20.8 (round 6 TR34): the guided loops also pass `decidedBy` and
  *  `rationale`, the DECIDED BY and reason their draft wrote. When given, the
@@ -9910,14 +9910,24 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  (queueTickedRowV20_8_).
  *
  *  v20.8 (round 6 TR36): a REQUEST ID found on more than one row is refused
- *  with its own text (queueRequestDuplicateV20_8_), not as moved or changed. */
+ *  with its own text (queueRequestDuplicateV20_8_), not as moved or changed.
+ *
+ *  v20.8 (round 6b TR40): recordPendingDecisionsV20_1 passes each pending
+ *  request as its one read of the queue saw it (queueReadRequestV20_8_, `via`
+ *  'pending'), because each record before it rebuilds the matrix and re-sorts
+ *  the queue. It is handled as a tick is: found again by REQUEST ID, or with no
+ *  REQUEST ID by the row number only while that row names the same trainee,
+ *  SKILL ID and SKILL; nothing is recorded when it moved out of reach or its
+ *  DECISION, DECIDED BY or reason changed, and the refusal ends "Run this
+ *  again." */
 function recordDecisionForRowV20_1_(row, expect) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) return 'Queue not found.';
     if (expect) {
       var tick8 = expect.via === 'tick';
-      var hit = tick8 && !String(expect.requestId || '').trim() ? queueTickedRowV20_8_(t, row, expect)
+      var pend8 = expect.via === 'pending';
+      var hit = (tick8 || pend8) && !String(expect.requestId || '').trim() ? queueTickedRowV20_8_(t, row, expect)
         : queueRequestRowV20_8_(t, expect);
       // round 6 TR36: a REQUEST ID on two rows has its own refusal
       var dup8 = hit ? '' : queueRequestDuplicateV20_8_(t, expect.requestId);
@@ -9927,17 +9937,20 @@ function recordDecisionForRowV20_1_(row, expect) {
       }
       // round 6 TR36: the sentence's own period goes too, so the refusal ends with one
       var why = !hit ? (tick8 ? 'it is gone or changed since you ticked RECORD'
+          : pend8 ? 'it moved or changed after this run read the queue'
           : QUEUE_REQUEST_MOVED_V20_8.replace(/\. Nothing was written for this row\.$/, ''))
         : (t.col['DECISION'] === undefined || String(hit.r[t.col['DECISION']] || '').trim() !== String(expect.decision || ''))
           ? (tick8 ? 'its DECISION changed after you ticked RECORD'
+            : pend8 ? 'its DECISION changed after this run read the queue'
             : 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose')
           : !queueDraftIsTheSessionsV20_8_(t, hit.r, expect)
             ? (tick8 ? 'its DECIDED BY or reason changed after you ticked RECORD'
+              : pend8 ? 'its DECIDED BY or reason changed after this run read the queue'
               : 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft') : '';
       if (why) {
         var gone = 'Request ' + (String(expect.requestId || '').trim() || '(no REQUEST ID)') + ' (' +
           expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.' +
-          (tick8 ? ' Check the row, then tick RECORD again.' : '');
+          (tick8 ? ' Check the row, then tick RECORD again.' : pend8 ? ' Run this again.' : '');
         systemLog_('WARN', 'SKILL DECISION BLOCKED', String(expect.requestId || '') + ' | ' + gone);
         return gone;
       }
@@ -10093,6 +10106,18 @@ function queueTickedRowV20_8_(t, row, expect) {
   return { row: row, r: r };
 }
 
+/** v20.8 (round 6b TR40). Row `r` of queue table `t`, as the caller's read
+ *  saw it, as the `expect` of recordDecisionForRowV20_1_: { via, requestId,
+ *  trainee, skillId, skill (the first 40 characters), decision, decidedBy,
+ *  rationale }, the fields queueTickedRequestV20_8_ gives for a tick.
+ *  READ-ONLY. */
+function queueReadRequestV20_8_(t, r, via) {
+  var cell = function (h) { var v = t.col[h] !== undefined ? r[t.col[h]] : ''; return v == null ? '' : v; };
+  return { via: via, requestId: String(cell('REQUEST ID')).trim(), trainee: cleanNameV20_1_(cell('TRAINEE')),
+           skillId: String(cell('SKILL ID')).trim(), skill: String(cell('SKILL')).slice(0, 40),
+           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE') };
+}
+
 /** v20.8 (round 6 TR34). True unless `expect` names the DECIDED BY or the
  *  reason a guided session's draft wrote (expect.decidedBy, expect.rationale)
  *  and the queue row `r` (of table `t`) no longer holds exactly that. The
@@ -10113,18 +10138,31 @@ function statusForDecisionV20_1_(decision) {
 }
 
 /** Menu action: records every OPEN row whose four fields are complete.
- *  One lock for the batch; sequential, no per-cell storms; per-row report. */
+ *  One lock for the batch; sequential, no per-cell storms; per-row report.
+ *
+ *  v20.8 (round 6b TR40): the single writer takes the script lock for each
+ *  row, and each record rebuilds the matrix, which re-sorts the queue, so the
+ *  row numbers of this one read go stale. Each row is therefore handed over
+ *  as this read saw it (REQUEST ID, trainee, SKILL ID, SKILL, DECISION,
+ *  DECIDED BY, reason; queueReadRequestV20_8_), and the single writer finds it
+ *  again by REQUEST ID under its lock. Only drafts this read saw are recorded;
+ *  one that moved out of reach or changed is not, and its line ends "Run this
+ *  again." Who is recorded as deciding is unchanged: the single writer's
+ *  identity check on the account running this (TR3), with the typed DECIDED BY
+ *  kept beside it when it names someone else. */
 function recordPendingDecisionsV20_1() {
   var deny8 = editorOnlyV20_8_('recordPendingDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
   var candidates = [];
+  var read8 = {};   // round 6b TR40: each candidate as this read saw it, by row
   t.rows.forEach(function (r, i) {
     if (!String(r[t.col['TRAINEE']] || '').trim()) return;
     if (String(r[t.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
     if (!String(r[t.col['DECISION']] || '').trim()) return;
     if (!String(r[t.col['RATIONALE']] || '').trim()) return;
     candidates.push(t.firstDataRow + i);
+    read8[t.firstDataRow + i] = queueReadRequestV20_8_(t, r, 'pending');
   });
   if (!candidates.length) {
     var none = 'No completed OPEN decisions to record.';
@@ -10133,7 +10171,7 @@ function recordPendingDecisionsV20_1() {
   }
   var out = [];
   candidates.forEach(function (row) {
-    try { out.push(recordDecisionForRowV20_1_(row)); }
+    try { out.push(recordDecisionForRowV20_1_(row, read8[row])); }
     catch (e2) { out.push('Row ' + row + ' FAILED: ' + e2); }
   });
   var msg = 'RECORD PENDING DECISIONS\n\n' + out.join('\n');
@@ -20150,4 +20188,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'beb95caf';
+var SCEMS_BUILD = '93ef0ed5';
