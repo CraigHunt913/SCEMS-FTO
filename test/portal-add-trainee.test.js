@@ -665,5 +665,290 @@ section('PJ18: the Training Decision Record keeps exactly the names the tracker 
   }
 }
 
+section('PJ20: when the kept names cannot be worked out, the Decision Record\'s Trainee list is left as it was');
+{
+  // Joint review PJ20 (PJ12-QUEUE-UNREADABLE-STILL-REWRITES). Synthetic people only. The tracker's sync
+  // has left the Training Decision Record offering a closed trainee with an open clinical-disagreement
+  // item. A LIVE portal action then runs this portal's sync while 12 DECISION QUEUE cannot be read (the
+  // read throws). Rewriting the list from the active trainees alone would drop that name, so the list
+  // is left as it was, the form's other lists are refreshed, and the person is told.
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  const QH = ['Raised', 'TRAINEE', 'What it is', 'OWNER', 'DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS'];
+  const CLIN = 'Clinical disagreement : Medical Director review';
+  const PRESET = ['Jamie Rivers', 'Syn Trainee Charlie'];
+  const choicesOf = (key, title) => (FORMS[formByKeyV1_(key).id].items.find(i => i.title === title) || {}).choices || [];
+  const LEFT = /The Training Decision Record's Trainee list was left as it was: the open clinical-disagreement items on 12 DECISION QUEUE could not be read just now\./;
+  function world(queue) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    SHEETS['01 TRAINEE MASTER'].g.push(['Syn Trainee Charlie', 'STG-07', 'EMT', 'A', 'Dana Whitlock', '', 'Phase 2',
+      'Closed / Released', 'syn.charlie@example.org', '', 'A']);
+    if (queue !== 'missing') {
+      const qg = pad();
+      qg.push(QH);
+      qg.push([new Date('2026-08-20T13:00:00Z'), 'Syn Trainee Charlie', CLIN, 'Medical Director',
+        new Date('2026-08-23T13:00:00Z'), '', '', '', 'OPEN']);
+      SHEETS['12 DECISION QUEUE'] = new FakeSheet('12 DECISION QUEUE', qg);
+      if (queue === 'throws') {
+        SHEETS['12 DECISION QUEUE'].getRange = function () { throw new Error('Service Spreadsheets timed out (test)'); };
+      }
+    }
+    FORMS[formByKeyV1_('DECISION_RECORD').id].items.find(i => i.title === 'Trainee').choices = PRESET.slice();
+    ACTIVE = 'chief@example.org'; EFFECTIVE = ACTIVE;
+    forgetTabsV1_();
+  }
+  const add = () => { try { return addTraineeV1({ name: 'Casey Holt', email: 'casey.holt@example.org', level: 'EMT',
+                                                 phase: 'Phase 1', fto: 'Dana Whitlock', entry: 'A' }); }
+                      catch (e) { return { ok: false, message: 'threw: ' + e.message }; } };
+
+  // 12 cannot be read: the read throws.
+  world('throws');
+  const r = add();
+  const s = LAST_FORM_SYNC_V1 || {};
+  ok(r.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(PRESET),
+     'PJ20: the read throws: the Decision Record\'s Trainee list is left as it was (' +
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+  ok(JSON.stringify(choicesOf('DECISION_RECORD', 'FTO name')) === JSON.stringify(['Dana Whitlock', 'Marcus Vane']) &&
+     choicesOf('FTO_EVAL', 'Trainee').indexOf('Casey Holt') >= 0,
+     'PJ20: its other lists, and every other form, are refreshed as before');
+  ok(s.ok === true && s.decisionRecordLeft === true &&
+     s.notes.some(n => /could not be read \(Service Spreadsheets timed out \(test\)\), so its Trainee list was left as it was/.test(n)) &&
+     !s.notes.some(n => /Syn Trainee|Jamie|Casey/.test(n)),
+     'PJ20: the sync says so in its notes, without a name (' + JSON.stringify(s.notes || []).slice(0, 300) + ')');
+  ok(LEFT.test(String(r.message)), 'PJ20: and the Division\'s answer says so (' + String(r.message).slice(0, 300) + ')');
+  ok(LEFT.test(formSyncSentenceV1_(s, 'Casey Holt')) && /now appear on the existing forms/.test(formSyncSentenceV1_(s, 'Casey Holt')),
+     'PJ20: formSyncSentenceV1_ adds it to the sentence about the forms');
+  // The release and close answers say 'Form Trainee lists updated.' themselves (92_Lifecycle.gs).
+  const life = fs.readFileSync(ROOT + '/portal/92_Lifecycle.gs', 'utf8');
+  ok((life.match(/msg \+= ' Form Trainee lists updated\.' \+ formSyncDecisionRecordLeftV1_\(sync\);/g) || []).length === 2,
+     'PJ20: the release and close answers add it after "Form Trainee lists updated."');
+  let closed = null;
+  try { closed = closeTraineeV1('Jamie Rivers', 'Synthetic: training ended for the test.'); } catch (e) { closed = { message: 'threw: ' + e.message }; }
+  ok(closed && closed.ok && /Form Trainee lists updated\./.test(closed.message) && LEFT.test(closed.message) &&
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(PRESET),
+     'PJ20: a LIVE close with 12 unreadable: the list left as it was, and the answer says so (' +
+     String(closed && closed.message).slice(0, 300) + ')');
+
+  // Controls. 12 readable: the list is rewritten, with the kept name, and nothing is said.
+  world('readable');
+  const r2 = add();
+  ok(r2.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(['Casey Holt', 'Jamie Rivers', 'Syn Trainee Charlie']) &&
+     !LEFT.test(String(r2.message)) && !LAST_FORM_SYNC_V1.decisionRecordLeft,
+     'PJ20 control: 12 readable: the list is rewritten with the kept name, and no "left as it was" (' +
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+  // No 12 at all: no open clinical item exists, so nothing is kept and the list is rewritten, as the
+  // tracker's sync rewrites it (PJ18 vector no-queue-tab).
+  world('missing');
+  const r3 = add();
+  ok(r3.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(['Casey Holt', 'Jamie Rivers']) &&
+     !LEFT.test(String(r3.message)) && !LAST_FORM_SYNC_V1.decisionRecordLeft &&
+     LAST_FORM_SYNC_V1.notes.some(n => /12 DECISION QUEUE is not in this spreadsheet/.test(n)),
+     'PJ20 control: no 12 DECISION QUEUE: nothing kept, the list rewritten as the tracker rewrites it, with the note (' +
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+}
+
+section('PJ25: the sync keeps a closed trainee with an open clinical item whenever it does not offer them itself');
+{
+  // Joint review PJ25 (review of PJ18, F1). PJ18 judged "covered" by the tracker's rule (SET STATUS read
+  // as the tracker reads headers) and then dropped the kept names this sync's own list offers. Where the two
+  // read a master's status differently, a trainee active to the tracker and cleared on this sync's list was
+  // on neither list. The sync now passes its own list as the covered set; the kept list alone is still the
+  // tracker's (PJ18 above, for every world, these three included). Synthetic people only.
+  const V = JSON.parse(fs.readFileSync(ROOT + '/test/fixtures/decision-record-kept-vectors.json', 'utf8'));
+  const TABS = ['01 TRAINEE MASTER', '17 TRAINEE ARCHIVE', '12 DECISION QUEUE'];
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  function load(w) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    TABS.forEach(n => {
+      if (w.tabs[n]) SHEETS[n] = new FakeSheet(n, pad().concat(w.tabs[n].map(r => r.slice())));
+      else delete SHEETS[n];
+    });
+    forgetTabsV1_();
+  }
+  function syncedBy(w) {
+    load(w);
+    try { syncRegisteredFormChoicesV1_(); } catch (e) { return 'threw: ' + String(e.message || e); }
+    return (FORMS[formByKeyV1_('DECISION_RECORD').id].items.find(i => i.title === 'Trainee') || {}).choices || [];
+  }
+  const F1 = V.worlds.filter(w => w.syncShows);
+  ok(F1.length === 3 && F1.every(w => w.syncComparable === false && w.tracker.LIVE.decisionRecord.length > 0),
+     'PJ25: the fixture holds the three worlds, each marked not comparable for the sync (' + F1.map(w => w.id).join(', ') + ')');
+  F1.forEach(w => {
+    const got = syncedBy(w), hit = n => (Array.isArray(got) ? got : []).filter(x => normNameV1_(x) === normNameV1_(n));
+    ok(Array.isArray(got) && w.syncShows.every(n => hit(n).length === 1 && got.indexOf(n) >= 0) &&
+       (w.syncLeavesOff || []).every(n => hit(n).length === 0),
+       'PJ25 ' + w.id + ': the Decision Record offers ' + JSON.stringify(w.syncShows) + ', once' +
+       (w.syncLeavesOff ? ', and not ' + JSON.stringify(w.syncLeavesOff) : '') + ' (' + JSON.stringify(got) + ')');
+  });
+  // The covered set, as an argument. World 1: the tracker's rule counts Syn Both Cols active (blank SET STATUS).
+  const w1 = V.worlds.find(w => w.id === 'status-blank-set-status-beside-program-status');
+  load(w1);
+  const cov = Object.create(null); cov[normNameV1_('Syn Plain Active')] = true;
+  const before = JSON.stringify(Object.keys(cov));
+  const k1 = decisionRecordKeptTraineesV1_(false, cov).names;
+  ok(JSON.stringify(k1) === JSON.stringify(['Syn Both Cols']) && JSON.stringify(Object.keys(cov)) === before,
+     'PJ25: given a covered set, a name outside it with an open clinical item is kept, whatever the tracker\'s rule ' +
+     'reads; the set given is not changed (' + JSON.stringify(k1) + ')');
+  cov[normNameV1_('Syn Both Cols')] = true;
+  const k2 = decisionRecordKeptTraineesV1_(false, cov).names;
+  ok(JSON.stringify(k2) === '[]', 'PJ25 control: a name in the covered set given is not kept (' + JSON.stringify(k2) + ')');
+  const k3 = decisionRecordKeptTraineesV1_(false).names;
+  ok(JSON.stringify(k3) === JSON.stringify(w1.tracker.LIVE.kept),
+     'PJ25 control: with no covered set given, the kept list is the tracker\'s (' + JSON.stringify(k3) + ' vs ' +
+     JSON.stringify(w1.tracker.LIVE.kept) + ')');
+}
+
+section('PJ26: no drill row (EXAMPLE, or ZZ TEST) on the production forms, from this book or another listed one');
+{
+  // Joint review PJ26 (review of PJ18, F2). In LIVE the sync wrote active master rows whose names start
+  // EXAMPLE or ZZ TEST, from this book or another listed one, into every production form's Trainee lists.
+  // The tracker never offers EXAMPLE rows, and offers ZZ TEST rows only in its TEST mode (activeTraineesV20_1_);
+  // this portal cannot read that mode, so it takes LIVE, as for the kept list. Synthetic people only.
+  const V = JSON.parse(fs.readFileSync(ROOT + '/test/fixtures/decision-record-kept-vectors.json', 'utf8'));
+  const TABS = ['01 TRAINEE MASTER', '17 TRAINEE ARCHIVE', '12 DECISION QUEUE'];
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  function load(tabs) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    TABS.forEach(n => {
+      if (tabs[n]) SHEETS[n] = new FakeSheet(n, pad().concat(tabs[n].map(r => r.slice())));
+      else delete SHEETS[n];
+    });
+    forgetTabsV1_();
+  }
+  // Every Trainee list the sync writes, form by form.
+  function lists() {
+    const out = {};
+    PORTAL_FORMS.filter(e => !e.retired && FORMS[e.id]).forEach(e => {
+      FORMS[e.id].items.filter(i => /^Trainee/.test(i.title)).forEach(i => { out[e.key + ' / ' + i.title] = (i.choices || []).slice(); });
+    });
+    return out;
+  }
+  const drill = n => /^(EXAMPLE|ZZ TEST)/.test(trackerCleanNameV1_(n));
+  const drillIn = L => Object.keys(L).filter(k => L[k].some(drill)).map(k => k + ': ' + JSON.stringify(L[k].filter(drill)));
+  const W = id => V.worlds.find(w => w.id === id);
+
+  // 1. The fixture world with active EXAMPLE and ZZ TEST rows.
+  const ad = W('active-drill-rows');
+  load(ad.tabs);
+  syncRegisteredFormChoicesV1_();
+  let L = lists();
+  ok(Object.keys(L).length >= 6 && drillIn(L).length === 0,
+     'PJ26 active-drill-rows: no EXAMPLE or ZZ TEST name on any form\'s Trainee list (' + Object.keys(L).length +
+     ' lists; ' + (drillIn(L).join('; ') || 'none') + ')');
+  const dr = L['DECISION_RECORD / Trainee'];
+  ok(JSON.stringify(dr) === JSON.stringify(ad.tracker.LIVE.decisionRecord),
+     'PJ26 active-drill-rows: the Decision Record list is now the one the tracker writes in LIVE (' + JSON.stringify(dr) +
+     ' vs ' + JSON.stringify(ad.tracker.LIVE.decisionRecord) + ')');
+  // 2. Told by the cleaned spelling, case-sensitive (fixture world drill-names-case-and-hidden).
+  const dc = W('drill-names-case-and-hidden');
+  load(dc.tabs);
+  syncRegisteredFormChoicesV1_();
+  L = lists();
+  const ev = L['FTO_EVAL / Trainee'] || [];
+  ok(drillIn(L).length === 0 && ev.indexOf('Example Lower Active') >= 0 && ev.indexOf('zz test lower active') >= 0,
+     'PJ26: a drill name is told by its cleaned spelling (behind a zero-width space or spaces, two spaces inside), ' +
+     'case-sensitive: Example and zz test in other cases stay offered (' + JSON.stringify(ev) + ')');
+  // 3. Another listed book with a ZZ TEST row active (the reviewer's other-book world).
+  const H = ['TRAINEE', 'EMPLOYEE ID', 'LEVEL', 'ENTRY PROFILE', 'ASSIGNED FTO', 'START DATE', 'CURRENT PHASE', 'SET STATUS', 'TRAINEE EMAIL', 'PHASE START DATE', 'SHIFT'];
+  const row = (n, st) => [n, '', 'EMT', '', 'Syn FTO One', '', 'Phase 2', st, '', '', 'A'];
+  const AH = ['DATE ARCHIVED', 'TRAINEE', 'LEVEL', 'FINAL STATUS', 'PHASE AT EXIT', 'NOTES'];
+  const QH = ['Raised', 'TRAINEE', 'What it is', 'OWNER', 'DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS'];
+  const item = n => ['2026-08-20', n, 'Clinical disagreement : Medical Director review', 'Medical Director', '2026-08-23', '', '', '', 'OPEN'];
+  const OTHER_ID = 'OTHERBOOKID0123456789abcdefXYZ';
+  const other = {
+    '01 TRAINEE MASTER': new FakeSheet('01 TRAINEE MASTER', pad().concat([H, row('Syn Other Only Active', 'Active'),
+      row('Syn Here Closed', 'Active'), row('ZZ TEST Other', 'Active'), row('EXAMPLE OTHER', 'Active')])),
+    '17 TRAINEE ARCHIVE': new FakeSheet('17 TRAINEE ARCHIVE', pad().concat([AH, ['2026-08-21', 'Syn Other Arch', 'EMT', 'Closed', 'Phase 2', '']]))
+  };
+  const openBefore = SpreadsheetApp.openById;
+  SpreadsheetApp.openById = id => id === OTHER_ID
+    ? { getId: () => id, getName: () => 'Other book', getSheetByName: n => other[n] || null, getSheets: () => Object.keys(other).map(k => other[k]) }
+    : openBefore(id);
+  try {
+    load({ '01 TRAINEE MASTER': [H, row('Syn Here Active', 'Active'), row('Syn Here Closed', 'Closed / Released')],
+           '17 TRAINEE ARCHIVE': [AH, ['2026-08-21', 'Syn Here Closed', 'EMT', 'Closed', 'Phase 2', '']],
+           '12 DECISION QUEUE': [QH, item('Syn Here Closed'), item('Syn Other Only Active'), item('Syn Other Arch')] });
+    PROPS[PORTAL_OTHER_IDS_PROPERTY] = OTHER_ID;
+    TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
+    syncRegisteredFormChoicesV1_();
+    L = lists();
+  } finally { SpreadsheetApp.openById = openBefore; delete PROPS[PORTAL_OTHER_IDS_PROPERTY]; }
+  const ev2 = L['FTO_EVAL / Trainee'] || [], dr2 = L['DECISION_RECORD / Trainee'] || [];
+  ok(Object.keys(L).length >= 6 && drillIn(L).length === 0,
+     'PJ26: a ZZ TEST or EXAMPLE row active on another listed book reaches no form (' + (drillIn(L).join('; ') || 'none') + ')');
+  ok(ev2.indexOf('Syn Other Only Active') >= 0 && ev2.indexOf('Syn Here Active') >= 0 && dr2.indexOf('Syn Here Closed') >= 0,
+     'PJ26 control: the other book is still read (its active trainee is offered), and this book\'s closed trainee with ' +
+     'an open item is still kept (' + JSON.stringify(ev2) + ' / ' + JSON.stringify(dr2) + ')');
+}
+
+section('PJ27: every name the sync offers is spelled as the tracker spells it, and still joins to its master row');
+{
+  // Joint review PJ27 (review of PJ18, F3). The active part of every list used the master cell only
+  // trimmed, while the tracker offers its cleaned spelling (cleanNameV20_1_), so a double space, a
+  // zero-width character, a stray U+00C2 or a no-break space gave two spellings and each sync rewrote the
+  // other's. The cleaned name must still be the one the portal's own write paths accept: the same
+  // normNameV1_ key as the cell, found on the master. Synthetic people only.
+  const V = JSON.parse(fs.readFileSync(ROOT + '/test/fixtures/decision-record-kept-vectors.json', 'utf8'));
+  const TABS = ['01 TRAINEE MASTER', '17 TRAINEE ARCHIVE', '12 DECISION QUEUE'];
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  function load(tabs) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    TABS.forEach(n => {
+      if (tabs[n]) SHEETS[n] = new FakeSheet(n, pad().concat(tabs[n].map(r => r.slice())));
+      else delete SHEETS[n];
+    });
+    forgetTabsV1_();
+  }
+  function lists() {
+    const out = {};
+    PORTAL_FORMS.filter(e => !e.retired && FORMS[e.id]).forEach(e => {
+      FORMS[e.id].items.filter(i => /^Trainee/.test(i.title)).forEach(i => { out[e.key + ' / ' + i.title] = (i.choices || []).slice(); });
+    });
+    return out;
+  }
+  const J = x => JSON.stringify(x);
+  ['active-spelling', 'active-spelling-more'].forEach(id => {
+    const w = V.worlds.find(x => x.id === id);
+    load(w.tabs);
+    syncRegisteredFormChoicesV1_();
+    const L = lists(), raw = Object.keys(L).filter(k => L[k].some(n => /^none/.test(n) ? false : n !== trackerCleanNameV1_(n)));
+    ok(!!w && Object.keys(L).length >= 6 && raw.length === 0 && J(L['FTO_EVAL / Trainee']) === J(w.tracker.LIVE.decisionRecord),
+       'PJ27 ' + id + ': every Trainee list holds the tracker\'s cleaned spellings, and the evaluation\'s is the tracker\'s list (' +
+       J(L['FTO_EVAL / Trainee']) + (raw.length ? '; not cleaned: ' + raw.join(', ') : '') + ')');
+    if (id === 'active-spelling-more') {
+      ok(J(L['SKILLS_PMD / Trainee']) === J(['Syn FeffActive']) && J(L['SKILLS_AEMT / Trainee']) === J(['Syn Tab Active']),
+         'PJ27: the level lists too (' + J(L['SKILLS_AEMT / Trainee']) + ', ' + J(L['SKILLS_PMD / Trainee']) + ')');
+    }
+    // The write paths: each name offered still finds its own master row, as a release, close or retire looks it up.
+    const offeredNames = L['FTO_EVAL / Trainee'] || [];
+    const lost = offeredNames.filter(n => {
+      const t = findTraineeOnMasterV1_(n);
+      return !t || t.from || !(t.row > 0) || !sameNameV1_(n, t.name) || normNameV1_(n) !== normNameV1_(t.name) ||
+             releaseNormV1_(n) !== releaseNormV1_(t.name);
+    });
+    ok(offeredNames.length > 0 && lost.length === 0,
+       'PJ27 ' + id + ': every name offered has the same normalised key as its master cell and finds that row on the master (' +
+       offeredNames.length + ' name(s)' + (lost.length ? '; lost: ' + J(lost) : '') + ')');
+  });
+  // Two active rows of one name: the tracker lists both (activeTraineesV20_1_ is not deduplicated), so this
+  // sync does too, now in one spelling.
+  const H = ['TRAINEE', 'EMPLOYEE ID', 'LEVEL', 'ENTRY PROFILE', 'ASSIGNED FTO', 'START DATE', 'CURRENT PHASE', 'SET STATUS', 'TRAINEE EMAIL', 'PHASE START DATE', 'SHIFT'];
+  const row = n => [n, '', 'EMT', '', 'Syn FTO One', '', 'Phase 2', 'Active', '', '', 'A'];
+  load({ '01 TRAINEE MASTER': [H, row('Syn Twin Active'), row('Syn  Twin Active'), row('Syn Plain Active')],
+         '17 TRAINEE ARCHIVE': [['DATE ARCHIVED', 'TRAINEE', 'LEVEL', 'FINAL STATUS', 'PHASE AT EXIT', 'NOTES']],
+         '12 DECISION QUEUE': [['Raised', 'TRAINEE', 'What it is', 'OWNER', 'DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS']] });
+  syncRegisteredFormChoicesV1_();
+  const tw = lists()['FTO_EVAL / Trainee'];
+  ok(J(tw) === J(['Syn Plain Active', 'Syn Twin Active', 'Syn Twin Active']),
+     'PJ27: two active rows of one name are listed twice, as the tracker lists them, in its spelling (' + J(tw) + ')');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

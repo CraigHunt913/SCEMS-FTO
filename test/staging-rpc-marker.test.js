@@ -110,5 +110,69 @@ section('The walkthrough waits on the marker');
      'the stale-tab step waits for the refusal dialog before checking it');
 }
 
+section('PJ23: the wait conditions themselves, run against a shell and its app frame');
+{
+  // Joint review PJ23 (PJ11-MARKER-TEST-TEXT-ONLY): the checks above only find the marker's words in
+  // idle() and settle(). Here the predicates they pass to page.waitForFunction are taken out of
+  // walkthrough.js and run, as the browser runs them, against a fake shell document: its own <html>
+  // (data-stg-inflight, data-stg-loaded) and the #stg-app frame's contentDocument (the page, which
+  // gsr-shim.js marks with data-stg-sent and data-stg-answered).
+  const w = fs.readFileSync(SCEMS_REPO_ROOT_ + '/staging/walkthrough.js', 'utf8');
+  const body = re => (w.match(re) || [''])[0];
+  // The first argument of each page.waitForFunction( in a piece of source: scanned to the comma that
+  // closes it at depth 0, skipping quoted strings and comments.
+  const predicates = src => {
+    const out = [], key = 'page.waitForFunction(';
+    let at = src.indexOf(key);
+    while (at >= 0) {
+      let i = at + key.length, depth = 0, q = '';
+      for (; i < src.length; i++) {
+        const c = src[i];
+        if (q) { if (c === '\\') i++; else if (c === q) q = ''; continue; }
+        if (c === '/' && src[i + 1] === '/') { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e; continue; }
+        if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 1; continue; }
+        if (c === '\'' || c === '"' || c === '`') { q = c; continue; }
+        if ('([{'.indexOf(c) >= 0) depth++;
+        else if (')]}'.indexOf(c) >= 0) { if (depth === 0) break; depth--; }
+        else if (c === ',' && depth === 0) break;
+      }
+      out.push(src.slice(at + key.length, i).trim());
+      at = src.indexOf(key, i);
+    }
+    return out;
+  };
+  const el = a => ({ getAttribute: k => (Object.prototype.hasOwnProperty.call(a, k) ? String(a[k]) : null) });
+  const shellDoc = (shellAttrs, appAttrs, viewText) => {
+    const app = { documentElement: el(appAttrs),
+                  getElementById: id => (id === 'view' ? { innerText: viewText === undefined ? 'Decisions due' : viewText } : null) };
+    return { documentElement: el(Object.assign({ 'data-stg-loaded': '1' }, shellAttrs)),
+             getElementById: id => (id === 'stg-app' ? { contentDocument: app } : null) };
+  };
+  const runIn = (src, doc) => {
+    try { return vm.runInNewContext('(' + src + ')()', { document: doc }); }
+    catch (e) { return 'threw: ' + e.message; }
+  };
+  const idleP = predicates(body(/async function idle\(page\) \{[\s\S]*?\n  \}/));
+  const settleP = predicates(body(/async function settle\(page, timeout\) \{[\s\S]*?\n  \}/)).filter(s => /stg-app/.test(s));
+  ok(idleP.length === 1 && settleP.length === 1,
+     'PJ23: found the one wait condition in idle() and the frame wait in settle() (' + idleP.length + ', ' + settleP.length + ')');
+  const cases = [
+    ['the page has sent 2 calls and 1 is answered', { 'data-stg-inflight': '0' }, { 'data-stg-sent': '2', 'data-stg-answered': '1' }, false],
+    ['the shell\'s own <html> carries an agreeing marker, the page does not',
+     { 'data-stg-inflight': '0', 'data-stg-sent': '2', 'data-stg-answered': '2' }, { 'data-stg-sent': '2', 'data-stg-answered': '1' }, false],
+    ['the shell still counts a call in flight', { 'data-stg-inflight': '1' }, { 'data-stg-sent': '2', 'data-stg-answered': '2' }, false],
+    ['2 sent and 2 answered, nothing in flight', { 'data-stg-inflight': '0' }, { 'data-stg-sent': '2', 'data-stg-answered': '2' }, true],
+    ['no call made yet (no marker), nothing in flight', { 'data-stg-inflight': '0' }, {}, true]
+  ];
+  cases.forEach(c => {
+    const di = runIn(idleP[0] || 'null', shellDoc(c[1], c[2]));
+    const ds = runIn(settleP[0] || 'null', shellDoc(c[1], c[2]));
+    ok(di === c[3] && ds === c[3],
+       'PJ23: ' + c[0] + ': idle() and settle() ' + (c[3] ? 'stop waiting' : 'keep waiting') + ' (idle ' + di + ', settle ' + ds + ')');
+  });
+  ok(runIn(settleP[0] || 'null', shellDoc({ 'data-stg-inflight': '0' }, { 'data-stg-sent': '1', 'data-stg-answered': '1' }, 'Opening…')) === false,
+     'PJ23 control: settle() also keeps waiting while the page still says it is opening');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

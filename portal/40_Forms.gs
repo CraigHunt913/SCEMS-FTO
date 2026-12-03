@@ -436,6 +436,15 @@ var LAST_FORM_SYNC_V1 = null;
  *  testOk: the tracker's own delivery mode is TEST. The tracker keeps that in
  *  its own script properties, which this portal cannot read, so the sync
  *  passes false (LIVE). READ-ONLY.
+ *  coveredNorms (joint review PJ25), optional: the normalised names already
+ *  offered beside the kept ones, used as the covered set in place of the
+ *  master rows the tracker counts as active; the tracker's own rule takes
+ *  its active list the same way (decisionRecordKeptNamesV20_8_(active)).
+ *  Left out, the list is the tracker's. The sync passes its own active list:
+ *  where this portal and the tracker read a master's status differently (a
+ *  blank SET STATUS beside a Program status, a status header spelled with
+ *  two spaces or a no-break space), a closed trainee with an open
+ *  clinical-disagreement item would otherwise be on neither list.
  *  { names, note }: note says why nothing could be kept, when the queue
  *  is not there. */
 var TRACKER_TEST_PREFIX_V1 = 'ZZ TEST';   // the tracker's TEST_PREFIX
@@ -448,6 +457,17 @@ function trackerCleanNameV1_(s) {
   return String(s == null ? '' : s).split('\u00C2').join('')
     .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ').trim();
+}
+
+/** Joint review PJ26: a drill row's name, as the tracker's
+ *  activeTraineesV20_1_ tells it in LIVE mode: the cleaned spelling starts
+ *  with 'EXAMPLE' or with TRACKER_TEST_PREFIX_V1 (both case-sensitive). The
+ *  tracker never offers EXAMPLE rows on its forms, and offers ZZ TEST rows
+ *  only in its TEST mode, which this portal cannot read (as for the kept
+ *  list, it is taken as LIVE). */
+function trackerDrillNameV1_(name) {
+  var n = trackerCleanNameV1_(name);
+  return n.indexOf('EXAMPLE') === 0 || n.indexOf(TRACKER_TEST_PREFIX_V1) === 0;
 }
 
 /** A header lookup built from a header row as the tracker's readTableV20_1_
@@ -466,12 +486,14 @@ function trackerHeaderColsV1_(headers, aliases) {
   return col;
 }
 
-function decisionRecordKeptTraineesV1_(testOk) {
+function decisionRecordKeptTraineesV1_(testOk, coveredNorms) {
   var out = { names: [], note: '' };
   var excluded = function (n) {
     return n.indexOf('EXAMPLE') === 0 || (n.indexOf(TRACKER_TEST_PREFIX_V1) === 0 && !testOk);
   };
   var covered = Object.create(null), known = Object.create(null);   // no prototype (P11)
+  var given = !!coveredNorms;   // PJ25: the caller's covered set (copied; never changed)
+  if (given) Object.keys(coveredNorms).forEach(function (k) { if (k && coveredNorms[k]) covered[k] = true; });
   var master = readTabV1_(PORTAL.TAB.MASTER);
   if (master.ok) {
     var mc = trackerHeaderColsV1_(master.headers, HEADER_ALIASES_BY_TAB_V1[PORTAL.TAB.MASTER]);
@@ -480,7 +502,7 @@ function decisionRecordKeptTraineesV1_(testOk) {
       if (!name) return;
       var k = normNameV1_(name);
       if (!known[k]) known[k] = name;
-      if (!masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
+      if (!given && !masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
     });
   }
   var arch = readTabV1_(PORTAL_ARCHIVE_TAB_V1);
@@ -514,7 +536,7 @@ function decisionRecordKeptTraineesV1_(testOk) {
 }
 
 function syncRegisteredFormChoicesV1_() {
-  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
+  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false, decisionRecordLeft: false };
   LAST_FORM_SYNC_V1 = out;
   // The registered forms are the PRODUCTION forms. Only LIVE, pointed at
   // something other than the practice sandbox, may rewrite their dropdowns:
@@ -530,7 +552,10 @@ function syncRegisteredFormChoicesV1_() {
   var all, active;
   try {
     all = traineesV1_();
-    active = all.filter(function (t) { return !t.closed; });
+    // Joint review PJ26 (review of PJ18, F2): no drill row (EXAMPLE, or ZZ
+    // TEST) on the production forms, from this book or another listed one,
+    // as the tracker's own sync leaves them off in LIVE.
+    active = all.filter(function (t) { return !t.closed && !trackerDrillNameV1_(t.name); });
   } catch (e) {
     out.why = String(e.message || e);
     return out;
@@ -539,24 +564,42 @@ function syncRegisteredFormChoicesV1_() {
   // with an open clinical-disagreement item (decisionRecordKeptTraineesV1_),
   // by the tracker's rule (PJ18). The tracker's delivery mode cannot be read
   // from here, so its LIVE rule is used: ZZ TEST names are not kept.
-  var kept = { names: [], note: '' };
-  try { kept = decisionRecordKeptTraineesV1_(false); }
-  catch (eKept) {
-    kept = { names: [], note: 'Training decision record: the open clinical-disagreement items could not be ' +
-      'read (' + String(eKept.message || eKept) + '), so no closed trainee name was kept for one.' };
-  }
-  if (kept.note) out.notes.push(kept.note);
-  // PJ18: a name is offered once. This sync's own active list (every listed
-  // book, EXAMPLE and ZZ TEST rows included) can hold a name the tracker does
-  // not count as active, and so keeps; it is not added a second time.
+  // Joint review PJ20 (PJ12-QUEUE-UNREADABLE-STILL-REWRITES): when the kept
+  // names cannot be worked out (the read threw, or answered unknown), that
+  // form's Trainee lists are left as they were: rewritten from the active
+  // trainees alone, they would drop a closed trainee the Medical Director
+  // still has to file for. Its other lists are refreshed as before. A missing
+  // 12 DECISION QUEUE is not unknown: with no queue there is no open clinical
+  // item, so nothing is kept, as the tracker's own sync keeps nothing then
+  // (openClinicalItemTraineesV20_8_ reads no row).
+  // Joint review PJ25: covered means offered by this sync, so a name is kept
+  // exactly when this sync does not already offer it (PJ18's rule beside the
+  // tracker-active set, then a filter by this list, left a closed trainee with
+  // an open item off both where the two read a master's status differently).
+  // A name is still offered once.
   var activeNorm = Object.create(null);   // no prototype (P11)
   active.forEach(function (t) { activeNorm[normNameV1_(t.name)] = true; });
-  kept.names = kept.names.filter(function (n) { return !activeNorm[normNameV1_(n)]; });
-  var allNames = active.map(function (t) { return t.name; }).sort();
+  var kept = { names: [], note: '', unknown: false };
+  try { kept = decisionRecordKeptTraineesV1_(false, activeNorm); }
+  catch (eKept) {
+    kept = { names: [], unknown: true, note: 'Training decision record: the open clinical-disagreement items ' +
+      'could not be read (' + String(eKept.message || eKept) + '), so its Trainee list was left as it was.' };
+  }
+  if (kept.note) out.notes.push(kept.note);
+  // Joint review PJ27 (review of PJ18, F3): every name is offered in the
+  // tracker's cleaned spelling (cleanNameV20_1_, as its activeTraineesV20_1_
+  // offers it), as the kept names already are, so the two syncs no longer
+  // swap a master cell's double space, zero-width character, stray U+00C2 or
+  // no-break space back and forth. The cleaned name has the same
+  // normNameV1_ key as the cell, so it still joins to the same master row.
+  // Nothing is deduplicated that the tracker does not: two active rows of
+  // one name are listed twice, as the tracker lists them.
+  var offered = function (t) { return trackerCleanNameV1_(t.name); };
+  var allNames = active.map(offered).sort();
   var byLevel = { emt: [], aemt: [], pmd: [] };
   active.forEach(function (t) {
     var k = t.levelKey || levelKeyV1_(t.level);
-    if (byLevel[k]) byLevel[k].push(t.name);
+    if (byLevel[k]) byLevel[k].push(offered(t));
   });
   Object.keys(byLevel).forEach(function (k) { byLevel[k].sort(); });
 
@@ -587,6 +630,8 @@ function syncRegisteredFormChoicesV1_() {
       : allNames.slice();
     var keepsClosed = entry.key === 'DECISION_RECORD' && kept.names.length > 0;
     if (keepsClosed) traineeList = traineeList.concat(kept.names).sort();
+    var leaveTrainee = entry.key === 'DECISION_RECORD' && !!kept.unknown;   // PJ20
+    var left = false;
     var items;
     try {
       items = FormApp.ItemType && FormApp.ItemType.LIST
@@ -607,6 +652,7 @@ function syncRegisteredFormChoicesV1_() {
       if (!li || !li.setChoiceValues) return;
 
       if (title === 'Trainee' || title === 'Trainee involved') {
+        if (leaveTrainee) { left = true; return; }
         var list = traineeList.length ? traineeList
                  : (entry.level ? ['none at this level'] : ['none']);
         try { li.setChoiceValues(list); changed = true; } catch (eSet) {}
@@ -622,10 +668,14 @@ function syncRegisteredFormChoicesV1_() {
         } catch (eSet3) {}
       }
     });
+    if (left) out.decisionRecordLeft = true;
     if (changed) {
       touched++;
       out.notes.push((entry.title || entry.key) + ' refreshed' + (keepsClosed
-        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
+        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : '') +
+        (left ? ' (its Trainee list left as it was)' : ''));
+    } else if (left) {
+      out.notes.push((entry.title || entry.key) + ': its Trainee list left as it was');
     }
   });
 
@@ -644,7 +694,7 @@ function syncRegisteredFormChoicesV1_() {
 function formSyncSentenceV1_(sync, who) {
   if (sync && sync.ok && sync.forms > 0) {
     return (who || 'They') + ' now appear on the existing forms (' + sync.forms +
-      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
+      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).' + formSyncDecisionRecordLeftV1_(sync);
   }
   var why = sync && sync.why ? sync.why : 'the refresh did not run';
   // Skipped on purpose (not LIVE): nothing to run - the tracker's own
@@ -652,6 +702,16 @@ function formSyncSentenceV1_(sync, who) {
   if (sync && sync.skipped) return 'Form dropdowns were not refreshed: ' + why + '.';
   return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
     'tracker\'s script so the forms offer the change.';
+}
+
+/** Joint review PJ20: the words added wherever a person is told the forms
+ *  were refreshed, when the sync left the Training Decision Record's Trainee
+ *  list as it was (sync.decisionRecordLeft); otherwise ''. */
+function formSyncDecisionRecordLeftV1_(sync) {
+  return sync && sync.decisionRecordLeft
+    ? ' The Training Decision Record\'s Trainee list was left as it was: the open clinical-disagreement items on ' +
+      PORTAL.TAB.DECISION_QUEUE + ' could not be read just now.'
+    : '';
 }
 
 /* ---------------- one-click operator functions ---------------- */

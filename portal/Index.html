@@ -639,7 +639,10 @@ function renderInner_(){
     default:                   return paint(hero('', 'No role', ''));
   }
 }
-function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }
+/* PAINTS_ counts the screen's paints (joint review PJ22): a call's answer can
+   tell whether the screen was painted again since the press. */
+var PAINTS_ = 0;
+function paint(h){ PAINTS_ = (PAINTS_ || 0) + 1; el('view').innerHTML = h; window.scrollTo(0,0); }
 
 /* Everything around the screen: the mode chip, the footer and the notice
    strip. Painting it never touches the screen itself (see reload). */
@@ -3175,66 +3178,106 @@ function decisionLinkHtml_(trainee, asked){
 }
 /* The slot's live status line: "Preparing" while the call runs; and, joint
    review PJ14, under a link the server could not fill in (prefilled false:
-   FormApp could not read the form), that the trainee is not filled in. */
+   FormApp could not read the form), that the trainee is not filled in.
+   Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): it also says how
+   the call ended, the link ready or no link, so the outcome is announced to
+   someone whose focus has moved on while it ran (the answer then takes no
+   focus); the server's words stay in the note above it. */
 function decisionLinkStatusHtml_(asked){
   if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';
-  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not filled in;</b> choose them on the form.';
+  if (asked && asked.url && asked.prefilled === false)
+    return 'The Training Decision Record link is ready. <b>The trainee is not filled in;</b> choose them on the form.';
+  if (asked && asked.url) return 'The Training Decision Record link is ready.';
+  if (asked && asked.error) return 'No link yet: the Training Decision Record link could not be made.';
   return '';
 }
+/* Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): while the call runs, the
+   pressed button stays where it was, disabled and reading "Preparing", and
+   showDecisionLink_ holds the slot at the height it had, so the second press
+   of a double-click or double-tap lands on the slot, never on the card or
+   control below it. */
 function decisionLinkBodyHtml_(trainee, asked){
-  if (asked && asked.busy) return '';
+  if (asked && asked.busy)
+    return '<button type="button" class="btn ghost" style="margin-top:12px" disabled aria-disabled="true">Preparing&hellip;</button>'+
+      '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
   if (asked && asked.url)
     return '<a class="btn" href="'+esc(asked.url)+'" target="_blank" rel="noopener" data-dlink-focus style="margin-top:12px">'+
       'Record the decision</a>'+
       '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
   return (asked && asked.error ? '<div class="note n-warn" data-dlink-focus tabindex="-1" style="margin-top:12px">'+
                                  '<b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
-    '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+')">'+
+    '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+',this)">'+
     (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+
     '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
 }
-/* The card's slot on the page now, or null (another tab or screen). */
-function decisionLinkSlot_(trainee){
-  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || [];
-  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) return all[i];
-  return null;
+/* The slots on the page now for that trainee: none on another tab or screen.
+   Joint review PJ19 (PJ13-DUPLICATE-SLOT-KEY): one trainee can have two open
+   Division items, so two cards, each with its own slot. The link is the
+   trainee's, so its state is drawn in every one of their slots, and focus
+   moves only within the slot whose button was pressed. */
+function decisionLinkSlots_(trainee){
+  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || [], out = [];
+  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) out.push(all[i]);
+  return out;
 }
-/* Draws the slot's state in place. take: move focus to it (the person just
-   pressed the button, or is still waiting on it). */
-function showDecisionLink_(trainee, take){
-  var slot = decisionLinkSlot_(trainee);
-  if (!slot) return;
+/* Draws the state in place, in every slot of that trainee. focusSlot: the
+   slot to move focus into (the pressed one, while the person is still
+   there), or null to leave focus where it is. */
+function showDecisionLink_(trainee, focusSlot){
   var asked = (S.decisionLinks || {})[trainee] || {};
-  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');
-  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
-  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
-  if (!take) return;
-  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');
+  var slots = decisionLinkSlots_(trainee);
+  for (var i = 0; i < slots.length; i++){
+    var body = slots[i].querySelector('.dlink-body'), st = slots[i].querySelector('.dlink-status');
+    if (body){
+      // PJ21: busy, the slot keeps the height it had until the answer is drawn.
+      if (body.style){
+        if (!asked.busy) body.style.minHeight = '';
+        else if (!body.style.minHeight && body.offsetHeight) body.style.minHeight = body.offsetHeight + 'px';
+      }
+      body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
+    }
+    if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
+  }
+  if (!focusSlot || slots.indexOf(focusSlot) < 0) return;
+  var f = asked.busy ? focusSlot.querySelector('.dlink-status') : focusSlot.querySelector('[data-dlink-focus]');
   if (f && f.focus) f.focus();
 }
-function getDecisionLink_(trainee){
+/* btn: the button pressed (its slot takes focus); without it, the first slot. */
+function getDecisionLink_(trainee, btn){
   S.decisionLinks = S.decisionLinks || {};
+  var pressed = (btn && btn.closest && btn.closest('[data-dlink]')) || decisionLinkSlots_(trainee)[0] || null;
   var cur = S.decisionLinks[trainee];
-  if (cur && (cur.busy || cur.url)) return;
+  // Already asked for, or already here: drawn where it was pressed, never a button that does nothing.
+  if (cur && (cur.busy || cur.url)) { showDecisionLink_(trainee, pressed); return; }
   S.decisionLinks[trainee] = { busy: true };
-  showDecisionLink_(trainee, true);
-  // The answer takes focus only if the person is still on that card (or
-  // focus was lost to the page), never from wherever they have moved on to.
+  showDecisionLink_(trainee, pressed);
+  // The answer takes focus only if the person is still on the card they
+  // pressed (or focus was lost to the page), never from wherever they have
+  // moved on to. Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): and only
+  // while that card is on the screen and the screen has not been painted
+  // again since the press, since focus scrolls to what takes it: after a
+  // scroll away (wheel or swipe) or another tab and back, the answer is drawn
+  // in the slot and its status line, and the page stays where it is.
+  var painted = PAINTS_;
   var stillHere = function(){
-    var slot = decisionLinkSlot_(trainee), a = document.activeElement;
-    return !!slot && (!a || a === document.body || slot.contains(a));
+    var a = document.activeElement;
+    if (!pressed || PAINTS_ !== painted || decisionLinkSlots_(trainee).indexOf(pressed) < 0) return false;
+    if (a && a !== document.body && !pressed.contains(a)) return false;
+    var r = pressed.getBoundingClientRect ? pressed.getBoundingClientRect() : null;
+    var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+    return !!r && vh > 0 && r.bottom > 0 && r.top < vh;
   };
   google.script.run
     .withSuccessHandler(function(r){
       var here = stillHere();
       S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== false }
         : { error: 'The server answered without a link. Try again.' };
-      showDecisionLink_(trainee, here);
+      showDecisionLink_(trainee, here ? pressed : null);
     })
     .withFailureHandler(function(e){
       var here = stillHere();
       S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };
-      showDecisionLink_(trainee, here);
+      showDecisionLink_(trainee, here ? pressed : null);
     })
     .decisionRecordLinkV1(trainee);
 }

@@ -404,6 +404,7 @@ function unretireFto() {
       if (sync && sync.ok) {
         L.push('');
         L.push('Form FTO lists refreshed on ' + sync.forms + ' registered form(s).');
+        if (sync.decisionRecordLeft) L.push(formSyncDecisionRecordLeftV1_(sync).trim());   // PJ20
       }
     } catch (eSync) {}
   }

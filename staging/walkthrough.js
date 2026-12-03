@@ -1454,6 +1454,148 @@ async function main() {
             JSON.stringify({ before: yMenu, after }));
       await F(page).getByRole('tab', { name: /Decide/ }).first().click();
       check('decision-link-kept-for-the-card', (await F(page).locator(SLOT).locator('a.btn', { hasText: 'Record the decision' }).count()) === 1, '');
+      // Joint review PJ19 (PJ13-DUPLICATE-SLOT-KEY): one trainee with two open Division items, so two cards.
+      // Pressing the SECOND card's button: both cards show the working state and then the link (the link is
+      // the trainee's), focus stays on the pressed card and in view, and no card keeps a button. The first
+      // card's slot sits above the pressed card and changes height too, which moves the pressed card down
+      // or up the page (shift). The page may scroll by nothing or, where the browser's scroll anchoring holds
+      // the pressed card in place, by that shift, and by no more: it is never scrolled to the other card or
+      // repainted to the top.
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions', 'form-links-on', 'sam-two-items'] });
+      await as(ctx, page, 'division');
+      const both = () => fr().evaluate(sel => {
+        const a = document.activeElement, slots = [...document.querySelectorAll(sel)];
+        const r = a && a !== document.body ? a.getBoundingClientRect() : null;
+        return { y: Math.round(window.scrollY), n: slots.length, focusIn: slots.findIndex(s => s.contains(a)),
+                 doc: slots[1] ? Math.round(slots[1].parentElement.getBoundingClientRect().top + window.scrollY) : null,
+                 focus: a ? a.tagName.toLowerCase() : '', inView: !!r && r.top >= 0 && r.bottom <= window.innerHeight,
+                 busy: slots.map(s => /Preparing/.test((s.querySelector('[role=status]') || {}).textContent || '')),
+                 link: slots.map(s => !!s.querySelector('a.btn')),
+                 button: slots.map(s => !!s.querySelector('button:not([disabled])')) };
+      }, SLOT);
+      const second = F(page).locator(SLOT).nth(1).getByRole('button', { name: /Get the Decision Record link/ });
+      const s0 = await both();
+      check('decision-link-two-items-two-slots', s0.n === 2 && (await second.count()) === 1, JSON.stringify(s0));
+      if (s0.n === 2 && (await second.count()) === 1) {
+        await second.evaluate(b => { b.scrollIntoView({ block: 'center' }); b.focus(); });
+        const p2 = await both(), y2 = p2.y, doc2 = p2.doc;
+        // The scroll moved by 0, or by the shift of the content above the pressed card, or between (2 px slack).
+        const heldOrAnchored = r => { const dy = r.y - y2, sh = r.doc - doc2;
+          return dy >= Math.min(0, sh) - 2 && dy <= Math.max(0, sh) + 2; };
+        await setLatency(page, 1500);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(300);
+        const b2 = await both();
+        check('decision-link-two-items-busy-on-the-pressed-card', heldOrAnchored(b2) && b2.focusIn === 1 && b2.inView &&
+              b2.busy.every(Boolean), JSON.stringify(Object.assign({ y2, doc2 }, b2)));
+        await idle(page);
+        await setLatency(page, 0);
+        const d2 = await both();
+        check('decision-link-two-items-link-on-both-focus-on-the-pressed', heldOrAnchored(d2) && d2.focusIn === 1 &&
+              d2.focus === 'a' && d2.inView && d2.link.every(Boolean) && !d2.button.some(Boolean),
+              JSON.stringify(Object.assign({ y2, doc2 }, d2)));
+      }
+      // Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): a double press (two clicks 60 ms apart, or two
+      // taps 110 ms apart on a touch device) low on Try again. The slot keeps its footprint while the call
+      // runs, so the second press lands on the slot, and no other control is activated: the desk stays,
+      // on the Decide tab, and the link arrives on the card.
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+      await api(ctx, '/__staging/failnext', { n: 1 });
+      await ask().click();
+      await idle(page);
+      const retry = F(page).locator(SLOT).getByRole('button', { name: /Try again/ });
+      check('decision-link-try-again-offered', (await retry.count()) === 1, (await retry.count()) + ' button(s)');
+      if (await retry.count()) {
+        await retry.evaluate(b => b.scrollIntoView({ block: 'center' }));
+        const box = await retry.boundingBox(), fb = await page.locator('#stg-app').boundingBox();
+        const px = box.x + box.width / 2, py = box.y + box.height * 0.85;
+        const y3 = (await where()).y, touch = !!DEV[dev].hasTouch;
+        await setLatency(page, 1500);
+        if (touch) await page.touchscreen.tap(px, py); else await page.mouse.click(px, py);
+        await page.waitForTimeout(touch ? 110 : 60);
+        const under = await fr().evaluate(([x, y, sel]) => {
+          const e = document.elementFromPoint(x, y), slot = document.querySelector(sel);
+          const c = e && e.closest('button,a,input,select,textarea,[onclick],[role=tab]');
+          return { inSlot: !!slot && !!e && slot.contains(e),
+                   control: c ? c.tagName.toLowerCase() + ':' + (c.textContent || '').trim().slice(0, 30) + (c.disabled ? ' (disabled)' : '') : '' };
+        }, [px - fb.x, py - fb.y, SLOT]);
+        if (touch) await page.touchscreen.tap(px, py); else await page.mouse.click(px, py);
+        await page.waitForTimeout(200);
+        await idle(page);
+        await setLatency(page, 0);
+        const after = await fr().evaluate(sel => ({ slot: !!document.querySelector(sel), link: !!document.querySelector(sel + ' a.btn'),
+          tab: ((document.querySelector('[role=tab].on') || {}).textContent || '').trim(), y: Math.round(window.scrollY),
+          hero: ((document.querySelector('.hero') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) }), SLOT);
+        check('decision-link-try-again-double-press-lands-on-the-slot', under.inSlot && (!under.control || /\(disabled\)$/.test(under.control)),
+              JSON.stringify(Object.assign({ touch }, under)));
+        check('decision-link-try-again-double-press-activates-nothing-else', after.slot && after.link && /Decide/.test(after.tab) &&
+              Math.abs(after.y - y3) <= 2, JSON.stringify(Object.assign({ y3 }, after)));
+      }
+      // Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): a late answer does not scroll the page back to the
+      // card. (1) The Division presses, then scrolls up 1500 px to read another card (the mouse wheel on the
+      // desktop, a swipe's scroll on touch devices; neither moves focus). (2) The Division presses, then goes to
+      // the Menu tab and back to Decide. Either way, with the server slow (4 s), the answer is drawn on the card
+      // and the page stays where they are.
+      const late = () => fr().evaluate(sel => { const a = document.activeElement;
+        return { y: Math.round(window.scrollY), link: !!document.querySelector(sel + ' a.btn'),
+                 focusOnLink: !!a && !!a.matches && a.matches(sel + ' a.btn'),
+                 tab: ((document.querySelector('[role=tab].on') || {}).textContent || '').trim() }; }, SLOT);
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+      const yA = (await where()).y;
+      await setLatency(page, 4000);
+      await ask().click();
+      await page.waitForTimeout(200);
+      if (DEV[dev].hasTouch) await fr().evaluate(() => window.scrollBy(0, -1500)); else await page.mouse.wheel(0, -1500);
+      await page.waitForTimeout(300);
+      const away = await late();
+      await idle(page);
+      await setLatency(page, 0);
+      const away2 = await late();
+      check('decision-link-late-answer-after-scrolling-away-stays-put', yA - away.y >= 1000 && !away.link && away2.link &&
+            Math.abs(away2.y - away.y) <= 2 && !away2.focusOnLink, JSON.stringify({ yA, away, answered: away2 }));
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+      await setLatency(page, 4000);
+      await ask().click();
+      await page.waitForTimeout(150);
+      await F(page).getByRole('tab', { name: /Menu/ }).click();
+      await page.waitForTimeout(150);
+      await F(page).getByRole('tab', { name: /Decide/ }).first().click();
+      await page.waitForTimeout(150);
+      const back = await late();
+      await idle(page);
+      await setLatency(page, 0);
+      const back2 = await late();
+      check('decision-link-late-answer-after-tab-and-back-stays-put', !back.link && /Decide/.test(back.tab) && back2.link &&
+            /Decide/.test(back2.tab) && Math.abs(back2.y - back.y) <= 2 && !back2.focusOnLink, JSON.stringify({ back, answered: back2 }));
+      // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): Enter on the button, then Tab on while the
+      // server is slow (4 s). The answer takes no focus, so the slot's live status line says how it ended:
+      // for a failure, and for the link.
+      for (const fail of [true, false]) {
+        await api(ctx, '/__staging/reset', FIX);
+        await as(ctx, page, 'division');
+        await centre();
+        await setLatency(page, 4000);
+        if (fail) await api(ctx, '/__staging/failnext', { n: 1 });
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(150);
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(100);
+        await idle(page);
+        await setLatency(page, 0);
+        const said = await fr().evaluate(sel => { const sl = document.querySelector(sel), st = sl && sl.querySelector('[role=status][aria-live]');
+          return { live: st ? st.textContent.trim() : null, focusInSlot: !!sl && sl.contains(document.activeElement),
+                   note: !!sl && !!sl.querySelector('.note'), link: !!sl && !!sl.querySelector('a.btn') }; }, SLOT);
+        check(fail ? 'decision-link-failure-announced-when-away' : 'decision-link-ready-announced-when-away',
+              !said.focusInSlot && (fail ? said.note : said.link) &&
+              (fail ? /^No link yet: the Training Decision Record link could not be made\.$/ : /^The Training Decision Record link is ready\./)
+                .test(said.live || ''), JSON.stringify(said));
+      }
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

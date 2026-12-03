@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build cfcc687a
+ * Build c57c1b06
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -5297,6 +5297,15 @@ var LAST_FORM_SYNC_V1 = null;
  *  testOk: the tracker's own delivery mode is TEST. The tracker keeps that in
  *  its own script properties, which this portal cannot read, so the sync
  *  passes false (LIVE). READ-ONLY.
+ *  coveredNorms (joint review PJ25), optional: the normalised names already
+ *  offered beside the kept ones, used as the covered set in place of the
+ *  master rows the tracker counts as active; the tracker's own rule takes
+ *  its active list the same way (decisionRecordKeptNamesV20_8_(active)).
+ *  Left out, the list is the tracker's. The sync passes its own active list:
+ *  where this portal and the tracker read a master's status differently (a
+ *  blank SET STATUS beside a Program status, a status header spelled with
+ *  two spaces or a no-break space), a closed trainee with an open
+ *  clinical-disagreement item would otherwise be on neither list.
  *  { names, note }: note says why nothing could be kept, when the queue
  *  is not there. */
 var TRACKER_TEST_PREFIX_V1 = 'ZZ TEST';   // the tracker's TEST_PREFIX
@@ -5309,6 +5318,17 @@ function trackerCleanNameV1_(s) {
   return String(s == null ? '' : s).split('\u00C2').join('')
     .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ').trim();
+}
+
+/** Joint review PJ26: a drill row's name, as the tracker's
+ *  activeTraineesV20_1_ tells it in LIVE mode: the cleaned spelling starts
+ *  with 'EXAMPLE' or with TRACKER_TEST_PREFIX_V1 (both case-sensitive). The
+ *  tracker never offers EXAMPLE rows on its forms, and offers ZZ TEST rows
+ *  only in its TEST mode, which this portal cannot read (as for the kept
+ *  list, it is taken as LIVE). */
+function trackerDrillNameV1_(name) {
+  var n = trackerCleanNameV1_(name);
+  return n.indexOf('EXAMPLE') === 0 || n.indexOf(TRACKER_TEST_PREFIX_V1) === 0;
 }
 
 /** A header lookup built from a header row as the tracker's readTableV20_1_
@@ -5327,12 +5347,14 @@ function trackerHeaderColsV1_(headers, aliases) {
   return col;
 }
 
-function decisionRecordKeptTraineesV1_(testOk) {
+function decisionRecordKeptTraineesV1_(testOk, coveredNorms) {
   var out = { names: [], note: '' };
   var excluded = function (n) {
     return n.indexOf('EXAMPLE') === 0 || (n.indexOf(TRACKER_TEST_PREFIX_V1) === 0 && !testOk);
   };
   var covered = Object.create(null), known = Object.create(null);   // no prototype (P11)
+  var given = !!coveredNorms;   // PJ25: the caller's covered set (copied; never changed)
+  if (given) Object.keys(coveredNorms).forEach(function (k) { if (k && coveredNorms[k]) covered[k] = true; });
   var master = readTabV1_(PORTAL.TAB.MASTER);
   if (master.ok) {
     var mc = trackerHeaderColsV1_(master.headers, HEADER_ALIASES_BY_TAB_V1[PORTAL.TAB.MASTER]);
@@ -5341,7 +5363,7 @@ function decisionRecordKeptTraineesV1_(testOk) {
       if (!name) return;
       var k = normNameV1_(name);
       if (!known[k]) known[k] = name;
-      if (!masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
+      if (!given && !masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
     });
   }
   var arch = readTabV1_(PORTAL_ARCHIVE_TAB_V1);
@@ -5375,7 +5397,7 @@ function decisionRecordKeptTraineesV1_(testOk) {
 }
 
 function syncRegisteredFormChoicesV1_() {
-  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
+  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false, decisionRecordLeft: false };
   LAST_FORM_SYNC_V1 = out;
   // The registered forms are the PRODUCTION forms. Only LIVE, pointed at
   // something other than the practice sandbox, may rewrite their dropdowns:
@@ -5391,7 +5413,10 @@ function syncRegisteredFormChoicesV1_() {
   var all, active;
   try {
     all = traineesV1_();
-    active = all.filter(function (t) { return !t.closed; });
+    // Joint review PJ26 (review of PJ18, F2): no drill row (EXAMPLE, or ZZ
+    // TEST) on the production forms, from this book or another listed one,
+    // as the tracker's own sync leaves them off in LIVE.
+    active = all.filter(function (t) { return !t.closed && !trackerDrillNameV1_(t.name); });
   } catch (e) {
     out.why = String(e.message || e);
     return out;
@@ -5400,24 +5425,42 @@ function syncRegisteredFormChoicesV1_() {
   // with an open clinical-disagreement item (decisionRecordKeptTraineesV1_),
   // by the tracker's rule (PJ18). The tracker's delivery mode cannot be read
   // from here, so its LIVE rule is used: ZZ TEST names are not kept.
-  var kept = { names: [], note: '' };
-  try { kept = decisionRecordKeptTraineesV1_(false); }
-  catch (eKept) {
-    kept = { names: [], note: 'Training decision record: the open clinical-disagreement items could not be ' +
-      'read (' + String(eKept.message || eKept) + '), so no closed trainee name was kept for one.' };
-  }
-  if (kept.note) out.notes.push(kept.note);
-  // PJ18: a name is offered once. This sync's own active list (every listed
-  // book, EXAMPLE and ZZ TEST rows included) can hold a name the tracker does
-  // not count as active, and so keeps; it is not added a second time.
+  // Joint review PJ20 (PJ12-QUEUE-UNREADABLE-STILL-REWRITES): when the kept
+  // names cannot be worked out (the read threw, or answered unknown), that
+  // form's Trainee lists are left as they were: rewritten from the active
+  // trainees alone, they would drop a closed trainee the Medical Director
+  // still has to file for. Its other lists are refreshed as before. A missing
+  // 12 DECISION QUEUE is not unknown: with no queue there is no open clinical
+  // item, so nothing is kept, as the tracker's own sync keeps nothing then
+  // (openClinicalItemTraineesV20_8_ reads no row).
+  // Joint review PJ25: covered means offered by this sync, so a name is kept
+  // exactly when this sync does not already offer it (PJ18's rule beside the
+  // tracker-active set, then a filter by this list, left a closed trainee with
+  // an open item off both where the two read a master's status differently).
+  // A name is still offered once.
   var activeNorm = Object.create(null);   // no prototype (P11)
   active.forEach(function (t) { activeNorm[normNameV1_(t.name)] = true; });
-  kept.names = kept.names.filter(function (n) { return !activeNorm[normNameV1_(n)]; });
-  var allNames = active.map(function (t) { return t.name; }).sort();
+  var kept = { names: [], note: '', unknown: false };
+  try { kept = decisionRecordKeptTraineesV1_(false, activeNorm); }
+  catch (eKept) {
+    kept = { names: [], unknown: true, note: 'Training decision record: the open clinical-disagreement items ' +
+      'could not be read (' + String(eKept.message || eKept) + '), so its Trainee list was left as it was.' };
+  }
+  if (kept.note) out.notes.push(kept.note);
+  // Joint review PJ27 (review of PJ18, F3): every name is offered in the
+  // tracker's cleaned spelling (cleanNameV20_1_, as its activeTraineesV20_1_
+  // offers it), as the kept names already are, so the two syncs no longer
+  // swap a master cell's double space, zero-width character, stray U+00C2 or
+  // no-break space back and forth. The cleaned name has the same
+  // normNameV1_ key as the cell, so it still joins to the same master row.
+  // Nothing is deduplicated that the tracker does not: two active rows of
+  // one name are listed twice, as the tracker lists them.
+  var offered = function (t) { return trackerCleanNameV1_(t.name); };
+  var allNames = active.map(offered).sort();
   var byLevel = { emt: [], aemt: [], pmd: [] };
   active.forEach(function (t) {
     var k = t.levelKey || levelKeyV1_(t.level);
-    if (byLevel[k]) byLevel[k].push(t.name);
+    if (byLevel[k]) byLevel[k].push(offered(t));
   });
   Object.keys(byLevel).forEach(function (k) { byLevel[k].sort(); });
 
@@ -5448,6 +5491,8 @@ function syncRegisteredFormChoicesV1_() {
       : allNames.slice();
     var keepsClosed = entry.key === 'DECISION_RECORD' && kept.names.length > 0;
     if (keepsClosed) traineeList = traineeList.concat(kept.names).sort();
+    var leaveTrainee = entry.key === 'DECISION_RECORD' && !!kept.unknown;   // PJ20
+    var left = false;
     var items;
     try {
       items = FormApp.ItemType && FormApp.ItemType.LIST
@@ -5468,6 +5513,7 @@ function syncRegisteredFormChoicesV1_() {
       if (!li || !li.setChoiceValues) return;
 
       if (title === 'Trainee' || title === 'Trainee involved') {
+        if (leaveTrainee) { left = true; return; }
         var list = traineeList.length ? traineeList
                  : (entry.level ? ['none at this level'] : ['none']);
         try { li.setChoiceValues(list); changed = true; } catch (eSet) {}
@@ -5483,10 +5529,14 @@ function syncRegisteredFormChoicesV1_() {
         } catch (eSet3) {}
       }
     });
+    if (left) out.decisionRecordLeft = true;
     if (changed) {
       touched++;
       out.notes.push((entry.title || entry.key) + ' refreshed' + (keepsClosed
-        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
+        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : '') +
+        (left ? ' (its Trainee list left as it was)' : ''));
+    } else if (left) {
+      out.notes.push((entry.title || entry.key) + ': its Trainee list left as it was');
     }
   });
 
@@ -5505,7 +5555,7 @@ function syncRegisteredFormChoicesV1_() {
 function formSyncSentenceV1_(sync, who) {
   if (sync && sync.ok && sync.forms > 0) {
     return (who || 'They') + ' now appear on the existing forms (' + sync.forms +
-      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
+      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).' + formSyncDecisionRecordLeftV1_(sync);
   }
   var why = sync && sync.why ? sync.why : 'the refresh did not run';
   // Skipped on purpose (not LIVE): nothing to run - the tracker's own
@@ -5513,6 +5563,16 @@ function formSyncSentenceV1_(sync, who) {
   if (sync && sync.skipped) return 'Form dropdowns were not refreshed: ' + why + '.';
   return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
     'tracker\'s script so the forms offer the change.';
+}
+
+/** Joint review PJ20: the words added wherever a person is told the forms
+ *  were refreshed, when the sync left the Training Decision Record's Trainee
+ *  list as it was (sync.decisionRecordLeft); otherwise ''. */
+function formSyncDecisionRecordLeftV1_(sync) {
+  return sync && sync.decisionRecordLeft
+    ? ' The Training Decision Record\'s Trainee list was left as it was: the open clinical-disagreement items on ' +
+      PORTAL.TAB.DECISION_QUEUE + ' could not be read just now.'
+    : '';
 }
 
 /* ---------------- one-click operator functions ---------------- */
@@ -11379,7 +11439,7 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
 
   var msg = rec.name + ' is cleared for independent partner duty. Captured with your reason.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.' + formSyncDecisionRecordLeftV1_(sync);
   else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
@@ -11451,7 +11511,7 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var msg = rec.name + ' is closed out of training (Closed / Released). ' +
     'They will not get Monday status cards. Your reason is on the record.';
   if (cancelled) msg += ' ' + cancelled + ' open skill request(s) cancelled.';
-  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.';
+  if (sync && sync.ok && sync.forms > 0) msg += ' Form Trainee lists updated.' + formSyncDecisionRecordLeftV1_(sync);
   else msg += ' ' + formSyncSentenceV1_(sync, rec.name);
   return {
     ok: true,
@@ -14365,6 +14425,7 @@ function unretireFto() {
       if (sync && sync.ok) {
         L.push('');
         L.push('Form FTO lists refreshed on ' + sync.forms + ' registered form(s).');
+        if (sync.decisionRecordLeft) L.push(formSyncDecisionRecordLeftV1_(sync).trim());   // PJ20
       }
     } catch (eSync) {}
   }
@@ -14698,6 +14759,7 @@ function applyAddFtoPlanV1_(p, L) {
       L.push('EXISTING FORMS UPDATED');
       L.push('  FTO name dropdowns on ' + sync.forms + ' registered form(s) now include');
       L.push('  the new officer. Same forms already in service — nothing new created.');
+      if (sync.decisionRecordLeft) L.push('  ' + formSyncDecisionRecordLeftV1_(sync).trim());   // PJ20
       L.push('');
     } else {
       refreshDropdownsNoteV1_(L);
@@ -16162,7 +16224,11 @@ var PORTAL_PAGE_HTML = [
   "    default:                   return paint(hero('', 'No role', ''));\n",
   "  }\n",
   "}\n",
-  "function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }\n",
+  "/* PAINTS_ counts the screen's paints (joint review PJ22): a call's answer can\n",
+  "   tell whether the screen was painted again since the press. */\n",
+  "var PAINTS_ = 0;\n",
+  "function paint(h){ PAINTS_ = (PAINTS_ || 0) + 1; el('view').innerHTML = h; window.scrollTo",
+  "(0,0); }\n",
   "\n",
   "/* Everything around the screen: the mode chip, the footer and the notice\n",
   "   strip. Painting it never touches the screen itself (see reload). */\n",
@@ -19067,15 +19133,32 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "/* The slot's live status line: \"Preparing\" while the call runs; and, joint\n",
   "   review PJ14, under a link the server could not fill in (prefilled false:\n",
-  "   FormApp could not read the form), that the trainee is not filled in. */\n",
+  "   FormApp could not read the form), that the trainee is not filled in.\n",
+  "   Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): it also says how\n",
+  "   the call ended, the link ready or no link, so the outcome is announced to\n",
+  "   someone whose focus has moved on while it ran (the answer then takes no\n",
+  "   focus); the server's words stay in the note above it. */\n",
   "function decisionLinkStatusHtml_(asked){\n",
   "  if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';\n",
-  "  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not fille",
-  "d in;</b> choose them on the form.';\n",
+  "  if (asked && asked.url && asked.prefilled === false)\n",
+  "    return 'The Training Decision Record link is ready. <b>The trainee is not filled in;</",
+  "b> choose them on the form.';\n",
+  "  if (asked && asked.url) return 'The Training Decision Record link is ready.';\n",
+  "  if (asked && asked.error) return 'No link yet: the Training Decision Record link could n",
+  "ot be made.';\n",
   "  return '';\n",
   "}\n",
+  "/* Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): while the call runs, the\n",
+  "   pressed button stays where it was, disabled and reading \"Preparing\", and\n",
+  "   showDecisionLink_ holds the slot at the height it had, so the second press\n",
+  "   of a double-click or double-tap lands on the slot, never on the card or\n",
+  "   control below it. */\n",
   "function decisionLinkBodyHtml_(trainee, asked){\n",
-  "  if (asked && asked.busy) return '';\n",
+  "  if (asked && asked.busy)\n",
+  "    return '<button type=\"button\" class=\"btn ghost\" style=\"margin-top:12px\" disabled aria-",
+  "disabled=\"true\">Preparing&hellip;</button>'+\n",
+  "      '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form, with",
+  " the trainee filled in, once it is ready.</div>';\n",
   "  if (asked && asked.url)\n",
   "    return '<a class=\"btn\" href=\"'+esc(asked.url)+'\" target=\"_blank\" rel=\"noopener\" data-d",
   "link-focus style=\"margin-top:12px\">'+\n",
@@ -19086,43 +19169,76 @@ var PORTAL_PAGE_HTML = [
   "style=\"margin-top:12px\">'+\n",
   "                                 '<b>No link yet</b>'+esc(asked.error)+'</div>' : '')+\n",
   "    '<button type=\"button\" class=\"btn ghost\" style=\"margin-top:12px\" onclick=\"getDecisionL",
-  "ink_('+jsStr(trainee)+')\">'+\n",
+  "ink_('+jsStr(trainee)+',this)\">'+\n",
   "    (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+\n",
   "    '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form, with t",
   "he trainee filled in, once it is ready.</div>';\n",
   "}\n",
-  "/* The card's slot on the page now, or null (another tab or screen). */\n",
-  "function decisionLinkSlot_(trainee){\n",
+  "/* The slots on the page now for that trainee: none on another tab or screen.\n",
+  "   Joint review PJ19 (PJ13-DUPLICATE-SLOT-KEY): one trainee can have two open\n",
+  "   Division items, so two cards, each with its own slot. The link is the\n",
+  "   trainee's, so its state is drawn in every one of their slots, and focus\n",
+  "   moves only within the slot whose button was pressed. */\n",
+  "function decisionLinkSlots_(trainee){\n",
   "  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || []",
-  ";\n",
+  ", out = [];\n",
   "  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) ",
-  "return all[i];\n",
-  "  return null;\n",
+  "out.push(all[i]);\n",
+  "  return out;\n",
   "}\n",
-  "/* Draws the slot's state in place. take: move focus to it (the person just\n",
-  "   pressed the button, or is still waiting on it). */\n",
-  "function showDecisionLink_(trainee, take){\n",
-  "  var slot = decisionLinkSlot_(trainee);\n",
-  "  if (!slot) return;\n",
+  "/* Draws the state in place, in every slot of that trainee. focusSlot: the\n",
+  "   slot to move focus into (the pressed one, while the person is still\n",
+  "   there), or null to leave focus where it is. */\n",
+  "function showDecisionLink_(trainee, focusSlot){\n",
   "  var asked = (S.decisionLinks || {})[trainee] || {};\n",
-  "  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');\n",
-  "  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);\n",
-  "  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);\n",
-  "  if (!take) return;\n",
-  "  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');\n",
+  "  var slots = decisionLinkSlots_(trainee);\n",
+  "  for (var i = 0; i < slots.length; i++){\n",
+  "    var body = slots[i].querySelector('.dlink-body'), st = slots[i].querySelector('.dlink-",
+  "status');\n",
+  "    if (body){\n",
+  "      // PJ21: busy, the slot keeps the height it had until the answer is drawn.\n",
+  "      if (body.style){\n",
+  "        if (!asked.busy) body.style.minHeight = '';\n",
+  "        else if (!body.style.minHeight && body.offsetHeight) body.style.minHeight = body.o",
+  "ffsetHeight + 'px';\n",
+  "      }\n",
+  "      body.innerHTML = decisionLinkBodyHtml_(trainee, asked);\n",
+  "    }\n",
+  "    if (st) st.innerHTML = decisionLinkStatusHtml_(asked);\n",
+  "  }\n",
+  "  if (!focusSlot || slots.indexOf(focusSlot) < 0) return;\n",
+  "  var f = asked.busy ? focusSlot.querySelector('.dlink-status') : focusSlot.querySelector(",
+  "'[data-dlink-focus]');\n",
   "  if (f && f.focus) f.focus();\n",
   "}\n",
-  "function getDecisionLink_(trainee){\n",
+  "/* btn: the button pressed (its slot takes focus); without it, the first slot. */\n",
+  "function getDecisionLink_(trainee, btn){\n",
   "  S.decisionLinks = S.decisionLinks || {};\n",
+  "  var pressed = (btn && btn.closest && btn.closest('[data-dlink]')) || decisionLinkSlots_(",
+  "trainee)[0] || null;\n",
   "  var cur = S.decisionLinks[trainee];\n",
-  "  if (cur && (cur.busy || cur.url)) return;\n",
+  "  // Already asked for, or already here: drawn where it was pressed, never a button that d",
+  "oes nothing.\n",
+  "  if (cur && (cur.busy || cur.url)) { showDecisionLink_(trainee, pressed); return; }\n",
   "  S.decisionLinks[trainee] = { busy: true };\n",
-  "  showDecisionLink_(trainee, true);\n",
-  "  // The answer takes focus only if the person is still on that card (or\n",
-  "  // focus was lost to the page), never from wherever they have moved on to.\n",
+  "  showDecisionLink_(trainee, pressed);\n",
+  "  // The answer takes focus only if the person is still on the card they\n",
+  "  // pressed (or focus was lost to the page), never from wherever they have\n",
+  "  // moved on to. Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): and only\n",
+  "  // while that card is on the screen and the screen has not been painted\n",
+  "  // again since the press, since focus scrolls to what takes it: after a\n",
+  "  // scroll away (wheel or swipe) or another tab and back, the answer is drawn\n",
+  "  // in the slot and its status line, and the page stays where it is.\n",
+  "  var painted = PAINTS_;\n",
   "  var stillHere = function(){\n",
-  "    var slot = decisionLinkSlot_(trainee), a = document.activeElement;\n",
-  "    return !!slot && (!a || a === document.body || slot.contains(a));\n",
+  "    var a = document.activeElement;\n",
+  "    if (!pressed || PAINTS_ !== painted || decisionLinkSlots_(trainee).indexOf(pressed) < ",
+  "0) return false;\n",
+  "    if (a && a !== document.body && !pressed.contains(a)) return false;\n",
+  "    var r = pressed.getBoundingClientRect ? pressed.getBoundingClientRect() : null;\n",
+  "    var vh = window.innerHeight || (document.documentElement && document.documentElement.c",
+  "lientHeight) || 0;\n",
+  "    return !!r && vh > 0 && r.bottom > 0 && r.top < vh;\n",
   "  };\n",
   "  google.script.run\n",
   "    .withSuccessHandler(function(r){\n",
@@ -19130,12 +19246,12 @@ var PORTAL_PAGE_HTML = [
   "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== f",
   "alse }\n",
   "        : { error: 'The server answered without a link. Try again.' };\n",
-  "      showDecisionLink_(trainee, here);\n",
+  "      showDecisionLink_(trainee, here ? pressed : null);\n",
   "    })\n",
   "    .withFailureHandler(function(e){\n",
   "      var here = stillHere();\n",
   "      S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };\n",
-  "      showDecisionLink_(trainee, here);\n",
+  "      showDecisionLink_(trainee, here ? pressed : null);\n",
   "    })\n",
   "    .decisionRecordLinkV1(trainee);\n",
   "}\n",
@@ -19928,7 +20044,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'cfcc687a';
+var PORTAL_BUILD = 'c57c1b06';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
