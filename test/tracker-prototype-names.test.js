@@ -3,13 +3,16 @@
 // 'toString', 'hasOwnProperty') as an ordinary name. Before this fix the
 // backfill cleanup plan closed a queue item for '__proto__' or 'constructor'
 // (a name on no master row) as 'trainee released', and writeHoldLookupV20_8_
-// threw for '__proto__'. Synthetic names only.
+// threw for '__proto__'. Phase 3b TR10 adds the 60_reporting digests (see the
+// TR10 sections). Synthetic names only.
 process.env.TZ = 'America/New_York';
 const F = require('./tracker-fakes.js');
 const { S, ok, section, tab, prodTab, daysAgo } = F;
 F.install();
 eval(F.code());
 systemLog_ = function () {};
+// The real functions a later section stubs (T-N5 dailyChecks), restored by the TR10 worlds.
+const REAL10 = { engineRows_: engineRows_, refreshAnalyticsV20_1_: refreshAnalyticsV20_1_, homeCountersV20_1_: homeCountersV20_1_ };
 
 function asDivision() { S.ACTIVE = String(CONFIG.TCO_EMAIL); S.EFFECTIVE = String(CONFIG.TCO_EMAIL); }
 const DIV = 'Division Chief of Training';
@@ -163,5 +166,153 @@ section('T-N5  dailyChecks and decisionAlerts_ with a prototype-named trainee or
   ok(m.length === 1 && /This item type does not map to the Decision Queue/.test(m[0].body),
      'T-N5: decisionAlerts_ maps ITEM TYPE ' + JSON.stringify(itemType) + ' to no queue item (it read as a queue key)');
 });
+
+// ================================================================= //
+// Phase 3b TR10 (review): the same for the name-keyed maps of the 60_reporting
+// digests: traineeStatusCards, supervisorDigest (and traineeShiftsV20_8_, the
+// shift rule it reads), ftoScoreboardV20_1, signaturesOnFileV19_'s role lookup,
+// computeAnalyticsV20_1_'s level counts and redoAuditTabV20_1's name check.
+// A map keyed by a normalised (lower-case) name meets '__proto__' and
+// 'constructor'; one keyed by the raw name meets every name in ODD.
+// ================================================================= //
+const VIEW10_H = ['Trainee', 'Level', 'Entry Profile', 'Phase', 'Shifts', 'Trend', 'Latest Strength', 'Latest Improvement Focus',
+  'Next Shift Focus', 'Skills Still Unsigned', 'Next Decision Due', 'Card Note'];
+const mail10 = nm => 'syn.p' + ODD.indexOf(nm) + '@example.invalid';
+const intended10 = m => (String(m.body).match(/^Would have gone to: (.*)$/m) || ['', ''])[1].toLowerCase();
+/** Active trainees `people` ([name, fto, status?]); 22 FTO ROSTER `roster` ([fto, shift]); supervisors ([shift, name, email]). */
+function digestWorld10(people, roster, sups) {
+  engineRows_ = REAL10.engineRows_; refreshAnalyticsV20_1_ = REAL10.refreshAnalyticsV20_1_; homeCountersV20_1_ = REAL10.homeCountersV20_1_;
+  F.reset(); S.UI = false; S.ACTIVE = 'owner@example.invalid'; S.EFFECTIVE = 'owner@example.invalid';   // the owner runs it by hand
+  tab(TAB.CONTROL, null, [], 1); S.SHEETS[TAB.CONTROL].g[4] = ['', 14];
+  (sups || []).forEach((r, i) => { const row = S.SHEETS[TAB.CONTROL].g[4 + i] = S.SHEETS[TAB.CONTROL].g[4 + i] || []; row[12] = r[0]; row[13] = r[1]; row[14] = r[2]; });
+  prodTab(TAB.MASTER, people.map(p => ({ 'Trainee': p[0], 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': p[2] || 'Active',
+    'Training officer': p[1], 'Email address': ODD.indexOf(p[0]) >= 0 ? mail10(p[0]) : 'syn.control@example.invalid', 'Phase started': daysAgo(20) })));
+  prodTab(TAB.ENGINE, people.map(p => ({ 'Trainee': p[0], 'Level': 'EMT', 'Assigned FTO': p[1], 'Phase': 'Phase 2', 'Shifts Logged': 3,
+    'Days Since Eval': 1, 'Human-Set Status': p[2] || '' })));
+  tab('09 TRAINEE VIEW', VIEW10_H, people.map(p => [p[0], 'EMT', 'B', 'Phase 2', 3, 'Steady', 'strength of ' + p[0], 'focus of ' + p[0],
+    'next for ' + p[0], 0, '', 'On schedule.']));
+  prodTab(TAB.FTO_ROSTER, (roster || []).map(r => ({ 'FTO NAME': r[0], 'SHIFT': r[1], 'ACTIVE': 'Y' })));
+  // first evaluation: 30 days ago for a prototype name (week 4), 9 for anyone else (week 1)
+  prodTab(TAB.EVAL, people.map(p => { const d = ODD.indexOf(p[0]) >= 0 ? 30 : 9;
+    return { 'Timestamp': daysAgo(d), 'FTO': p[1], 'Trainee': p[0], 'Shift Date': daysAgo(d) }; }));
+  prodTab(TAB.URGENT, []); prodTab(TAB.SKILL_VALIDATION, []); prodTab(TAB.DECISIONS, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], []); tab('HOME', null, [], 1); prodTab(TAB.LOG, []);
+}
+const run10 = fn => { try { return String(fn()); } catch (e) { return 'THREW ' + String(e && e.message || e); } };
+
+section('TR10  traineeStatusCards: a prototype-named trainee gets its card, and nobody else\'s run stops');
+ODD.forEach(function (nm) {
+  digestWorld10([[nm, 'Syn Fto One'], ['Syn Control', 'Syn Fto One']]);
+  const out = run10(() => traineeStatusCards());
+  const cards = S.SENT.filter(m => /Your Field Training Status/.test(m.subject));
+  const mine = cards.filter(m => intended10(m).indexOf(mail10(nm)) >= 0);
+  ok(!/^THREW/.test(out) && mine.length === 1 && mine[0].body.indexOf('focus of ' + nm) >= 0,
+     'TR10: trainee ' + JSON.stringify(nm) + ' gets one card, with its own row' + (/^THREW/.test(out) ? '   ' + out : '   got ' + mine.length));
+  ok(cards.some(m => intended10(m).indexOf('syn.control@example.invalid') >= 0), 'TR10 control: the other trainee gets a card too');
+});
+
+section('TR10  traineeShiftsV20_8_: a prototype-named training officer or trainee is an ordinary name');
+ODD.forEach(function (nm) {
+  digestWorld10([['Syn Control', nm]], [[nm, 'B'], ['Syn Fto One', 'A']]);
+  let look = null, err = '';
+  try { look = traineeShiftsV20_8_(); } catch (e) { err = String(e && e.message || e); }
+  const got = look ? look(normalizeNameV20_1_('Syn Control'), nm) : null;
+  ok(!err && got && got.shift === 'B', 'TR10: a trainee whose training officer is ' + JSON.stringify(nm) + ' (shift B on the roster) is on shift B' +
+     (err ? '   threw: ' + err : '   got ' + JSON.stringify(got)));
+  digestWorld10([[nm, 'Syn Fto One']], [['Syn Fto One', 'A']]);
+  look = null; err = '';
+  try { look = traineeShiftsV20_8_(); } catch (e) { err = String(e && e.message || e); }
+  const g2 = look ? look(normalizeNameV20_1_(nm), 'Syn Fto One') : null;
+  const g3 = look ? look(normalizeNameV20_1_('Syn Control'), 'Syn Fto Absent') : null;
+  ok(!err && g2 && g2.shift === 'A' && g3 && g3.shift === '' && /not on 22 FTO ROSTER/.test(g3.why),
+     'TR10: a master row named ' + JSON.stringify(nm) + ' is read (shift A through its officer), and another name is not found' +
+     (err ? '   threw: ' + err : '   got ' + JSON.stringify([g2, g3])));
+});
+
+section('TR10  supervisorDigest: a prototype-named trainee is on its shift\'s digest with its own row; a closed one is not');
+ODD.forEach(function (nm) {
+  digestWorld10([[nm, 'Syn Fto One'], ['Syn Control', 'Syn Fto One']], [['Syn Fto One', 'A']], [['A', 'Syn Supervisor', 'syn.sup@example.invalid']]);
+  const out = run10(() => supervisorDigest());
+  const dg = S.SENT.filter(m => intended10(m).indexOf('syn.sup@example.invalid') >= 0);
+  const html = dg.map(m => String(m.htmlBody || '')).join('\n');
+  ok(!/^THREW/.test(out) && dg.length === 1 && html.indexOf('strength of ' + nm) >= 0 && html.indexOf('strength of Syn Control') >= 0 &&
+     html.indexOf('Week 4') >= 0 && html.indexOf('Week 1') >= 0,
+     'TR10: trainee ' + JSON.stringify(nm) + ' is on the A-shift digest with its own documented strength and its own week (4)' +
+     (/^THREW/.test(out) ? '   ' + out : '   digests ' + dg.length));
+});
+['__proto__', 'constructor'].forEach(function (nm) {
+  digestWorld10([[nm, 'Syn Fto One', 'Closed / Released'], ['Syn Control', 'Syn Fto One']], [['Syn Fto One', 'A']],
+    [['A', 'Syn Supervisor', 'syn.sup@example.invalid']]);
+  const out = run10(() => supervisorDigest());
+  const text = S.SENT.map(m => String(m.body) + String(m.htmlBody || '')).join('\n');
+  ok(!/^THREW/.test(out) && text.indexOf('strength of Syn Control') >= 0 && text.indexOf('strength of ' + nm) < 0 && text.indexOf(nm + ' (EMT') < 0,
+     'TR10: a CLOSED trainee named ' + JSON.stringify(nm) + ' stays off the Monday digest (it read as active)' + (/^THREW/.test(out) ? '   ' + out : ''));
+});
+
+section('TR10  ftoScoreboardV20_1: a prototype-named trainee or training officer is an ordinary name');
+const realActor10 = resolveAuthorizedActorV20_1_;
+['__proto__', 'constructor'].forEach(function (nm) {
+  digestWorld10([[nm, nm], ['Syn Control', 'Syn Fto One']], [[nm, 'A'], ['Syn Fto One', 'A']]);
+  resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: ['PROGRAM_DIRECTOR'], person: null });
+  const out = run10(() => ftoScoreboardV20_1());
+  resolveAuthorizedActorV20_1_ = realActor10;
+  ok(!/^THREW/.test(out) && out.indexOf('FTO ' + nm + '  (1 trainee(s), 1 eval(s) ever filed by them)') >= 0 &&
+     out.indexOf('   ' + nm + ' : 1') >= 0 && /Active 2 \|/.test(out),
+     'TR10: trainee and officer ' + JSON.stringify(nm) + ': listed under the officer, with the officer\'s one filed evaluation' +
+     (/^THREW/.test(out) ? '   ' + out : ''));
+});
+
+section('TR10  signaturesOnFileV19_ and computeAnalyticsV20_1_ read a prototype-named ROLE or Level as no match');
+['constructor', 'toString', 'valueOf'].forEach(function (role) {
+  F.reset();
+  prodTab(TAB.DECISIONS, [{ 'TIMESTAMP': new Date(), 'FILED BY': 'Syn Chief', 'ROLE': role, 'TRAINEE': 'Syn Trainee One',
+    'ITEM TYPE': 'Advancement review', 'DECISION': 'Approved', 'RATIONALE': 'SYNTHETIC' }]);
+  const sig = signaturesOnFileV19_('Syn Trainee One', Date.now() - 86400000);
+  ok(sig.ok && Object.keys(sig.newest).length === 2 && sig.newest[DUAL_ROLE_TRAINING_V19] === null && sig.newest[DUAL_ROLE_MEDICAL_V19] === null,
+     'TR10: a filing whose ROLE is ' + JSON.stringify(role) + ' is no release key and adds no entry   got ' + Object.keys(sig.newest).length + ' entries');
+});
+['constructor', 'toString'].forEach(function (lvl) {
+  F.reset();
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee One', 'Level': lvl, 'Current Phase': 'Phase 2', 'Program status': 'Active' },
+                       { 'Trainee': 'Syn Trainee Two', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  const v = computeAnalyticsV20_1_().values.byLevel;
+  ok(Object.keys(v).join('|') === 'EMT|Advanced EMT|Paramedic' && v['EMT'] === 1,
+     'TR10: a trainee whose Level is ' + JSON.stringify(lvl) + ' is counted under no level and adds no key   got ' + Object.keys(v).join('|'));
+});
+
+section('TR10  redoAuditTabV20_1: a matrix name "__proto__" or "constructor" not on the master is reported stale');
+(function () {
+  // The fakes have no formatting API: every unknown Range method chains, and these sheet methods do nothing (this section only).
+  const chain = new Proxy(function () {}, { get: (t, k) => (k === 'build' ? () => ({}) : chain), apply: () => chain });
+  const saved = { WrapStrategy: SpreadsheetApp.WrapStrategy, newConditionalFormatRule: SpreadsheetApp.newConditionalFormatRule,
+    newDataValidation: SpreadsheetApp.newDataValidation, BorderStyle: SpreadsheetApp.BorderStyle };
+  SpreadsheetApp.WrapStrategy = { CLIP: 'CLIP', WRAP: 'WRAP', OVERFLOW: 'OVERFLOW' };
+  SpreadsheetApp.newConditionalFormatRule = () => chain; SpreadsheetApp.newDataValidation = () => chain;
+  SpreadsheetApp.BorderStyle = { SOLID: 'SOLID', SOLID_MEDIUM: 'SOLID_MEDIUM' };
+  const proto = F.FakeSheet.prototype, realGR = proto.getRange, added = [];
+  proto.getRange = function () {
+    const api = realGR.apply(this, arguments);
+    const p = new Proxy(api, { get: (t, k) => (k in t ? (typeof t[k] === 'function' ? (...a) => { const r = t[k](...a); return r === t ? p : r; } : t[k]) : () => p) });
+    return p;
+  };
+  ['setColumnWidth', 'setColumnWidths', 'setRowHeight', 'setRowHeights', 'setConditionalFormatRules', 'setTabColor', 'setFrozenColumns',
+   'hideColumns', 'showColumns', 'autoResizeColumns', 'clearConditionalFormatRules', 'setHiddenGridlines', 'getFilter', 'getProtections']
+    .forEach(m => { if (!proto[m]) { added.push(m); proto[m] = /^get/.test(m) ? function () { return m === 'getFilter' ? null : []; } : function () { return this; }; } });
+  try {
+    ['__proto__', 'constructor', 'Syn Gone'].forEach(function (nm) {
+      F.reset(); S.ACTIVE = S.EFFECTIVE = 'owner@example.invalid'; S.UI = false;
+      prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee One', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+      tab(TAB.AUDIT, ['TRAINEE', 'ADV vs SCORE', 'REFLECT vs SCORE', 'NO NARRATIVE', 'SILENT RECORD', 'FTO SCOPE', 'PHASE MISMATCH'],
+        [['Syn Trainee One', '', '', '', '', '', ''], [nm, '', '', '', '', '', '']]);
+      const out = run10(() => redoAuditTabV20_1());
+      ok(out.indexOf('Names not on the active master: row 6 [' + nm + ']') >= 0,
+         (nm === 'Syn Gone' ? 'TR10 control: ' : 'TR10: ') + 'matrix row 6 ' + JSON.stringify(nm) + ' (on no master row) is reported as not on the active master' +
+         (/^THREW/.test(out) ? '   ' + out : ''));
+    });
+  } finally {
+    proto.getRange = realGR; added.forEach(m => { delete proto[m]; });
+    Object.keys(saved).forEach(k => { SpreadsheetApp[k] = saved[k]; });
+  }
+})();
 
 F.done();

@@ -136,7 +136,10 @@ function handoverCardBodyV19_(traineeName) {
 function traineeStatusCards(e) {
   var deny8 = clockTriggerOnlyV20_8_('traineeStatusCards', e); if (deny8) return deny8;
   var S = ss();
-  var emailByTrainee = {};
+  // v20.8 (Phase 3b TR10): every name-keyed map here has no prototype, so a
+  // trainee named '__proto__' or 'constructor' is an ordinary name (it threw,
+  // and stopped every card of the run).
+  var emailByTrainee = Object.create(null);
   var skipped = [];
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_. r.name is the
   // cleaned master name; the view row holds the raw text.
@@ -147,7 +150,7 @@ function traineeStatusCards(e) {
   // the active row, so a re-enrolled trainee's card is built from the 09
   // TRAINEE VIEW row on that row (the view mirrors 06, which mirrors 01, row
   // for row), not from the old enrolment's row.
-  var activeRowsByNorm = {}, activeRowByNorm = {}, dupNorms = {}, dupNotes = [];
+  var activeRowsByNorm = Object.create(null), activeRowByNorm = Object.create(null), dupNorms = Object.create(null), dupNotes = [];
   activeTraineesV20_1_().forEach(function (r) {
     if (String(r.name).indexOf('EXAMPLE') === 0) return;
     (activeRowsByNorm[r.norm] = activeRowsByNorm[r.norm] || []).push(r);
@@ -165,9 +168,9 @@ function traineeStatusCards(e) {
     else skipped.push(rs[0].name);
   });
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
-  var viewCount = {};
+  var viewCount = Object.create(null);
   view.forEach(function (r) { var n = normalizeNameV20_1_(r[0]); if (n) viewCount[n] = (viewCount[n] || 0) + 1; });
-  var sentN = 0, unsent = [], carded = {}, noViewRow = [];
+  var sentN = 0, unsent = [], carded = Object.create(null), noViewRow = [];
   view.forEach(function (r, vi) {
     // v20.8 round 8b (G5): a name that cleans to '' matches no row (blank, spaces, invisible characters).
     var vNorm = normalizeNameV20_1_(r[0]);
@@ -234,7 +237,9 @@ function shiftKeyV20_8_(v) { return normaliseUrgentTextV20_8_(v).replace(/\s+/g,
 
 /** Returns lookup(norm, fallbackFto) -> { shift, why }. Read-only. */
 function traineeShiftsV20_8_() {
-  var ftoShift = {};
+  // v20.8 (Phase 3b TR10): no prototype on the name-keyed maps ('__proto__'
+  // or 'constructor' as an officer's or a trainee's name).
+  var ftoShift = Object.create(null);
   rosterFtoRecordsV20_1_().forEach(function (f) {
     if (!f.norm) return;
     var sh = normaliseUrgentTextV20_8_(f.shift);
@@ -245,7 +250,7 @@ function traineeShiftsV20_8_() {
   // name (an old cleared row and an active one) are read from the single
   // active row. It took the first row, which could be the cleared one. Not
   // exactly one active row among them: the shift is unknown (fail closed).
-  var master = {}, byNorm = {};
+  var master = Object.create(null), byNorm = Object.create(null);
   var t = readTableV20_1_(TAB.MASTER, 4);
   if (t.ok) {
     var cT = t.col['TRAINEE'], cF = t.col['ASSIGNED FTO'], cS = t.col['SHIFT'], cSt = t.col['SET STATUS'];
@@ -292,17 +297,20 @@ function supervisorDigest(e) {
   var shiftOf = traineeShiftsV20_8_();
 
   var sup = ctl.getRange(5, 13, 4, 3).getValues();
-  var supByShift = {};
+  // v20.8 (Phase 3b TR10): every name- or shift-keyed map below has no
+  // prototype: a trainee named 'constructor' read as active when closed,
+  // and one named 'toString' lost its week on the card.
+  var supByShift = Object.create(null);
   sup.forEach(function (r) {
     if (r[0]) supByShift[shiftKeyV20_8_(r[0])] = { name: r[1], email: r[2], label: normaliseUrgentTextV20_8_(r[0]) };
   });
 
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
-  var extras = {};
+  var extras = Object.create(null);
   view.forEach(function (r) { if (r[0]) extras[r[0]] = { strength: r[6], focus: r[8] }; });
 
   var ev = S.getSheetByName(TAB.EVAL);
-  var firstEval = {};
+  var firstEval = Object.create(null);
   if (ev.getLastRow() >= 5) {
     ev.getRange(5, 1, ev.getLastRow() - 4, 7).getValues().forEach(function (r) {
       var t = r[2], dt = r[6];
@@ -311,7 +319,7 @@ function supervisorDigest(e) {
     });
   }
 
-  var activeNames = {};
+  var activeNames = Object.create(null);
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_; t.name is the
   // cleaned master name and the engine row holds the raw text.
   activeTraineesV20_1_().forEach(function (t) { activeNames[t.norm] = true; });
@@ -324,7 +332,7 @@ function supervisorDigest(e) {
   // shown with one label: the control tab's text when the shift has a
   // supervisor, else the first text seen. 'A' and 'a' sent one supervisor two
   // partial digests.
-  var byShift = {}, shiftLabel = {}, tcoLabel = {}, notRecorded = 0, noSupervisor = 0;
+  var byShift = Object.create(null), shiftLabel = Object.create(null), tcoLabel = Object.create(null), notRecorded = 0, noSupervisor = 0;
   engineRows_().forEach(function (r) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
@@ -1312,7 +1320,7 @@ function signaturesOnFileV19_(trainee, sinceMs) {
   out.ok = true;
   var want = normalizeNameV20_1_(trainee);
   if (!want) return out;
-  var roleByNorm = {};
+  var roleByNorm = Object.create(null);           // Phase 3b TR10: a ROLE cell 'constructor' is no role
   roleByNorm[normalizeNameV20_1_(TR)] = TR; roleByNorm[normalizeNameV20_1_(MDR)] = MDR;
   var text = function (r, i) { return i === undefined ? '' : String(r[i] == null ? '' : r[i]).trim(); };
   t.rows.forEach(function (r, i) {
@@ -1683,7 +1691,8 @@ function computeAnalyticsV20_1_() {
   var trainees = masterTraineeRowsV20_1_();
   var active = trainees.filter(function (t) { return !t.closed; });
   var byLevel = { 'EMT': 0, 'Advanced EMT': 0, 'Paramedic': 0 };
-  active.forEach(function (t) { if (byLevel[t.level] !== undefined) byLevel[t.level]++; });
+  // Phase 3b TR10: own keys only, so a Level 'constructor' or 'toString' is no level.
+  active.forEach(function (t) { if (Object.prototype.hasOwnProperty.call(byLevel, t.level)) byLevel[t.level]++; });
   out.byLevel = byLevel;
 
   var eng = readTableV20_1_(TAB.ENGINE, 4);
@@ -1994,7 +2003,9 @@ function ftoScoreboardV20_1() {
   } catch (e0) {}
 
   // --- engine facts per trainee ---
-  var facts = {};
+  // v20.8 (Phase 3b TR10): the name-keyed maps have no prototype, so a
+  // trainee or officer named '__proto__' or 'constructor' is an ordinary name.
+  var facts = Object.create(null);
   engineValuesV20_8_(22).forEach(function (r) {     // v20.8 (D-11): every engine row
     var name = normalizeNameV20_1_(r[0]);
     if (!name) return;                    // G5: an invisible-only name is no one's facts
@@ -2006,7 +2017,7 @@ function ftoScoreboardV20_1() {
   });
 
   // --- audit flags per trainee ---
-  var flags = {};
+  var flags = Object.create(null);
   var au = getSheetOrNullV20_1_(TAB.AUDIT);
   if (au) {
     var labels = ['advancement vs score', 'reflection vs score',
@@ -2022,7 +2033,7 @@ function ftoScoreboardV20_1() {
   }
 
   // --- who has actually filed, from the raw mirror ---
-  var filedBy = {}, filedByDisplay = {}, lastEvalFor = {};
+  var filedBy = Object.create(null), filedByDisplay = Object.create(null), lastEvalFor = Object.create(null);
   var m = getSheetOrNullV20_1_(TAB.EVAL);
   if (m && m.getLastRow() >= 5) {
     m.getRange(5, 1, m.getLastRow() - 4, 3).getValues().forEach(function (r) {
@@ -2038,7 +2049,7 @@ function ftoScoreboardV20_1() {
   }
 
   // --- group active trainees by assigned FTO ---
-  var byFto = {}, unassigned = [], totals = { active: 0, never: 0, overdue: 0, current: 0 };
+  var byFto = Object.create(null), unassigned = [], totals = { active: 0, never: 0, overdue: 0, current: 0 };
   masterTraineeRowsV20_1_().forEach(function (t) {
     if (t.closed) return;
     if (String(t.name).indexOf('EXAMPLE') === 0 || String(t.name).indexOf(TEST_PREFIX) === 0) return;
@@ -2245,7 +2256,8 @@ function redoAuditTabV20_1() {
   // ---- 5. pipeline match report (read-only) ----
   var P = [];
   var formulas = sh.getRange(5, 2, 40, 6).getFormulas();
-  var refs = {}, staticCells = 0, formulaCells = 0, emptyCells = 0;
+  // Phase 3b TR10: tab- and name-keyed maps with no prototype.
+  var refs = Object.create(null), staticCells = 0, formulaCells = 0, emptyCells = 0;
   formulas.forEach(function (row, ri) {
     row.forEach(function (f, ci) {
       if (!f) {
@@ -2265,13 +2277,13 @@ function redoAuditTabV20_1() {
   });
   P.push('Matrix cells: ' + formulaCells + ' formula(s), ' + staticCells + ' static value(s), ' + emptyCells + ' empty.');
   if (staticCells) P.push('  ← STATIC CELLS in a formula matrix deserve review: a typed value never clears itself.');
-  var liveTabs = {};
+  var liveTabs = Object.create(null);
   ss().getSheets().forEach(function (s2) { liveTabs[s2.getName()] = true; });
   Object.keys(refs).forEach(function (t) {
     P.push('  pulls from "' + t + '" ×' + refs[t] + (liveTabs[t] ? '' : '   ← TAB DOES NOT EXIST — dead reference'));
   });
   if (!Object.keys(refs).length && formulaCells) P.push('  (formulas reference only this sheet)');
-  var masterNorms = {};
+  var masterNorms = Object.create(null);
   masterTraineeRowsV20_1_().forEach(function (t3) { masterNorms[t3.norm] = true; });
   var nameCol = sh.getRange(5, 1, 40, 1).getValues();
   var staleNames = [];
