@@ -115,6 +115,26 @@
 //   JI25  with no trainee column on 04 but no urgent concern open at all, it
 //         is known that none is open: the Division reads the list as empty
 //         ("Nothing waiting"), the same 0 as the Medical Director's total.
+//   JI26  a quote, '*', '-', '#', a bullet or an invisible character before a
+//         bracket that is the whole label does not make it a qualifier:
+//         '"(Status)"' is a status, so the real statuses under it beside an
+//         empty 'Program status' leave the master out.
+//   JI27  two columns of the other book that line up with the same status
+//         column here and both hold values ('Program status' with 'PROGRAM
+//         STATUS', '(Program status)' or 'Program status:'): its master is
+//         left out, the line names both, and the owner keeps one.
+//   JI28  when nothing lines up, the column the line goes by is the first
+//         known status label that holds values, wherever it stands; an
+//         empty 'Status' before 'Set Status' no longer turns "renames" into
+//         "adds".
+//   JI27b a second lined-up status column whose cells hold only spaces or
+//         characters that cannot be seen still replaces the real status
+//         when the rows are read, so it counts as holding values: the master
+//         is left out.
+//   JI29  for the owner's advice, a column whose cells hold only U+200B,
+//         U+200C, U+200D, U+FEFF, U+00C2 or NBSP is empty (rule U's
+//         Normalise): a known 'Set Status' of zero-width spaces gets the
+//         conditional line, and such a stray is to be removed.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1900,6 +1920,142 @@ section('JI25  no trainee column on 04 and nothing open: known to be none, so "N
     ok(v.u.read === false && v.u.why === DIV_WHO && v.headline === 'Not known' && v.badge === 0 && v.md.total === 1,
        'control, one open row: "Not known", with the Division\'s reason; the Medical Director\'s total is 1 (' +
        J({ read: v.u.read, headline: v.headline, mdTotal: v.md.total }) + ')');
+  }
+}
+
+/** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order), as world22 and world23. */
+function masterWorldFilled(o, fills) {
+  const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+  const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+  Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+  return w;
+}
+
+/* ================================================================== */
+section('JI26  a mark or an invisible character before a whole-label bracket does not make it a qualifier: \'"(Status)"\' is still a status');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const rtL = masterWorld({ here: 'pretty' }).rt;
+  const like = l => { const r = rtL.editorRun(PR.OWNER, 'masterStatusLikeLabelV1_', [l]);
+    if (r.error) throw new Error('masterStatusLikeLabelV1_: ' + (r.error.message || r.error)); return r.result; };
+  // The reviewer's ji22w.js labels: a quote, '*', '-', '#', a bullet or an invisible character before the bracket.
+  const MARKED = ['"(Status)"', '\'(Status)\'', '*(Status)', '- [Status]', '• (Status)', '#(Status)', '​(Status)', '­(Status)', '⁠[Status]'];
+  const got = MARKED.map(l => [l, like(l)]);
+  ok(got.every(x => x[1] === true), 'each label whose letters before the bracket are none is a status (' + J(got.filter(x => x[1] !== true)) + ')');
+  // Unchanged (JI22, JI20): '()' is not a status; these four are; a letter or digit before the bracket still makes it a qualifier.
+  const same = [['()', false], ['(Status)', true], ['[Status]', true], ['( Status )', true], ['(Status) (current)', true],
+                ['x (Status)', false], ['1(Status)', false], ['Program status date', false], ['STATUS (old)', true]].map(([l, want]) => [l, like(l), want]);
+  ok(same.every(x => x[1] === x[2]), 'unchanged: \'()\', \'(Status)\', \'[Status]\', \'( Status )\', \'(Status) (current)\', \'x (Status)\', \'1(Status)\' (' +
+     J(same.filter(x => x[1] !== x[2])) + ')');
+  // The reviewer's world A: the real statuses under the label, an empty 'Program status' beside it that lines up.
+  ['"(Status)"', '​(Status)'].forEach(label => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: h => h === 'SET STATUS' ? label : pretty(h) }, { 'Program status': ['', ''] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has a status column "' + label + '"') >= 0 && /left out\./.test(w) &&
+       w.indexOf('to "Program status"') < 0 && w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w) && sup.indexOf('Morgan Tally') < 0,
+       'the real statuses under ' + J(label) + ' beside an empty \'Program status\': left out, and said, as at fc00ba5 (' +
+       J({ people: v.people, warn: v.warn.length }) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI27  two columns of the other book lined up with one status column here, both holding values: left out, and the owner keeps one');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const KEEP = 'The owner keeps the one that is that book\'s programme status and removes the other from row 4, or renames it to a ' +
+    'label that is not a status, so the book has one status column, or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  // The reviewer's dup.js: the real 'Program status', then a second column that lines up with it, holding other values.
+  [['PROGRAM STATUS', ['Full time', 'Full time']], ['(Program status)', ['Full time', 'Full time']], ['Program status:', ['Active', 'Active']]].forEach(([label, vals], n) => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: pretty }, { [label]: vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && /left out\./.test(w) && w.endsWith(KEEP) &&
+       w.indexOf('has two columns, "Program status" and "' + label + '", that both line up with this spreadsheet\'s "Program status" column') >= 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active|Full time/.test(w) && sup.indexOf('Morgan Tally') < 0 && !v.archivedOnMaster,
+       'the real \'Program status\', then ' + J(label) + ' holding other values: left out, both named, the owner keeps one; ' +
+       'the cleared trainee is on no desk (' + J({ people: v.people, warn: v.warn.map(x => x.replace(/^.*?has two/, 'has two').slice(0, 110)) }) + ')');
+    if (n === 0) {
+      const b0 = bookSnap(rt);
+      const co = call(rt, DIV, 'createCoachingV1', ['Morgan Tally', 'Synthetic probe: a coaching note for the cleared trainee.']);
+      ok(!co.ok && /No active trainee named "Morgan Tally"/.test(co.error.message) && bookSnap(rt) === b0,
+         'and a coaching note filed to the cleared trainee\'s name is refused, nothing written (' + J(co.ok ? 'accepted' : co.error.message.slice(0, 60)) + ')');
+    }
+  });
+  // Controls, the same before and after: the second column empty; two columns lined up with two different status columns here (JI13).
+  {
+    const v = lookM(masterWorldFilled({ here: 'pretty', other: pretty }, { 'PROGRAM STATUS': ['', ''] }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'control, the real \'Program status\' and an empty \'PROGRAM STATUS\': read as before, nothing said (' + J(v) + ')');
+    const b = lookM(masterWorldFilled({ here: 'both', other: pretty }, { 'SET STATUS': ['Cleared to Independent Practice', 'Active'] }).rt);
+    ok(J(b.people) === J(['Indigo Marsh:Active']) && b.warn.length === 0,
+       'control, this book has both; the other\'s \'Program status\' and \'SET STATUS\' each line up with one: read, nothing said (' + J(b) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI28  with nothing lined up, a known status column that holds values is the one the line goes by, wherever it stands');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, none = h => h === 'SET STATUS' ? '' : pretty(h), CL = 'Cleared to Independent Practice';
+  const RENAME = 'The owner renames that book\'s existing status column in row 4 to "Program status" (do not add a new column), ' +
+    'or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  // The reviewer's W6 (w6.js), a variant with an empty 'Program status (mirror)' first, and W6r, the columns swapped (control).
+  [['W6, an empty \'Status\' then \'Set Status\' holding the values', { 'Status': ['', ''], 'Set Status': [CL, 'Active'] }],
+   ['an empty \'Program status (mirror)\' then \'Set Status\' holding the values', { 'Program status (mirror)': ['', ''], 'Set Status': [CL, 'Active'] }],
+   ['control, W6r: \'Set Status\' holding the values, then an empty \'Status\'', { 'Set Status': [CL, 'Active'], 'Status': ['', ''] }]].forEach(([what, fills]) => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: none }, fills);
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(RENAME) && w.indexOf('adds a status column') < 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w),
+       what + ': left out, and "renames ... (do not add a new column)" (' + J(w.slice(-120)) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI27b  a second lined-up status column holding only spaces or invisible characters still counts: left out');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  // Each of these cells is taken when the rows are read and replaces the real status, so the cleared trainee would read as active.
+  [['spaces', [' ', ' ']], ['NBSP', ['\u00A0', '\u00A0']], ['U+FEFF', ['\uFEFF', '\uFEFF']], ['a space in the cleared trainee\'s row only', [' ', '']],
+   ['U+200B (left out before too)', ['\u200B', '\u200B']]].forEach(([what, vals]) => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: pretty }, { 'PROGRAM STATUS': vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has two columns, "Program status" and "PROGRAM STATUS"') >= 0 &&
+       /left out\./.test(w) && w.indexOf(otherId) < 0 && sup.indexOf('Morgan Tally') < 0,
+       'the real \'Program status\', then \'PROGRAM STATUS\' holding ' + what + ': left out, both named; the cleared trainee is on no desk (' +
+       J({ people: v.people.map(p => p.replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16))), warn: v.warn.length }) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI29  for the advice, a column holding only characters that cannot be seen is empty, as rule U reads a cell');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, none = h => h === 'SET STATUS' ? '' : pretty(h);
+  const IFIS = l => 'If "' + l + '" is that book\'s programme status, filled in for every row, the owner renames it to "Program status"; ' +
+    'otherwise the owner adds a status column headed "Program status", filled in for every row, or takes the book out of ' +
+    'PORTAL_OTHER_SPREADSHEET_IDS.';
+  const REMOVE = 'The owner removes that book\'s empty column "Set Status" from row 4, or renames it to a label that is not a status, ' +
+    'so the book has one status column, or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  // The reviewer's W9 (ji23.js): nothing lines up; a known 'Set Status' whose cells hold only zero-width spaces. And the rest of rule U's set.
+  [['U+200B', '\u200B'], ['U+200C', '\u200C'], ['U+200D', '\u200D'], ['U+00C2', '\u00C2'], ['U+200B and a space', '\u200B '],
+   ['NBSP (W8, the same before)', '\u00A0']].forEach(([what, c]) => {
+    const { rt } = masterWorldFilled({ here: 'pretty', other: none }, { 'Set Status': [c, c] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(IFIS('Set Status')) && w.indexOf('(do not add a new column)') < 0,
+       'nothing lined up; a known \'Set Status\' holding only ' + what + ': left out, and the condition is said (' + J(w.slice(-100)) + ')');
+  });
+  // JI19's strayEmpty: the lined-up 'Program status' holds the values; a known 'Set Status' beside it holds only U+200B.
+  {
+    const { rt } = masterWorldFilled({ here: 'pretty', other: pretty }, { 'Set Status': ['\u200B', '\u200B'] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(REMOVE),
+       'a known \'Set Status\' of zero-width spaces beside the lined-up status: left out, and the owner removes that empty column (' + J(w.slice(-100)) + ')');
   }
 }
 

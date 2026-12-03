@@ -173,18 +173,27 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  book's programme status, or stop listing the book.
  *  JI23 (review JI10-REMEDY-STEERS-STALE-OR-EMPTY-COLUMN): when nothing lines
  *  up, "renames ... (do not add a new column)" only when that book's first
- *  status-like column (gap.like) is a known status label that holds values.
+ *  status-like column (gap.like) is a known status label that holds values
+ *  (JI28: gap.like is the first known one that holds values, if any).
  *  An empty one, or one only JI17's rule calls a status ('Status' holding
  *  employment values, 'STATUS (old)'), may not be the programme status, so
  *  the line names it and gives both cases. The label is a header, not a
- *  cell value. */
+ *  cell value.
+ *  JI27 (review DUP-LINED-STATUS-LAST-WINS): two columns of that book that
+ *  both line up with one status column here and both hold values (gap.dup,
+ *  their labels; gap.dupTarget, the label here): which one is the status
+ *  cannot be told, so the line names both and the owner keeps one. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
+  var dup = (gap && gap.dup && statusH) ? gap.dup : null;
   var out = ', or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
   var remedy = !statusH
     ? 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
       'of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
+    : dup
+      ? 'The owner keeps the one that is that book\'s programme status and removes the other from row 4, or renames ' +
+        'it to a label that is not a status, so the book has one status column' + out
     : (stray && gap.strayEmpty)
       ? 'The owner removes that book\'s empty column "' + stray + '" from row 4, or renames it to a label that is ' +
         'not a status, so the book has one status column' + out
@@ -199,7 +208,11 @@ function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
           statusH + '"; otherwise the owner adds a status column headed "' + statusH + '", filled in for every row' + out
         : 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
           'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
-  var line = stray
+  var line = dup
+    ? st.label + ' opened, but its tab ' + tabName + ' has two columns, "' + dup[0] + '" and "' + dup[1] + '", that ' +
+      'both line up with this spreadsheet\'s "' + gap.dupTarget + '" column and both hold values, so which one says ' +
+      'whether its trainees are still in training cannot be told, and rows from that tab are left out. ' + remedy
+    : stray
     ? st.label + ' opened, but its tab ' + tabName + ' has a status column "' + stray + '" that lines up with ' +
       'no status column here (this spreadsheet\'s is "' + statusH + '"), so whether its trainees are still in ' +
       'training cannot be told, and rows from that tab are left out. ' + remedy
@@ -244,6 +257,11 @@ function masterStatusLikeLabelV1_(h) {
   // the end, so a label of any length is read in one pass. They do what
   // s.replace(/[^A-Za-z0-9)\]]+$/, '') and then
   // .replace(/([^\s(\[])\s*[(\[][^()\[\]]*[)\]]$/, '$1') did.
+  // JI26 (review JI22-LEADING-MARK-BEFORE-WHOLE-BRACKET): and only when what
+  // comes before it holds a letter or a digit, so a quote, '*', '-', '#', a
+  // bullet or an invisible character before the bracket ('"(Status)"',
+  // U+200B then '(Status)') leaves it a status. Nothing that was a status
+  // stops being one.
   var end = s.length;
   while (end > 0 && !/[A-Za-z0-9)\]]/.test(s.charAt(end - 1))) end--;
   s = s.slice(0, end);
@@ -253,7 +271,7 @@ function masterStatusLikeLabelV1_(h) {
     if (k >= 0 && (s.charAt(k) === '(' || s.charAt(k) === '[')) {
       var j = k - 1;
       while (j >= 0 && /\s/.test(s.charAt(j))) j--;
-      if (j >= 0 && s.charAt(j) !== '(' && s.charAt(j) !== '[') s = s.slice(0, j + 1);
+      if (j >= 0 && s.charAt(j) !== '(' && s.charAt(j) !== '[' && /[A-Za-z0-9]/.test(s.slice(0, j + 1))) s = s.slice(0, j + 1);
     }
   }
   var b = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -276,15 +294,32 @@ function masterStatusLikeLabelV1_(h) {
  *  (masterStatusLabelV1_), not only JI17's rule.
  *  JI23: when nothing lines up, like is that book's first status-like label,
  *  likeKnown whether the portal knows it, and likeEmpty (with srcRows)
- *  whether its column holds nothing in any row. */
+ *  whether its column holds nothing in any row. JI28 (review
+ *  JI23-FIRST-LABEL-HIDES-KNOWN-COLUMN): like is the first known status
+ *  label that holds values, wherever it stands; the first status-like label
+ *  only when there is none, so the column order does not change the advice.
+ *  JI27 (review DUP-LINED-STATUS-LAST-WINS): when no stray is found, two of
+ *  that book's columns that line up with the same status column here and
+ *  both hold values give { stray: '', dup: [label, label], dupTarget }:
+ *  readTabAllV1_ would take, row by row, the later one that holds a value,
+ *  and say nothing. This book's own master is read as before. JI27b: a
+ *  column holds values there when readTabAllV1_ would take one of its cells
+ *  (anything but '', null or undefined): a cell of spaces or of a character
+ *  that cannot be seen replaces the real status too. */
 function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
   var like = '', likeAt = -1, likeKnown = false;
+  var linedAt = Object.create(null);   // JI27: a status label here -> that book's columns lined up with it
+  // JI29 (review JI23-EMPTY-IGNORES-INVISIBLE): for the owner's advice, a
+  // cell holding only U+200B, U+200C, U+200D, U+FEFF, U+00C2 or NBSP is
+  // blank, as rule U's Normalise (urgentCellV1_) reads it.
   function emptyAt(ci) {
     return !!srcRows && (srcRows || []).every(function (r) {
-      var v = r ? r[ci] : '';
-      return String(v == null ? '' : v).trim() === '';
+      return urgentCellV1_(r ? r[ci] : '') === '';
     });
+  }
+  function takenAt(ci) {   // JI27b: readTabAllV1_ takes every cell but '', null and undefined
+    return !srcRows || srcRows.some(function (r) { var v = r ? r[ci] : ''; return v !== '' && v !== null && v !== undefined; });
   }
   (srcHeaders || []).forEach(function (h, ci) {
     if (!h) return;
@@ -294,15 +329,28 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
       statusLike = true;
       if (!like) { like = String(h).trim(); likeAt = ci; likeKnown = masterStatusLabelV1_(h); }
     }
-    if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
+    if (target && (statusCols || []).indexOf(target) >= 0) { lined = true; (linedAt[target] = linedAt[target] || []).push(ci); }
     else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) {
       stray = String(h).trim(); strayAt = ci; strayKnown = masterStatusLabelV1_(h);
     }
   });
   if (!lined) {
+    (srcHeaders || []).some(function (h, ci) {
+      if (!h || !masterStatusLabelV1_(h) || emptyAt(ci)) return false;
+      like = String(h).trim(); likeAt = ci; likeKnown = true;
+      return true;
+    });
     return { stray: '', statusLike: statusLike, like: like, likeKnown: likeKnown, likeEmpty: likeAt >= 0 && emptyAt(likeAt) };
   }
-  if (!stray) return null;
+  if (!stray) {
+    var dup = null;
+    (statusCols || []).some(function (t) {
+      var held = (linedAt[t] || []).filter(takenAt);
+      if (held.length > 1) dup = { stray: '', dup: [String(srcHeaders[held[0]]).trim(), String(srcHeaders[held[1]]).trim()], dupTarget: t };
+      return !!dup;
+    });
+    return dup;
+  }
   var strayEmpty = emptyAt(strayAt);
   return { stray: stray, strayEmpty: strayEmpty, strayKnown: strayKnown };
 }
