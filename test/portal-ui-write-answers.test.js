@@ -19,6 +19,22 @@
 //   4  The "not sent / what you typed is still here" wording stayed after the
 //      person left the screen the write was held on.
 //
+// review6 UI findings:
+//
+//   1  Off the sheet a note was sent from, a draft or box was spent only if it
+//      read exactly as the filed note, so one that began with it and went on
+//      came back with the filed sentences in it and File coaching on. Now a
+//      draft or box that begins with the filed note keeps only what was typed
+//      after it, wherever the FTO is.
+//   2  Once a write answered on a page that was not out of date, a keystroke
+//      on the screen it was sent from turned that screen's send button
+//      (still on "Saving...") back on while the write's own refresh was out,
+//      and a press sent the same thing again. It now stays off until that
+//      refresh has answered.
+//   3  After a write was held on a form the person has since left, the
+//      general note said "Nothing you have typed is lost", though what was
+//      typed on that form was not kept. It now says so.
+//
 //   node test/portal-ui-write-answers.test.js
 
 const fs = require('fs');
@@ -613,6 +629,261 @@ function staleOnTheDesk(p) {
   p.api.run("S.screen='main';render()");
   pending.fail({ message: 'Service unavailable' });
 }
+
+// ---------------------------------------------------------------- //
+section('review6 UI 1  A filed note is spent wherever it is, even with more typed after it');
+// ---------------------------------------------------------------- //
+/* The reviewer's b6 / r6a: a draft or box that begins with the filed note
+   came back with the filed sentences in it and File coaching on, once the
+   FTO had left the sheet it was sent from. One press filed them twice. */
+const NOTE1 = 'First coaching note for the evening.';
+const ADDED = 'And one more line, typed while it was sent.';
+/* Presses File coaching as a browser would: only when the button is on. */
+function pressCoach(p, name) {
+  if (p.nodes['coach-go'] && p.nodes['coach-go'].disabled === false) p.api.run("submitCoaching('" + name + "')");
+}
+function filedTwice(p) { return p.calls.filter(c => c.fn === 'createCoachingV1' && c.args[1].indexOf(NOTE1) >= 0).length > 1; }
+['before its refresh answers', 'after its refresh answers'].forEach(function (when) {
+  guard(function () {
+    // (a) Extended on the note's own sheet while it was sent, then left.
+    const p = boot(ftoBoot());
+    p.api.run('openTrainee(0)');
+    p.nodes['coach-note'].value = NOTE1;
+    p.api.run('syncCoachBtn()');
+    p.api.run("submitCoaching('Jamie Rivers')");
+    p.nodes['coach-note'].value = NOTE1 + ' ' + ADDED;
+    p.api.run('syncCoachBtn()');
+    p.api.run(onclickFor(p.html(), /Back to Tonight/));
+    p.api.run('openTrainee(1)');
+    p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+    if (when === 'after its refresh answers') p.last('refreshV1').ok(refreshed(ftoBoot()));
+    ok(p.api.S.screen === 'trainee' && p.api.S.ctx.name === 'Alex Bramble',
+       'extended then left (' + when + '): the other trainee\'s sheet is left up');
+    p.api.run(onclickFor(p.html(), /Back to Tonight/));
+    p.api.run('openTrainee(0)');
+    const box = textareaIn(p.html(), 'coach-note');
+    ok(box !== null && box.indexOf(NOTE1) < 0,
+       'extended then left (' + when + '): the sheet opened again does not hold the filed note');
+    ok(box === ADDED, 'extended then left (' + when + '): only what was added after it is kept');
+    pressCoach(p, 'Jamie Rivers');
+    ok(!filedTwice(p), 'extended then left (' + when + '): File coaching cannot send the filed sentences again');
+  });
+  guard(function () {
+    // (b) The same trainee's sheet opened again during the write, and the note in it extended.
+    const p = boot(ftoBoot());
+    p.api.run('openTrainee(0)');
+    p.nodes['coach-note'].value = NOTE1;
+    p.api.run('syncCoachBtn()');
+    p.api.run("submitCoaching('Jamie Rivers')");
+    p.api.run(onclickFor(p.html(), /Back to Tonight/));
+    p.api.run('openTrainee(0)');
+    ok(p.nodes['coach-note'].value === NOTE1, 'reopened and extended: the sheet opened again shows the note being sent');
+    p.nodes['coach-note'].value = NOTE1 + ' ' + ADDED;
+    p.api.run('syncCoachBtn()');
+    p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+    if (when === 'after its refresh answers') p.last('refreshV1').ok(refreshed(ftoBoot()));
+    ok(p.api.S.screen === 'trainee' && p.nodes['coach-note'].value === ADDED,
+       'reopened and extended (' + when + '): the box keeps only what was added after the filed note');
+    ok(p.api.BOOT.data.trainees[0].coachDraft === ADDED,
+       'reopened and extended (' + when + '): and so does the trainee\'s draft');
+    pressCoach(p, 'Jamie Rivers');
+    ok(!filedTwice(p), 'reopened and extended (' + when + '): File coaching cannot send the filed sentences again');
+    ok(p.count('createCoachingV1') === 2 && p.last('createCoachingV1').args[1] === ADDED,
+       'reopened and extended (' + when + '): it sends only what was added');
+  });
+});
+guard(function () {
+  // Still on the sheet it was sent from: its box is spent too, so a keystroke cannot put the filed note back
+  // into the draft that a sheet opened later is painted from (here, after its refresh failed).
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = NOTE1;
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.api.S.screen === 'trainee' && p.nodes['coach-note'].value.indexOf(NOTE1) < 0,
+     'still on its sheet: once it is filed, the box no longer holds the filed note');
+  p.nodes['coach-note'].value += ' ';                  // a keystroke
+  p.api.run('syncCoachBtn()');
+  ok(!p.api.BOOT.data.trainees[0].coachDraft || p.api.BOOT.data.trainees[0].coachDraft.indexOf(NOTE1) < 0,
+     'still on its sheet: a keystroke does not put the filed note back into the trainee\'s draft');
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed', 'its refresh failing takes the sheet down');
+  p.api.run(onclickFor(p.html(), /^Try again$/));
+  p.last('refreshV1').ok(refreshed(ftoBoot()));
+  p.api.run('openTrainee(0)');
+  const box = textareaIn(p.html(), 'coach-note');
+  ok(box !== null && box.indexOf(NOTE1) < 0 && p.nodes['coach-go'].disabled === true,
+     'still on its sheet: the sheet opened again does not hold the filed note, and File coaching is off');
+  pressCoach(p, 'Jamie Rivers');
+  ok(p.count('createCoachingV1') === 1, 'still on its sheet: so it is not filed a second time');
+});
+
+// ---------------------------------------------------------------- //
+section('review6 UI 2  While a write\'s own refresh is out, typing does not turn its screen\'s send button back on');
+// ---------------------------------------------------------------- //
+/* The reviewer's b6 window / r6b: a page that is not out of date; the write
+   answers and its own refresh is out, with the screen it was sent from still
+   up. One keystroke turned the send button (still on "Saving...") back on,
+   and a press sent the same thing again. */
+const PAIR6 = { trainee: 'Jamie Rivers', tab: '02 FTO SHIFT EVAL RAW', dupKey: 'k1', source: '02 FTO SHIFT EVAL RAW',
+  why: 'Two evaluations for the same shift', sides: [
+    { row: 3, when: 'Aug 18', by: 'Dana Whitlock', fields: [{ label: 'Strength', value: 'Calm.' }] },
+    { row: 4, when: 'Aug 18', by: 'Dana Whitlock', fields: [{ label: 'Strength', value: 'Calm on scene.' }] }] };
+const OWN_SCREEN = [
+  { name: 'coaching', boot: ftoBoot, open: p => p.api.run('openTrainee(0)'),
+    box: 'coach-note', text: 'Lead the radio report with the vitals, then the story.', sync: 'syncCoachBtn()',
+    call: "submitCoaching('Jamie Rivers')", fn: 'createCoachingV1', answer: { message: 'Coaching filed.' },
+    buttons: { 'coach-go': "submitCoaching('Jamie Rivers')" }, screen: 'trainee' },
+  { name: 'Advance', boot: divBoot, open: p => { p.api.run('openPerson(0)'); p.api.run('openAdvance()'); },
+    box: 'adv-why', text: 'All Phase 1 evaluations at standard.', sync: 'syncLifeBtns("adv")',
+    call: 'submitAdvance()', fn: 'advanceTraineePhaseV1', answer: { message: 'Sam Ledger is now in Phase 2.' },
+    buttons: { 'adv-go': 'submitAdvance()' }, screen: 'advance' },
+  { name: 'Release', boot: phase4Boot, open: p => { p.api.run('openPerson(0)'); p.api.run('openRelease()'); },
+    box: 'rel-why', text: 'Completed all phases and every required skill.', sync: 'syncLifeBtns("rel")',
+    call: 'submitRelease()', fn: 'releaseTraineeV1', answer: { message: 'Rosa Quill is released.' },
+    buttons: { 'rel-go': 'submitRelease()' }, screen: 'release' },
+  { name: 'Close', boot: divBoot, open: p => { p.api.run('openPerson(0)'); p.api.run('openCloseTrainee()'); },
+    box: 'close-why', text: 'Resigned from the service.', sync: 'syncLifeBtns("close")',
+    call: 'submitCloseTrainee()', fn: 'closeTraineeV1', answer: { message: 'Sam Ledger is closed.' },
+    buttons: { 'close-go': 'submitCloseTrainee()' }, screen: 'closeTrainee' },
+  { name: 'Accept on tracker', boot: divBoot,
+    open: p => { p.api.run('openPerson(0)'); p.api.run(onclickFor(p.html(), /^Accept on tracker$/)); },
+    box: 'acceptWhy', text: 'Four successful attempts on separate shifts.', sync: 'syncAcceptBtn()',
+    call: 'submitAcceptSkill()', fn: 'acceptSkillV1', answer: 'Accepted on the tracker.',
+    buttons: { acceptGo: 'submitAcceptSkill()' }, screen: 'acceptSkill' },
+  { name: 'Approve sign-off', boot: divBoot, open: p => p.api.run(onclickFor(p.html(), /^Decide$/)),
+    box: 'why', text: 'Evidence meets the bar on separate days.', sync: 'syncDecideBtns()',
+    call: 'approve()', fn: 'approveSignoffV1', answer: 'Signed off.', buttons: { ap: 'approve()', ret: 'returnSkill()' }, screen: 'signoff' },
+  { name: 'Return for more evidence', boot: divBoot, open: p => p.api.run(onclickFor(p.html(), /^Decide$/)),
+    box: 'why', text: 'Two of the attempts were on the same shift.', sync: 'syncDecideBtns()',
+    call: 'returnSkill()', fn: 'returnSignoffV1', answer: 'Returned.', buttons: { ap: 'approve()', ret: 'returnSkill()' }, screen: 'signoff' },
+  { name: 'Settle', boot: divBoot, open: p => { p.api.run('openSettle(0)'); p.last('duplicatePairDetailV1').ok(PAIR6); },
+    box: 'settleWhy', text: 'The same shift filed twice by mistake.', sync: 'syncSettleBtns()',
+    call: "doSettle('BOTH_STAND')", fn: 'settleDuplicateV1', answer: { message: 'Settled.' },
+    buttons: { sbBoth: "doSettle('BOTH_STAND')", sbNot: "doSettle('NOT_CONFLICT')" }, screen: 'settle' }
+];
+OWN_SCREEN.forEach(function (e) {
+  guard(function () {
+    const p = boot(e.boot());
+    e.open(p);
+    p.nodes[e.box].value = e.text;
+    p.api.run(e.sync);
+    p.api.run(e.call);
+    ok(p.count(e.fn) === 1, e.name + ': sent');
+    p.last(e.fn).ok(e.answer);
+    ok(p.api.S.screen === e.screen && p.api.S.stale === false && p.api.S.busy === false && p.count('refreshV1') === 1,
+       e.name + ': answered on a page that is not out of date; its own refresh is out, its screen still up');
+    p.nodes[e.box].value += ' Another sentence typed now.';   // a keystroke, as the box's oninput runs
+    p.api.run(e.sync);
+    const ids = Object.keys(e.buttons);
+    ok(ids.every(id => p.nodes[id].disabled === true),
+       e.name + ': typing then does not turn ' + ids.join(' / ') + ' back on');
+    const sent = p.calls.length;
+    // Pressed as a browser would: a button that is off does nothing.
+    ids.forEach(function (id) { if (p.nodes[id].disabled === false) p.api.run(e.buttons[id]); });
+    ok(p.calls.length === sent && p.count(e.fn) === 1, e.name + ': so a press sends nothing a second time');
+    p.last('refreshV1').ok(refreshed(e.boot()));
+    ok(p.api.S.screen === 'main', e.name + ': its refresh shows the desk, as before');
+  });
+});
+guard(function () {
+  // Only the write's own screen: a form opened since is put right when the write answers, as before.
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = NOTE1;
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  p.api.run('openTrainee(1)');
+  p.nodes['coach-note'].value = 'Second note for Alex, about scene size-up.';
+  p.api.run('syncCoachBtn()');
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  ok(p.count('refreshV1') === 1 && p.nodes['coach-go'].disabled === false,
+     'another trainee\'s sheet, opened since: File coaching is on while the first note\'s refresh is out');
+  p.nodes['coach-note'].value += ' More.';
+  p.api.run('syncCoachBtn()');
+  ok(p.nodes['coach-go'].disabled === false, 'and typing there keeps it on');
+});
+guard(function () {
+  // Once the refresh has answered, the own-screen hold is over (here the screen is kept: a newer write started).
+  const p = boot(ftoBoot());
+  p.api.run('openTrainee(0)');
+  p.nodes['coach-note'].value = NOTE1;
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  p.last('createCoachingV1').ok({ message: 'Coaching filed for Jamie Rivers.' });
+  p.last('refreshV1').fail({ message: 'Service unavailable' });
+  ok(p.api.S.screen === 'refreshFailed' && !p.api.run('readingDesk_()'),
+     'its refresh answering (here, failing) ends the read, so nothing is held for it any more');
+});
+
+// ---------------------------------------------------------------- //
+section('review6 UI 3  After leaving the form a write was held on, the note does not say nothing typed is lost');
+// ---------------------------------------------------------------- //
+/* The reviewer's r6c: after a write was held on the Advance form and the
+   person went Back, the general note said "Nothing you have typed is lost",
+   but the reason typed on that form was not kept. */
+function notKeptNote(n) { return /what you typed on the form you left was not kept/i.test(n); }
+function staleOnAdvance(p) {
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)');
+  r1.fail({ message: 'Service unavailable' });
+  p.api.run('openAdvance()');
+  p.nodes['adv-why'].value = 'All Phase 1 evaluations at standard.';
+  p.api.run('submitAdvance()');
+}
+guard(function () {
+  const p = boot(divBoot());
+  staleOnAdvance(p);
+  ok(p.count('advanceTraineePhaseV1') === 0 && /still here/i.test(noteText(p)) && !notKeptNote(noteText(p)),
+     'r6c: held on the Advance form, the note says what was typed is still here');
+  p.api.run(onclickFor(p.html(), /Back/));
+  ok(p.api.S.screen === 'person' && !/Nothing you have typed is lost/i.test(noteText(p)),
+     'r6c: Back on the person sheet, the note no longer says nothing typed is lost');
+  ok(notKeptNote(noteText(p)) && /changes are paused/i.test(noteText(p)) && !heldNote(noteText(p)) &&
+     noteButton(p).text === 'Read the desk again',
+     'r6c: it says plainly that what was typed on the form that was left was not kept');
+  p.api.run("S.screen='main';render()");
+  ok(!/Nothing you have typed is lost/i.test(noteText(p)) && notKeptNote(noteText(p)), 'r6c: and so on the desk');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  ok(p.nodes['adv-why'].value === '' && !/Nothing you have typed is lost/i.test(noteText(p)) && notKeptNote(noteText(p)),
+     'r6c: and on the Advance form opened again, whose box is empty');
+  p.api.run(onclickFor(p.notice(), /^Read the desk again$/));
+  p.last('refreshV1').ok(refreshed(divBoot()));
+  ok(p.notice() === '' || !notKeptNote(noteText(p)), 'r6c: a successful read forgets the held write and says no more of it');
+});
+guard(function () {
+  // Out of date with nothing held: the general note still says nothing typed is lost (the screen is never repainted).
+  const p = boot(divBoot());
+  p.api.run('refreshQueue(null)');
+  p.last('refreshValidationQueueV1').ok({ message: 'Done.' });
+  const r1 = p.last('refreshV1');
+  p.api.run('openPerson(0)'); p.api.run('openAdvance()');
+  r1.fail({ message: 'Service unavailable' });
+  ok(/Nothing you have typed is lost/i.test(noteText(p)) && !notKeptNote(noteText(p)),
+     'nothing held: the general note is as before');
+});
+guard(function () {
+  // A coaching note held on the trainee's sheet is kept as the trainee's draft, so leaving that sheet loses nothing.
+  const p = boot(ftoBoot());
+  p.api.run('reload()');
+  const r1 = p.last('refreshV1');
+  p.api.run('openTrainee(0)');
+  r1.fail({ message: 'Service unavailable' });
+  p.nodes['coach-note'].value = 'Lead the radio report with the vitals, then the story.';
+  p.api.run('syncCoachBtn()');
+  p.api.run("submitCoaching('Jamie Rivers')");
+  ok(p.count('createCoachingV1') === 0 && /still here/i.test(noteText(p)), 'a coaching note held on its sheet is said there');
+  p.api.run(onclickFor(p.html(), /Back to Tonight/));
+  ok(/Nothing you have typed is lost/i.test(noteText(p)) && !notKeptNote(noteText(p)),
+     'Back on Tonight, the note does not say it was not kept');
+  p.api.run('openTrainee(0)');
+  ok(textareaIn(p.html(), 'coach-note') === 'Lead the radio report with the vitals, then the story.',
+     'because it was: the sheet opened again still has the note');
+});
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

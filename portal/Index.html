@@ -423,6 +423,15 @@ function endWrite_(){
   // "Saving…" until the desk replaces it.
   if (movedOn_(w)) syncSendButtons_();
 }
+/* Whether a send button is held off whatever is typed: a write is in flight,
+   or one has answered and its own refresh is out while the screen it was
+   sent from is still up. That screen gives way to the desk when the refresh
+   answers, and until then its button stays as the write left it (on
+   "Saving…"): a keystroke there must not turn it back on, or one press sends
+   the same thing again (review6 UI 2). A screen opened since is not held. */
+function sendHeld_(){
+  return S.busy || (readingDesk_() && !!S.readFrom && !movedOn_(S.readFrom));
+}
 /* The send buttons of the screen that is up, enabled or not by what is typed. */
 function syncSendButtons_(){
   var s = S.screen;
@@ -461,6 +470,11 @@ function writeBlocked_(){
   return true;
 }
 function heldHere_(){ return !!S.blockedTry && !movedOn_(S.blockedTry); }
+/* Whether leaving a screen keeps what was typed on it: the desk and a person
+   sheet hold nothing typed for a write, and a coaching note on a trainee's
+   sheet is kept as their draft (coachDraft). Every other screen a write is
+   sent from is a form whose boxes are painted empty when it is opened again. */
+function keepsTyping_(screen){ return screen === 'main' || screen === 'person' || screen === 'trainee'; }
 
 window.onerror = function (msg, src, line) {
   try {
@@ -624,12 +638,16 @@ function noticeHtml_(){
      pressed and did not work either, as just now. Once a write has been
      held (writeBlocked_) the note says it was not sent and that what was
      typed is still there, while the screen it was held on is up
-     (heldHere_, review5 UI 4). The note names the button it offers, as
-     that button is labelled (review4 UI 5). */
+     (heldHere_, review5 UI 4). Once that form has been left, what was typed
+     on it is gone - only a coaching note is kept, as the trainee's draft -
+     so the note says so instead of that nothing typed is lost (review6 UI 3).
+     The note names the button it offers, as that button is labelled
+     (review4 UI 5). */
   var why = S.staleWhy ? ' ('+esc(String(S.staleWhy).replace(/[.\s]+$/, ''))+')' : '';
   var failed = S.staleNow ? 'Reading the desk again did not work'+why
                           : 'Earlier, the desk could not be read again'+why;
   var reading = readingDesk_(), held = heldHere_();
+  var left = !held && !!S.blockedTry && !keepsTyping_(S.blockedTry.screen);
   var act = reading ? 'Reading the desk again now…'
     : S.busy ? 'A change is still being sent; the desk is read again when it is answered.'
     : 'Press Read the desk again'+(held ? ', then send it again if it is still needed.' : '.');
@@ -638,7 +656,7 @@ function noticeHtml_(){
       ? 'What you just asked for was not sent, and what you typed is still here. '+failed+
         ', so this screen may be out of date. '
       : failed+'. What is on screen may be out of date, so changes are paused until the desk has been '+
-        'read. Nothing you have typed is lost. ')+act+
+        'read. '+(left ? 'What you typed on the form you left was not kept. ' : 'Nothing you have typed is lost. '))+act+
     '<button type="button" class="more" id="read-again" style="margin:10px 0 0" onclick="readDeskAgain()"'+
     (reading ? ' disabled>Reading the desk…' : (S.busy ? ' disabled' : '')+'>Read the desk again')+'</button></div>';
 }
@@ -912,7 +930,7 @@ function reflectionEmpty_(r){
   return !String(r.wentWell).trim() && !String(r.wasHard).trim() && !String(r.workOn).trim();
 }
 function syncReflectBtn(){
-  if (el('send')) el('send').disabled = S.busy || reflectionEmpty_(reflectionText_());
+  if (el('send')) el('send').disabled = sendHeld_() || reflectionEmpty_(reflectionText_());
 }
 function sendReflection(){
   if (writeBlocked_()) return;
@@ -1149,7 +1167,7 @@ function syncCoachBtn(){
     detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });
   }
   why = why.trim();
-  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || S.busy;
+  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || sendHeld_();
 }
 function submitCoaching(name){
   if (writeBlocked_()) return;
@@ -1200,20 +1218,30 @@ function keepCoachDrafts_(before, after){
    sheet up now may be another's, with a note typed on it while this one was
    being filed (review4 UI 3). On the sheet it was sent from, still up and
    about to give way to the desk (stillThere), every draft for the trainee is
-   spent. A sheet opened since may be the same trainee's again (review5 UI 3):
-   it opened showing the note being sent, so what is there is spent only
-   while it still reads as that note - in its box too - and anything else
-   is a new note, and is kept. */
+   spent, and so is its box when it begins with the note: a keystroke there
+   would put the filed note back into the drafts. A sheet opened since may be
+   the same trainee's again (review5 UI 3): it opened showing the note being
+   sent. Wherever the FTO is, a draft or box that begins with the filed note
+   keeps only what was typed after it; anything else is a new note, and is
+   kept (review6 UI 1). */
 function clearCoachDraft_(name, sheet, note, stillThere){
-  var spent = function(d){ return stillThere || String(d || '').trim() === note; };
+  var spend = function(d){ return stillThere ? '' : afterFiled_(d, note); };
   var list = [sheet].concat(detailTargets_(name));
   if (S.ctx && normMatch(S.ctx.name, name)) list.push(S.ctx);
-  list.forEach(function(p){ if (p && normMatch(p.name, name) && spent(p.coachDraft)) p.coachDraft = ''; });
+  list.forEach(function(p){ if (p && normMatch(p.name, name) && p.coachDraft) p.coachDraft = spend(p.coachDraft); });
   var box = el('coach-note');
-  if (!stillThere && S.screen === 'trainee' && onSheetFor_(name) && box && spent(box.value)){
-    box.value = '';
+  if (S.screen === 'trainee' && onSheetFor_(name) && box && afterFiled_(box.value, note) !== box.value){
+    box.value = spend(box.value);
     syncCoachBtn();
   }
+}
+/* What is left of a draft once `note` is filed: the draft itself when it does
+   not begin with the note, else only what was typed after it. */
+function afterFiled_(d, note){
+  d = String(d || '');
+  var lead = d.replace(/^\s+/, '');
+  if (!note || lead.slice(0, note.length) !== note) return d;
+  return lead.slice(note.length).replace(/^\s+/, '');
 }
 function submitAssign(traineeName){
   if (writeBlocked_()) return;
@@ -2049,7 +2077,7 @@ function syncLifeBtns(kind){
   if (kind === 'rel') { id = 'rel-why'; btn = 'rel-go'; }
   if (kind === 'close') { id = 'close-why'; btn = 'close-go'; }
   var why = (el(id) && el(id).value || '').trim();
-  if (el(btn)) el(btn).disabled = why.length < 8 || S.busy;
+  if (el(btn)) el(btn).disabled = why.length < 8 || sendHeld_();
 }
 function openAck(name, finding){
   // The person sheet keeps its own context in `prev`; Back puts it back (as for the record).
@@ -2135,7 +2163,7 @@ function backFromAcceptSkill(){
 
 function syncAcceptBtn(){
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
-  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || S.busy;
+  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || sendHeld_();
 }
 
 function submitAcceptSkill(){
@@ -2337,8 +2365,8 @@ function paintSignoff(){
 function syncDecideBtns(){
   var why = (el('why') && el('why').value || '').trim();
   var ok = why.length >= 8;
-  if (el('ap')) el('ap').disabled = !ok || S.busy;
-  if (el('ret')) el('ret').disabled = !ok || S.busy;
+  if (el('ap')) el('ap').disabled = !ok || sendHeld_();
+  if (el('ret')) el('ret').disabled = !ok || sendHeld_();
 }
 /* The server refused because the row is no longer what this screen shows:
    someone else decided it, or the queue moved. Nothing was written, and this
@@ -2859,7 +2887,7 @@ function paintSettle(){
 function syncSettleBtns(){
   var why = (el('settleWhy') && el('settleWhy').value || '').trim();
   if (S.ctx) S.ctx.whyText = why;
-  var ok = why.length >= 8 && !S.busy;
+  var ok = why.length >= 8 && !sendHeld_();
   var keepOk = ok && S.ctx && Number(S.ctx.keepRow) > 0;
   if (el('sbBoth')) el('sbBoth').disabled = !ok;
   if (el('sbNot')) el('sbNot').disabled = !ok;
@@ -3018,6 +3046,8 @@ function reload(opt){
   // screen down; left up, a filed note sat in its box one keystroke from
   // being filed again (review5 UI 1).
   S.readingSeq = seq;
+  // A write's own refresh: its screen's send buttons stay off meanwhile (sendHeld_).
+  S.readFrom = (opt && opt.from) || null;
   if (S.stale) showNotice_(stripHtml_());
   // Where the person was: where the write that asked for this was sent from
   // (beginWrite_), or else here. A person still there is shown the desk;
@@ -3118,6 +3148,7 @@ function readDeskAgain(){
   if (S.busy || readingDesk_()) return;
   var seq = S.reloadSeq = ++S.act;   // any refresh still pending is older than this one
   S.readingSeq = seq;
+  S.readFrom = null;
   showNotice_(stripHtml_());
   google.script.run
     .withSuccessHandler(function(r){
