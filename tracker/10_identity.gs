@@ -606,6 +606,29 @@ function masterTraineeMapV19_() {
 }
 
 /* ---- ported from zz (effective winner) ---- */
+/** The 01 TRAINEE MASTER row for a trainee name, or null when no row has it.
+ *
+ *  v20.8 (rule K1, round 8; release-key-vectors.json R8). A name can be on the
+ *  master more than once: a trainee who was cleared or closed and came back
+ *  for another level keeps the old row. Every row whose TRAINEE normalises to
+ *  the name is a candidate. One candidate is the record. With more than one,
+ *  a candidate is active by the tracker's one definition of an active trainee
+ *  (round 8b): its PROGRAM STATUS (column H), as the cell reads, does not match
+ *  INACTIVE_STATUS_RE_V20_8 - the test masterTraineeRowsV20_1_ `closed` applies
+ *  for every status consumer, and the portal's traineeRowsV1_ `closed` too - and
+ *  exactly one active candidate is the record. ('Inactive' is active under
+ *  it.) It used to be the FIRST row of the name, so an old cleared EMT row
+ *  above the current Paramedic row made the Paramedic's Phase 4 release a
+ *  one-key release (Phase 3 D5).
+ *
+ *  Added fields: candidates (how many rows have the name), rows (their sheet
+ *  rows), ambiguous (more than one candidate and not exactly one active: the
+ *  first row is returned, as before, and the release rule treats the trainee
+ *  as unresolved) and levelInDoubt (the candidates' LEVELs differ). For a name
+ *  on one row nothing changes. Callers (each wants the current trainee):
+ *  decisionAlerts_ (phase stamp, release), traineeViewHeader, roster-sync gaps,
+ *  needsDualSignoffV19_, releaseKeysV20_8_, the handover card, snapshotFacts
+ *  and shiftProgressV19_. */
 function traineeRecordV19_(name) {
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return null;
@@ -617,24 +640,39 @@ function traineeRecordV19_(name) {
   var rows = sh.getRange(5, 1, n, 10).getValues();
   var want = normalizeNameV20_1_(name);
   if (!want) return null;
+  var cands = [];
   for (var i = 0; i < rows.length; i++) {
-    if (normalizeNameV20_1_(rows[i][0]) === want) {
-      return {
-        row: i + 5,
-        name: String(rows[i][0]).trim(),
-        level: String(rows[i][2] || '').trim(),
-        entry: String(rows[i][3] || '').trim(),
-        fto: String(rows[i][4] || '').trim(),
-        phase: String(rows[i][6] || '').trim(),
-        status: String(rows[i][7] || '').trim(),
-        email: String(rows[i][8] || '').trim(),
-        // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
-        // unreadable. Read strictly: its only reader is the release rule.
-        phaseStart: readableDateV20_8_(rows[i][9])
-      };
-    }
+    if (normalizeNameV20_1_(rows[i][0]) === want) cands.push(i);
   }
-  return null;
+  if (!cands.length) return null;
+  var pick = cands[0], ambiguous = false, levelInDoubt = false;
+  if (cands.length > 1) {
+    var active = cands.filter(function (k) {
+      return !INACTIVE_STATUS_RE_V20_8.test(String(rows[k][7] || ''));   // as masterTraineeRowsV20_1_ reads it
+    });
+    if (active.length === 1) pick = active[0];
+    else ambiguous = true;
+    var lvl0 = normalizeNameV20_1_(rows[cands[0]][2]);
+    levelInDoubt = cands.some(function (k) { return normalizeNameV20_1_(rows[k][2]) !== lvl0; });
+  }
+  var r = rows[pick];
+  return {
+    row: pick + 5,
+    name: String(r[0]).trim(),
+    level: String(r[2] || '').trim(),
+    entry: String(r[3] || '').trim(),
+    fto: String(r[4] || '').trim(),
+    phase: String(r[6] || '').trim(),
+    status: String(r[7] || '').trim(),
+    email: String(r[8] || '').trim(),
+    // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
+    // unreadable. Read strictly: its only reader is the release rule.
+    phaseStart: readableDateV20_8_(r[9]),
+    candidates: cands.length,
+    rows: cands.map(function (k) { return k + 5; }),
+    ambiguous: ambiguous,
+    levelInDoubt: levelInDoubt
+  };
 }
 
 /* ---- ported from zz (effective winner) ---- */

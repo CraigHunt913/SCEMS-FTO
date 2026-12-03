@@ -71,7 +71,7 @@ function payloadForV1_(viewer) {
     case PORTAL.ROLE.FTO:        return ftoPayloadV1_(viewer);
     case PORTAL.ROLE.DIVISION:   return divisionPayloadV1_();
     case PORTAL.ROLE.SUPERVISOR: return supervisorPayloadV1_(viewer);
-    case PORTAL.ROLE.MEDICAL:    return medicalPayloadV1_();
+    case PORTAL.ROLE.MEDICAL:    return medicalPayloadV1_(viewer);
     default:                     return {};
   }
 }

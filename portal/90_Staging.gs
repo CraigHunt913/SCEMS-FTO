@@ -174,6 +174,15 @@ function setUpStaging(forceNew) {
       'Division Chief of Training', d('2026-08-21'),'','','',''],
      [d('2026-08-16'),'Theo Marsh','Advancement review',
       'Division Chief of Training', d('2026-08-19'),'','AWAITING MEDICAL DIRECTOR','','']]);
+  // Rule K2 (round 8): the Medical Director key counts only from the Medical
+  // Director on record on 90 PERSON REGISTRY (production header). Invented people.
+  tab(PERSON_REGISTRY_TAB_V1,
+    ['PERSON ID','TYPE','DISPLAY NAME','NORMALIZED NAME','EMPLOYEE ID','EMAIL','CERT LEVEL','SHIFT',
+     'TRAINS EMT','TRAINS AEMT','TRAINS PARAMEDIC','ROLE','ACTIVE','SOURCE','CREATED','NOTES'],
+    [['STG-P1','LEADER','Staging Medical Director','staging medical director','','medical.director@example.org','','','','','',
+      'Medical Director','Y','STAGING (invented)','',''],
+     ['STG-P2','LEADER','Staging Division Chief','staging division chief','','division.lead@example.org','','','','','',
+      'Division Chief of Training','Y','STAGING (invented)','','']]);
   tab(PORTAL.TAB.DECISIONS,
     ['TIMESTAMP','FILED BY','ROLE','TRAINEE','ITEM TYPE','DECISION','RATIONALE','EFFECTIVE DATE','PHASE AT DECISION'],
     [[d('2026-08-17'),'Staging Division Chief','Division Chief of Training','Theo Marsh','Advancement review','Released',

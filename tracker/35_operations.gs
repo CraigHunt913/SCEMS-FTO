@@ -39,10 +39,11 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
         TAB.DECISIONS + ' could not be read. ' + trainee + ' has a decision row with no phase on it.');
       return 'no tab';
     }
-    var iWho = t.col['TRAINEE'];
+    var hc = releaseHeaderColsV20_8_(t);       // round 8b: headers as the release-key reader reads them
+    var iWho = hc['TRAINEE'];
     // v20.8 (rule B' R3): PHASE AT DECISION first, then PHASE - the column the
     // release-key reader reads (decisionPhaseColumnV20_8_). It preferred PHASE.
-    var iPhase = decisionPhaseColumnV20_8_(t.col);
+    var iPhase = decisionPhaseColumnV20_8_(hc);
     if (iWho === undefined || iPhase === undefined) {
       systemLog_('WARN', 'DECISION PHASE NOT STAMPED',
         TAB.DECISIONS + ' has no ' + (iWho === undefined ? 'TRAINEE' : 'PHASE') +
@@ -155,8 +156,16 @@ function decisionAlerts_(v) {
         : 'no phase could be stamped on it (PHASE AT DECISION is blank): "' + trainee + '" matches no trainee on ' +
           TAB.MASTER + '. To correct it: make sure the name on the filing is the trainee\'s name as it is on ' +
           TAB.MASTER + ', then the ' + roleOf + ' must file the Advancement review again';
-    } else if (!cleanNameV20_1_(filedBy)) {
-      notKeyWhy = 'its FILED BY is blank, so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
+    } else if (!releaseFilerKeyV20_8_(filedBy)) {              // round 8b (F8): 'Dr.' alone names nobody
+      notKeyWhy = 'its FILED BY is blank' + (cleanNameV20_1_(filedBy) ? ' (it reads "' + cleanNameV20_1_(filedBy) +
+        '", ' + RELEASE_TITLE_ONLY_PHRASE_V20_8 + ')' : '') +
+        ', so it cannot be shown who filed it; the ' + roleOf + ' must file again with a name';
+    } else if (rk.ambiguous) {                                // round 8b: rule K1
+      notKeyWhy = DUPLICATE_TRAINEE_PHRASE_V20_8 + ' on ' + TAB.MASTER + ' (rows ' + rk.masterRows.join(', ') +
+        ') and not exactly one of them is active, so no filing can count for "' + trainee + '"';
+    } else if (roleOf === MDR && rk.filings && rk.filings[MDR] && rk.filings[MDR].byNorm === normalizeNameV20_1_(filedBy) &&
+               String(rk.filings[MDR].whyNot).indexOf(MD_NOT_ON_RECORD_PHRASE_V20_8) >= 0) {   // round 8b: rule K2
+      notKeyWhy = 'its filer is not the Medical Director on ' + TAB.REGISTRY + ': ' + MD_NOT_ON_RECORD_PHRASE_V20_8;
     }
     var thisIsKey = !notKeyWhy;
     if (!thisIsKey) {

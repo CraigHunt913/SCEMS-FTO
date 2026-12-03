@@ -167,6 +167,9 @@ function world(mode, opts) {
       'PHASE', 'PHASE START', 'STATUS', 'OPENED', 'CLOSED', 'SOURCE', 'NOTES'], []);
     tab(B, '16 DECISIONS RAW', ['TIMESTAMP', 'FILED BY', 'ROLE', 'TRAINEE', 'ITEM TYPE', 'DECISION', 'RATIONALE',
       'EFFECTIVE DATE', 'PHASE AT DECISION'], []);
+    // Rule K2 (round 8): the Medical Director on record, for the Medical Director key.
+    tab(B, '90 PERSON REGISTRY', ['PERSON ID', 'TYPE', 'DISPLAY NAME', 'NORMALIZED NAME', 'EMAIL', 'ROLE', 'ACTIVE'],
+      [['SYN-R1', 'LEADER', 'Doctor Two', '', 'md@example.invalid', 'Medical Director', 'Y']]);
   });
   FORMS = {};
   PORTAL_FORMS.filter(f => !f.retired).forEach(f => {
