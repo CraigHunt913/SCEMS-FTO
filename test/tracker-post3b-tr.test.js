@@ -477,8 +477,8 @@ const MDN = 'Syn Medical Director', MDE = 'syn.md@example.invalid';
 function planWorld8(queueRow, filings) {
   F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
   prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
-  tab(TAB.DECISIONS, DEC8_H, filings.map(f => [new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
-    'Synthetic', '', '', f.email || '']));
+  tab(TAB.DECISIONS, DEC8_H, filings.map(f => [f.at || new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
+    'Synthetic', '', f.phase || '', f.email || '']));
   tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [queueRow]);
   prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
   prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MDN, 'EMAIL': MDE, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
@@ -497,9 +497,31 @@ const CLIN = closedQ8('Clinical disagreement : Medical Director review', 'Medica
   planWorld8(CLIN, filings);
   ok(flagged8() === want, 'clinical item closed by hand after ' + what + ': ' + (want ? 'flagged as unbacked' : 'backed'));
 });
-// Two-key release: DECIDED BY 'Training + Medical Director' backs it; a hand closure of a Medical Director advancement does not.
+// Two-key release: DECIDED BY 'Training + Medical Director' backs it only with both keys on 16 since Raised (TR19);
+// a hand closure of a Medical Director advancement does not.
+// Round 3 TR19 (declared): this assertion read "closed by both keys (DECIDED BY ...) is backed" with no 16 rows at
+// all; the words alone no longer back it, so that case is now FLAGGED, and the backed control has both keys on 16.
 planWorld8(closedQ8('Advancement review', 'Division Chief of Training', 'Approved', 'Training + Medical Director'), []);
-ok(!flagged8(), 'a two-key Advancement review closed by both keys (DECIDED BY "Training + Medical Director") is backed');
+ok(flagged8(), 'TR19: a hand closure typed "Training + Medical Director" with no 16 rows is FLAGGED');
+const DIV8 = { by: 'Syn Division Chief', role: 'Division Chief of Training', item: 'Advancement review', decision: 'Approved', phase: 'Phase 4' };
+const MDK8 = { by: MDN, role: 'Medical Director', item: 'Advancement review', decision: 'Released', phase: 'Phase 4' };
+const TWO8 = closedQ8('Advancement review', 'Division Chief of Training', 'Released', 'Training + Medical Director');
+planWorld8(TWO8, [DIV8, MDK8]);
+ok(!flagged8(), 'TR19: with both release keys on 16 since it was raised (Division, and the Medical Director on record), it is backed');
+[[[DIV8], 'only the Division key on 16'],
+ [[MDK8], 'only the Medical Director key on 16'],
+ [[DIV8, Object.assign({}, MDK8, { by: 'Syn Impostor' })], 'a Medical Director-role key by someone not on record'],
+ [[DIV8, Object.assign({}, MDK8, { by: 'Syn Division Chief' })], 'both keys by the same filer'],
+ [[Object.assign({}, DIV8, { at: new Date(Date.now() - 3 * 86400000) }), MDK8], 'the Division key filed before the item was raised'],
+ [[DIV8, Object.assign({}, MDK8, { phase: 'Phase 3' })], 'a Medical Director filing not stamped Phase 4 (not a release key)']
+].forEach(([filings, what]) => {
+  planWorld8(TWO8, filings);
+  ok(flagged8(), 'TR19: "Training + Medical Director" with ' + what + ': FLAGGED');
+});
+S.ACTIVE = S.EFFECTIVE;
+const pv19 = String(reconciliationPreviewV20_8());
+ok(/DECIDED BY "Training \+ Medical Director" with both\n\s+release keys on 16 DECISIONS RAW since the item was raised \(the words alone back nothing\)\./.test(pv19),
+   'TR19: reconciliationPreviewV20_8 section 5 says the words alone back nothing');
 planWorld8(closedQ8('Advancement review', 'Medical Director', 'Approved', 'Division Chief of Training'),
   [{ by: 'Syn Division Chief', role: 'Division Chief of Training', item: 'Advancement review', decision: 'Approved' }]);
 ok(flagged8(), 'an Advancement review owned by the Medical Director, closed by hand after only a Division filing: flagged');

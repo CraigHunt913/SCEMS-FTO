@@ -1218,6 +1218,13 @@ function reconciliationPlanV20_8_() {
   //    Advancement review), DECIDED BY 'Training + Medical Director', which only
   //    decisionAlerts_ writes once both keys are on file. Other items keep the
   //    rule below (any filing for the trainee and item type since it was raised).
+  //    Round 3 TR19: typed text proves nothing, so 'Training + Medical Director'
+  //    counts only when 16 DECISIONS RAW holds both release keys for the trainee
+  //    since the item's Raised time (signaturesOnFileV19_, the rule the closure
+  //    itself uses: a Division key, and a Medical Director key from the Medical
+  //    Director on record, two different filers). An unreadable Raised time
+  //    counts nothing. A closure that claims both keys is judged by that alone:
+  //    the Medical Director's own filing, one key, does not back it.
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
@@ -1231,6 +1238,12 @@ function reconciliationPlanV20_8_() {
                   role: String(cell(r, dec, 'ROLE') == null ? '' : cell(r, dec, 'ROLE')).trim(),
                   by: cell(r, dec, 'FILED BY'), email: normalizeNameV20_1_(em) });
     });
+    var bothKeysSinceRaised = function (r) {                               // round 3 TR19
+      var at = readableDateV20_8_(r[DQ_COL_V20_8.FILED]);
+      if (!at) return false;
+      var sig = signaturesOnFileV19_(cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]), at.getTime());
+      return !!(sig.ok && sig.keys[DUAL_ROLE_TRAINING_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19]);
+    };
     var mdFilingOnRecord = function (d) {                                  // Phase 3b TR8
       if (d.role !== DUAL_ROLE_MEDICAL_V19) return false;
       if (!mdRec) mdRec = medicalDirectorsOnRecordV20_8_();
@@ -1246,8 +1259,9 @@ function reconciliationPlanV20_8_() {
         var raised = parseDateSafeV20_1_(r[DQ_COL_V20_8.FILED]);
         var since = raised ? new Date(raised).setHours(0, 0, 0, 0) : 0;
         var forMd = queueItemForMedicalDirectorV20_8_(r);
-        var match = (forMd && item.indexOf('Advancement review') === 0 &&
-                     String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director') ||
+        var claimsBothKeys = forMd && item.indexOf('Advancement review') === 0 &&
+          String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]).trim() === 'Training + Medical Director';
+        var match = claimsBothKeys ? bothKeysSinceRaised(r) :
           decs.some(function (d) {
             return d.who === who && d.item && item.indexOf(d.item) === 0 && d.ts >= since && (!forMd || mdFilingOnRecord(d));
           });
@@ -1319,7 +1333,8 @@ function reconciliationPreviewV20_8() {
     (sys ? ' (' + sys + ' closed by the system when the trainee was released)' : ''));
   if (p.unbackedClosures.length) L.push('      ' + TAB.QUEUE + ' rows ' + rowsOf(p.unbackedClosures.map(function (x) { return x.row + ' ' + x.item; }), 10));
   L.push('      A Medical Director item counts as backed only by a filing in the Medical Director role by the Medical');
-  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director".');
+  L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director" with both');
+  L.push('      release keys on ' + TAB.DECISIONS + ' since the item was raised (the words alone back nothing).');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
