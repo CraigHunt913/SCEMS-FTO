@@ -70,6 +70,11 @@
 //         one - or take it out of PORTAL_OTHER_SPREADSHEET_IDS), with no file
 //         id or personnel value; the printable report's refusal for a name on
 //         no master here adds the left-out lines ("Not searched: ...").
+//   JI15  an open urgent concern (rule U) for a name on no trainee master -
+//         not this book's in any status, not a listed book's that was read,
+//         not the archive - is listed read only on the Division's Decide tab
+//         with its date and its own row; the Medical Director's list is as
+//         before; nothing is written.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1313,6 +1318,86 @@ section('JI14  the left-out master\'s warning says what the owner does; the repo
     const rep2 = call(r2, DIV, 'traineeReportHtmlV1', ['Indigo Marsh']);
     ok(rep2.ok, 'control, the other book read: its active trainee\'s report is built (' + (rep2.ok ? 'built' : errOf(rep2)) + ')');
   }
+}
+
+/* ================================================================== */
+section('JI15  an open urgent concern for a name on no trainee master is listed on the Division desk, read only');
+/* ================================================================== */
+{
+  const twin = h => TWIN_M[h] || h;
+  const UTAB = '04 URGENT CONCERNS RAW', TITLE = 'Open urgent concern for a name on no trainee master';
+  const MDE15 = PR.identityByKey('medical').email;
+  const UBASE = { 'CALLED?': 'Yes', 'YOUR NAME': 'Dana Whitlock', 'WHAT HAPPENED': 'STAGING (invented): JI15 urgent concern probe.',
+                  'OWNER': 'Division Chief of Training' };
+  /** Append one 04 row to a sheet by its own row 4; returns the sheet row it lands on. */
+  const addU = (sd, o) => { const H = hdr(sd); sd.grid.push(H.map(h => o[h] === undefined ? '' : o[h])); return sd.grid.length; };
+  // This book in plain English, the other book's master in the twin's labels (left out, JI10). Morgan Tally is
+  // archived here; Rosa Quill is cleared on this book's master; Alex Bramble is active here (seed concern, row 5).
+  const { rt, otherId, bookName } = masterWorld({ here: 'pretty', other: twin });
+  const U = tab(rt, UTAB);
+  const at = (d) => nyDM(2026, 8, d);
+  const rows = {
+    misspelt: addU(U, Object.assign({ 'TIMESTAMP': at(12), 'TRAINEE INVOLVED': 'Alex Bramblee' }, UBASE)),
+    leftOut: addU(U, Object.assign({ 'TIMESTAMP': at(13), 'TRAINEE INVOLVED': 'Indigo Marsh' }, UBASE)),
+    marked: addU(U, Object.assign({ 'TIMESTAMP': at(14), 'TRAINEE INVOLVED': 'Quill Marked', 'STATUS': 'Resolved' }, UBASE)),
+    archived: addU(U, Object.assign({ 'TIMESTAMP': at(9), 'TRAINEE INVOLVED': 'Morgan Tally' }, UBASE)),
+    closed: addU(U, Object.assign({ 'TIMESTAMP': at(8), 'TRAINEE INVOLVED': 'Rosa Quill' }, UBASE)),
+    resolved: addU(U, Object.assign({ 'TIMESTAMP': at(7), 'TRAINEE INVOLVED': 'Quill Resolved', 'RESOLUTION (TCO)': 'Handled by the TCO.' }, UBASE)),
+    unnamed: addU(U, Object.assign({ 'TIMESTAMP': at(6), 'TRAINEE INVOLVED': '' }, UBASE))
+  };
+  // A concern on the other book's own 04 tab, for a name on no master: named by its row in that book.
+  const other = rt.state().books[otherId];
+  const OU = { sheetId: 7402, name: UTAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], U.grid[3].slice()],
+               maxRows: 1000, maxCols: 26, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+  other.sheets.push(OU);
+  const otherRow = addU(OU, Object.assign({ 'TIMESTAMP': at(11), 'TRAINEE INVOLVED': 'Quill Elsewhere' }, UBASE));
+
+  const b0 = bookSnap(rt), o0 = JSON.stringify(other.sheets.map(x => [x.name, x.grid]));
+  const desk = val(call(rt, DIV, 'refreshV1'), 'division');
+  const d = desk.data, u = d.urgentNoMaster || {};
+  const list = (u.list || []).map(c => c.trainee + '|' + c.when + '|' + c.ref + '|' + (c.note ? 'note' : ''));
+  const want = [
+    'Quill Marked|' + at(14).toDateString() + '|' + UTAB + ' row ' + rows.marked + '|note',
+    'Indigo Marsh|' + at(13).toDateString() + '|' + UTAB + ' row ' + rows.leftOut + '|',
+    'Alex Bramblee|' + at(12).toDateString() + '|' + UTAB + ' row ' + rows.misspelt + '|',
+    'Quill Elsewhere|' + at(11).toDateString() + '|' + UTAB + ' row ' + otherRow + ' in ' + bookName + '|'];
+  ok(u.read === true && u.total === 4 && J(list) === J(want),
+     'the misspelt name, the name only on the left-out master, the one marked closed with no resolution, and the other book\'s ' +
+     'row are listed, newest first, each with its date and its own row (' + J({ read: u.read, total: u.total, list: list.map(x => x.split('|').slice(0, 1).concat(x.split('|').slice(2)).join('|')) }) + ')');
+  ok(['Alex Bramble', 'Morgan Tally', 'Rosa Quill', 'Quill Resolved'].every(n => !(u.list || []).some(c => c.trainee === n)) &&
+     !(u.list || []).some(c => !c.trainee || /nobody is named/.test(c.trainee)),
+     'not listed: an active trainee, an archived one, a cleared one on the master, a resolved concern, a row that names nobody');
+  const md = val(call(rt, MDE15, 'refreshV1'), 'medical').data;
+  const mdNames = (md.cases || []).map(c => c.trainee);
+  ok((u.list || []).every(c => mdNames.indexOf(c.trainee) >= 0) && mdNames.indexOf('Quill Resolved') < 0 && md.total === 8,
+     'the same open rule as the Medical Director\'s list: every name listed is open there too, and the resolved one is on neither; ' +
+     'its 8 = the seeded one, the six open ones added here and the other book\'s ('  +
+     J({ medicalTotal: md.total }) + ')');
+  ok(J(Object.keys((md.cases || [])[0] || {}).sort()) === J(['ambiguous', 'at', 'book', 'caution', 'category', 'from', 'named', 'note', 'row', 'trainee', 'what', 'when'].sort()),
+     'the Medical Director\'s cases carry the same fields as before (no row reference added there)');
+  ok(J(Object.keys((u.list || [])[0] || {}).sort()) === J(['note', 'ref', 'trainee', 'when']),
+     'the Division gets the name, date, row and note only - not the account of what happened');
+  ok(bookSnap(rt) === b0 && JSON.stringify(other.sheets.map(x => [x.name, x.grid])) === o0, 'nothing is written to either book');
+
+  // The page: the Decide tab (the desk opens on it) lists them, read only.
+  const p = bootPage(desk);
+  const html = p.html();
+  const cards = html.split('data-urgent-nomaster="1"').length - 1;
+  const sectionHtml = html.slice(html.indexOf(TITLE));
+  ok(html.indexOf(TITLE) >= 0 && cards === 4 && ['Alex Bramblee', 'Indigo Marsh', 'Quill Marked', 'Quill Elsewhere'].every(n => sectionHtml.indexOf(n) >= 0) &&
+     sectionHtml.indexOf(UTAB + ' row ' + rows.misspelt) >= 0 && sectionHtml.indexOf('in ' + bookName) >= 0 && !/onclick="[^"]*Bramblee/.test(html),
+     'the Division desk shows "' + TITLE + '" with each one, its date and row, as plain cards (' + J({ cards }) + ')');
+
+  // With none, the desk says 0 and paints nothing; with the 04 tab gone, it says it could not list them.
+  const plain = masterWorld({ here: 'pretty', other: h => PRETTY_M[h] || h }).rt;
+  const pd = val(call(plain, DIV, 'refreshV1'), 'division');
+  ok(pd.data.urgentNoMaster && pd.data.urgentNoMaster.read === true && pd.data.urgentNoMaster.total === 0 && bootPage(pd).html().indexOf(TITLE) < 0,
+     'no such concern: 0, and nothing painted (' + J(pd.data.urgentNoMaster) + ')');
+  const gone = masterWorld({ here: 'pretty', other: h => PRETTY_M[h] || h }).rt;
+  book(gone).sheets = book(gone).sheets.filter(x => x.name !== UTAB);
+  const gd = val(call(gone, DIV, 'refreshV1'), 'division');
+  ok(gd.data.urgentNoMaster && gd.data.urgentNoMaster.read === false && /Not listed here/.test(bootPage(gd).html().slice(bootPage(gd).html().indexOf(TITLE))),
+     'with 04 URGENT CONCERNS RAW gone, the desk says they could not be listed (' + String(J(gd.data.urgentNoMaster && gd.data.urgentNoMaster.why) || '').slice(0, 90) + ')');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

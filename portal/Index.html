@@ -1484,6 +1484,7 @@ function paintDivWaiting_(d, q, ready, showReady){
       h += '<p class="sub">Showing the oldest '+q.length+' of '+d.queueCount+'.</p>';
   }
   h += divDecisionsHtml_(d);
+  h += divUrgentNoMasterHtml_(d);
   if (showReady){
     var now = [], held = [];
     ready.forEach(function(r){ (keysMissing(releaseDual_(d, r)).length ? held : now).push(r); });
@@ -1526,6 +1527,34 @@ function divDecisionsHtml_(d){
     h += '<p class="sub">'+unnamed+(unnamed === 1 ? ' open row on 12 DECISION QUEUE names no trainee, so it is'
                                                 : ' open rows on 12 DECISION QUEUE name no trainee, so they are')+
          ' counted here but cannot be listed. Open the tab to see '+(unnamed === 1 ? 'it' : 'them')+'.</p>';
+  return h;
+}
+/* JI15 (check 7): an open urgent concern whose trainee is on no trainee master
+   (a misspelt name, or one only on a master that was left out) reached no
+   Division screen. Listed here read only, with its date and its row; open is
+   the Medical Director's rule (a resolution closes it). Nothing is painted
+   when there is none. */
+function divUrgentNoMasterHtml_(d){
+  var u = d.urgentNoMaster;
+  if (!u) return '';
+  var title = 'Open urgent concern for a name on no trainee master';
+  if (u.read === false)
+    return sec(title)+'<div class="note n-warn"><b>Not listed here</b>'+esc(u.why || '04 URGENT CONCERNS RAW could not be read.')+'</div>';
+  var list = u.list || [];
+  var total = (u.total === undefined) ? list.length : u.total;
+  if (!total) return '';
+  var h = sec(title, total)+
+    '<p class="sub" style="margin-bottom:9px">Open on 04 URGENT CONCERNS RAW (no resolution recorded), for a name '+
+    'that is on no trainee master: not this spreadsheet&rsquo;s, not the archive, not a listed spreadsheet that was '+
+    'read. No person card shows it. Read only: nothing here changes the row.</p>';
+  list.forEach(function(c){
+    h += '<div class="card"'+spine('due')+' data-urgent-nomaster="1"><span class="bd">'+
+      '<span class="hd"><span class="h">'+esc(c.trainee)+'</span></span>'+
+      '<span class="m">'+esc(c.when)+' &middot; '+esc(c.ref)+'</span>'+
+      (c.note ? '<span class="flag" style="--accent:var(--warn)">'+esc(c.note)+'</span>' : '')+
+      '</span></div>';
+  });
+  if (total > list.length) h += '<p class="sub">Showing '+list.length+' of '+total+'.</p>';
   return h;
 }
 /* The Division's own open decisions: the ones not waiting on the Medical Director. */

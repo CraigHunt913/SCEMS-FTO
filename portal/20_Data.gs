@@ -906,6 +906,7 @@ function openUrgentConcernsV1_(keepUnnamed) {
     cases.push({
       row: realRowV1_(t, i),
       book: rowSourceV1_(t, i),
+      srcRow: sourceRowV1_(t, i),   // JI15: the row in its own book, to name it (never to write to)
       trainee: who || '(nobody is named on this row)',
       named: !!who,
       norm: normNameV1_(who),
@@ -919,6 +920,30 @@ function openUrgentConcernsV1_(keepUnnamed) {
   });
   cases.sort(function (a, b) { return b.at - a.at; });
   return { ok: true, cases: cases, warnings: warnings };
+}
+
+/** JI15 (check 7): open urgent concerns whose trainee is on no trainee master
+ *  - not this book's 01 TRAINEE MASTER in any status, not a listed book's
+ *  that was read, and not 17 TRAINEE ARCHIVE. A misspelt name, or a name
+ *  only on another book's master that was left out (JI10, JI12), reached no
+ *  Division screen: the person cards, the released list and the archive are
+ *  all by master name. Only the Medical Director's list showed it.
+ *  Open is rule U, as openUrgentConcernsV1_ reads it for that list. A row
+ *  that names nobody is not here (the Medical Director's list shows it).
+ *  masterRows: traineesV1_() (every status); archiveList: archive.list.
+ *  { read, list: [{ trainee, when, ref, note }], total, why }. Read only. */
+function urgentOnNoMasterV1_(masterRows, archiveList) {
+  var known = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  (masterRows || []).forEach(function (m) { if (m && m.norm) known[m.norm] = true; });
+  (archiveList || []).forEach(function (a) { var n = normNameV1_(a && a.name); if (n) known[n] = true; });
+  var open = openUrgentConcernsV1_(false);
+  if (!open.ok) return { read: false, list: [], total: 0, why: open.warnings.join(' ') };
+  var list = open.cases.filter(function (c) { return c.named && c.norm && !known[c.norm]; }).map(function (c) {
+    return { trainee: c.trainee, when: c.when,
+             ref: PORTAL.TAB.URGENT + (c.srcRow ? ' row ' + c.srcRow : ', row not known') + (c.book ? ' in ' + c.book : ''),
+             note: c.note || '' };
+  });
+  return { read: true, list: list.slice(0, 25), total: list.length, why: '' };
 }
 
 /** Non-blocking cautions for the release card and screen (C's D9). They do
@@ -1361,6 +1386,15 @@ function divisionPayloadV1_() {
   // Rule S: the shift each person is on, and who has none recorded.
   var rosterShift = rosterShiftByNameV1_();
   var archive = archivedTraineesV1_(all);
+  // JI15 (check 7): open urgent concerns for a name on no trainee master. A
+  // failure to list them is said on the desk, not allowed to take it down.
+  var noMasterUrgent;
+  try { noMasterUrgent = urgentOnNoMasterV1_(all, archive.list); }
+  catch (eUn) {
+    noMasterUrgent = { read: false, list: [], total: 0,
+                       why: 'The open urgent concerns could not be checked against the trainee masters: ' +
+                            ((eUn && eUn.message) || String(eUn)) };
+  }
 
   // PR3 (check 7): the open 12 DECISION QUEUE items. A failure to list them
   // is said on the desk, not allowed to take the desk down with it.
@@ -1476,6 +1510,8 @@ function divisionPayloadV1_() {
     // 17 TRAINEE ARCHIVE, read only; each entry opens the record view (check 3).
     archived: archive.list,
     archivedNote: archive.note,
+    // JI15: read only, on the Decide tab (divUrgentNoMasterHtml_).
+    urgentNoMaster: noMasterUrgent,
     // Inbox extras — filled by divisionInboxV1 after first paint.
     forms: [],
     retiredForms: [],
