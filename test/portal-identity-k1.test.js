@@ -214,9 +214,9 @@ section('I2  an FTO opens a record only through the row K1 picks');
   const m2 = call(rt, MARCUS, 'personDetailV1', ['Alex Bramble']);
   ok(!m2.ok, 'nor Alex\'s detail');
   const d1 = call(rt, DANA, 'recordV1', ['Priya Okafor']);
-  ok(!d1.ok, 'the FTO of Priya\'s closed row (below the active one) cannot open her record (' + (d1.ok ? 'OPENED' : d1.error.message) + ')');
+  ok(!d1.ok, 'the FTO of Priya\'s closed row (below the active one) cannot open Priya\'s record (' + (d1.ok ? 'OPENED' : d1.error.message) + ')');
   const d2 = call(rt, DANA, 'personDetailV1', ['Priya Okafor']);
-  ok(!d2.ok, 'nor her detail (' + (d2.ok ? 'OPENED' : d2.error.message) + ')');
+  ok(!d2.ok, 'nor Priya\'s detail (' + (d2.ok ? 'OPENED' : d2.error.message) + ')');
   ok(call(rt, DANA, 'recordV1', ['Alex Bramble']).ok && call(rt, MARCUS, 'recordV1', ['Priya Okafor']).ok,
      'the FTO on the active row opens it (Dana: Alex; Marcus: Priya)');
   ok(call(rt, MARCUS, 'recordV1', ['Rosa Quill']).ok, 'no active row: unchanged (Marcus still opens Rosa Quill\'s record)');

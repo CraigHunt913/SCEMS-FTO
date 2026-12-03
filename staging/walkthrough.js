@@ -35,8 +35,8 @@
  * screen, inside the width, no sideways scroll), the Training Division's person sheet
  * and record and the Medical Director's concern and record carry the "Two people, one
  * name" caution, writes keyed by the name refuse and write nothing; the re-enrolled
- * Alex Bramble's home reads his ACTIVE row and the officer on his cleared row cannot
- * open his record (I2); a 19 row's PERSON ID decides whose record holds it (I3); and
+ * Alex Bramble's home reads their ACTIVE row and the officer on their cleared row cannot
+ * open their record (I2); a 19 row's PERSON ID decides whose record holds it (I3); and
  * the Inbox Settle list leaves out a combined skills-log response while still listing
  * one written twice (I7). Checks that depend on the server side
  * of CONTRACT.md fail against a server that predates it; the report says

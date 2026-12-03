@@ -133,9 +133,9 @@ synthetic book, and nothing else:
      clears Priya Okafor, an Advanced EMT, on the Division key alone.
    - `dup-names` is a name that picks more than one row of `01 TRAINEE
      MASTER` (post-3b addendum, rule K1). Alex Bramble is re-enrolled: a
-     Cleared / Independent row (Marcus Vane, Phase 4, shift B) sits ABOVE his
+     Cleared / Independent row (Marcus Vane, Phase 4, shift B) sits ABOVE their
      active row, and every screen and write uses the one active row (Dana
-     Whitlock, Phase 3, shift A); Marcus Vane is not his officer through the
+     Whitlock, Phase 3, shift A); Marcus Vane is not their officer through the
      cleared row. Kai Fern is two people on two ACTIVE rows (an EMT with Dana
      Whitlock on A shift, `kai.fern.one@staging.invalid`; a Paramedic with
      Marcus Vane on B shift, `kai.fern.two@staging.invalid`), with a record
