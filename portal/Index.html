@@ -565,6 +565,12 @@ function pickClosedReport(v){
   var t = (BOOT.data.closedPeople || [])[Number(v)];
   if (t) openTraineeReport(t.name);
 }
+/* An archived trainee (17 TRAINEE ARCHIVE): the existing read-only record view. */
+function pickArchived(v){
+  if (v === '') return;
+  var t = (BOOT.data.archived || [])[Number(v)];
+  if (t) openRecord(t.name);
+}
 function pickSkill(v){ S.skillPick = (v === '' ? null : Number(v)); render(); }
 
 function render(){
@@ -1114,6 +1120,7 @@ function loadPersonDetail_(name, screen){
       }
       detailTargets_(d.name).forEach(function(p){
         p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
+        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];
         if (d.clearance) p.clearance = d.clearance;
         if (d.releaseReady != null) p.releaseReady = d.releaseReady;
         if (d.phase4 != null) p.phase4 = d.phase4;
@@ -1147,6 +1154,7 @@ function paintTraineeSheet(){
   var h = hero('Tonight', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back to Tonight</button>';
+  h += warningsHtml_(t.detailWarnings);
   h += freshRow(t.freshness);
   h += '<div class="panel">'+
        kv('Last evaluation', esc(t.lastEval))+
@@ -1490,6 +1498,19 @@ function paintDivPeople_(d, quiet){
              label: t.name + ' \u2014 ' + (t.phase || 'no phase set') +
                     (t.needs ? ' \u00b7 needs a look' : '') };
   }), 'pickPerson');
+  // Rule S: a supervisor sees these only as a count; the names are here.
+  var noShift = d.noShift || [];
+  if (noShift.length){
+    h += sec('Shift not recorded', noShift.length);
+    h += '<div class="note n-warn"><b>Not on any shift\u2019s list</b>A shift is read from SHIFT on 01 TRAINEE MASTER, '+
+         'or else from their FTO\u2019s SHIFT on 22 FTO ROSTER. These active trainees have neither, so supervisors see them '+
+         'only as a count.</div>';
+    noShift.forEach(function(x){
+      h += '<div class="card"><div class="hd"><span class="h">'+esc(x.name)+'</span>'+
+           (x.level ? '<span class="chip c-mute">'+esc(x.level)+'</span>' : '')+'</div>'+
+           '<div class="m">'+esc(x.why || 'shift not recorded')+' &middot; '+esc(x.fto ? 'FTO '+x.fto : 'no FTO')+'</div></div>';
+    });
+  }
   return h;
 }
 
@@ -1571,7 +1592,30 @@ function paintDivMenu_(d, closed){
                       (t.level ? ' \u00b7 ' + t.level : '') };
     }), 'pickClosedReport');
   }
+  h += archivedHtml_(d);
   h += deskDetails(d);
+  return h;
+}
+
+/* 17 TRAINEE ARCHIVE, read only (acceptance check 3). Each entry opens the
+   existing record view; nothing here writes. Shown only when the server sends
+   the list. */
+function archivedHtml_(d){
+  if (!d || !Array.isArray(d.archived)) return '';
+  var list = d.archived;
+  if (!list.length){
+    return d.archivedNote ? sec('Archived')+'<div class="note n-info"><b>No archive list</b>'+esc(d.archivedNote)+'</div>' : '';
+  }
+  var h = sec('Archived', list.length);
+  h += '<p class="sub" style="margin-bottom:9px">Read only, from 17 TRAINEE ARCHIVE. Pick a name to open their whole record.</p>';
+  h += picker('pick-archived', 'Open an archived trainee\u2026', list.map(function(t,i){
+    return { value: String(i),
+             label: t.name + ' \u2014 ' + (t.finalStatus || 'no final status') +
+                    (t.level ? ' \u00b7 ' + t.level : '') +
+                    (t.archived ? ' \u00b7 archived ' + t.archived : '') +
+                    (t.entries > 1 ? ' \u00b7 ' + t.entries + ' archive entries' : '') +
+                    (t.onMaster ? ' \u00b7 also on the trainee master' : '') };
+  }), 'pickArchived');
   return h;
 }
 
@@ -1747,6 +1791,7 @@ function paintPersonSheet(){
     h += t.detailError ? detailErrorHtml(t)
       : '<div class="note n-info"><b>Loading record…</b>Skills and forms are loading — the rest of the desk is already up.</div>';
   }
+  h += warningsHtml_(t.detailWarnings);
 
   h += '<div class="panel">'+
        '<div class="lab">Where they are</div>'+
@@ -2595,8 +2640,22 @@ function paintSupervisor(d){
     (d.trainees||[]).length+' on the line'+
     (hot ? ' &middot; <span style="color:var(--gold)">'+hot+' hot tonight</span>' : ' &middot; all quiet'));
   h += noticeRow(d.warnings);
-  if (!d.trainees.length){
-    h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
+  // Rule S: a trainee with no recorded shift is on no shift's list. Never a
+  // silent 0: the count is said (no names - the Training Division has them).
+  var noShift = Number(d.noShiftCount) || 0;
+  // shiftScoped false: this supervisor's own shift setting could not be read.
+  // The server lists nobody and its note says why (fail closed).
+  var unscoped = d.shiftScoped === false;
+  if (noShift){
+    h += '<div class="note n-warn"><b>Shift not recorded</b>'+noShift+
+         (noShift === 1 ? ' active trainee has' : ' active trainees have')+' no recorded shift'+
+         (unscoped ? '.' : ', so this screen cannot tell whether '+(noShift === 1 ? 'they are' : 'any of them are')+' on yours.')+
+         ' The Training Division has their names.</div>';
+  }
+  if (!(d.trainees||[]).length){
+    if (unscoped) { /* the server's note (above) says why nobody is listed */ }
+    else if (!noShift) h += '<div class="note n-ok"><b>Nobody on shift</b>No active trainees are assigned to this shift.</div>';
+    else h += '<div class="note n-info"><b>Nobody listed on this shift</b>No active trainee with a recorded shift is on this one.</div>';
   } else {
     h += '<p class="sub">Swipe the strip. Red wants a look tonight. Tap a name for the next move.</p>';
     h += '<div class="strip">';
@@ -2638,7 +2697,8 @@ function paintMedical(d){
   var overdue = decisions.filter(function(x){ return x && x.overdue; }).length;
   var warns = d.warnings || [];
   var queueUnread = warns.some(function(w){ return /DECISION QUEUE/i.test(String(w)); });
-  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)); });
+  // A note about the tab (no RESOLUTION column: every concern kept open) is not a failure to read it.
+  var urgentUnread = warns.some(function(w){ return /URGENT CONCERNS/i.test(String(w)) && !isCaution_(w); });
 
   var bits = [];
   if (listed) bits.push(dTotal+(dTotal===1?' decision':' decisions')+' waiting for you');
@@ -2677,7 +2737,9 @@ function paintMedical(d){
       (c.category ? '<span class="chip c-pmd">'+esc(c.category)+'</span>' : '')+'</span>'+
       '<span class="m">Raised by '+esc(c.from)+' &middot; '+esc(c.when)+
       (c.book ? ' &middot; in '+esc(c.book) : '')+'</span>'+
-      (c.what ? '<span class="m" style="color:var(--ink-2);margin-top:7px">'+esc(c.what)+'</span>' : '');
+      (c.what ? '<span class="m" style="color:var(--ink-2);margin-top:7px">'+esc(c.what)+'</span>' : '')+
+      // Rule U: STATUS or DATE CLOSED says closed, but no resolution is on the row.
+      (c.note ? '<span class="flag" style="--accent:var(--warn)">'+esc(c.note)+'</span>' : '');
     if (c.named === false){
       // Nobody is named on the row, so there is no record to open.
       h += '<div class="card"'+spine('pmd')+'>'+inner+
@@ -2690,8 +2752,9 @@ function paintMedical(d){
   });
   if (total > cases.length)
     h += '<p class="sub">Showing the '+cases.length+' most recent of '+total+'.</p>';
-  h += '<div class="next"><b>Read only</b>Nothing on this screen records anything. Closed concerns and items the '+
-       'tracker has closed are not shown. You see the record that raised an item, not routine evaluations or reflections.</div>';
+  h += '<div class="next"><b>Read only</b>Nothing on this screen records anything. A concern leaves this list only '+
+       'when a resolution is recorded on it; items the tracker has closed are not shown. You see the record that '+
+       'raised an item, not routine evaluations or reflections.</div>';
   paint(h);
 }
 
@@ -2765,7 +2828,11 @@ function noticeRow(list){
    the other roles see (noticeRow). The caution is known by the server's own
    opening words (portal/00_Config.gs, trashUnconfirmedWarningV1_); anything
    else stays a failure to read, which is the safe way round. */
-var CAUTIONS_ = [/^The portal could not confirm the tracker is not in the Drive trash/];
+var CAUTIONS_ = [/^The portal could not confirm the tracker is not in the Drive trash/,
+                 // a listed other spreadsheet that opened (portal/85_Merge.gs, otherBookStateV1_)
+                 /^The portal could not confirm that .* is not in the Drive trash/,
+                 // rule U (D9): every concern is read, and all are kept open, so it is a note
+                 / has no RESOLUTION \(TCO\) column, so no concern on it can be read as resolved/];
 function isCaution_(w){
   for (var i = 0; i < CAUTIONS_.length; i++) if (CAUTIONS_[i].test(String(w || ''))) return true;
   return false;
@@ -3099,6 +3166,8 @@ function paintRecord(){
     '. Nothing has been removed.') + back;
 
   if (r.partial) h += '<div class="note n-info"><b>Part of the record</b>'+esc(r.scopeNote)+'</div>';
+  // A listed other spreadsheet left out of this record (D11) is said here too.
+  h += warningsHtml_(r.warnings);
   if (r.duplicates) h += '<div class="note n-warn"><b>'+r.duplicates+
     ' possible duplicate'+(r.duplicates===1?'':'s')+'</b>Two submissions of the same kind on the '+
     'same day. Both are kept and both are shown. Which one stands is your call.</div>';

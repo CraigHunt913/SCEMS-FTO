@@ -53,7 +53,7 @@ function nameEmailPairsV1_(raw) {
       // column marker, not a middle initial anyone would want kept
       var name = pending.filter(function (x) { return x.length > 1; }).join(' ');
       pending = [];
-      if (name) out.push({ name: name, email: bare.toLowerCase() });
+      if (normNameV1_(name)) out.push({ name: name, email: bare.toLowerCase() });
       return;
     }
     pending.push(w);

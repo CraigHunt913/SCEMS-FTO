@@ -135,7 +135,7 @@ function assignRequestsV1_() {
     if (m.length !== 2) return;
     var who = m[0].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
     var fto = m[1].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!who || !fto) return;
+    if (!normNameV1_(who) || !normNameV1_(fto)) return;   // invisible characters only: no name
     out.push({ trainee: who, fto: fto });
   });
   return out;

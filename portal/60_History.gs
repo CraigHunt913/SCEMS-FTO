@@ -109,6 +109,7 @@ function dayKeyV1_(d) {
 /** Every submission in one tab belonging to one person, newest first.
  *  Undated rows sort last rather than being dropped. */
 function submissionsFromV1_(source, norm) {
+  if (!norm) return [];                      // no name is nobody's: not the rows with a blank Trainee
   var t = readTabAllV1_(source.tab);
   if (!t.ok) return [];
 
@@ -298,6 +299,7 @@ function freshnessForV1_(name) {
 function recordScopeV1_(viewer, name) {
   var norm = normNameV1_(name);
   var all = PORTAL_SOURCES.map(function (s) { return s.key; });
+  if (!norm) return null;                    // no name: no record to open
 
   if (viewer.role === PORTAL.ROLE.DIVISION) return all;
 
@@ -306,7 +308,7 @@ function recordScopeV1_(viewer, name) {
   }
   if (viewer.role === PORTAL.ROLE.FTO) {
     var mine = traineesV1_().filter(function (t) {
-      return normNameV1_(t.fto) === normNameV1_(viewer.name) && t.norm === norm; });
+      return sameNameV1_(t.fto, viewer.name) && t.norm === norm; });
     return mine.length ? all : null;
   }
   if (viewer.role === PORTAL.ROLE.MEDICAL) {

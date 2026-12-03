@@ -82,7 +82,7 @@ function ackRowsV1_() {
   var out = [];
   t.rows.forEach(function (r) {
     var who = atV1_(r, iWho);
-    if (!who) return;
+    if (!normNameV1_(who)) return;           // no name (blank or invisible characters only)
     out.push({
       norm: normNameV1_(who),
       finding: atV1_(r, iWhat),

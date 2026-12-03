@@ -78,14 +78,110 @@ function rowFingerprintV1_(headers, row) {
   return ('0000000' + h1.toString(16)).slice(-8);
 }
 
+/* ---------------- the other books, checked like the target (D11) ---------------- */
+/* A listed book was opened with no trash check and any failure was swallowed:
+   a trashed copy was merged into every screen as if it were current, and one
+   that could not be opened silently dropped its rows. Each is now checked
+   once per execution the way the target is (targetBookV1_): in the Drive
+   trash, or cannot be opened -> left out, and every screen says so in words
+   (otherBookWarningsV1_, added by refreshV1). Drive not answering about the
+   trash -> its rows are shown, with that said beside them. The file id is
+   never put in those words; the owner finds the book by its place in
+   PORTAL_OTHER_SPREADSHEET_IDS. */
+var OTHER_BOOKS_MEMO_KEY_V1 = '\u0000other-books';
+
+function otherBooksMemoV1_() {
+  if (typeof TAB_CACHE_V1 !== 'object' || !TAB_CACHE_V1) return {};
+  return TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] || (TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] = {});
+}
+
+/** How a screen names one listed book: by its place in the property. */
+function otherBookLabelV1_(id) {
+  var ids = [];
+  try { ids = otherBookIdsV1_(); } catch (e) { ids = []; }
+  var at = ids.indexOf(id);
+  if (at < 0) return 'A spreadsheet the portal was asked to read';
+  return ids.length > 1
+    ? 'Spreadsheet ' + (at + 1) + ' of the ' + ids.length + ' listed in ' + PORTAL_OTHER_IDS_PROPERTY
+    : 'The other spreadsheet listed in ' + PORTAL_OTHER_IDS_PROPERTY;
+}
+
+function withoutIdV1_(text, id) {
+  return id ? String(text == null ? '' : text).split(id).join('(that spreadsheet)') : String(text == null ? '' : text);
+}
+
+/** One listed book, opened once per execution: { id, ok, book, name, label,
+ *  problem, caution, readProblems }. ok:false means it is left out; problem
+ *  says why. */
+function otherBookStateV1_(id) {
+  var memo = otherBooksMemoV1_();
+  if (memo[id]) return memo[id];
+  var label = otherBookLabelV1_(id);
+  var out = { id: id, ok: false, book: null, name: '', label: label, problem: '', caution: '', readProblems: [] };
+  var tr = bookTrashStateV1_(id);
+  if (tr.trashed) {
+    out.problem = label + (tr.name ? ' ("' + tr.name + '")' : '') + ' is in the Google Drive trash, so nothing ' +
+      'in it is current and its rows are left out of every screen here. The owner of this portal restores it ' +
+      '(Drive > Trash > Restore) or takes it out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
+  } else {
+    try { out.book = SpreadsheetApp.openById(id); out.ok = !!out.book; }
+    catch (e) { out.book = null; out.ok = false; out.problem = withoutIdV1_((e && e.message) || e, id); }
+    if (!out.ok) {
+      out.problem = label + ' cannot be opened (' + (out.problem || 'no answer').slice(0, 200) + '), so its rows ' +
+        'are left out of every screen here. It may have been deleted, or its sharing changed. Tell the owner of ' +
+        'this portal.';
+    }
+  }
+  if (out.ok) {
+    try { out.name = String(out.book.getName() || ''); } catch (eN) { out.name = ''; }
+    if (tr.unknown) {
+      out.caution = 'The portal could not confirm that ' + label.charAt(0).toLowerCase() + label.slice(1) +
+        (out.name ? ' ("' + out.name + '")' : '') + ' is not in the Drive trash (Drive did not answer: ' +
+        withoutIdV1_(tr.why || 'no answer', id).slice(0, 160) + '). Its rows are shown; if it has been trashed ' +
+        'they are a frozen copy and not current.';
+    }
+  }
+  memo[id] = out;
+  return out;
+}
+
+/** A tab of a listed book that opened but could not be read: said, not swallowed. */
+function otherBookReadFailedV1_(id, tabName, e) {
+  var st = otherBookStateV1_(id);
+  var line = st.label + ' opened, but its tab ' + tabName + ' could not be read (' +
+    withoutIdV1_((e && e.message) || e, id).slice(0, 160) + '), so rows from that tab are left out.';
+  if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
+}
+
+/** Every problem and caution about the listed books, for every role's screen. */
+function otherBookWarningsV1_() {
+  var ids = [];
+  try { ids = otherBookIdsV1_(); } catch (e) { return []; }
+  var out = [];
+  ids.forEach(function (id) {
+    var st = otherBookStateV1_(id);
+    if (st.problem) out.push(st.problem);
+    if (st.caution) out.push(st.caution);
+    st.readProblems.forEach(function (p) { out.push(p); });
+  });
+  return out;
+}
+
 /** What is in a spreadsheet. Read only, and safe against a book this portal
  *  knows nothing about. */
 function surveyBookV1_(id) {
   var out = { id: id, name: '', ok: false, why: '', tabs: [] };
   var book;
+  var tr = bookTrashStateV1_(id);
+  if (tr.trashed) {
+    out.name = tr.name || '';
+    out.why = 'It is in the Google Drive trash, so nothing in it is current. It is not read.';
+    return out;
+  }
   try { book = SpreadsheetApp.openById(id); out.name = book.getName(); }
   catch (e) { out.why = String(e.message || e); return out; }
   out.ok = true;
+  if (tr.unknown) out.why = 'Drive did not say whether it is in the trash (' + (tr.why || 'no answer') + ').';
 
   book.getSheets().forEach(function (sh) {
     var lastRow = sh.getLastRow(), lastCol = Math.max(sh.getLastColumn(), 1);
@@ -115,8 +211,18 @@ function knownTabV1_(name) {
 /** A header-mapped read of one tab in ANY book. readTabV1_ only ever opens
  *  the target, which is deliberate; this is the one place that does not. */
 function readTabInV1_(bookId, tabName) {
+  // The same trash / cannot-open checks as the target (D11). A book that fails
+  // them comes back with the reason, never as "that tab is not there".
+  var st = otherBookStateV1_(bookId);
+  if (!st.ok) {
+    return { ok: false, bookProblem: true, problem: st.problem, headers: [], col: {}, rows: [], firstDataRow: 0 };
+  }
   var sh;
-  try { sh = SpreadsheetApp.openById(bookId).getSheetByName(tabName); } catch (e) { sh = null; }
+  try { sh = st.book.getSheetByName(tabName); }
+  catch (e) {
+    otherBookReadFailedV1_(bookId, tabName, e);
+    return { ok: false, problem: st.readProblems[st.readProblems.length - 1], headers: [], col: {}, rows: [], firstDataRow: 0 };
+  }
   if (!sh) return { ok: false, headers: [], col: {}, rows: [], firstDataRow: 0 };
   var hr = PORTAL.HEADER_ROW;
   var lastCol = Math.max(sh.getLastColumn(), 1);
@@ -135,6 +241,11 @@ function mergePlanV1_(sourceId, tabName) {
   var plan = { source: sourceId, tab: tabName, total: 0, present: 0,
                missing: [], blocked: [], problem: '' };
 
+  // A source book in the trash, or that cannot be opened, is the problem to
+  // name first (D11), not anything about the tab.
+  var srcBook = otherBookStateV1_(sourceId);
+  if (!srcBook.ok) { plan.problem = srcBook.problem; return plan; }
+
   var dest = readTabV1_(tabName);
   if (!dest.ok) { plan.problem = tabName + ' is not in this spreadsheet.'; return plan; }
 
@@ -147,7 +258,7 @@ function mergePlanV1_(sourceId, tabName) {
   var noteCol = notesColumnV1_(dest);
 
   var src = readTabInV1_(sourceId, tabName);
-  if (!src.ok) { plan.problem = tabName + ' is not in the other spreadsheet.'; return plan; }
+  if (!src.ok) { plan.problem = src.problem || (tabName + ' is not in the other spreadsheet.'); return plan; }
 
   // A row can already be here without carrying the same id - it may have
   // arrived by another path entirely. So the target is fingerprinted too, over
@@ -259,6 +370,13 @@ function matchHeaderV1_(sourceHeader, destHeaders) {
 function mergePlanAllV1_() {
   var out = [];
   otherBookIdsV1_().forEach(function (id) {
+    // A book in the trash or that cannot be opened is one problem, said once.
+    var st = otherBookStateV1_(id);
+    if (!st.ok) {
+      out.push({ source: id, tab: '(the whole spreadsheet)', total: 0, present: 0,
+                 missing: [], blocked: [], problem: st.problem });
+      return;
+    }
     Object.keys(PORTAL.TAB).forEach(function (k) {
       var name = PORTAL.TAB[k];
       if (name === PORTAL.TAB.AUDIT) return;
@@ -408,7 +526,17 @@ function runMergeForReal() {
   }
   var plans = mergePlanAllV1_();
   var due = plans.reduce(function (n, p) { return n + p.missing.length; }, 0);
+  // A book in the trash or that cannot be opened (or a tab that could not be
+  // read) is said, as mergeBeforeAndAfter says it - never "already here".
+  var cannot = [];
+  plans.forEach(function (p) {
+    if (p.problem) cannot.push(p.tab + '   from ' + p.source, 'CANNOT BRING ACROSS: ' + p.problem, '');
+  });
   if (!due && !plans.some(function (p) { return p.blocked.length; })) {
+    if (cannot.length) {
+      return noteV1_(['Nothing was brought across.', ''].concat(cannot).concat([
+        'Everything else in the other spreadsheets that could be read is already here.']).join('\n'));
+    }
     return noteV1_('Nothing to bring across. Everything in the other ' +
       'spreadsheets is already here.');
   }
@@ -430,7 +558,8 @@ function runMergeForReal() {
     'Run by : ' + (whoIsAskingV1_() || 'unidentified'), ''];
 
   plans.forEach(function (p) {
-    if (p.problem || !p.missing.length) return;
+    if (!p.problem && !p.missing.length) return;
+    if (p.problem) { report.push(p.tab + '   from ' + p.source, 'CANNOT BRING ACROSS: ' + p.problem, ''); return; }
     var sh = targetBookV1_().getSheetByName(p.tab);
     if (!sh) { report.push(p.tab + ' : SKIPPED, it is not there'); return; }
 

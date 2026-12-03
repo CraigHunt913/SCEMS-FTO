@@ -49,8 +49,9 @@ function parseAddFtoRequestV1_(piece) {
     }
     var sh = String(piece.shift || '').trim().toUpperCase();
     if (sh && !/^[A-D]$/.test(sh)) sh = '';
+    var nm = String(piece.name || '').replace(/\s+/g, ' ').trim();
     return {
-      name: String(piece.name || '').replace(/\s+/g, ' ').trim(),
+      name: normNameV1_(nm) ? nm : '',     // invisible characters only: no name
       email: String(piece.email || '').trim().toLowerCase(),
       shift: sh,
       level: lvl
@@ -74,7 +75,7 @@ function parseAddFtoRequestV1_(piece) {
     }
     if (!req.name) { req.name = v; return; }
   });
-  return req.name ? req : null;
+  return normNameV1_(req.name) ? req : null;
 }
 
 /** Who to add from the script property (editor path). */

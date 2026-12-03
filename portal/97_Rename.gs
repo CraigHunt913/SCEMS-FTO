@@ -40,7 +40,7 @@ function renamePairsV1_() {
     if (m.length !== 2) return;
     var from = m[0].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
     var to   = m[1].replace(/[,|\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!from || !to || normNameV1_(from) === normNameV1_(to)) return;
+    if (!normNameV1_(from) || !normNameV1_(to) || normNameV1_(from) === normNameV1_(to)) return;
     out.push({ from: from, to: to });
   });
   return out;

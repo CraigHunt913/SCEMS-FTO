@@ -792,7 +792,8 @@
           // unshared, as far as this script can tell). Not a tripwire: the
           // portal is reaching for its own target, not for production.
           throw gasError('You do not have access to the requested document. ' +
-            '[STAGING: the harness made this sandbox book unavailable - Staging controls > Tracker book.]');
+            '[STAGING: the harness made this sandbox book unavailable' +
+            (b.id === state.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID ? ' - Staging controls > Tracker book.]' : '.]'));
         }
         if (!b) {
           ctx.tripwire('SpreadsheetApp.openById', key);

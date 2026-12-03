@@ -82,7 +82,7 @@ function traineeRowsV1_() {
   if (!t.ok) return [];
   return t.rows.map(function (r, i) {
     var name = String(pickV1_(t, r, ['TRAINEE', 'TRAINEE NAME', 'NAME']) || '').trim();
-    if (!name) return null;
+    if (!normNameV1_(name)) return null;     // no name (blank or invisible characters only): no trainee
     var status = String(pickV1_(t, r, ['SET STATUS', 'PROGRAM STATUS']) || '').trim();
     var fto = String(pickV1_(t, r, ['ASSIGNED FTO', 'TRAINING OFFICER', 'FTO']) || '').trim();
     var email = String(pickV1_(t, r, [
@@ -175,6 +175,7 @@ function catalogMinimumsV1_() {
 }
 
 function skillsForV1_(norm) {
+  if (!norm) return [];                      // no name matches nobody's rows, not the blank ones
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
   if (!t.ok) return [];
   var catalog = null;
@@ -252,7 +253,7 @@ function parseEvidenceBarsV1_(text) {
 function evalHeatForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.EVAL);
   var out = { count: 0, days: -1, avg: null, lastEval: 'never' };
-  if (!t.ok) return out;
+  if (!t.ok || !norm) return out;
   var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
   var iWhen = headerIndexV1_(t, EVAL_DATE_HEADERS_V1);
   if (iWho < 0 || iWhen < 0) return out;
@@ -797,22 +798,26 @@ function openUrgentConcernsV1_(keepUnnamed) {
   var iCat  = headerIndexV1_(t, URGENT_CATEGORY_HEADERS_V1);
   var iStat = headerIndexV1_(t, URGENT_STATUS_HEADERS_V1);
   var iShut = headerIndexV1_(t, URGENT_CLOSED_HEADERS_V1);
+  var iRes  = headerIndexV1_(t, URGENT_RESOLUTION_HEADERS_V1);
 
   var warnings = [];
   if (iWho < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
     'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
   if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
     'of what happened, so these cases are shown without one.');
+  if (iRes < 0) warnings.push(PORTAL.TAB.URGENT + ' has no RESOLUTION (TCO) column, so no concern ' +
+    'on it can be read as resolved: every one is treated as open.');
 
   var cases = [];
   t.rows.forEach(function (r, i) {
     if (!rowHasAnythingV1_(r)) return;
     var who = atV1_(r, iWho);
+    if (!normNameV1_(who)) who = '';         // invisible characters only: nobody is named
     if (iWho >= 0 && !who && !keepUnnamed) return;
 
-    // Already dealt with. A closed concern is history, not a question for you.
-    if (atV1_(r, iShut)) return;
-    if (/^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(atV1_(r, iStat).toUpperCase())) return;
+    // Rule U: only a recorded resolution closes a concern.
+    var state = urgentRowStateV1_(r, iRes, iStat, iShut);
+    if (!state.open) return;
 
     var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
     cases.push({
@@ -825,7 +830,8 @@ function openUrgentConcernsV1_(keepUnnamed) {
       category: atV1_(r, iCat),
       when: when ? when.toDateString() : 'no date on the row',
       at: when ? when.getTime() : 0,
-      what: atV1_(r, iWhat)
+      what: atV1_(r, iWhat),
+      note: state.note
     });
   });
   cases.sort(function (a, b) { return b.at - a.at; });
@@ -845,7 +851,10 @@ function clearanceWarningsV1_(trainee) {
   if (!open.ok) w.push('Urgent concerns cannot be read: ' + PORTAL.TAB.URGENT + ' is not in this spreadsheet');
   var mine = open.cases.filter(function (c) { return c.norm === trainee.norm; });
   if (mine.length) {
-    w.push(mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns');
+    var marked = mine.filter(function (c) { return !!c.note; }).length;
+    var note = URGENT_MARKED_CLOSED_NOTE_V1.charAt(0).toLowerCase() + URGENT_MARKED_CLOSED_NOTE_V1.slice(1);
+    w.push((mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns') +
+      (!marked ? '' : ' (' + (mine.length === 1 ? '' : marked + ' ') + note + ')'));
   }
   return w;
 }
@@ -1079,7 +1088,7 @@ function evalHeaderProblemV1_() {
 
 function lastEvalForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.EVAL);
-  if (!t.ok) return null;
+  if (!t.ok || !norm) return null;
   var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
   var iWhen = headerIndexV1_(t, EVAL_DATE_HEADERS_V1);
   if (iWho < 0 || iWhen < 0) return null;
@@ -1094,7 +1103,7 @@ function lastEvalForV1_(norm) {
 
 function coachingForV1_(norm) {
   var t = readTabAllV1_(PORTAL.TAB.COACHING);
-  if (!t.ok) return [];
+  if (!t.ok || !norm) return [];
   var out = [];
   t.rows.forEach(function (r, i) {
     if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
@@ -1148,7 +1157,7 @@ function traineePayloadV1_(viewer) {
 
 function ftoPayloadV1_(viewer) {
   var mine = traineesV1_().filter(function (t) {
-    return !t.closed && normNameV1_(t.fto) === normNameV1_(viewer.name); });
+    return !t.closed && sameNameV1_(t.fto, viewer.name); });
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
@@ -1193,7 +1202,7 @@ function ftoPayloadV1_(viewer) {
  *  the dropdown's own help text pasted in as a whole sentence. */
 function ftoProblemV1_(t) {
   var v = String(t.fto == null ? '' : t.fto).trim();
-  if (!v) return 'no training officer is named';
+  if (!normNameV1_(v)) return 'no training officer is named';
   if (!looksLikeANameV1_(v)) return 'that cell holds a sentence, not a name';
   var n = normNameV1_(v);
   var hit = null;
@@ -1244,6 +1253,10 @@ function divisionPayloadV1_() {
     if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
   });
 
+  // Rule S: the shift each person is on, and who has none recorded.
+  var rosterShift = rosterShiftByNameV1_();
+  var archive = archivedTraineesV1_(all);
+
   // Home load stays sheet-only. FormApp, form-response scans, freshness, and
   // per-trainee skills used to run here for every active person — that is why
   // Division felt frozen on open. Inbox + person sheet load those on demand.
@@ -1270,8 +1283,9 @@ function divisionPayloadV1_() {
       releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total,
                           warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
+    var shiftNow = traineeShiftV1_(t, rosterShift);
     return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
-             fto: t.fto || '', shift: t.shift || '',
+             fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
              nextPhase: next,
              canAdvance: !!next,
@@ -1325,6 +1339,10 @@ function divisionPayloadV1_() {
     duplicates: dupes,
     releaseReady: releaseReady,
     people: people,
+    noShift: noShiftTraineesV1_(active, rosterShift),
+    // 17 TRAINEE ARCHIVE, read only; each entry opens the record view (check 3).
+    archived: archive.list,
+    archivedNote: archive.note,
     // Inbox extras — filled by divisionInboxV1 after first paint.
     forms: [],
     retiredForms: [],
@@ -1351,6 +1369,60 @@ function divisionPayloadV1_() {
     product: PORTAL.PRODUCT,
     portalUrl: portalPublicUrlV1_()
   };
+}
+
+/* ---------------- archived trainees (acceptance check 3) ---------------- */
+/* Three people archived off 01 TRAINEE MASTER had records no portal list
+   reached. The Training Division gets 17 TRAINEE ARCHIVE as a read-only list;
+   each entry opens the existing record view (recordV1), which the Division may
+   open for anyone and which writes nothing to the record. Division only. */
+var PORTAL_ARCHIVE_TAB_V1 = '17 TRAINEE ARCHIVE';
+
+/** { list, note }: one entry per archived person (newest archive row first),
+ *  { name, level, finalStatus, phaseAtExit, archived, entries, onMaster }.
+ *  The NOTES free text is not sent. */
+function archivedTraineesV1_(masterRows) {
+  var out = { list: [], note: '' };
+  var t = readTabAllV1_(PORTAL_ARCHIVE_TAB_V1);
+  if (!t.ok) {
+    out.note = PORTAL_ARCHIVE_TAB_V1 + ' is not in this spreadsheet, so no archived trainee can be listed.';
+    return out;
+  }
+  var iName = headerIndexV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME']);
+  if (iName < 0) {
+    out.note = PORTAL_ARCHIVE_TAB_V1 + ' has no TRAINEE column, so its rows cannot be listed by name.';
+    return out;
+  }
+  var iWhen = headerIndexV1_(t, ['DATE ARCHIVED', 'ARCHIVED', 'DATE']);
+  var iLevel = headerIndexV1_(t, ['LEVEL', 'CERT LEVEL']);
+  var iFinal = headerIndexV1_(t, ['FINAL STATUS', 'STATUS']);
+  var iPhase = headerIndexV1_(t, ['PHASE AT EXIT', 'PHASE']);
+  var onMaster = {};
+  (masterRows || []).forEach(function (m) { onMaster[m.norm] = true; });
+  var by = {}, order = [];
+  t.rows.forEach(function (r) {
+    var name = atV1_(r, iName);
+    var norm = normNameV1_(name);
+    if (!norm) return;
+    var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
+    var at = when ? when.getTime() : 0;
+    var e = by[norm];
+    if (!e) { e = by[norm] = { entries: 0, at: -1 }; order.push(norm); }
+    e.entries++;
+    if (at >= e.at) {
+      e.at = at;
+      e.row = { name: name, level: atV1_(r, iLevel), finalStatus: atV1_(r, iFinal),
+                phaseAtExit: atV1_(r, iPhase), archived: when ? when.toDateString() : '' };
+    }
+  });
+  out.list = order.map(function (n) {
+    var e = by[n];
+    return { name: e.row.name, level: e.row.level, finalStatus: e.row.finalStatus,
+             phaseAtExit: e.row.phaseAtExit, archived: e.row.archived, entries: e.entries,
+             onMaster: !!onMaster[n], at: e.at };
+  }).sort(function (a, b) { return b.at - a.at; })
+    .map(function (x) { delete x.at; return x; });
+  return out;
 }
 
 /**
@@ -1405,11 +1477,11 @@ function personDetailV1(traineeName) {
   }
   var who = String(traineeName || '').trim();
   var want = normNameV1_(who);
+  if (!want) throw new Error('No name was given.');
   var rec = null;
   traineesV1_().forEach(function (t) { if (t.norm === want) rec = t; });
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
-  if (viewer.role === PORTAL.ROLE.FTO &&
-      normNameV1_(rec.fto) !== normNameV1_(viewer.name)) {
+  if (viewer.role === PORTAL.ROLE.FTO && !sameNameV1_(rec.fto, viewer.name)) {
     throw new Error('That trainee is not assigned to you.');
   }
   var clear = clearanceAssessmentV1_(rec);
@@ -1427,14 +1499,72 @@ function personDetailV1(traineeName) {
     clearance: clear,
     releaseReady: !!clear.canClear,
     phase4: !!clear.phase4,
+    // A listed other spreadsheet left out of this sheet is said on it (no file id).
+    warnings: otherBookWarningsV1_(),
     detailLoaded: true
   };
 }
 
+/* ---------------- shared rule S: a trainee's shift (D10) ---------------- */
+/* The supervisor screen read a SHIFT column on 01 TRAINEE MASTER, and the
+   production master has none (the shift lives on 22 FTO ROSTER), so every
+   shift-mapped supervisor saw an empty shift and "Nobody on shift". */
+
+/** The roster SHIFT of each officer, by normalised name. An officer whose
+ *  roster rows disagree, or give no shift, maps to '' (unknown): not guessed. */
+function rosterShiftByNameV1_() {
+  var seen = {};
+  rosterPeopleV1_(true).forEach(function (p) {
+    if (!p.norm) return;
+    var e = seen[p.norm] || (seen[p.norm] = {});
+    var sh = String(p.shift || '').trim();
+    if (normNameV1_(sh)) e[normNameV1_(sh)] = sh;   // invisible characters only: no shift
+  });
+  var out = {};
+  Object.keys(seen).forEach(function (n) {
+    var ks = Object.keys(seen[n]);
+    out[n] = ks.length === 1 ? seen[n][ks[0]] : '';
+  });
+  return out;
+}
+
+/** Rule S: 01 TRAINEE MASTER SHIFT when that column exists and is filled;
+ *  otherwise the SHIFT of the trainee's assigned FTO on 22 FTO ROSTER
+ *  (matched with normNameV1_); otherwise unknown. { shift, source } with
+ *  source 'master' | 'roster' | ''. */
+function traineeShiftV1_(t, rosterShift) {
+  var own = String((t && t.shift) || '').trim();
+  if (normNameV1_(own)) return { shift: own, source: 'master' };   // blank after Normalise: not recorded
+  var f = normNameV1_(t && t.fto);
+  var r = f && rosterShift && rosterShift[f] ? rosterShift[f] : '';
+  return r ? { shift: r, source: 'roster' } : { shift: '', source: '' };
+}
+
+/** Active trainees whose shift is unknown under rule S, for the Training
+ *  Division: named, as 'shift not recorded'. */
+function noShiftTraineesV1_(active, rosterShift) {
+  return active.filter(function (t) { return !traineeShiftV1_(t, rosterShift).shift; })
+    .map(function (t) {
+      return { name: t.name, level: t.level, fto: String(t.fto || ''), why: 'shift not recorded' };
+    });
+}
+
 function supervisorPayloadV1_(viewer) {
   var shift = normNameV1_(viewer.shift);
-  var mine = traineesV1_().filter(function (t) {
-    return !t.closed && (!shift || normNameV1_(t.shift) === shift); });
+  var rosterShift = rosterShiftByNameV1_();
+  var active = traineesV1_().filter(function (t) { return !t.closed; });
+  // Never a silent 0 (rule S): trainees whose shift is not recorded are not on
+  // any shift's list, so the screen says how many there are. A count only -
+  // supervisors open no records (R3), and the names go to the Division.
+  // A supervisor whose PORTAL_SUPERVISORS shift reads as nothing (spaces or
+  // invisible characters) sees nobody: that used to be "All shifts", every
+  // active trainee by name, which nothing documents. Fail closed, and say why.
+  var noShift = 0;
+  var mine = active.filter(function (t) {
+    var sh = traineeShiftV1_(t, rosterShift).shift;
+    if (!sh) { noShift++; return false; }
+    return !!shift && normNameV1_(sh) === shift;
+  });
   var trainees = mine.map(function (t) {
     var heat = evalHeatForV1_(t.norm);
     var why = '';
@@ -1465,7 +1595,13 @@ function supervisorPayloadV1_(viewer) {
   });
   return {
     product: PORTAL.PRODUCT,
-    shift: viewer.shift || 'All shifts',
+    shift: shift ? viewer.shift : 'Shift not set',
+    shiftScoped: !!shift,
+    shiftUnread: !shift,
+    warnings: shift ? [] : ['Your shift setting could not be read: the portal\'s supervisor list (PORTAL_SUPERVISORS) ' +
+      'gives your shift as blank, spaces or invisible characters, so no trainees are listed here. Ask the owner of ' +
+      'this portal to set it.'],
+    noShiftCount: noShift,
     hotCount: hot,
     trainees: trainees,
     forms: safeFormsV1_(function () {
@@ -1502,6 +1638,51 @@ var URGENT_WHEN_HEADERS_V1     = ['DATE', 'SHIFT DATE', 'TIMESTAMP'];
 var URGENT_CATEGORY_HEADERS_V1 = ['CATEGORY', 'CONCERN TYPE', 'TYPE'];
 var URGENT_STATUS_HEADERS_V1   = ['STATUS', 'RECORD STATUS'];
 var URGENT_CLOSED_HEADERS_V1   = ['DATE CLOSED', 'CLOSED'];
+var URGENT_RESOLUTION_HEADERS_V1 = ['RESOLUTION (TCO)', 'RESOLUTION'];
+var URGENT_MARKED_CLOSED_NOTE_V1 = 'Marked closed, but no resolution is recorded';
+
+/** Rule U Normalise for one cell: trim, U+00A0 is a space, and the stray
+ *  U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF
+ *  are removed. A cell holding only those is blank. */
+function urgentCellV1_(v) {
+  return String(v == null ? '' : v)
+    .replace(/[\u00C2\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .trim();
+}
+
+/** Rule U note wording (lead, round 8b; the tracker uses the same list). The
+ *  normalised STATUS (Normalise, collapse spaces, lower case) BEGINS WITH one
+ *  of these, as a whole word ... */
+var URGENT_CLOSING_START_RE_V1 = /^(closed|resolved|complete|completed|done|case closed|no action)(?![a-z0-9])/;
+/** ... and holds none of these whole words, nor a word ending in n't (with a
+ *  straight or a curly apostrophe). 'cannot', 'noted', 'notified' and
+ *  'opening' are not negations. */
+var URGENT_NOT_CLOSED_RE_V1 = /\b(not|never|open|opened|reopen|reopened|re-opened|pending)\b|n['\u2019]t\b/;
+
+/** STATUS as the note rule reads it: Normalise, collapse spaces, lower case. */
+function urgentStatusTextV1_(v) {
+  return urgentCellV1_(v).replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Shared rule U (D9; R7 is the documented rule, and the tracker's HOME
+ *  totals and dailyChecks sweep use the same one): a row on 04 URGENT
+ *  CONCERNS RAW is RESOLVED when its RESOLUTION (TCO) cell is non-blank after
+ *  Normalise, and OPEN otherwise, whatever STATUS or DATE CLOSED say. The
+ *  portal used to close a concern on DATE CLOSED or a closing STATUS word
+ *  alone, so the Medical Director stopped seeing one the tracker was still
+ *  escalating, and kept seeing one the TCO had resolved in words only.
+ *  { open, note }: note is 'Marked closed, but no resolution is recorded' on
+ *  an open row when DATE CLOSED is non-blank after Normalise, or when the
+ *  STATUS begins with a closing word and negates nothing (the lists above).
+ *  The note is information only: it never changes open or closed. */
+function urgentRowStateV1_(r, iRes, iStat, iShut) {
+  if (iRes >= 0 && urgentCellV1_(r[iRes]) !== '') return { open: false, note: '' };
+  var st = urgentStatusTextV1_(iStat < 0 ? '' : r[iStat]);
+  var marked = (iShut >= 0 && urgentCellV1_(r[iShut]) !== '') ||
+    (URGENT_CLOSING_START_RE_V1.test(st) && !URGENT_NOT_CLOSED_RE_V1.test(st));
+  return { open: true, note: marked ? URGENT_MARKED_CLOSED_NOTE_V1 : '' };
+}
 
 function medicalPayloadV1_(viewer) {
   // Every open concern, including one filed with the Trainee field blank: it
@@ -1511,7 +1692,7 @@ function medicalPayloadV1_(viewer) {
   var open = openUrgentConcernsV1_(true);
   var cases = open.cases.map(function (c) {
     return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
-             category: c.category, when: c.when, at: c.at, what: c.what };
+             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '' };
   });
   var dq = medicalDecisionsV1_(viewer);
   // Newest first. It showed the oldest twenty, which on a tab that only ever
@@ -1636,7 +1817,7 @@ function medicalRoutedItemsV1_() {
 /** Trainees with an open item routed to the Medical Director, by name. */
 function medicalOpenItemTraineesV1_() {
   var out = {};
-  medicalRoutedItemsV1_().items.forEach(function (it) { out[it.norm] = true; });
+  medicalRoutedItemsV1_().items.forEach(function (it) { if (it.norm) out[it.norm] = true; });
   return out;
 }
 
@@ -1652,6 +1833,7 @@ var EVAL_FLAG_HEADERS_V1 = {
  *  guessed at: when no row fits, the list is empty. */
 function decisionEvidenceV1_(item) {
   var out = [];
+  if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
            : (/advancement/i.test(item.item) ? 'advancement' : '');
   var limit = item.raisedAt ? item.raisedAt.getTime() + 24 * 3600000 : Infinity;

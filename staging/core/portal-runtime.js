@@ -25,6 +25,7 @@
   'use strict';
 
   var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed'];
+  var OTHER_BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfirmed'];
 
   /** The order test/portal.test.js evals the split sources in. */
   var PORTAL_FILE_ORDER = ['00_Config', '01_Start', '10_Identity', '20_Data', '30_WebApp', '40_Forms',
@@ -252,6 +253,30 @@
       },
       bookState: function () { return (state.harness.book && state.harness.book.state) || 'available'; },
 
+      /** The second (synthetic) spreadsheet the 'other-book' fixture lists in
+       *  PORTAL_OTHER_SPREADSHEET_IDS, made unreadable the same ways as the
+       *  target (D11): 'trashed', 'unavailable', 'unconfirmed' or 'available'.
+       *  The portal's target is not touched. */
+      setOtherBookState: function (want) {
+        var s = String(want || 'available');
+        if (OTHER_BOOK_STATES.indexOf(s) < 0) throw new Error('Unknown other-book state: ' + s);
+        var id = state.harness.otherBook && state.harness.otherBook.id;
+        if (!id || !state.books[id]) throw new Error('There is no second sandbox book; seed with the other-book fixture.');
+        var book = state.books[id], file = state.drive.files[id] || null;
+        book.trashed = false; delete book.unavailable;
+        if (file) { file.trashed = false; delete file.unavailable; delete file.driveSilent; }
+        if (s === 'trashed') { book.trashed = true; if (file) file.trashed = true; }
+        else if (s === 'unavailable') { book.unavailable = true; if (file) file.unavailable = true; }
+        else if (s === 'unconfirmed') { if (file) file.driveSilent = true; }
+        state.harness.otherBook.state = s;
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setOtherBookState ' + s });
+        return { state: s, id: id };
+      },
+      otherBookState: function () {
+        var o = state.harness.otherBook;
+        return o && o.id ? (o.state || 'available') : '';
+      },
+
       /** STAGING pointed at a book that is not the remembered sandbox - the
        *  case the server treats as read only (mayWriteV1_() false). The target
        *  stays the synthetic sandbox; only the portal's memory of which book
@@ -293,6 +318,7 @@
           }) : [],
           clock: state.harness.clock || null,
           book: rt.bookState(),
+          otherBook: rt.otherBookState(),
           now: rt.now().toISOString(),
           outbox: state.outbox.length,
           tripwires: state.tripwires.slice(-50),
@@ -356,7 +382,7 @@
     var applied = [];
     (o.fixtures || []).forEach(function (f) {
       if (!FIXTURES[f]) throw new Error('Unknown fixture: ' + f);
-      FIXTURES[f](book);
+      FIXTURES[f](book, state);
       applied.push(f);
     });
     state.harness.seed = {
@@ -372,13 +398,16 @@
   /* ---------------------------------------------------------------------- *
    *  Optional fixtures — synthetic rows in PRODUCTION-SHAPED tabs
    * ---------------------------------------------------------------------- */
-  /* setUpStaging() builds 04 URGENT CONCERNS RAW with a six-column invented
-     header. The live tab's header row (verified from the 2026-12-02 snapshot
-     by header name only) has fourteen, including CATEGORY, DATE CLOSED and
-     STATUS, which is what decides what the Medical Director sees. This
-     fixture replaces that one tab with the production header row and
-     invented rows that exercise each branch: open, closed by date, closed by
-     status, and a row with no trainee named. */
+  /* setUpStaging() builds 04 URGENT CONCERNS RAW with an invented header that
+     ends in production's RESOLUTION (TCO), DATE CLOSED, STATUS and OWNER. The
+     live tab's header row (verified from the 2026-12-02 snapshot by header
+     name only) has fourteen, including CATEGORY, which the Medical Director's
+     screen also shows. This fixture replaces that one tab with the production
+     header row and
+     invented rows that exercise each branch of rule U (D9: only a non-blank
+     RESOLUTION (TCO) closes a concern): open, resolved (Jamie Rivers),
+     marked Resolved by STATUS with no resolution - still open, with a note
+     (Sam Ledger), and a row with no trainee named. */
   var PROD_URGENT_HEADERS = ['Timestamp', 'TRAINING OFFICER CONTACTED', 'Reporter', 'Role', 'Trainee', 'Date',
     'Shift', 'Category', 'What Happened', 'Action Taken', 'RESOLUTION (TCO)', 'DATE CLOSED', 'STATUS', 'OWNER'];
   function nyDate(y, m, d, H, M) { return new GE.RealDate(GE.zonedToUtc(y, m, d, H || 0, M || 0, 0, GE.DEFAULT_TZ)); }
@@ -426,6 +455,33 @@
     return { headers: headers, rows: rows };
   }
   var DAY_MS = 24 * 3600 * 1000;
+
+  /* Header of 17 TRAINEE ARCHIVE as the tracker writes it (Code.gs,
+     archiveTrainee: appendRowsHeaderMappedV20_1_ on TAB.ARCHIVE). */
+  var PROD_ARCHIVE_HEADERS = ['DATE ARCHIVED', 'TRAINEE', 'LEVEL', 'ENTRY PROFILE', 'FTO', 'PHASE AT EXIT',
+    'FINAL STATUS', 'EVALS LOGGED', 'NOTES'];
+  var OTHER_BOOK_NAME = 'SCEMS STAGING — second tracker (invented)';
+  var OTHER_BOOK_ID = 'STGOTHER' + '000000000000000000000000000000000002';
+
+  /** Drop one column (by header, row 4) from a tab, data and all. */
+  function dropColumn(sd, header) {
+    var at = (sd.grid[3] || []).map(function (h) { return String(h == null ? '' : h).trim().toUpperCase(); })
+      .indexOf(header.toUpperCase());
+    if (at < 0) return false;
+    sd.grid.forEach(function (r, i) { if (i >= 3 && r && r.length > at) r.splice(at, 1); });
+    sd.formulas = {};
+    return true;
+  }
+  /** A row for a tab, its cells placed by header name (row 4). */
+  function rowByHeader(sd, values) {
+    var hs = (sd.grid[3] || []).map(function (h) { return String(h == null ? '' : h).trim().toUpperCase(); });
+    var r = hs.map(function () { return ''; });
+    Object.keys(values).forEach(function (k) {
+      var at = hs.indexOf(k.toUpperCase());
+      if (at >= 0) r[at] = values[k];
+    });
+    return r;
+  }
 
   var FIXTURES = {
     'prod-urgent': function (book) {
@@ -579,13 +635,95 @@
           r[5] = 'Released'; r[6] = 'Training + Medical Director'; r[7] = nyDate(2026, 8, 18, 14, 6); r[8] = 'CLOSED';
         });
       }
+    },
+
+    /* Shift in production shape (rule S, D10): 01 TRAINEE MASTER has no
+     * SHIFT column, and 22 FTO ROSTER carries each FTO's SHIFT. A trainee's
+     * shift is then their assigned FTO's: Dana Whitlock A (Jamie Rivers,
+     * Alex Bramble, Theo Marsh), Marcus Vane B (Priya Okafor). Sam Ledger
+     * has no FTO, so his shift is not recorded anywhere: the supervisors see
+     * a count, the Training Division sees his name. */
+    'prod-shift': function (book) {
+      var m = sheetByName(book, '01 TRAINEE MASTER');
+      if (!m || !dropColumn(m, 'SHIFT')) throw new Error('fixture prod-shift: 01 TRAINEE MASTER has no SHIFT column to take away');
+      var ro = sheetByName(book, '22 FTO ROSTER');
+      if (!ro) throw new Error('fixture prod-shift: no 22 FTO ROSTER tab');
+      var have = rowsOf(ro);
+      var iFto = have.headers.indexOf('FTO');
+      var shiftOf = { 'Dana Whitlock': 'A', 'Marcus Vane': 'B' };
+      setTab(ro, (ro.grid[3] || []).concat(['SHIFT']), have.rows.map(function (r) {
+        return r.concat([shiftOf[r[iFto]] || '']);
+      }));
+    },
+
+    /* 17 TRAINEE ARCHIVE (check 3), production header, invented rows:
+     * Morgan Tally archived twice (left in May, archived again in July after
+     * a short return), Rosa Quill archived in March (and still on the master
+     * as Cleared / Independent). Morgan Tally also has one evaluation on 02,
+     * so the read-only record the Division opens from the archive has
+     * something in it. */
+    'archive': function (book) {
+      var ar = ensureSheet(book, '17 TRAINEE ARCHIVE');
+      setTab(ar, PROD_ARCHIVE_HEADERS, [
+        [nyDate(2026, 5, 9, 12, 0), 'Morgan Tally', 'EMT', 'A', 'Marcus Vane', 'Phase 2', 'Resigned', 3,
+         'STAGING (invented): archive note - left the programme in Phase 2.'],
+        [nyDate(2026, 3, 5, 12, 0), 'Rosa Quill', 'Paramedic', 'C', 'Marcus Vane', 'Phase 4', 'Cleared / Independent', 14,
+         'STAGING (invented): archive note - cleared for independent practice.'],
+        [nyDate(2026, 7, 2, 12, 0), 'Morgan Tally', 'EMT', 'A', 'Dana Whitlock', 'Phase 1', 'Closed / Released', 1,
+         'STAGING (invented): archive note - returned briefly and released again.']
+      ]);
+      var ev = sheetByName(book, '02 FTO SHIFT EVAL RAW');
+      if (!ev) throw new Error('fixture archive: no 02 FTO SHIFT EVAL RAW tab');
+      ev.grid.push(rowByHeader(ev, {
+        'TIMESTAMP': nyDate(2026, 4, 20, 18, 0), 'FTO': 'Marcus Vane', 'TRAINEE': 'Morgan Tally', 'LEVEL': 'EMT',
+        'PHASE': 'Phase 2', 'SHIFT DATE': nyDate(2026, 4, 20, 12, 0), 'ASSESSMENT': 3, 'TREATMENT': 3,
+        'COMMUNICATION': 3, 'DOCUMENTATION': 2, 'SCENE LEADERSHIP': 3, 'PROFESSIONALISM': 4,
+        'STRENGTH': 'STAGING (invented): archived-record probe - steady patient assessment.',
+        'IMPROVE': 'STAGING (invented): documentation completed late.',
+        'CLINICAL DISAGREEMENT': 'No', 'ADVANCEMENT REVIEW': 'No'
+      }));
+    },
+
+    /* A second synthetic spreadsheet listed in PORTAL_OTHER_SPREADSHEET_IDS
+     * (D11), holding one more evaluation for Jamie Rivers on its own
+     * 02 FTO SHIFT EVAL RAW (same header as the sandbox). Its state is set
+     * with setOtherBookState / POST /__staging/otherbook: in the Drive
+     * trash, cannot be opened, or Drive not answering. Only ever this
+     * invented book: registered in the emulator's books and Drive files, so
+     * reaching for it is never a tripwire. */
+    'other-book': function (book, state) {
+      if (!state) throw new Error('fixture other-book: needs the emulator state');
+      var ev = sheetByName(book, '02 FTO SHIFT EVAL RAW');
+      if (!ev) throw new Error('fixture other-book: no 02 FTO SHIFT EVAL RAW tab');
+      var id = OTHER_BOOK_ID;
+      var other = { id: id, name: OTHER_BOOK_NAME, tz: book.tz, trashed: false, created: new GE.RealDate(), sheets: [] };
+      var sd = { sheetId: 7001, name: '02 FTO SHIFT EVAL RAW',
+                 grid: [['STAGING — invented data. Not a personnel record.'], [], [], (ev.grid[3] || []).slice()],
+                 maxRows: 1000, maxCols: Math.max(26, (ev.grid[3] || []).length), frozenRows: 4, frozenCols: 0,
+                 hidden: false, validations: {}, formulas: {}, notes: {} };
+      sd.grid.push(rowByHeader(sd, {
+        'TIMESTAMP': nyDate(2026, 8, 15, 19, 0), 'FTO': 'Marcus Vane', 'TRAINEE': 'Jamie Rivers', 'LEVEL': 'Paramedic',
+        'PHASE': 'Phase 2', 'SHIFT DATE': nyDate(2026, 8, 15, 12, 0), 'ASSESSMENT': 4, 'TREATMENT': 4,
+        'COMMUNICATION': 4, 'DOCUMENTATION': 3, 'SCENE LEADERSHIP': 3, 'PROFESSIONALISM': 4,
+        'STRENGTH': 'STAGING (invented): other-book probe - evaluation kept in the second spreadsheet.',
+        'IMPROVE': 'STAGING (invented): slow the radio report down.',
+        'CLINICAL DISAGREEMENT': 'No', 'ADVANCEMENT REVIEW': 'No'
+      }));
+      other.sheets.push(sd);
+      state.books[id] = other;
+      state.drive.files[id] = { id: id, name: other.name, mimeType: 'application/vnd.google-apps.spreadsheet',
+                                parents: ['root'], trashed: false };
+      state.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS = id;
+      state.harness.otherBook = { id: id, state: 'available' };
     }
   };
 
   return {
     PORTAL_FILE_ORDER: PORTAL_FILE_ORDER,
     BOOK_STATES: BOOK_STATES,
+    OTHER_BOOK_STATES: OTHER_BOOK_STATES,
     FIXTURE_NAMES: Object.keys(FIXTURES),
+    OTHER_BOOK_ID: OTHER_BOOK_ID,
     IDENTITIES: IDENTITIES,
     OWNER: OWNER,
     DOMAIN: DOMAIN,
