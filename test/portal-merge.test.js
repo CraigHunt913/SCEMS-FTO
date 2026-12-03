@@ -520,13 +520,15 @@ ok(borrowed.row === -1, 'the borrowed one carries no row number');
 ok(borrowed.trainee === 'Alex Bramble', 'and it is the one only the other book has');
 
 const strayBefore = snapOf('STRAY-BOOK');
-const refusedWrite = threw(() => approveSignoffV1(borrowed.row, 'Evidence reviewed in person.'));
+// Interface D (shared rule V): the call names the desk row it means.
+const asShown = q => ({ trainee: q.trainee, skill: q.skill, requestId: q.requestId, requested: '' });
+const refusedWrite = threw(() => approveSignoffV1(borrowed.row, 'Evidence reviewed in person.', borrowed.requestId, asShown(borrowed)));
 ok(/not in this spreadsheet/.test(refusedWrite),
    'approving it is refused, because the row is not here');
 ok(/where the row actually lives/.test(refusedWrite), 'and it says what to do instead');
 ok(snapOf('STRAY-BOOK') === strayBefore, 'the other spreadsheet is untouched');
 
-ok(threw(() => approveSignoffV1(mine.row, 'Evidence reviewed in person.')) === '',
+ok(threw(() => approveSignoffV1(mine.row, 'Evidence reviewed in person.', mine.requestId, asShown(mine))) === '',
    'while the row that IS here approves normally');
 const qHere = readTabV1_(PORTAL.TAB.QUEUE);
 ok(String(qHere.rows[mine.row - qHere.firstDataRow][qHere.col['DECISION']]) === 'Approve sign-off',

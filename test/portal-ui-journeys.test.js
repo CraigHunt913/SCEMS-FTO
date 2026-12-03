@@ -281,7 +281,9 @@ function divDecideBoot() {
     viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 2, closedCount: 0, queueCount: 1,
             queue: [{ row: 5, trainee: 'Jamie Rivers', skill: 'Intubation', evidence: '4 of 4 successful',
-                      since: '2 days ago', requestId: 'QR-1', hoursLeft: 30, clockPct: 40 }],
+                      since: '2 days ago', requestId: 'QR-1', hoursLeft: 30, clockPct: 40,
+                      // What the server's gate read (rule G): READY FOR VALIDATION.
+                      readiness: 'READY FOR VALIDATION', signoff: '', matrixRow: true, gateReady: true }],
             people: [], incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: false,
             inboxLoaded: true, formWaiting: { waiting: 0, list: [] }, duplicateSubs: [] },
     error: '', errorCode: '' };

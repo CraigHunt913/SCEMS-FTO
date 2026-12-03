@@ -196,13 +196,17 @@ function skillsForV1_(norm) {
       need[k] = c; source[k] = c === null ? '' : 'catalog';
     });
     var readiness = String(r[t.col['READINESS']] || '').trim();
-    var signed = String(r[t.col['SIGN-OFF']] || '').trim() === 'SIGNED OFF' ||
-                 readiness === 'SIGNED OFF';
+    var signoff = String(r[t.col['SIGN-OFF']] || '').trim();
+    var signed = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
     var known = BAR_LABELS_V1.every(function (k) { return need[k] !== null; });
-    out.push({
+    var row = {
       skill: String(r[t.col['SKILL']] || '').trim(),
       skillId: skillId,
       readiness: readiness,
+      // The matrix SIGN-OFF cell as it reads, and whether the approval gate
+      // opens for this row with no override (rule G, portalSkillGateReadyV1_).
+      signoff: signoff,
+      gateReady: false,
       signed: signed,
       successful: successful,
       independent: independent,
@@ -216,7 +220,9 @@ function skillsForV1_(norm) {
         { label: 'Dates', have: dates, need: need.Dates },
         { label: 'FTOs', have: ftos, need: need.FTOs }
       ]
-    });
+    };
+    row.gateReady = portalSkillGateReadyV1_(row);
+    out.push(row);
   });
   return out;
 }
@@ -1281,19 +1287,24 @@ function divisionPayloadV1_() {
   return {
     activeCount: active.length,
     closedCount: all.length - active.length,
-    queue: open.slice(0, 25).map(function (q) {
+    queue: (function (gateMemo) { return open.slice(0, 25).map(function (q) {
       var hours = q.hours;
       var clock = 72;
       if (hours < 0) hours = 0;
       var left = Math.max(0, clock - hours);
+      // What the approval gate reads for this skill (rule G): the page offers
+      // a plain Approve only when gateReady, and an override otherwise.
+      var gate = portalGateStateV1_(q.trainee, q.skill, q.skillId, gateMemo);
       return {
-        trainee: q.trainee, skill: q.skill, evidence: q.evidence,
+        trainee: q.trainee, skill: q.skill, skillId: q.skillId || '', evidence: q.evidence,
         bars: q.bars, recommend: q.recommend || '',
         since: daysAgoTextV1_(q.since), hours: hours, hoursLeft: left,
         clockPct: Math.max(0, Math.min(100, Math.round((left / clock) * 100))),
+        readiness: gate.readiness, signoff: gate.signoff, matrixRow: gate.matrixRow,
+        gateReady: gate.gateReady,
         requestId: q.requestId, row: q.row, from: q.from
       };
-    }),
+    }); })({}),
     queueCount: open.length,
     staged: staged.map(function (q) {
       return { trainee: q.trainee, skill: q.skill, decision: q.decision,

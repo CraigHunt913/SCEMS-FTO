@@ -10,18 +10,135 @@
 var PORTAL_OVERRIDE_MARKER = '[THRESHOLD OVERRIDE]';
 var PORTAL_CATALOG_TAB = '15 SKILL CATALOG';
 
-/** Approve — permanent. */
-function approveSignoffV1(row, reason, requestId) {
+/* Every write here and in 30_WebApp.gs runs under the portal lock, and the
+ * sheet changes it made are flushed BEFORE the lock is released: the next
+ * execution re-reads the tabs under the lock (rule W's content checks, rule
+ * V's live row) and must see this one's rows, not a pending batch. Flushed on
+ * a refusal or a failure too, since a write can fail after an earlier append. */
+function withPortalWriteLockV1_(fn) {
   return withPortalLockV1_(function () {
-    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off');
+    var out;
+    try {
+      out = fn();
+    } catch (e) {
+      try { flushPortalWritesV1_(); } catch (eF) {}   // the write's own error is the one reported
+      throw e;
+    }
+    flushPortalWritesV1_();
+    return out;
+  });
+}
+function flushPortalWritesV1_() {
+  if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp && typeof SpreadsheetApp.flush === 'function') {
+    SpreadsheetApp.flush();
+  }
+}
+
+/** Approve — permanent. expect: the desk row the page showed (Interface D,
+ *  shared rule V): { trainee, skill, skillId, requestId, requested }. */
+function approveSignoffV1(row, reason, requestId, expect) {
+  return withPortalWriteLockV1_(function () {
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);
   });
 }
 
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
-function returnSignoffV1(row, reason, requestId) {
-  return withPortalLockV1_(function () {
-    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence');
+function returnSignoffV1(row, reason, requestId, expect) {
+  return withPortalWriteLockV1_(function () {
+    return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);
   });
+}
+
+/* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
+ * decider's own words). The minimum is counted on the person's own words
+ * only: the [THRESHOLD OVERRIDE] marker, invisible characters (U+200B-U+200D,
+ * U+2060, U+FEFF, U+00C2, the soft hyphen U+00AD) and all whitespace are
+ * removed before counting, and what is left must have a letter or a digit in
+ * it. The minimum itself is unchanged (8). The page checks the same way, but
+ * this is the check that decides. */
+var PORTAL_REASON_MIN_V1 = 8;
+var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+/* A letter or a digit (Latin, Greek, Cyrillic, kana, CJK, Hangul). Written as
+ * ranges, not \p{L}, so the parser of any Apps Script runtime accepts it. */
+var PORTAL_REASON_WORD_V1 = /[0-9A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+/** The reason with the marker, invisible characters and whitespace removed. */
+function reasonOwnWordsV1_(why) {
+  return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .split(PORTAL_OVERRIDE_MARKER).join('').replace(/\s+/g, '');
+}
+/** '' when the reason is the decider's own words, at least the minimum long;
+ *  otherwise the refusal. typeWhy is the action's own 'Type why ...' line. */
+function signoffReasonProblemV1_(why, typeWhy) {
+  var raw = String(why == null ? '' : why);
+  var visible = raw.replace(PORTAL_REASON_INVISIBLE_V1, '');
+  var own = reasonOwnWordsV1_(raw);
+  if (!own && visible.indexOf(PORTAL_OVERRIDE_MARKER) >= 0) {
+    return 'Your reason is only the ' + PORTAL_OVERRIDE_MARKER + ' marker. Type why, in your own ' +
+      'words, next to it. It goes on the permanent record in your name. Nothing was written.';
+  }
+  if (!own) {
+    if (visible === raw) return typeWhy;                // blank, or spaces only
+    return 'Your reason has no words in it, only spaces or invisible characters. Type why, in your ' +
+      'own words. It goes on the permanent record in your name. Nothing was written.';
+  }
+  if (!PORTAL_REASON_WORD_V1.test(own)) {
+    return 'Your reason has no words in it, only punctuation or invisible characters. Type why, in ' +
+      'your own words. It goes on the permanent record in your name. Nothing was written.';
+  }
+  if (own.length < PORTAL_REASON_MIN_V1) {
+    return typeWhy + ' At least ' + PORTAL_REASON_MIN_V1 + ' characters of your own words: the ' +
+      PORTAL_OVERRIDE_MARKER + ' marker, spaces and invisible characters do not count. Nothing was written.';
+  }
+  return '';
+}
+
+/* Shared rule V (Interface D, Phase 3 D2). A row number is only where a
+ * request WAS when the page read the desk: the tracker appends READY rows
+ * without a REQUEST ID and re-sorts the queue (refreshSkillValidationQueueV19_,
+ * sortQueueByTraineeV20_), so the same number can name another trainee's
+ * skill by the time Approve is pressed. Every approve / return therefore says
+ * which request it means, and the live row is re-read under the lock and must
+ * be that request before anything is written. The two refusals below are
+ * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
+var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
+var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+
+/** Trim, NBSP to space, the invisible characters a paste or a mis-decoded
+ *  export leaves (U+200B-U+200D, U+FEFF, U+00C2) removed, runs of space
+ *  collapsed, lower case: the comparison rule V calls normalised. */
+function signoffMatchNormV1_(s) {
+  return String(s == null ? '' : s).replace(/[\u200B-\u200D\uFEFF\u00C2]/g, '')
+    .replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Whether a call said which request it means: an object naming a trainee. */
+function signoffExpectGivenV1_(expect) {
+  return !!expect && typeof expect === 'object' && !!signoffMatchNormV1_(expect.trainee);
+}
+
+/** '' when the live queue row is the request the page showed, else why not.
+ *  Trainee AND skill must match, normalised. A skill matches by name, or by
+ *  SKILL ID when both sides carry one; two different SKILL IDs never match.
+ *  The REQUEST IDs must match when both sides have one, and a request the
+ *  page showed WITH an id is not a row that has none: ids are never removed,
+ *  so that row is another request, and its decision must not carry this id. */
+function signoffExpectMismatchV1_(t, live, expect, pageRequestId) {
+  var cell = function (h) {
+    return t.col[h] === undefined ? '' : String(live[t.col[h]] == null ? '' : live[t.col[h]]).trim();
+  };
+  if (signoffMatchNormV1_(expect.trainee) !== signoffMatchNormV1_(cell('TRAINEE'))) {
+    return 'a different trainee';
+  }
+  var wantId = String(expect.skillId == null ? '' : expect.skillId).trim();
+  var haveId = cell('SKILL ID');
+  if (wantId && haveId && wantId !== haveId) return 'a different skill';
+  var sameName = signoffMatchNormV1_(expect.skill) === signoffMatchNormV1_(cell('SKILL'));
+  if (!sameName && !(wantId && haveId && wantId === haveId)) return 'a different skill';
+  var want = String(pageRequestId == null ? '' : pageRequestId).trim();
+  var have = cell('REQUEST ID');
+  if (want && have && want !== have) return 'a different request';
+  if (want && !have) return 'a request without the id this screen showed';
+  return '';
 }
 
 /**
@@ -30,11 +147,11 @@ function returnSignoffV1(row, reason, requestId) {
  * OPEN only, typed reason, no prior DECISION, request-id match, evidence gate
  * on Approve, then append the permanent log and close the queue row.
  */
-function recordSignoffDecisionV1_(row, reason, requestId, decision) {
+function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // Read-check-write: only ever under the portal lock (B-07).
   if (PORTAL_LOCK_DEPTH_V1 < 1) {
-    return withPortalLockV1_(function () {
-      return recordSignoffDecisionV1_(row, reason, requestId, decision);
+    return withPortalWriteLockV1_(function () {
+      return recordSignoffDecisionV1_(row, reason, requestId, decision, expect);
     });
   }
   requireWritableV1_('record a sign-off decision');
@@ -43,8 +160,13 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
     throw new Error('Only the Training Division may decide a sign-off.');
   }
   var why = String(reason || '').trim();
-  if (why.length < 8) {
-    throw new Error('Type why you are deciding this. It goes on the permanent record in your name.');
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are deciding this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
+  // Rule V: a call that does not say which request it means (an older page)
+  // is refused before anything is read.
+  if (!signoffExpectGivenV1_(expect)) {
+    throw new Error('This screen did not say which request it was showing. ' + PORTAL_SIGNOFF_RELOAD_V1);
   }
 
   var t = readTabV1_(PORTAL.TAB.QUEUE);
@@ -60,12 +182,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
   }
 
   var live = t.rows[r - t.firstDataRow] || [];
-  var want = String(requestId == null ? '' : requestId).trim();
+  var want = String(expect.requestId == null || expect.requestId === '' ?
+    (requestId == null ? '' : requestId) : expect.requestId).trim();
   var have = t.col['REQUEST ID'] === undefined ? ''
            : String(live[t.col['REQUEST ID']] || '').trim();
-  if (want && have && want !== have) {
-    throw new Error('That is not the row you were looking at any more — the queue moved ' +
-      'underneath you. Nothing was written. Reload and try again.');
+  // Rule V: the live row, read under the lock, must be the request the page
+  // showed - same trainee, same skill, same REQUEST ID where both have one.
+  var changed = signoffExpectMismatchV1_(t, live, expect, want);
+  if (changed) {
+    throw new Error(PORTAL_SIGNOFF_CHANGED_V1 + ' Row ' + r + ' on ' + PORTAL.TAB.QUEUE +
+      ' now holds ' + changed + '.');
   }
 
   var status = String(live[t.col['RECORD STATUS']] || '').trim();
@@ -86,7 +212,9 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
   // SUPERSEDES naming the earlier decision. A correction of that kind is
   // therefore made in the tracker, not here. Whether the portal should also
   // write superseding decisions is an open policy question.
-  var rid = have || want || '';
+  // The verified row's own REQUEST ID, and no other (rule V): an id the page
+  // showed is never stamped on a row that does not carry it.
+  var rid = have;
   if (rid) {
     var already = signoffForRequestV1_(rid);
     if (already) {
@@ -125,10 +253,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
       skillId: skillId,
       decision: decision,
       decidedBy: viewer.email,
+      decidedByPersonId: registryPersonIdForEmailV1_(viewer.email),
       decisionDate: today,
       rationale: why,
       sourceRow: r,
-      requestId: have || want || ''
+      requestId: rid
     });
   } catch (eLog) {
     throw new Error('The permanent sign-off could not be written to ' + PORTAL.TAB.SIGNOFF +
@@ -173,8 +302,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
     msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
   }
 
+  // The identity tier (R2): the portal acts only for the account Google names
+  // (whoIsVisitingV1_, no fallback), which the tracker calls ACTIVE, verified.
+  // Neither queue tab has a tier column, so it is said here.
   auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + r + (have ? ' | ' + have : '') + ' | ' + why.slice(0, 120), msg);
+    ' | row ' + r + (have ? ' | ' + have : '') + ' | identity ACTIVE | ' + why.slice(0, 120), msg);
   return msg;
 }
 
@@ -185,7 +317,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision) {
  */
 /** acceptSkillV1, under the portal lock (B-07). */
 function acceptSkillV1(traineeName, skillId, skillName, reason) {
-  return withPortalLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
+  return withPortalWriteLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
 }
 
 function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
@@ -200,18 +332,14 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   var why = String(reason || '').trim();
   if (!trainee) throw new Error('Missing trainee.');
   if (!skill && !sid) throw new Error('Missing skill.');
-  if (why.length < 8) {
-    throw new Error('Type why you are accepting this. It goes on the permanent record in your name.');
-  }
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are accepting this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
-  var hit = null;
-  skills.forEach(function (s) {
-    if (hit) return;
-    if (sid && s.skillId && String(s.skillId) === sid) hit = s;
-    else if (skill && normNameV1_(s.skill) === normNameV1_(skill)) hit = s;
-  });
+  // The row the gate reads (an exact SKILL ID first).
+  var hit = portalGateSkillRowV1_(skills, skill, sid);
   if (hit && hit.signed) {
     throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
   }
@@ -222,7 +350,10 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   if (gate) throw new Error(gate);
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
-  return recordSignoffDecisionV1_(ensured.row, why, ensured.requestId, 'Approve sign-off');
+  // Rule V: the call names its request by trainee and skill, so the row found
+  // (or appended) above is checked against them like any desk decision.
+  return recordSignoffDecisionV1_(ensured.row, why, ensured.requestId, 'Approve sign-off',
+    { trainee: trainee, skill: skill, skillId: sid, requestId: ensured.requestId, requested: '' });
 }
 
 /** Find or append an OPEN validation-queue row for this trainee + skill. */
@@ -298,71 +429,123 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 }
 
 /**
- * Approve without READY FOR VALIDATION needs an explicit override in the reason —
- * unless the readiness is plain progress (NOT STARTED, IN PROGRESS or blank) and
- * the matrix bars (or the evidence log) already meet the bar. Stale readiness
- * from a stuck tracker rebuild must not trap Division; a tracker hold (NEEDS
- * REVIEW, MORE EVIDENCE REQUIRED, REVALIDATION REQUIRED, anything else) is not
- * stale and is never opened by counts. Plain SIGNED OFF is a completed skill,
- * not a hold: the signed test decides, as it did before the hold check.
+ * Approve without READY FOR VALIDATION needs an explicit override in the
+ * reason (R8, SPEC-v20.2 #2; shared rule G). The gate opens only when the
+ * skill's matrix READINESS reads READY FOR VALIDATION, normalised, or when the
+ * approver typed PORTAL_OVERRIDE_MARKER. Evidence counts never open it: they
+ * used to, for a NOT STARTED / IN PROGRESS / blank row whose counts met the
+ * catalog minimums, and on the production matrix 36 such rows had counts left
+ * over from before the tracker's rebuild with no accepted evidence behind
+ * them (Phase 3 D3). The tracker's own gate (evidenceGateProblemV20_2_) has
+ * always been READINESS alone, and the two now agree. A tracker hold (NEEDS
+ * REVIEW, MORE EVIDENCE REQUIRED, ...) keeps its own message.
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
   if (String(rationale).indexOf(PORTAL_OVERRIDE_MARKER) >= 0) return '';
-  var skills = skillsForV1_(normNameV1_(trainee));
-  var hit = null;
-  skills.forEach(function (s) {
-    if (hit) return;
-    if (skillId && s.skillId && String(s.skillId) === String(skillId)) hit = s;
-    else if (normNameV1_(s.skill) === normNameV1_(skill)) hit = s;
-  });
+  var hit = portalGateSkillRowV1_(skillsForV1_(normNameV1_(trainee)), skill, skillId);
   if (!hit) {
-    // No matrix row is not a pass. It used to be: a permanent sign-off was
-    // written for a skill with no row and no evidence, and no override marker.
-    // The rule is unchanged - not READY needs the evidence or an override -
-    // and with no row the evidence is the log, against the catalog minimums.
-    var mins = catalogMinimumsV1_();
-    var m = skillId && mins.ok ? mins.byId[String(skillId)] : null;
-    var catBars = m ? BAR_LABELS_V1.map(function (k) { return { label: k, have: 0, need: m[k] }; }) : [];
-    var logCounts = evidenceCountsForSkillV1_(trainee, skill, skillId);
-    if (catBars.length && logCounts && skillCountsMeetBarsV1_(logCounts, catBars)) return '';
+    // No matrix row is not a pass, and the evidence log does not stand in for
+    // one: nothing calls the skill READY FOR VALIDATION.
     return 'There is no row for this skill on ' + PORTAL.TAB.SKILLS + ', so nothing calls it ' +
-      'READY FOR VALIDATION' + (catBars.length ? ' and the evidence log does not meet the catalog minimums' :
-      ' and its catalog minimums cannot be read') + '. Rebuild the matrix in the tracker first, or type ' +
+      'READY FOR VALIDATION. Rebuild the matrix in the tracker first, or type ' +
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
   }
-  // A tracker hold is not cleared by counts. NEEDS REVIEW (the latest
-  // accepted outcome was unsafe), MORE EVIDENCE REQUIRED, REVALIDATION
-  // REQUIRED, SIGNED OFF - REVIEW REQUIRED and every other state the tracker
-  // writes that is not plain progress need the override marker, whatever the
-  // counts say. Only NOT STARTED, IN PROGRESS, READY FOR VALIDATION or a blank
-  // cell (a stale matrix) go on to the counts. Plain SIGNED OFF is not a hold
-  // either: it keeps the behaviour it had before this check, and the signed
-  // test below decides (review2 finding 5).
   var readiness = String(hit.readiness || '').trim();
+  if (portalReadinessReadyV1_(readiness)) {
+    if (!portalSignoffCellSignedV1_(hit)) return '';
+    // READY, but the SIGN-OFF cell already reads SIGNED OFF: approving is a
+    // second permanent sign-off, treated as plain SIGNED OFF is (override).
+    return 'The matrix already shows this skill SIGNED OFF (its SIGN-OFF column reads "' +
+      String(hit.signoff || 'SIGNED OFF').trim() + '"), so approving it again would be a ' +
+      'second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER + ' in your reason if you are ' +
+      'overruling it. Nothing was written.';
+  }
   if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
       'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
       ' in your reason if you are overruling it. Nothing was written.';
   }
-  if (hit.signed) return '';
-  if (/^READY FOR VALIDATION$/i.test(readiness)) return '';
-  if (skillBarsMetV1_(hit)) return '';
-  var fromLog = evidenceCountsForSkillV1_(trainee, skill, skillId);
-  if (fromLog && skillCountsMeetBarsV1_(fromLog, hit.bars)) return '';
   return 'The matrix does not call this READY FOR VALIDATION (it reads "' +
-    (hit.readiness || 'blank') + '"). Rebuild the matrix in the tracker first, or type ' +
-    PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
+    (readiness || 'blank') + '"), and evidence counts alone do not open an approval. Rebuild ' +
+    'the matrix in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
+    ' in your reason if you are overruling it. Nothing was written.';
 }
 
-/** Matrix READINESS values that are progress, not a tracker hold: the only
- *  ones from which the evidence counts may open the approval gate. */
+/** READY FOR VALIDATION, normalised (rule G): the one READINESS that opens
+ *  the approval gate without an override. */
+function portalReadinessReadyV1_(readiness) {
+  return signoffMatchNormV1_(readiness) === 'ready for validation';
+}
+
+/** The 05 SKILLS PROGRESS row the approval gate reads for a skill: the row
+ *  with exactly this SKILL ID first; otherwise the first row of the same name
+ *  whose SKILL ID does not contradict it (two different SKILL IDs are two
+ *  skills, as in rule V). null when there is none. skills: skillsForV1_ rows. */
+function portalGateSkillRowV1_(skills, skill, skillId) {
+  var list = skills || [];
+  var sid = String(skillId == null ? '' : skillId).trim();
+  var i;
+  if (sid) {
+    for (i = 0; i < list.length; i++) {
+      if (String(list[i].skillId == null ? '' : list[i].skillId).trim() === sid) return list[i];
+    }
+  }
+  var sk = normNameV1_(skill);
+  if (!sk) return null;
+  for (i = 0; i < list.length; i++) {
+    var own = String(list[i].skillId == null ? '' : list[i].skillId).trim();
+    if (sid && own && own !== sid) continue;
+    if (normNameV1_(list[i].skill) === sk) return list[i];
+  }
+  return null;
+}
+
+/** The SIGN-OFF cell of a matrix row already reads SIGNED OFF (normalised). */
+function portalSignoffCellSignedV1_(row) {
+  if (!row) return false;
+  if (row.signoff !== undefined) return signoffMatchNormV1_(row.signoff) === 'signed off';
+  return !!row.signed;
+}
+
+/** Whether the approval gate opens for this matrix row with no override:
+ *  READINESS reads READY FOR VALIDATION and the SIGN-OFF cell does not already
+ *  read SIGNED OFF. The page offers Accept / 'Ready to accept' / a plain
+ *  Approve only when this is true, so it never offers what the server refuses. */
+function portalSkillGateReadyV1_(row) {
+  return !!row && portalReadinessReadyV1_(row.readiness) && !portalSignoffCellSignedV1_(row);
+}
+
+/** The gate's view of one desk card's skill, for the page: the matrix row it
+ *  reads (READINESS, SIGN-OFF) and whether it opens without an override.
+ *  memo keeps each trainee's matrix rows for one desk read. A matrix that
+ *  cannot be read is not READY: the card says so and Approve stays an override. */
+function portalGateStateV1_(trainee, skill, skillId, memo) {
+  var norm = normNameV1_(trainee);
+  var rows = memo && Object.prototype.hasOwnProperty.call(memo, norm) ? memo[norm] : undefined;
+  if (rows === undefined) {
+    try { rows = skillsForV1_(norm); } catch (e) { rows = null; }
+    if (memo) memo[norm] = rows;
+  }
+  var hit = rows ? portalGateSkillRowV1_(rows, skill, skillId) : null;
+  return {
+    matrixRow: !!hit,
+    readiness: hit ? String(hit.readiness == null ? '' : hit.readiness).trim() : '',
+    signoff: hit ? String(hit.signoff == null ? '' : hit.signoff).trim() : '',
+    gateReady: portalSkillGateReadyV1_(hit)
+  };
+}
+
+/** Matrix READINESS values that are progress, not a tracker hold. Short of
+ *  READY FOR VALIDATION they are refused without the override like any other
+ *  (rule G); they only keep the plainer refusal, not the hold message. */
 var PORTAL_READINESS_OPEN_V1 = ['', 'NOT STARTED', 'IN PROGRESS', 'READY FOR VALIDATION'];
 function portalReadinessOpenV1_(readiness) {
   return PORTAL_READINESS_OPEN_V1.indexOf(normNameV1_(readiness).toUpperCase()) >= 0;
 }
 /** Plain SIGNED OFF (not SIGNED OFF - REVIEW REQUIRED): a completed skill, not
- *  a hold. */
+ *  a hold, so it gets the plain refusal too. Approving it again is a second
+ *  permanent sign-off, which needs the override (R8), as in the tracker. */
 function portalReadinessSignedV1_(readiness) {
   return normNameV1_(readiness).toUpperCase() === 'SIGNED OFF';
 }
@@ -525,11 +708,40 @@ function appendSignoffLogV1_(f) {
     if (H === 'REQUEST ID') return f.requestId || '';
     if (H === 'SUPERSEDES') return '';
     if (H === 'STANDARD / CATALOG VERSION') return '';
-    if (H === 'DECIDED BY PERSON ID') return f.decidedBy || '';
+    // The registry PERSON ID when the signed-in account maps to exactly one
+    // active 90 PERSON REGISTRY row; otherwise the verified email, which is
+    // what the tracker's own writer puts here (recordDecisionForRowV20_1_,
+    // tracker/50_decisions.gs 'DECIDED BY PERSON ID': authority.email).
+    if (H === 'DECIDED BY PERSON ID') return f.decidedByPersonId || f.decidedBy || '';
     if (H === 'WRITER VERSION') return PORTAL.VERSION;
     return '';
   });
   t.sheet.appendRow(row);
+}
+
+/** The 90 PERSON REGISTRY PERSON ID of a signed-in account, or ''.
+ *  Exactly one active row (ACTIVE not 'N', as the tracker's
+ *  loadRegistryV20_1_ reads it) whose EMAIL is this address, case-insensitive.
+ *  No registry, no match, or more than one active row with the address (one
+ *  production address is on a LEADER row and an FTO row): '' - a decision is
+ *  never credited to a guessed person. Read only. */
+var PORTAL_REGISTRY_TAB_V1 = '90 PERSON REGISTRY';
+function registryPersonIdForEmailV1_(email) {
+  var e = String(email || '').trim().toLowerCase();
+  if (!e) return '';
+  var t;
+  try { t = readTabV1_(PORTAL_REGISTRY_TAB_V1); } catch (eR) { return ''; }
+  if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
+  var ids = [];
+  t.rows.forEach(function (r) {
+    if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return;
+    if (t.col['ACTIVE'] !== undefined &&
+        String(r[t.col['ACTIVE']] == null || r[t.col['ACTIVE']] === '' ? 'Y' : r[t.col['ACTIVE']])
+          .trim().toUpperCase() === 'N') return;
+    var id = String(r[t.col['PERSON ID']] == null ? '' : r[t.col['PERSON ID']]).trim();
+    if (id && ids.indexOf(id) < 0) ids.push(id);
+  });
+  return ids.length === 1 ? ids[0] : '';
 }
 
 /**
@@ -598,7 +810,11 @@ function ensureCoachingLogV1_() {
  * FTO (their trainee) or Division files a coaching note.
  * Trainee ack path (ackCoachingV1) already exists.
  */
-function createCoachingV1(traineeName, note) {
+function createCoachingV1(traineeName, note, writeId) {
+  return withPortalWriteLockV1_(function () { return createCoachingUnlockedV1_(traineeName, note, writeId); });
+}
+
+function createCoachingUnlockedV1_(traineeName, note, writeId) {
   requireWritableV1_('file a coaching note');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.FTO && viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -631,9 +847,16 @@ function createCoachingV1(traineeName, note) {
   var t = readTabV1_(PORTAL.TAB.COACHING);
   if (!t.ok) throw new Error('No coaching log.');
 
+  var from = viewer.name || viewer.email;
+  var auditDetail = rec.name + ' | ' + text.slice(0, 120);
+  // Rule W: the same note again (a retry, a second tab) writes nothing.
+  var once = writeIdCacheKeyV1_('coaching', viewer.email, writeId);
+  if (writeIdSeenV1_(once) || coachingRepeatedV1_(t, viewer.email, from, rec.name, text, auditDetail)) {
+    return alreadySavedV1_('The coaching note for ' + rec.name);
+  }
+
   var today = new Date();
   today.setHours(0, 0, 0, 0);
-  var from = viewer.name || viewer.email;
   var row = t.headers.map(function (h) {
     var H = String(h || '').trim().toUpperCase();
     if (H === 'DATE') return today;
@@ -644,10 +867,57 @@ function createCoachingV1(traineeName, note) {
     return '';
   });
   t.sheet.appendRow(row);
+  rememberWriteIdV1_(once);
   forgetTabsV1_();
-  auditRequiredV1_('COACHING FILED', viewer.email, rec.name + ' | ' + text.slice(0, 120),
+  auditRequiredV1_('COACHING FILED', viewer.email, auditDetail,
     'The coaching note for ' + rec.name + ' was filed.');
   return { ok: true, message: 'Coaching filed for ' + rec.name + '.' };
+}
+
+/** (b) for a coaching note: this account filed the same note for the same
+ *  trainee in the last 15 minutes. PORTAL COACHING itself is read first: a row
+ *  of the same trainee, FROM and words, dated today or yesterday. That tab
+ *  keeps the day only, so the time comes from the write's PORTAL AUDIT row
+ *  (COACHING FILED, its WHO, WHEN and detail): one within 15 minutes is a
+ *  repeat. When such a coaching row dated today has no audit row of its own
+ *  (the audit write failed, or the audit cannot be read), its time is unknown,
+ *  and the identical note is not written a second time that day. */
+function coachingRepeatedV1_(t, email, from, trainee, text, auditDetail) {
+  var c = t.col;
+  if (c['TRAINEE'] === undefined || c['NOTE'] === undefined) return false;
+  var tn = normNameV1_(trainee), fromN = normNameV1_(from), words = repeatTextV1_(text);
+  var now = new Date();
+  var since = now.getTime() - 2 * 24 * 60 * 60 * 1000;
+  var dayStart = new Date(now.getTime());
+  dayStart.setHours(0, 0, 0, 0);
+  var recent = 0, today = 0;
+  for (var j = t.rows.length - 1; j >= 0; j--) {
+    var r = t.rows[j];
+    if (normNameV1_(r[c['TRAINEE']]) !== tn) continue;
+    if (repeatTextV1_(r[c['NOTE']]) !== words) continue;
+    if (c['FROM'] !== undefined && normNameV1_(r[c['FROM']]) !== fromN) continue;
+    var d = c['DATE'] !== undefined ? asDateV1_(r[c['DATE']]) : null;
+    if (c['DATE'] !== undefined && (!d || d.getTime() < since)) continue;
+    recent++;
+    if (d && d.getTime() >= dayStart.getTime()) today++;
+  }
+  if (!recent) return false;
+  var au = readTabV1_(PORTAL.TAB.AUDIT);
+  if (!au.ok || au.col['WHEN'] === undefined || au.col['WHAT'] === undefined ||
+      au.col['WHO'] === undefined || au.col['DETAIL'] === undefined) return today > 0;
+  var me = String(email || '').trim().toLowerCase();
+  var detail = repeatTextV1_(auditDetail);
+  var auditedToday = 0;
+  for (var i = au.rows.length - 1; i >= 0; i--) {
+    var a = au.rows[i];
+    if (String(a[au.col['WHAT']] || '').trim() !== 'COACHING FILED') continue;
+    if (String(a[au.col['WHO']] == null ? '' : a[au.col['WHO']]).trim().toLowerCase() !== me) continue;
+    if (repeatTextV1_(a[au.col['DETAIL']]) !== detail) continue;
+    if (withinRepeatWindowV1_(a[au.col['WHEN']])) return true;
+    var w = asDateV1_(a[au.col['WHEN']]);
+    if (w && w.getTime() >= dayStart.getTime()) auditedToday++;
+  }
+  return today > auditedToday;
 }
 
 /* ---------------- assign FTO from Division ---------------- */
@@ -658,7 +928,7 @@ function createCoachingV1(traineeName, note) {
  */
 /** assignFtoV1, under the portal lock (B-07). */
 function assignFtoV1(traineeName, ftoName) {
-  return withPortalLockV1_(function () { return assignFtoUnlockedV1_(traineeName, ftoName); });
+  return withPortalWriteLockV1_(function () { return assignFtoUnlockedV1_(traineeName, ftoName); });
 }
 
 function assignFtoUnlockedV1_(traineeName, ftoName) {
@@ -832,7 +1102,7 @@ function skillAppliesToLevelV1_(c, lvl) {
  */
 /** refreshValidationQueueV1, under the portal lock (B-07). */
 function refreshValidationQueueV1() {
-  return withPortalLockV1_(function () { return refreshValidationQueueUnlockedV1_(); });
+  return withPortalWriteLockV1_(function () { return refreshValidationQueueUnlockedV1_(); });
 }
 
 function refreshValidationQueueUnlockedV1_() {
@@ -944,7 +1214,7 @@ function refreshValidationQueueUnlockedV1_() {
  */
 /** syncMatrixFromEvidenceV1, under the portal lock (B-07). */
 function syncMatrixFromEvidenceV1() {
-  return withPortalLockV1_(function () { return syncMatrixFromEvidenceUnlockedV1_(); });
+  return withPortalWriteLockV1_(function () { return syncMatrixFromEvidenceUnlockedV1_(); });
 }
 
 function syncMatrixFromEvidenceUnlockedV1_() {

@@ -347,13 +347,16 @@ ok(mdc.cases.filter(c => c.trainee === 'Pat Medic')[0].named === true, 'a named 
 
 let msg = '';
 function q1(bookId) { return rowsOf(bookId, PORTAL.TAB.QUEUE)[0]; }
+// Interface D (shared rule V): every approve / return says which desk row it
+// means. Row 5 is Ben Early / Skill B, QR-1.
+const BEN = { trainee: 'Ben Early', skill: 'Skill B', requestId: 'QR-1', requested: '1 day ago' };
 
 /* ================================================================== */
 section('B-06  Sign-off writers map the live headers: the typed reason is kept');
 /* ================================================================== */
 world(PORTAL.MODE_LIVE);
 as('chief@example.invalid');
-approveSignoffV1(5, 'Directly observed and verified (synthetic)', 'QR-1');
+approveSignoffV1(5, 'Directly observed and verified (synthetic)', 'QR-1', BEN);
 const so = BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SIGNOFF];
 const soHdr = so.g[HR - 1], soRow = so.g[HR];
 ok(/Directly observed/.test(String(soRow[soHdr.indexOf('Reason given')])), 'the permanent row carries the reason under "Reason given"');
@@ -381,10 +384,10 @@ readTabV1_(PORTAL.TAB.QUEUE);
 const staleQueue = TAB_CACHE_V1[PORTAL.TAB.QUEUE];
 const snapRows = JSON.parse(JSON.stringify(staleQueue.rows));
 LOCKS = [];
-approveSignoffV1(5, 'first execution reason', 'QR-1');
+approveSignoffV1(5, 'first execution reason', 'QR-1', BEN);
 ok(LOCKS[0] === 'try' && LOCKS[LOCKS.length - 1] === 'release', 'the decision ran under the script lock (' + LOCKS.join(',') + ')');
 TAB_CACHE_V1 = {}; TAB_CACHE_V1[PORTAL.TAB.QUEUE] = Object.assign({}, staleQueue, { rows: snapRows });
-msg = threw(() => approveSignoffV1(5, 'second execution reason', 'QR-1'));
+msg = threw(() => approveSignoffV1(5, 'second execution reason', 'QR-1', BEN));
 ok(/not OPEN|already has a permanent sign-off/.test(msg), 'an execution that read before the first wrote is refused');
 ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1, 'exactly one permanent sign-off row for the request');
 
@@ -392,7 +395,7 @@ world(PORTAL.MODE_LIVE);
 BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SIGNOFF].g.push(['SD-T-1', daysAgo(1), 'Ben Early', 'SK-2', 'Skill B', 'Approve sign-off',
   'tracker@example.invalid', daysAgo(1), '', 'tracker reason', 5, '', 'QR-1', '', '', 'v20.7.1']);
 as('chief@example.invalid');
-msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1', BEN));
 ok(/already has a permanent sign-off/.test(msg) && /SD-T-1/.test(msg),
    'a REQUEST ID already on 21 SKILL SIGN-OFF LOG is refused even while the queue row still reads OPEN');
 ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] === 'OPEN', 'and nothing was written');
@@ -400,7 +403,7 @@ ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] =
 world(PORTAL.MODE_LIVE);
 LOCK_BUSY = true;
 as('chief@example.invalid');
-msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1', BEN));
 ok(/Someone else is saving/.test(msg) && rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 0,
    'when the lock is busy the decision is refused and nothing is written');
 ['advanceTraineePhaseV1', 'releaseTraineeV1', 'closeTraineeV1'].forEach(fn => {
@@ -475,41 +478,55 @@ const signoffs = () => rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length;
  'CATALOG APPROVAL REQUIRED', 'LEGACY REVIEW REQUIRED', 'A STATE NOBODY LISTED'].forEach(state => {
   holdWorld(state);
   ok(skillBarsMetV1_(skillsForV1_(normNameV1_('Ben Early'))[0]), state + ': (the counts do meet the 1/1/1/1 catalog minimums)');
-  msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
+  msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1', BEN));
   ok(new RegExp(state).test(msg) && /\[THRESHOLD OVERRIDE\]/.test(msg) && /Nothing was written/.test(msg) && signoffs() === 0,
      state + ': approve without the override marker is refused and nothing is written');
   as('chief@example.invalid');
   msg = threw(() => acceptSkillV1('Ben Early', 'SK-2', 'Skill B', 'synthetic reason text'));
   ok(new RegExp(state).test(msg) && signoffs() === 0, state + ': accept is refused the same way');
   as('chief@example.invalid');
-  const done = approveSignoffV1(5, 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER, 'QR-1');
+  const done = approveSignoffV1(5, 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER, 'QR-1', BEN);
   ok(/matrix SIGNED OFF/.test(done) && signoffs() === 1, state + ': with the override marker typed the approval is recorded');
 });
+// Shared rule G (Phase 3 D3, R8): counts never open the gate. These used to
+// approve without the marker because the counts met the minimums; on the
+// production matrix that opened 36 rows with no accepted evidence behind them.
 ['NOT STARTED', 'IN PROGRESS', ''].forEach(state => {
   holdWorld(state);
-  const done = approveSignoffV1(5, 'synthetic reason text', 'QR-1');
+  msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1', BEN));
+  ok(/READY FOR VALIDATION/.test(msg) && /\[THRESHOLD OVERRIDE\]/.test(msg) && signoffs() === 0,
+     (state || 'blank') + ': a stale matrix whose counts meet the minimums is refused without the marker (rule G)');
+  as('chief@example.invalid');
+  const done = approveSignoffV1(5, 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER, 'QR-1', BEN);
   ok(/matrix SIGNED OFF/.test(done) && signoffs() === 1,
-     (state || 'blank') + ': a stale matrix whose counts meet the minimums still approves without the marker');
+     (state || 'blank') + ': with the override marker typed the approval is recorded');
 });
 holdWorld('READY FOR VALIDATION');
-ok(/matrix SIGNED OFF/.test(approveSignoffV1(5, 'synthetic reason text', 'QR-1')), 'READY FOR VALIDATION approves as before');
-// review2 finding 5: plain SIGNED OFF is not a tracker hold. It keeps the
-// behaviour it had before the hold check (the skill is signed; hit.signed
-// decides), and needs no override marker.
+ok(/matrix SIGNED OFF/.test(approveSignoffV1(5, 'synthetic reason text', 'QR-1', BEN)), 'READY FOR VALIDATION approves as before');
+// review2 finding 5: plain SIGNED OFF is not a tracker hold, so it is not
+// given the hold message. Shared rule G (R8): it is not READY FOR VALIDATION
+// either, so approving it again - a second permanent sign-off - needs the
+// override marker, as in the tracker's own gate (evidenceGateProblemV20_2_).
+// These assertions used to let it through without the marker.
 holdWorld('SIGNED OFF');
 BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.SKILLS].g[HR + 3][7] = 'SIGNED OFF';
 reset(); as('chief@example.invalid');
-ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
-   'plain SIGNED OFF: the evidence gate does not hold it (no override marker needed)');
-msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1'));
-ok(!/tracker state that evidence counts do not clear/.test(msg) && !/THRESHOLD OVERRIDE/.test(msg) && signoffs() === 1,
-   'plain SIGNED OFF: approving the open queue row is not refused as a hold (' + (msg || 'recorded') + ')');
+msg = portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text');
+ok(/READY FOR VALIDATION/.test(msg) && /THRESHOLD OVERRIDE/.test(msg) && !/tracker state that evidence counts do not clear/.test(msg),
+   'plain SIGNED OFF: the gate needs the marker, and does not call it a tracker hold');
+msg = threw(() => approveSignoffV1(5, 'synthetic reason text', 'QR-1', BEN));
+ok(!/tracker state that evidence counts do not clear/.test(msg) && /THRESHOLD OVERRIDE/.test(msg) && signoffs() === 0,
+   'plain SIGNED OFF: approving the open queue row without the marker is refused, not as a hold');
+as('chief@example.invalid');
+ok(/matrix SIGNED OFF/.test(approveSignoffV1(5, 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER, 'QR-1', BEN)) && signoffs() === 1,
+   'plain SIGNED OFF: with the marker typed it is recorded');
 holdWorld('SIGNED OFF');
-ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
-   'plain SIGNED OFF in READINESS alone is signed too (hit.signed), so the gate opens');
+ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER) === '',
+   'plain SIGNED OFF in READINESS alone opens with the marker');
 holdWorld('signed  off');
-ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text') === '',
-   'plain SIGNED OFF is recognised whatever its case and spacing, and the counts (met here) decide as before');
+msg = portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text');
+ok(!/tracker state/.test(msg) && /READY FOR VALIDATION/.test(msg) && /THRESHOLD OVERRIDE/.test(msg),
+   'plain SIGNED OFF is recognised whatever its case and spacing (not a hold), and the gate stays shut without the marker');
 
 section('10.b  A skill with no matrix row is not a free pass');
 world(PORTAL.MODE_LIVE);

@@ -402,6 +402,22 @@ function countOpening_(){
    page to the desk, so a form opened and typed into meanwhile is never
    repainted or taken over (review4 UI 3). */
 function beginWrite_(){ S.busy = true; S.act++; S.write = here_(); return S.write; }
+/* Interface E (shared rule W): one writeId per intended submission. The same
+   thing sent again - a retry after a failure, the same words pressed again -
+   carries the same id, so the server answers "already saved" instead of
+   writing it twice; different words are a different submission and get a new
+   id. Spent once the server has answered that it is on file. */
+function writeIdFor_(kind, content){
+  S.writeIds = S.writeIds || {};
+  var sig = JSON.stringify(content);
+  var cur = S.writeIds[kind];
+  if (cur && cur.sig === sig) return cur.id;
+  var id = 'w' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  S.writeIds[kind] = { sig: sig, id: id };
+  return id;
+}
+function writeIdSpent_(kind){ if (S.writeIds) delete S.writeIds[kind]; }
+var ALREADY_SAVED_ = 'Already saved. It was on file already, so nothing was written again.';
 /* Whether the person has gone somewhere since w (a write, or a refresh) was
    sent: another screen, or a screen opened since - for something else, or
    for the same thing again (S.nav, review5 UI 3). */
@@ -938,9 +954,16 @@ function sendReflection(){
   if (reflectionEmpty_(words)) { syncReflectBtn(); return; }
   var w = beginWrite_();
   var b = el('send'); b.disabled = true; b.textContent = 'Sending…';
+  var wid = writeIdFor_('reflection', words);
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
+      writeIdSpent_('reflection');
+      // Sent before and on file already (rule W): said, and nothing new to show.
+      if (r && r.duplicate){
+        alert((r.message) || ALREADY_SAVED_);
+        return reload({ from: w });
+      }
       // Gone on to a screen that may hold something typed: say it, and read the desk underneath.
       if (movedOn_(w) && S.screen !== 'main'){
         alert('Your reflection was filed'+(r && r.ref ? ' as '+r.ref : '')+'.');
@@ -950,7 +973,7 @@ function sendReflection(){
     })
     .withFailureHandler(function(e){ endWrite_(); b.textContent='Submit reflection'; syncReflectBtn();
       alert((e && e.message) || e); })
-    .submitReflectionV1(words);
+    .submitReflectionV1(words, wid);
 }
 function paintReceipt(){
   var r = S.ctx || {};
@@ -1177,13 +1200,17 @@ function submitCoaching(name){
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   var sheet = S.ctx;
+  var wkind = 'coaching|' + name;
+  var wid = writeIdFor_(wkind, note);
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
-      // Filed: the draft is spent. Left on the sheet it would come back,
-      // pre-filled with File coaching on, if the refresh below failed.
+      writeIdSpent_(wkind);
+      // Filed (or on file already, rule W): the draft is spent. Left on the
+      // sheet it would come back, pre-filled with File coaching on, if the
+      // refresh below failed.
       clearCoachDraft_(name, sheet, note, !movedOn_(w));
-      alert((r && r.message) || 'Coaching filed.');
+      alert((r && r.message) || (r && r.duplicate ? ALREADY_SAVED_ : 'Coaching filed.'));
       reload({ from: w });
     })
     .withFailureHandler(function(e){
@@ -1192,7 +1219,7 @@ function submitCoaching(name){
       syncCoachBtn();
       alert(e.message||e);
     })
-    .createCoachingV1(name, note);
+    .createCoachingV1(name, note, wid);
 }
 /* A coaching note being typed lives on the trainee's entry in the desk
    (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so
@@ -1554,20 +1581,25 @@ function paintDivMenu_(d, closed){
 function decisionLeadHtml(q){
   var left = (q.hoursLeft != null) ? q.hoursLeft : 72;
   var pct = (q.clockPct != null) ? q.clockPct : 100;
+  var ready = gateReady_(q);
   var h = '<div class="decision"><div class="top">'+
     '<div style="width:5px;background:var(--'+esc((BOOT.data.people||[]).reduce(function(k,p){
       return normMatch(p.name,q.trainee)?p.levelKey:k;},'gold'))+');flex:none;margin:-15px 0 0 -16px;align-self:stretch;border-radius:11px 0 0 0"></div>'+
     '<div class="body" style="padding-left:12px;flex:1">'+
     '<div style="display:flex;gap:12px;align-items:flex-start">'+
     '<div style="flex:1;min-width:0">'+
-    '<div class="lab" style="margin:0">Ready for your sign-off</div>'+
+    '<div class="lab" style="margin:0">'+(ready ? 'Ready for your sign-off' : 'Not marked ready for validation')+'</div>'+
     '<div class="h" style="font-size:1.44rem;margin-top:2px">'+esc(q.skill)+'</div>'+
-    '<div class="m">'+esc(q.trainee)+' &middot; ready '+esc(q.since)+'</div></div>'+
+    '<div class="m">'+esc(q.trainee)+' &middot; '+(ready ? 'ready ' : 'queued ')+esc(q.since)+'</div></div>'+
     clockHtml(left, pct)+
     '</div>';
+  if (!ready){
+    h += '<div class="note n-warn" style="margin-top:12px"><b>Approval only as an override</b>'+
+         esc(gateWhy_(q))+' The evidence below is information only.</div>';
+  }
   if (q.bars && q.bars.length){
     h += '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">'+
-         '<div class="lab">Against the catalog</div>'+barsHtml(q.bars)+'</div>';
+         '<div class="lab">Against the catalog'+(ready ? '' : ' (information only)')+'</div>'+barsHtml(q.bars)+'</div>';
   } else if (q.evidence){
     h += '<div style="margin-top:12px;font-size:.9rem;color:var(--ink-2)">'+esc(q.evidence)+'</div>';
   }
@@ -1579,7 +1611,10 @@ function decisionLeadHtml(q){
     h += '<div style="padding:0 16px 16px">'+
          '<button class="btn" onclick="openSignoff('+q.row+','+jsStr(q.trainee)+','+
          jsStr(q.skill)+','+jsStr(q.evidence)+','+jsStr(q.requestId||'')+')">Decide</button>'+
-         '<div class="next" style="margin-top:10px">Type your reason on the next screen to approve or return.</div></div>';
+         '<div class="next" style="margin-top:10px">'+(ready
+           ? 'Type your reason on the next screen to approve or return.'
+           : 'Return it, or approve only as an override: your typed reason is stamped '+OVERRIDE_MARKER_+'.')+
+         '</div></div>';
   } else {
     h += '<div style="padding:0 16px 16px"><div class="flag" style="--accent:var(--warn)">'+
          (q.from ? 'This row lives in '+esc(q.from)+'. Decide there.'
@@ -1591,17 +1626,22 @@ function normMatch(a,b){
   return String(a||'').toLowerCase().replace(/\s+/g,'')===String(b||'').toLowerCase().replace(/\s+/g,'');
 }
 function signoffCard(q){
+  var gate = gateReady_(q) ? ''
+    : '<span class="m" style="color:var(--warn)">Not marked ready for validation'+
+      (q.matrixRow === false ? ' (not on the matrix)' : ' (matrix reads &ldquo;'+esc(q.readiness||'blank')+'&rdquo;)')+
+      ' &middot; approval only as an override</span>';
   if (canWrite() && !q.from){
     return '<button class="card act"'+spine('gold')+' onclick="openSignoff('+q.row+','+jsStr(q.trainee)+','+
       jsStr(q.skill)+','+jsStr(q.evidence)+','+jsStr(q.requestId||'')+')">'+
       '<span class="bd"><span class="h">'+esc(q.skill)+'</span>'+
-      '<span class="m">'+esc(q.trainee)+' &middot; ready '+esc(q.since)+
-      (q.hoursLeft!=null?' &middot; '+q.hoursLeft+'h left':'')+'</span>'+
+      '<span class="m">'+esc(q.trainee)+' &middot; '+(gate ? 'queued ' : 'ready ')+esc(q.since)+
+      (q.hoursLeft!=null?' &middot; '+q.hoursLeft+'h left':'')+'</span>'+gate+
       (q.evidence ? '<span class="m" style="color:var(--ink-2)">'+esc(short(q.evidence, 64))+'</span>' : '')+
       '</span><span class="go">&rsaquo;</span></button>';
   }
   return '<div class="card"'+spine('soon')+'><div class="h">'+esc(q.skill)+'</div>'+
-    '<div class="m">'+esc(q.trainee)+' &middot; ready '+esc(q.since)+'</div>'+
+    '<div class="m">'+esc(q.trainee)+' &middot; '+(gate ? 'queued ' : 'ready ')+esc(q.since)+'</div>'+
+    (gate ? '<div class="m">'+gate+'</div>' : '')+
     '<div class="m" style="margin-top:7px">'+esc(q.evidence)+'</div>'+
     '<div class="flag" style="--accent:var(--warn)">'+
     (q.from ? 'This row is in '+esc(q.from)+', not this book. Record the decision there.'
@@ -1794,7 +1834,12 @@ function paintPersonSheet(){
        'Print / save PDF report</button>';
 
   if (t.skills && t.skills.length){
-    var withDiv = [], building = [], signed = [], acceptNow = [];
+    /* Rule G (R8): 'Ready to accept' and Accept only where the server's own
+       gate opens with no override (s.gateReady, sent with the row). A skill
+       whose counts meet the bars but which the tracker has not marked READY
+       FOR VALIDATION says so, its counts are information only, and approving
+       it is offered only as an override stamped [THRESHOLD OVERRIDE]. */
+    var withDiv = [], notMarked = [], building = [], signed = [];
     function barsMetClient(s){
       var bars = s.bars || [];
       if (!bars.length) return false;
@@ -1805,38 +1850,47 @@ function paintPersonSheet(){
     }
     t.skills.forEach(function(s){
       if (s.signed) signed.push(s);
-      else if (s.readiness === 'READY FOR VALIDATION' || barsMetClient(s)) {
-        withDiv.push(s);
-        acceptNow.push(s);
-      } else building.push(s);
+      else if (gateReady_(s)) withDiv.push(s);
+      else if (barsMetClient(s)) notMarked.push(s);
+      else building.push(s);
     });
     h += sec('Skills on the matrix', t.skills.length);
     h += '<p class="sub" style="margin-bottom:9px">'+
          signed.length+' signed · '+withDiv.length+' ready to accept · '+
+         (notMarked.length ? notMarked.length+' not marked ready · ' : '')+
          building.length+' building</p>';
-    function skillRow(s, canAccept){
+    function skillRow(s, mode){
       var tag = s.signed ? 'Signed' :
-        (s.readiness === 'READY FOR VALIDATION' || barsMetClient(s) ? 'Ready to accept' : (s.readiness || 'Building'));
-      var tagCls = s.signed ? 'c-ok' : (canAccept ? 'c-warn' : 'c-mute');
+        (mode === 'accept' ? 'Ready to accept' : (s.readiness || (mode === 'override' ? 'Not marked ready' : 'Building')));
+      var tagCls = s.signed ? 'c-ok' : (mode === 'accept' ? 'c-warn' : 'c-mute');
       var row = '<div class="card"><div class="hd"><span class="h">'+esc(s.skill)+'</span>'+
-        '<span class="chip '+tagCls+'">'+esc(tag)+'</span></div>'+
-        (s.bars && s.bars.length ? barsHtml(s.bars) : '');
-      if (canAccept && canWrite() && BOOT.viewer.role === 'TRAINING_DIVISION'){
-        row += '<button class="btn" style="margin-top:10px" onclick="openAcceptSkill('+
-          jsStr(t.name)+','+jsStr(s.skillId||'')+','+jsStr(s.skill)+')">Accept on tracker</button>';
+        '<span class="chip '+tagCls+'">'+esc(tag)+'</span></div>';
+      if (mode === 'override'){
+        row += '<div class="m" style="margin-top:6px">'+esc(gateWhy_(s))+
+               ' The counts below are information only.</div>';
+      }
+      row += (s.bars && s.bars.length ? barsHtml(s.bars) : '');
+      if (mode && canWrite() && BOOT.viewer.role === 'TRAINING_DIVISION'){
+        row += mode === 'accept'
+          ? '<button class="btn" style="margin-top:10px" onclick="openAcceptSkill('+
+            jsStr(t.name)+','+jsStr(s.skillId||'')+','+jsStr(s.skill)+')">Accept on tracker</button>'
+          : '<button class="btn ghost" style="margin-top:10px" onclick="openAcceptSkill('+
+            jsStr(t.name)+','+jsStr(s.skillId||'')+','+jsStr(s.skill)+',true,'+
+            jsStr(s.readiness||'')+','+jsStr(s.signoff||'')+')">Approve as override\u2026</button>';
       }
       row += '</div>';
       return row;
     }
-    withDiv.forEach(function(s){ h += skillRow(s, true); });
-    building.slice(0, 8).forEach(function(s){ h += skillRow(s, false); });
+    withDiv.forEach(function(s){ h += skillRow(s, 'accept'); });
+    notMarked.forEach(function(s){ h += skillRow(s, 'override'); });
+    building.slice(0, 8).forEach(function(s){ h += skillRow(s, ''); });
     if (building.length > 8) h += '<p class="sub">+ '+(building.length-8)+' more building</p>';
-    if (signed.length && !withDiv.length && building.length <= 8){
+    if (signed.length && !withDiv.length && !notMarked.length && building.length <= 8){
       h += '<button class="more" onclick="S.showSignedSkills=!S.showSignedSkills;render()">'+
            (S.showSignedSkills?'Hide':'Show')+' '+signed.length+' signed</button>';
-      if (S.showSignedSkills) signed.forEach(function(s){ h += skillRow(s, false); });
+      if (S.showSignedSkills) signed.forEach(function(s){ h += skillRow(s, ''); });
     }
-    if (canWrite() && BOOT.viewer.role === 'TRAINING_DIVISION' && acceptNow.length){
+    if (canWrite() && BOOT.viewer.role === 'TRAINING_DIVISION' && withDiv.length){
       h += '<div class="next"><b>Accept writes the tracker</b>Queue closes, permanent sign-off log gets a row, and the skills matrix shows SIGNED OFF.</div>';
     }
   }
@@ -2112,45 +2166,67 @@ function sendAck(){
   var why = el('ackwhy').value.trim();
   if (why.length < 8) { alert('Say what you are doing about it.'); return; }
   var w = beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
-  google.script.run.withSuccessHandler(function(){ endWrite_(); reload({ saved: true, from: w }); })
+  var wkind = 'ack|' + S.ctx.name + '|' + S.ctx.finding;
+  var wid = writeIdFor_(wkind, [why, S.ackDays || 7]);
+  google.script.run.withSuccessHandler(function(r){
+      endWrite_();
+      writeIdSpent_(wkind);
+      // On file already (rule W): said, then the desk as it is.
+      if (r && r.duplicate){ alert(r.message || ALREADY_SAVED_); return reload({ from: w }); }
+      reload({ saved: true, from: w });
+    })
     .withFailureHandler(function(e){ endWrite_(); b.disabled=false; b.textContent='Record it';
       alert(e.message||e); })
-    .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7);
+    .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7, wid);
 }
 
 function openSignoff(row,trainee,skill,evidence,requestId){
   var q = (BOOT.data.queue||[]).filter(function(x){ return Number(x.row)===Number(row); })[0] || {};
   S.ctx = {
     row:row, trainee:trainee, skill:skill, evidence:evidence, requestId:requestId||'',
+    requested: q.since || '', skillId: q.skillId || '',
+    // Rule G as the server's gate read it for this card (gateReady_).
+    gateReady: q.gateReady === true, readiness: q.readiness || '', signoff: q.signoff || '',
+    matrixRow: q.matrixRow,
     bars: q.bars || null, recommend: q.recommend || '', hoursLeft: q.hoursLeft, clockPct: q.clockPct
   };
   S.screen = 'signoff'; render();
 }
 
-function openAcceptSkill(trainee, skillId, skill){
+/* override: the tracker has not marked the skill READY FOR VALIDATION (rule
+   G), so this screen approves only as an override, stamped as the tracker's
+   own menu stamps it. readiness / signoff: what the matrix read. */
+function openAcceptSkill(trainee, skillId, skill, override, readiness, signoff){
   var personBackup = (S.screen === 'person') ? S.ctx : null;
   S.ctx = {
     acceptTrainee: trainee,
     acceptSkillId: skillId || '',
     acceptSkill: skill || '',
+    acceptOverride: !!override,
+    acceptReadiness: readiness || '',
+    acceptSignoff: signoff || '',
     fromPerson: !!personBackup,
     personBackup: personBackup
   };
   S.screen = 'acceptSkill'; render();
 }
 
+function acceptGoLabel_(){ return (S.ctx && S.ctx.acceptOverride) ? 'Approve as override' : 'Accept on tracker'; }
 function paintAcceptSkill(){
   var c = S.ctx || {};
+  var ov = !!c.acceptOverride;
   var back = c.fromPerson
     ? '<button class="back" onclick="backFromAcceptSkill()">&larr; Back</button>'
     : '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
-  var h = hero('Accept skill', c.acceptSkill || 'Skill',
+  var h = hero(ov ? 'Approve as override' : 'Accept skill', c.acceptSkill || 'Skill',
     esc(c.acceptTrainee || ''))+back;
-  h += '<div class="note n-info"><b>Writes the live tracker</b>Queue row, sign-off log, and matrix SIGNED OFF.</div>';
+  h += ov ? overrideNote_({ readiness: c.acceptReadiness, signoff: c.acceptSignoff, matrixRow: true })
+          : '<div class="note n-info"><b>Writes the live tracker</b>Queue row, sign-off log, and matrix SIGNED OFF.</div>';
   h += '<div class="panel"><div class="lab">Your reason (required)</div>'+
-    '<textarea id="acceptWhy" placeholder="This goes on the permanent record in your name." '+
+    '<textarea id="acceptWhy" placeholder="'+(ov ? 'Say what you relied on instead of the thresholds. ' : '')+
+    'This goes on the permanent record in your name." '+
     'oninput="syncAcceptBtn()"></textarea></div>'+
-    '<button class="btn" id="acceptGo" disabled onclick="submitAcceptSkill()">Accept on tracker</button>';
+    '<button class="btn" id="acceptGo" disabled onclick="submitAcceptSkill()">'+acceptGoLabel_()+'</button>';
   paint(h);
   syncAcceptBtn();
 }
@@ -2163,14 +2239,15 @@ function backFromAcceptSkill(){
 
 function syncAcceptBtn(){
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
-  if (el('acceptGo')) el('acceptGo').disabled = why.length < 8 || sendHeld_();
+  if (el('acceptGo')) el('acceptGo').disabled = !reasonOwnOk_(why) || sendHeld_();
 }
 
 function submitAcceptSkill(){
   if (writeBlocked_()) return;
   var c = S.ctx || {};
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
-  if (why.length < 8) { alert('Type why you are accepting this.'); return; }
+  if (!reasonOwnOk_(why)) { alert('Type why you are accepting this, in your own words.'); return; }
+  if (c.acceptOverride) why = withOverride_(why);
   var w = beginWrite_();
   var b = el('acceptGo');
   if (b){ b.disabled = true; b.textContent = 'Saving on tracker…'; }
@@ -2184,7 +2261,7 @@ function submitAcceptSkill(){
       endWrite_();
       var msg = (e && e.message) || String(e);
       if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
-      if (b){ b.textContent = 'Accept on tracker'; syncAcceptBtn(); }
+      if (b){ b.textContent = acceptGoLabel_(); syncAcceptBtn(); }
       alert(msg);
     })
     .acceptSkillV1(c.acceptTrainee, c.acceptSkillId || '', c.acceptSkill || '', why);
@@ -2335,17 +2412,21 @@ function submitAddFto(){
     .addFtoV1({ name: name, email: email, shift: shift, level: level });
 }
 
+function approveLabel_(){ return gateReady_(S.ctx) ? 'Approve sign-off' : 'Approve as override'; }
 function paintSignoff(){
   var c = S.ctx || {};
+  var ready = gateReady_(c);
   var h = hero('The decision', c.skill, esc(c.trainee))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
+  if (!ready) h += overrideNote_(c);
   if (c.hoursLeft != null){
     h += '<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">'+
          clockHtml(c.hoursLeft, c.clockPct||0)+
          '<div class="m">Hours left on the 72-hour clock before this goes stale on the desk.</div></div>';
   }
   if (c.bars && c.bars.length){
-    h += '<div class="panel"><div class="lab">Evidence against the catalog</div>'+barsHtml(c.bars)+'</div>';
+    h += '<div class="panel"><div class="lab">Evidence against the catalog'+(ready ? '' : ' (information only)')+
+         '</div>'+barsHtml(c.bars)+'</div>';
   } else {
     h += '<div class="panel"><div class="lab">Evidence on file</div>'+
          '<div style="font-size:.93rem">'+esc(c.evidence||'—')+'</div></div>';
@@ -2354,17 +2435,21 @@ function paintSignoff(){
     h += '<div class="note n-info"><b>FTO recommendation</b>'+esc(c.recommend)+'</div>';
   }
   h += '<div class="panel"><div class="lab">Your reason (required)</div>'+
-    '<textarea id="why" placeholder="This goes on the permanent record in your name." '+
+    '<textarea id="why" placeholder="'+(ready ? '' : 'Say what you relied on instead of the thresholds. ')+
+    'This goes on the permanent record in your name." '+
     'oninput="syncDecideBtns()"></textarea></div>'+
-    '<button class="btn" id="ap" disabled onclick="approve()">Approve sign-off</button>'+
+    '<button class="btn" id="ap" disabled onclick="approve()">'+approveLabel_()+'</button>'+
     '<button class="btn ghost-danger" id="ret" disabled onclick="returnSkill()">Return for more evidence</button>'+
-    '<div class="next">Both buttons need your reason (at least a sentence). Approve writes the sign-off log and marks the skill SIGNED OFF on the matrix.</div>';
+    '<div class="next">'+(ready
+      ? 'Both buttons need your reason (at least a sentence). Approve writes the sign-off log and marks the skill SIGNED OFF on the matrix.'
+      : 'Both buttons need your reason, in your own words. Approve as override writes the sign-off log with '+
+        OVERRIDE_MARKER_+' stamped before your reason and marks the skill SIGNED OFF on the matrix.')+'</div>';
   paint(h);
   syncDecideBtns();
 }
 function syncDecideBtns(){
   var why = (el('why') && el('why').value || '').trim();
-  var ok = why.length >= 8;
+  var ok = reasonOwnOk_(why);
   if (el('ap')) el('ap').disabled = !ok || sendHeld_();
   if (el('ret')) el('ret').disabled = !ok || sendHeld_();
 }
@@ -2384,8 +2469,65 @@ var STALE_REFUSALS_ = [
   /^Request .+ already has a permanent sign-off on /,
   /^That is not the row you were looking at any more/,
   /^That skill is already SIGNED OFF on the matrix\./,
-  /is not the (?:phase|status) you were looking at\. Nothing was written\./
+  /is not the (?:phase|status) you were looking at\. Nothing was written\./,
+  // Interface D (shared rule V): the row is no longer the request this screen
+  // showed, or the call did not say which request it meant.
+  /This request has changed since you opened it\. Nothing was written\./,
+  /Reload the page and try again\. Nothing was written\./
 ];
+/* Interface D (shared rule V): which request a decision is about, as the desk
+   showed it. The server re-reads that row under its lock and writes nothing
+   unless it is still this trainee and skill (and REQUEST ID, where both have
+   one). */
+function signoffExpect_(){
+  var c = S.ctx || {};
+  return { trainee: c.trainee || '', skill: c.skill || '', skillId: c.skillId || '',
+           requestId: c.requestId || '', requested: c.requested || '' };
+}
+/* Rule G (R8) on the page. The server's own gate works out whether an
+   approval opens for a skill with no override, and sends it as gateReady
+   (desk card, person-screen skill row) with the matrix READINESS and SIGN-OFF
+   it read. Only gateReady === true offers a plain Approve / Accept; anything
+   else says what the tracker shows, and approval is offered only as an
+   override: the typed reason is stamped [THRESHOLD OVERRIDE] in front, as the
+   tracker's own menu stamps it (approvalRationalePromptV20_2_). */
+var OVERRIDE_MARKER_ = '[THRESHOLD OVERRIDE]';
+function gateReady_(x){ return !!x && x.gateReady === true; }
+function gateWords_(v){
+  return String(v == null ? '' : v).replace(/[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function gateWhy_(x){
+  x = x || {};
+  if (x.matrixRow === false) {
+    return 'There is no row for this skill on the skills matrix, so the tracker has not marked it ready for validation.';
+  }
+  if (gateWords_(x.signoff) === 'signed off') {
+    return 'The skills matrix already shows this skill signed off (SIGN-OFF reads \u201c'+String(x.signoff)+
+      '\u201d). Approving it again would be a second permanent sign-off.';
+  }
+  return 'The tracker has not marked this skill ready for validation. The skills matrix reads \u201c'+
+    (String(x.readiness || '').trim() || 'blank')+'\u201d.';
+}
+function overrideNote_(x){
+  return '<div class="note n-warn"><b>Not marked ready for validation</b>'+esc(gateWhy_(x))+
+    ' The counts are information only: they do not open an approval. You may still approve, but only '+
+    'as an override. The permanent record is stamped '+OVERRIDE_MARKER_+' with your reason, in your name, '+
+    'so the exception is visible to anyone who reads it later.</div>';
+}
+function withOverride_(why){
+  return why.indexOf(OVERRIDE_MARKER_) >= 0 ? why : OVERRIDE_MARKER_ + ' ' + why;
+}
+/* The reason counted as the server counts it (signoffReasonProblemV1_): the
+   marker, invisible characters and whitespace do not count, and what is left
+   needs a letter or a digit. The server decides; this only keeps the button
+   from offering what it would refuse. */
+function reasonOwnOk_(why){
+  var own = String(why == null ? '' : why).replace(/[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .split(OVERRIDE_MARKER_).join('').replace(/\s+/g, '');
+  return own.length >= 8 &&
+    /[0-9A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(own);
+}
 function staleRefusal_(msg){
   var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');
   for (var i = 0; i < STALE_REFUSALS_.length; i++) if (STALE_REFUSALS_[i].test(m)) return true;
@@ -2406,7 +2548,9 @@ function refreshAfterStale_(msg, w){
 function approve(){
   if (writeBlocked_()) return;
   var why = el('why').value.trim();
-  if (why.length < 8) { alert('Type why you are approving this.'); return; }
+  if (!reasonOwnOk_(why)) { alert('Type why you are approving this, in your own words.'); return; }
+  // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).
+  if (!gateReady_(S.ctx)) why = withOverride_(why);
   var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ret')) el('ret').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
@@ -2419,14 +2563,14 @@ function approve(){
       endWrite_();
       var msg = (e && e.message) || String(e);
       if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
-      b.textContent='Approve sign-off'; syncDecideBtns();
+      b.textContent=approveLabel_(); syncDecideBtns();
       alert(msg); })
-    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
+    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_());
 }
 function returnSkill(){
   if (writeBlocked_()) return;
   var why = el('why').value.trim();
-  if (why.length < 8) { alert('Type why you are returning this.'); return; }
+  if (!reasonOwnOk_(why)) { alert('Type why you are returning this, in your own words.'); return; }
   var w = beginWrite_(); var b = el('ret'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ap')) el('ap').disabled = true;
   google.script.run.withSuccessHandler(function(msg){
@@ -2441,7 +2585,7 @@ function returnSkill(){
       if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       b.textContent='Return for more evidence'; syncDecideBtns();
       alert(msg); })
-    .returnSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
+    .returnSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_());
 }
 
 /* ---------------- supervisor — shift strip ---------------- */
