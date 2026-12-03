@@ -540,5 +540,130 @@ section('PJ12 (tracker review RV3BTR3-DEC-1): an open clinical-disagreement item
      'PJ12 control: STATUS CLOSED drops the name too');
 }
 
+section('PJ18: the Training Decision Record keeps exactly the names the tracker keeps (decisionRecordKeptNamesV20_8_, round 4 TR23)');
+{
+  // One set of synthetic worlds (test/fixtures/decision-record-kept-vectors.json)
+  // runs through this portal and through the tracker. Each world carries what
+  // the tracker returned for it, in its LIVE and its TEST delivery mode,
+  // recorded by test/tracker-decision-record-kept.js; that helper runs again
+  // below, in its own process, against this tree's Code.gs when the tracker
+  // in it has the rule.
+  const VEC_PATH = ROOT + '/test/fixtures/decision-record-kept-vectors.json';
+  const V = JSON.parse(fs.readFileSync(VEC_PATH, 'utf8'));
+  const TABS = ['01 TRAINEE MASTER', '17 TRAINEE ARCHIVE', '12 DECISION QUEUE'];
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function load(w) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    TABS.forEach(n => {
+      if (w.tabs[n]) SHEETS[n] = new FakeSheet(n, pad().concat(w.tabs[n].map(r => r.slice())));
+      else delete SHEETS[n];
+    });
+    forgetTabsV1_();
+  }
+  function keptBy(w, mode) {
+    load(w);
+    try { return decisionRecordKeptTraineesV1_(mode === 'TEST').names; }
+    catch (e) { return 'threw: ' + String(e.message || e); }
+  }
+  function syncedBy(w) {
+    load(w);
+    try { syncRegisteredFormChoicesV1_(); } catch (e) { return 'threw: ' + String(e.message || e); }
+    return (FORMS[formByKeyV1_('DECISION_RECORD').id].items.find(i => i.title === 'Trainee') || {}).choices || [];
+  }
+  const W = id => V.worlds.find(w => w.id === id);
+
+  // 0. The worlds hold what the comparison is for.
+  const archRows = V.worlds.map(w => w.tabs['17 TRAINEE ARCHIVE'] || []);
+  ok(archRows.some(g => { const c = g[0].map(h => String(h).toUpperCase()).indexOf('NOTES');
+       return c >= 0 && g.slice(1).some(r => String(r[c]).indexOf('VOID') >= 0); }) &&
+     V.worlds.some(w => !same(w.tracker.LIVE.kept, w.tracker.TEST.kept)) &&
+     V.worlds.every(w => w.tracker.LIVE.kept && w.tracker.TEST.kept) &&
+     V.worlds.some(w => w.tracker.LIVE.kept.length > 0),
+     'PJ18: the vectors hold a VOID row, a world the two delivery modes keep differently, and kept names');
+
+  // 1. The kept list, world by world, in both of the tracker's delivery modes.
+  V.worlds.forEach(w => ['LIVE', 'TEST'].forEach(mode => {
+    const got = keptBy(w, mode);
+    ok(same(got, w.tracker[mode].kept),
+       'PJ18 ' + w.id + ' (tracker ' + mode + '): the portal keeps what the tracker keeps (' +
+       JSON.stringify(got) + ' vs ' + JSON.stringify(w.tracker[mode].kept) + ')');
+  }));
+
+  // 2. Through the sync: the Decision Record's whole Trainee list matches the
+  //    tracker's (LIVE: the sync never reads the tracker's delivery mode).
+  V.worlds.filter(w => w.syncComparable).forEach(w => {
+    const got = syncedBy(w);
+    ok(same(got, w.tracker.LIVE.decisionRecord),
+       'PJ18 ' + w.id + ': the sync writes the Decision Record list the tracker writes (' +
+       JSON.stringify(got) + ' vs ' + JSON.stringify(w.tracker.LIVE.decisionRecord) + ')');
+  });
+  V.worlds.forEach(w => {
+    const got = syncedBy(w), norms = Array.isArray(got) ? got.map(n => normNameV1_(n)) : ['x', 'x'];
+    ok(norms.length === new Set(norms).size,
+       'PJ18 ' + w.id + ': the sync offers each name once (' + JSON.stringify(got) + ')');
+  });
+
+  // 3. The rules one at a time, as the tracker words them.
+  const vk = keptBy(W('void-case-spelling'), 'LIVE');
+  ok(Array.isArray(vk) && vk.indexOf('Syn Void Person') < 0,
+     'PJ18: an archive row whose NOTES holds VOID names no one');
+  ok(Array.isArray(vk) && vk.indexOf('Syn Lower Void') >= 0,
+     'PJ18: VOID is matched in upper case only, as the tracker matches it');
+  ok(Array.isArray(vk) && vk.indexOf('SYN VOID THEN REAL') >= 0 && vk.indexOf('Syn Void Then Real') < 0,
+     'PJ18: a later row that is not VOID still names the trainee, spelled as that row spells it');
+  ok(Array.isArray(vk) && vk.indexOf('Syn Twice Archived') >= 0 && vk.indexOf('SYN TWICE ARCHIVED') < 0,
+     'PJ18: of two archive rows, the first one\'s spelling is used');
+  ok(Array.isArray(vk) && vk.indexOf('Syn Spaced Dana') >= 0,
+     'PJ18: a master spelling is cleaned as the tracker cleans it');
+  ok(Array.isArray(vk) && vk.indexOf('Syn Closed Charlie') >= 0 && vk.indexOf('SYN CLOSED CHARLIE') < 0,
+     'PJ18: the master spelling comes before the archive one');
+  ok(same(keptBy(W('notes-header-case'), 'LIVE'), ['Syn Kept Mixed']),
+     'PJ18: a Notes header in mixed case is still the NOTES column');
+  ok(same(keptBy(W('no-notes-column'), 'LIVE'), ['Syn Status Void']),
+     'PJ18: VOID in a cell other than NOTES voids nothing');
+  const ek = keptBy(W('example-and-test-names'), 'LIVE'), et = keptBy(W('example-and-test-names'), 'TEST');
+  ok(Array.isArray(ek) && ek.indexOf('EXAMPLE TRAINEE') < 0 && ek.indexOf('Example Pat') >= 0 &&
+     ek.indexOf('EXAMPLE CASE') < 0,
+     'PJ18: EXAMPLE is left out as the tracker leaves it out: case-sensitive, on the queue name or the record spelling');
+  ok(Array.isArray(ek) && Array.isArray(et) && ek.indexOf('ZZ TEST Synthetic') < 0 &&
+     et.indexOf('ZZ TEST Synthetic') >= 0 && ek.indexOf('zz test lower') >= 0,
+     'PJ18: ZZ TEST is left out in LIVE mode only, case-sensitive');
+  ok(same(keptBy(W('queue-header-relabelled'), 'LIVE'), ['Syn Gone Person']),
+     'PJ18: 12 DECISION QUEUE is read by position, as the tracker reads it');
+  ok(same(keptBy(W('header-names'), 'LIVE'), ['Syn Closed Charlie']),
+     'PJ18: 17 is read by its TRAINEE column only; the master\'s Program status still closes');
+  const drill = W('active-drill-rows');
+  ok(same(keptBy(drill, 'LIVE'), ['Example Twin']),
+     'PJ18: an EXAMPLE or ZZ TEST row the tracker does not count as active covers no name');
+  const ds = syncedBy(drill);
+  ok(Array.isArray(ds) && ds.filter(n => normNameV1_(n) === 'example twin').length === 1,
+     'PJ18: the sync still offers that name once, beside its own list');
+  load(W('no-queue-tab'));
+  const nq = decisionRecordKeptTraineesV1_(false);
+  ok(same(nq.names, []) && /12 DECISION QUEUE is not in this spreadsheet/.test(nq.note) && !/Syn /.test(nq.note),
+     'PJ18: no queue tab, nothing kept, and the note says why without a name');
+
+  // 4. The tracker itself, on the same worlds (this tree's Code.gs).
+  const run = require('child_process').spawnSync(process.execPath,
+    [ROOT + '/test/tracker-decision-record-kept.js', VEC_PATH], { encoding: 'utf8', timeout: 300000 });
+  let live = null;
+  try { live = JSON.parse(String(run.stdout || '').trim().split('\n').pop()); } catch (e) { live = null; }
+  ok(run.status === 0 && live && typeof live.available === 'boolean',
+     'PJ18: the tracker helper ran (' + (run.status === 0 ? 'exit 0' : String(run.stderr || run.error || '').slice(0, 200)) + ')');
+  if (live && live.available) {
+    V.worlds.forEach(w => ['LIVE', 'TEST'].forEach(mode => {
+      const r = (live.results[w.id] || {})[mode] || {};
+      ok(!r.refreshThrew && same(r.kept, w.tracker[mode].kept) && same(r.decisionRecord, w.tracker[mode].decisionRecord),
+         'PJ18 ' + w.id + ' (tracker ' + mode + '): this tree\'s tracker still returns the recorded lists');
+    }));
+  } else if (live) {
+    console.log('  NOTE  this tree\'s Code.gs has no decisionRecordKeptNamesV20_8_ (a tracker from before round 4 TR23); ' +
+      'the recorded tracker lists are used');
+  }
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
