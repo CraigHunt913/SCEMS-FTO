@@ -9,6 +9,8 @@
 //         16 DECISIONS RAW by header, and its verified address reaches rule K2
 //   T-N3  CLOSE TRAINEE leaves open the items routed to the Medical Director
 //         (queueItemForMedicalDirectorV20_8_) and lists them
+//   T-N4  the weekly roll-up (sent with MailApp directly) carries the
+//         "[TEST MODE] " subject prefix in TEST mode
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -446,5 +448,27 @@ ok(qRow(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill reques
   ok(/queueItemForMedicalDirectorV20_8_\(qv\[k\]\)/.test(code.slice(i, code.indexOf('\n}\n', i))),
      'closeTraineeV20_1 uses queueItemForMedicalDirectorV20_8_ itself (the predicate the reconciliation preview uses)');
 }
+
+// ================================================================= //
+section('T-N4  the weekly roll-up carries the "[TEST MODE] " subject prefix in TEST mode');
+// ================================================================= //
+function rollupWorld(live) {
+  F.reset();                                                               // the owner in the script editor
+  if (live) S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  const out = weeklyRollup();
+  return { out, roll: S.SENT.filter(m => /Weekly Trainee Status : Week of /.test(m.subject)) };
+}
+const LEADERS = [CONFIG.TCO_EMAIL, CONFIG.CHIEF_EMAIL, CONFIG.ACHIEF_EMAIL].filter(a => a).join(',');
+let wr = rollupWorld(false);
+ok(wr.roll.length === 1 && /^\[TEST MODE\] Weekly Trainee Status : Week of /.test(wr.roll[0].subject),
+   'TEST mode: the subject starts with "[TEST MODE] ", as sendMail_ and sendHtmlMail_ write it');
+ok(wr.roll.length === 1 && wr.roll[0].to === CONFIG.TEST_INBOX && wr.roll[0].name === 'SCEMS Field Training' && !!wr.roll[0].htmlBody,
+   'TEST mode: recipient unchanged (the test inbox), sender name and HTML body unchanged');
+const testSubjects = S.SENT.map(m => m.subject);
+wr = rollupWorld(true);
+ok(wr.roll.length === 1 && /^Weekly Trainee Status : Week of /.test(wr.roll[0].subject) && wr.roll[0].to === LEADERS,
+   'LIVE mode: no prefix, and the recipients are unchanged (the Division Chief of Training, the Chief and the Assistant Chief)');
+ok(testSubjects.every(s => /^\[TEST MODE\] /.test(s)), 'TEST mode: every mail of the run carries the prefix');
 
 F.done();

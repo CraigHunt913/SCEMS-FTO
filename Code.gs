@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build aa82ff45
+ * Build 5ea7263f
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -4782,9 +4782,13 @@ function weeklyRollup(e) {
 
   var to = [CONFIG.TCO_EMAIL, CONFIG.CHIEF_EMAIL, CONFIG.ACHIEF_EMAIL]
     .filter(function (a) { return a; }).join(',');
-  var actual = isTestMode_() ? CONFIG.TEST_INBOX : to;
+  var testMode = isTestMode_();
+  var actual = testMode ? CONFIG.TEST_INBOX : to;
 
-  var opts = { to: actual, subject: 'Weekly Trainee Status : Week of ' + week,
+  // v20.8 (Phase 3b T-N4): sent with MailApp directly (it carries an inline
+  // image), so it adds the "[TEST MODE] " subject prefix sendMail_ and
+  // sendHtmlMail_ add in TEST mode. The recipients are unchanged.
+  var opts = { to: actual, subject: (testMode ? '[TEST MODE] ' : '') + 'Weekly Trainee Status : Week of ' + week,
                htmlBody: h.join(''), name: 'SCEMS Field Training' };
   var blob = badgeBlobV19_();
   if (blob) opts.inlineImages = { scemsbadge: blob };
@@ -18539,4 +18543,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'aa82ff45';
+var SCEMS_BUILD = '5ea7263f';
