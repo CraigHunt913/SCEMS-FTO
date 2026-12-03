@@ -31,6 +31,11 @@
 //       line, read only; U4-c the trainee's "Waiting on you", read only, says
 //       an acknowledgement cannot be made here; U4-d the FTO's "File tonight"
 //       card promises pre-filled forms only when form links are live.
+//   PR4 At tablet and desktop width .app clips its overflow with overflow:clip
+//       (overflow:hidden first, for a browser without clip): clipped the same,
+//       but not a scroll container, so the sticky top bar (brand and mode)
+//       sticks to the screen. With hidden alone the bar scrolled away on
+//       tablet and desktop. staging/walkthrough.js measures it on every device.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -487,6 +492,23 @@ const RO_CLEAR = /clear it here|clear from the desk|you can still clear|sync mat
                                        : /Opens their sheet\./.test(lead) && !/both names filled/.test(lead)),
        'U4-d form links ' + links + ': the lead card says ' + (live ? '"Opens eval and skills with both names filled."' : '"Opens their sheet."') + ' (' + show(lead) + ')');
   });
+}
+
+/* ================================================================== */
+section('PR4  .app clips without being a scroll container, so the top bar sticks (geometry in staging/walkthrough.js)');
+/* ================================================================== */
+{
+  const app = rulesFor(CSS, '.app');
+  const wide = app.filter(r => /min-width\s*:\s*700px/.test(r.cond));
+  const decl = r => (r.body.match(/(?:^|[;\s{])overflow\s*:\s*[a-z-]+/g) || []).map(d => d.replace(/^.*:\s*/, ''));
+  ok(wide.length === 1 && decl(wide[0]).slice(-1)[0] === 'clip',
+     'PR4 the .app rule at 700 px and wider ends with overflow:clip (' + show(wide.map(decl)) + ')');
+  ok(wide.length === 1 && JSON.stringify(decl(wide[0])) === JSON.stringify(['hidden', 'clip']),
+     'PR4 with overflow:hidden before it, for a browser that has no clip (it looks the same there)');
+  ok(app.filter(r => r !== wide[0]).every(r => decl(r).length === 0), 'PR4 no other .app rule sets overflow');
+  const bar = rulesFor(CSS, '.bar');
+  ok(bar.some(r => !r.cond && /position\s*:\s*sticky/.test(r.body) && /top\s*:\s*0/.test(r.body)),
+     'PR4 the top bar is position:sticky at top 0, as before');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

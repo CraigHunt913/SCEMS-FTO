@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 85064e42
+ * Build dc78c5a2
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -13696,7 +13696,10 @@ var PORTAL_PAGE_HTML = [
   "  body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100",
   "%);\n",
   "    background-attachment:fixed;padding:28px 24px 48px;}\n",
-  "  .app{max-width:920px;border-radius:2px;overflow:hidden;min-height:calc(100vh - 76px);\n",
+  "  /* PR4: clip, not a scroll container, so the sticky .bar sticks to the screen;\n",
+  "     hidden first, for a browser without clip. */\n",
+  "  .app{max-width:920px;border-radius:2px;overflow:hidden;overflow:clip;min-height:calc(100",
+  "vh - 76px);\n",
   "    box-shadow:0 0 0 1px rgba(196,160,53,.35), 0 28px 60px -30px rgba(0,0,0,.85);}\n",
   "  .bar{padding:16px 28px;}\n",
   "  .bar img{width:56px;height:61px;}\n",
@@ -17763,7 +17766,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '85064e42';
+var PORTAL_BUILD = 'dc78c5a2';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

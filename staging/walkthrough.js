@@ -36,8 +36,12 @@
  * "Decisions due" (the server's count, the tracker's), with raised, due and
  * the deadline (due / overdue / breached), the items routed to the Medical
  * Director read only and labelled so, and no link while form links are off.
- * Checks that depend on the server side of CONTRACT.md fail against a server
- * that predates it; the report says what the screen showed.
+ * PR4: every *-no-sideways-scroll check measures each element's right edge
+ * against .app's and the screen's (the page scrollWidth alone could not see
+ * past 700 px, where .app clips); the check is shown to catch a 1600 px
+ * block on every device, and the top bar stays on screen while a long page
+ * scrolls. Checks that depend on the server side of CONTRACT.md fail against
+ * a server that predates it; the report says what the screen showed.
  *
  * Starts its own server on a free port with a throwaway state directory,
  * resets the sandbox before each device pass, and writes:
@@ -235,8 +239,45 @@ async function main() {
   }
   async function viewText(page) { return F(page).locator('#view').innerText(); }
   /** Nothing on the app page is wider than the screen (no sideways scroll). */
+  /* No sideways scroll, and nothing cut off at the side (PR4). The page's
+     scrollWidth alone could not see past 700 px wide, where .app clips its
+     own overflow: content wider than the screen was cut off, not scrolled,
+     and the check still passed. Now every rendered element inside .app must
+     end at or before .app's right edge and the screen's. A box that clips or
+     scrolls its own content (overflow-x not visible: a card, the tab strip)
+     is measured itself, not what it holds; a fixed box against the screen.
+     The first offender goes in the notes. */
   async function noSideways(page) {
-    return appFrame(page).evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    const bad = await sidewaysOffender(page);
+    if (bad) note('sideways: ' + bad);
+    return !bad;
+  }
+  async function sidewaysOffender(page) {
+    return appFrame(page).evaluate(() => {
+      const vw = window.innerWidth, sw = document.documentElement.scrollWidth;
+      if (sw > vw + 1) return 'the page scrolls sideways (scrollWidth ' + sw + ' > ' + vw + ')';
+      const app = document.querySelector('.app');
+      if (!app) return '';
+      const ar = app.getBoundingClientRect();
+      if (ar.right > vw + 1) return '.app ends at ' + Math.round(ar.right) + ', past the screen (' + vw + ')';
+      const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+        (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+      const walk = (el, limit) => {
+        for (const c of el.children) {
+          const cs = getComputedStyle(c);
+          if (cs.display === 'none') continue;
+          const lim = cs.position === 'fixed' ? vw + 1 : limit;
+          const r = c.getBoundingClientRect();
+          if ((r.width > 0 || r.height > 0) && cs.visibility !== 'hidden' && r.right > lim)
+            return name(c) + ' ends at ' + Math.round(r.right) + ', past ' + Math.round(lim - 1);
+          if (cs.overflowX !== 'visible') continue;
+          const bad = walk(c, lim);
+          if (bad) return bad;
+        }
+        return '';
+      };
+      return walk(app, Math.min(vw, ar.right) + 1);
+    });
   }
   async function openPersonByName(page, who) {
     await F(page).getByRole('tab', { name: /People/ }).click();
@@ -1122,6 +1163,38 @@ async function main() {
         check('person-sheet-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'person-theo-two-keys', true);
       } else check('people-picker-has-theo', false, desk.slice(0, 80));
+    });
+
+    /* ---- PR4: the sideways check itself, and the top bar on a long screen ---- */
+    CUR.role = 'division';
+    await step('layout-sideways-and-sticky-bar', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions'] });
+      await as(ctx, page, 'division');
+      check('no-sideways-check-passes-the-desk', await noSideways(page), '');
+      // Content wider than the screen, put into the view: the check must see it on every device.
+      await appFrame(page).evaluate(() => {
+        const d = document.createElement('div');
+        d.id = 'stg-wide-probe'; d.style.cssText = 'width:1600px;height:12px';
+        document.getElementById('view').appendChild(d);
+      });
+      const caught = await sidewaysOffender(page);
+      await appFrame(page).evaluate(() => { const d = document.getElementById('stg-wide-probe'); if (d) d.remove(); });
+      check('no-sideways-check-catches-content-wider-than-the-screen', !!caught, caught || 'not seen');
+      check('no-sideways-check-passes-once-the-probe-is-gone', !(await sidewaysOffender(page)), '');
+      // The top bar (brand and the STAGING / LIVE mode) stays on screen while a long page scrolls.
+      const st = await appFrame(page).evaluate(() => {
+        const bar = document.querySelector('.bar');
+        const before = Math.round(bar.getBoundingClientRect().top);
+        window.scrollTo(0, 600);
+        const y = Math.round(window.scrollY), after = Math.round(bar.getBoundingClientRect().top);
+        const mode = document.querySelector('.bar .mode');
+        const modeTop = mode ? Math.round(mode.getBoundingClientRect().top) : null;
+        window.scrollTo(0, 0);
+        return { before, scrolledBy: y, after, modeTop, appOverflow: getComputedStyle(document.querySelector('.app')).overflowX };
+      });
+      check('top-bar-stays-on-screen-when-scrolled', st.scrolledBy >= 300 && st.after >= -1 && st.after <= 1 &&
+            st.modeTop !== null && st.modeTop >= 0, JSON.stringify(st));
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
     /* ---- a two-key release, both authorisations on file ---- */

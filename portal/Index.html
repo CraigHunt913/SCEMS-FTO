@@ -59,7 +59,9 @@ html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
 @media(min-width:700px){
   body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100%);
     background-attachment:fixed;padding:28px 24px 48px;}
-  .app{max-width:920px;border-radius:2px;overflow:hidden;min-height:calc(100vh - 76px);
+  /* PR4: clip, not a scroll container, so the sticky .bar sticks to the screen;
+     hidden first, for a browser without clip. */
+  .app{max-width:920px;border-radius:2px;overflow:hidden;overflow:clip;min-height:calc(100vh - 76px);
     box-shadow:0 0 0 1px rgba(196,160,53,.35), 0 28px 60px -30px rgba(0,0,0,.85);}
   .bar{padding:16px 28px;}
   .bar img{width:56px;height:61px;}
