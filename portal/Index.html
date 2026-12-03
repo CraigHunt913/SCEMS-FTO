@@ -3046,7 +3046,7 @@ function mdDecisionCard(x, desk){
   if (theirs){
     h += '<div class="m" style="margin-top:12px">Read only here: the Medical Director records this decision on the '+
          'Training Decision Record form. It closes when the tracker processes it.</div>';
-  } else if (!url && desk && x.linkOnRequest){
+  } else if (desk && x.linkOnRequest && !x.decisionFormUrl){
     h += decisionLinkHtml_(x.trainee, asked);
   } else if (url){
     h += '<a class="btn" href="'+esc(url)+'" target="_blank" rel="noopener">'+
@@ -3064,30 +3064,74 @@ function mdDecisionCard(x, desk){
    Record link only from the cache, so the server never opens a form while the
    desk loads. When it is not cached, the card offers it: one call for that
    trainee (decisionRecordLinkV1), "Preparing" while it runs, the link once it
-   is back, and the server's words with Try again if it fails. */
+   is back, and the server's words with Try again if it fails.
+   Joint review PJ13 (PJ4-SCROLL-FOCUS-LOST): all of that happens inside the
+   card's own slot (data-dlink), updated in place - the desk is not painted
+   again, so the page does not jump to the top - and focus moves to what came
+   back (the link, or the error). The slot's status line is always on the page
+   and starts empty, so "Preparing" is written into a live region and is
+   announced. An answer that comes back after the person has gone to another
+   tab or screen is only kept, and is drawn when the desk is next painted. */
 function decisionLinkHtml_(trainee, asked){
-  if (asked && asked.busy)
-    return '<div class="m" style="margin-top:12px" role="status">Preparing the Training Decision Record link\u2026</div>';
-  return (asked && asked.error ? '<div class="note n-warn" style="margin-top:12px"><b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
+  return '<div class="dlink" data-dlink="'+esc(trainee)+'">'+
+    '<div class="dlink-body">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+
+    '<div class="m dlink-status" role="status" aria-live="polite" tabindex="-1" style="margin-top:6px">'+
+    (asked && asked.busy ? 'Preparing the Training Decision Record link&hellip;' : '')+'</div></div>';
+}
+function decisionLinkBodyHtml_(trainee, asked){
+  if (asked && asked.busy) return '';
+  if (asked && asked.url)
+    return '<a class="btn" href="'+esc(asked.url)+'" target="_blank" rel="noopener" data-dlink-focus style="margin-top:12px">'+
+      'Record the decision</a>'+
+      '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
+  return (asked && asked.error ? '<div class="note n-warn" data-dlink-focus tabindex="-1" style="margin-top:12px">'+
+                                 '<b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
     '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+')">'+
     (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+
     '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
+}
+/* The card's slot on the page now, or null (another tab or screen). */
+function decisionLinkSlot_(trainee){
+  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || [];
+  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) return all[i];
+  return null;
+}
+/* Draws the slot's state in place. take: move focus to it (the person just
+   pressed the button, or is still waiting on it). */
+function showDecisionLink_(trainee, take){
+  var slot = decisionLinkSlot_(trainee);
+  if (!slot) return;
+  var asked = (S.decisionLinks || {})[trainee] || {};
+  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');
+  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
+  if (st) st.innerHTML = asked.busy ? 'Preparing the Training Decision Record link&hellip;' : '';
+  if (!take) return;
+  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');
+  if (f && f.focus) f.focus();
 }
 function getDecisionLink_(trainee){
   S.decisionLinks = S.decisionLinks || {};
   var cur = S.decisionLinks[trainee];
   if (cur && (cur.busy || cur.url)) return;
   S.decisionLinks[trainee] = { busy: true };
-  render();
+  showDecisionLink_(trainee, true);
+  // The answer takes focus only if the person is still on that card (or
+  // focus was lost to the page), never from wherever they have moved on to.
+  var stillHere = function(){
+    var slot = decisionLinkSlot_(trainee), a = document.activeElement;
+    return !!slot && (!a || a === document.body || slot.contains(a));
+  };
   google.script.run
     .withSuccessHandler(function(r){
+      var here = stillHere();
       S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }
         : { error: 'The server answered without a link. Try again.' };
-      if (S.screen === 'main') render();
+      showDecisionLink_(trainee, here);
     })
     .withFailureHandler(function(e){
+      var here = stillHere();
       S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };
-      if (S.screen === 'main') render();
+      showDecisionLink_(trainee, here);
     })
     .decisionRecordLinkV1(trainee);
 }

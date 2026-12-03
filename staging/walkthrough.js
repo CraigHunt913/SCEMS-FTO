@@ -1322,6 +1322,77 @@ async function main() {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
+    /* ---- Joint review PJ13: the on-request Decision Record link stays on its card ---- */
+    CUR.role = 'division';
+    await step('decision-link-in-place', async () => {
+      const FIX = { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions', 'form-links-on'] };
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      const fr = () => appFrame(page);   // looked up afresh: a sign-in reloads the frame
+      const SLOT = '[data-dlink="Sam Ledger"]';
+      const ask = () => F(page).locator(SLOT).getByRole('button', { name: /Get the Decision Record link|Try again/ });
+      // Where the page and focus are: the window's scroll, whether focus is on the slot's card and in view.
+      const where = () => fr().evaluate(sel => {
+        const slot = document.querySelector(sel), a = document.activeElement;
+        const card = slot ? slot.closest('.card') : null;
+        const r = a && a !== document.body ? a.getBoundingClientRect() : null;
+        return { y: Math.round(window.scrollY), onCard: !!card && !!a && a !== document.body && card.contains(a),
+                 focus: a ? a.tagName.toLowerCase() : '', text: a && a !== document.body ? a.textContent.trim().slice(0, 60) : '',
+                 inView: !!r && r.top >= 0 && r.bottom <= window.innerHeight,
+                 status: ((slot && slot.querySelector('[role=status]')) || {}).textContent || '' };
+      }, SLOT);
+      const centre = async () => { await ask().evaluate(b => { b.scrollIntoView({ block: 'center' }); b.focus(); }); return (await where()).y; };
+      check('decision-link-offered-on-request', (await ask().count()) === 1, (await ask().count()) + ' button(s)');
+      if (!(await ask().count())) return;
+      // From the keyboard, with the server slow: the working state and then the link appear on the card,
+      // the page does not move, and focus goes to the link.
+      const y0 = await centre();
+      await setLatency(page, 1500);
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      const busy = await where();
+      check('decision-link-busy-stays-on-the-card', Math.abs(busy.y - y0) <= 2 && busy.onCard && busy.inView &&
+            /Preparing/.test(busy.status), JSON.stringify(Object.assign({ y0 }, busy)));
+      await idle(page);
+      await setLatency(page, 0);
+      const done = await where();
+      check('decision-link-answer-takes-focus-on-the-card', Math.abs(done.y - y0) <= 2 && done.onCard && done.inView &&
+            done.focus === 'a' && /Record the decision/.test(done.text), JSON.stringify(Object.assign({ y0 }, done)));
+      await shot(page, 'decision-link-in-place');
+      // In staging the registered form is a production form the emulator refuses to open: the only tripwires
+      // this step may cause are those refusals, for that one form.
+      const tw = (await serverState(ctx)).tripwires.filter(x => /decisionRecordLinkV1/.test(String(x.exec || '')));
+      check('decision-link-reaches-no-other-production-file', tw.length > 0 && tw.every(x => x.kind === 'FormApp.openById') &&
+            new Set(tw.map(x => x.detail)).size === 1, tw.length + ' tripwire(s): ' + [...new Set(tw.map(x => x.kind))].join(', '));
+      // A failed call: the server's words and Try again appear on the card, and focus moves to the words.
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      const y1 = await centre();
+      await api(ctx, '/__staging/failnext', { n: 1 });
+      await page.keyboard.press('Enter');
+      await idle(page);
+      const err = await where();
+      check('decision-link-error-takes-focus-on-the-card', Math.abs(err.y - y1) <= 2 && err.onCard && err.inView &&
+            /No link yet/.test(err.text) && (await ask().count()) === 1, JSON.stringify(Object.assign({ y1 }, err)));
+      // A late answer: the Division has gone to the Menu tab and scrolled it; the answer does not move them,
+      // and the link is on the card when they come back.
+      await centre();
+      await setLatency(page, 2000);
+      await ask().click();
+      await F(page).getByRole('tab', { name: /Menu/ }).click();
+      await fr().evaluate(() => window.scrollTo(0, 200));
+      const yMenu = (await where()).y;
+      await idle(page);
+      await setLatency(page, 0);
+      const after = await fr().evaluate(() => ({ y: Math.round(window.scrollY),
+        tab: ((document.querySelector('[role=tab].on') || {}).textContent || '').trim() }));
+      check('decision-link-late-answer-leaves-the-other-tab-alone', yMenu > 0 && after.y === yMenu && /Menu/i.test(after.tab),
+            JSON.stringify({ before: yMenu, after }));
+      await F(page).getByRole('tab', { name: /Decide/ }).first().click();
+      check('decision-link-kept-for-the-card', (await F(page).locator(SLOT).locator('a.btn', { hasText: 'Record the decision' }).count()) === 1, '');
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
     /* ---- a two-key release, both authorisations on file ---- */
     CUR.role = 'division';
     await step('dual-keys-release', async () => {

@@ -555,11 +555,11 @@ GE.createServices = function (o) {
 const propsOf = rt => JSON.stringify(rt.state().scriptProperties);
 function pageRec(rt, email) {
   const calls = [], nodes = {}, view = mk('view');
-  let viewHtml = '';
-  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; }, set(h) { viewHtml = String(h); } });
+  let viewHtml = '', paints = 0, scrolls = 0;
+  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; }, set(h) { paints++; viewHtml = String(h); } });
   nodes.view = view;
   const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)) };
-  const win = { scrollTo() {}, open() { return null; } };
+  const win = { scrollTo() { scrolls++; }, open() { return null; } };
   function runner() {
     const st = { ok: function () {}, fail: function () {} };
     const p = new Proxy({}, { get(_, prop) {
@@ -577,7 +577,8 @@ function pageRec(rt, email) {
   const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
     BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };');
   const api = fn(doc, win, () => {}, () => true, google);
-  return { api, calls, html: () => viewHtml, last: n => calls.filter(c => c.fn === n).slice(-1)[0] || null };
+  return { api, calls, html: () => viewHtml, last: n => calls.filter(c => c.fn === n).slice(-1)[0] || null,
+           paints: () => paints, scrolls: () => scrolls };
 }
 {
   const rt = fresh(['md-decisions']);
@@ -603,8 +604,16 @@ function pageRec(rt, email) {
   ok(/<button[^>]*onclick="getDecisionLink_\([^"]*\)"[^>]*>Get the Decision Record link<\/button>/.test(card) &&
      !/switched off/.test(card) && !/<a /.test(card),
      'the page: Sam Ledger\'s card offers "Get the Decision Record link", and does not say links are switched off');
+  // Joint review PJ13: the press and its answer update the card's own slot in place; the desk is
+  // not painted again (paint() scrolls to the top). This harness has no element tree for the slot,
+  // so what the card shows for each state is read from the desk's next paint (render()).
+  const paints0 = p.paints(), scrolls0 = p.scrolls();
   try { p.api.run('getDecisionLink_(' + JSON.stringify('Sam Ledger') + ')'); } catch (e) { /* counted below */ }
   const call = p.last('decisionRecordLinkV1');
+  ok(p.paints() === paints0 && p.scrolls() === scrolls0,
+     'PJ13: pressing it does not paint the desk again or scroll it (' + (p.paints() - paints0) + ' paint(s), ' +
+     (p.scrolls() - scrolls0) + ' scroll(s))');
+  try { p.api.run('render()'); } catch (e) { /* counted below */ }
   card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger');
   ok(!!call && call.args[0] === 'Sam Ledger' && /Preparing the Training Decision Record link/.test(card) && !/<button[^>]*getDecisionLink_/.test(card),
      'pressed: one call for that trainee, and the card says the link is being prepared');
@@ -613,7 +622,11 @@ function pageRec(rt, email) {
   ok(got.ok && /^https:\/\/docs\.google\.com\/forms\/d\/e\/TESTDR\/viewform\?usp=pp_url&entry\.777=Sam%20Ledger$/.test(got.value.url) &&
      FORM_CALLS.length > before2 && FORM_CALLS.every(c => /decisionRecordLinkV1/.test(c.exec)),
      'decisionRecordLinkV1 resolves the prefilled link (TRAINEE only) in its own call (' + show(got.ok ? got.value.url : got.error.message) + ')');
+  const paints1 = p.paints(), scrolls1 = p.scrolls();
   if (call) call.ok(got.ok ? got.value : {});
+  ok(p.paints() === paints1 && p.scrolls() === scrolls1,
+     'PJ13: the answer does not paint the desk again or scroll it either');
+  try { p.api.run('render()'); } catch (e) { /* counted below */ }
   card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger');
   ok(/<a class="btn" href="https:\/\/docs\.google\.com\/forms\/d\/e\/TESTDR\/viewform\?usp=pp_url&amp;entry\.777=Sam%20Ledger"[^>]*target="_blank"[^>]*>Record the decision<\/a>/.test(card),
      'and the card then opens it: "Record the decision"');

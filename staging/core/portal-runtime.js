@@ -569,6 +569,17 @@
   }
 
   var FIXTURES = {
+    /* Joint review PJ13: form links ON with the Training Decision Record not
+     * cached, so the Division's "Decisions due" offers its link on request
+     * (decisionRecordLinkV1). The registered forms are production forms that
+     * the emulator never opens (FormApp.openById is refused and recorded as a
+     * tripwire), so the link that comes back is the plain form address. */
+    'form-links-on': function (book, state) {
+      state.scriptProperties.PORTAL_FORM_LINKS = 'ON';
+      delete state.scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+      delete state.scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+    },
+
     'prod-urgent': function (book) {
       var sd = book.sheets.filter(function (s) { return s.name === '04 URGENT CONCERNS RAW'; })[0];
       if (!sd) throw new Error('fixture prod-urgent: no 04 URGENT CONCERNS RAW tab');
