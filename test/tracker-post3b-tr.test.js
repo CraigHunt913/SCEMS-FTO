@@ -1577,4 +1577,98 @@ const DUP36 = id => 'REQUEST ID ' + id + ' is on two rows of ' + Q27 + ' (rows 6
      'a RECORD tick on a row whose REQUEST ID is on two rows: the single writer names the duplicate, records nothing, logs it');
 }
 
+// ================================================================= //
+section('TR40 recordPending records only the drafts its one read saw, each found again by REQUEST ID under the lock');
+// ================================================================= //
+// Round 6b (the recordPending residual reported in round 6). recordPendingDecisionsV20_1 took every row number from one
+// read of the queue and handed the single writer only the number, though each record rebuilds the matrix and the queue
+// refresh may re-sort it. The refresh does not sort while any OPEN row holds a draft (v20.1), so the run's own records
+// move nothing while a draft it read is still there; but once another decider has recorded (or cleared) the drafts
+// left, the next record's rebuild re-sorts, and a later number can name another row: a complete draft the read never
+// saw (another decider's, written meanwhile) was recorded under the account running recordPending. Each pending row is
+// now handed over as the read saw it and found again by REQUEST ID; with no REQUEST ID, by the row number only while
+// that row names the same trainee, SKILL ID and SKILL. Who is recorded as deciding is unchanged: the account running
+// recordPending (TR3), with the typed DECIDED BY kept beside it when it names someone else. A (the configured Training
+// Division address) runs recordPending; B is the configured command address. Neither is printed.
+// o.first and o.second run once each, just before the run's first and second record ask for the lock (a record made
+// inside them is not counted).
+function pending40(o) {
+  let said = '';
+  const out = ticks35({ rows: o.rows, prep: o.prep }, () => {
+    let asks = 0, inHook = false;
+    withScriptLockV20_1_ = (w => function (label, ms, f) {
+      if (label === 'recordDecision' && !inHook) {
+        const h = ++asks === 1 ? o.first : asks === 2 ? o.second : null;
+        if (h) { inHook = true; try { h(); } finally { inHook = false; } }
+      }
+      return w(label, ms, f);
+    })(withScriptLockV20_1_);
+    said = String(recordPendingDecisionsV20_1());
+  });
+  return { out, said };
+}
+const A_AMY40 = 'REQ-AMY|Syn Amy|SYN-A|Approve sign-off|Synthetic: A reason for Amy|P-SYN-A';
+const aDrafts40 = () => { draft35('REQ-AMY', LEADER(), 'Synthetic: A reason for Amy'); draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'); };
+const ROWS40 = ROWS27.concat([['Syn Dee', 'SYN-A', 'REQ-DEE']]);
+const B_BOB40 = 'Synthetic: B reason for Bob', B_DEE40 = 'Synthetic: B reason for Dee';
+const asB40 = fn => { S.ACTIVE = UB35; S.EFFECTIVE = UB35; try { return fn(); } finally { asLeader(); } };
+const bDraftsDee40 = () => asB40(() => writeQueueDecisionIfOpenV20_8_({ requestId: String(rowOf35('Syn Dee').r[c27('REQUEST ID')]), trainee: 'Syn Dee',
+  skillId: 'SYN-A', skill: 'Synthetic SYN-A' }, 'Approve sign-off', UB35, new Date(), B_DEE40));
+{ // the case: the run reads A's draft on REQ-AMY (row 5) and B's on REQ-BOB (row 6); B records REQ-BOB first; the run's
+  // first record (REQ-AMY) then leaves no draft, so its rebuild re-sorts and REQ-DEE comes to row 6; B drafts REQ-DEE
+  let deeRow = 0, bRec = '', bSaid = 'not run';
+  const p = pending40({ rows: ROWS40, prep: () => { draft35('REQ-AMY', LEADER(), 'Synthetic: A reason for Amy'); draft35('REQ-BOB', UB35, B_BOB40); },
+    first: () => { bRec = asB40(() => String(recordDecisionForRowV20_1_(0, { requestId: 'REQ-BOB', trainee: 'Syn Bob', skillId: 'SYN-A', skill: 'Synthetic SYN-A',
+      decision: 'Approve sign-off', decidedBy: UB35, rationale: B_BOB40 }))); },
+    second: () => { deeRow = find27('REQ-DEE').n; bSaid = bDraftsDee40(); } });
+  const B_BOB = 'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|' + B_BOB40 + '|P-SYN-B';
+  ok(UB35.toLowerCase() !== LEADER() && /^Recorded SD-.*Syn Bob/.test(bRec) && deeRow === 6 && bSaid === '',
+     'setup: B recorded REQ-BOB, the run\'s first record re-sorted the queue, REQ-DEE came to row 6 and B drafted it there');
+  ok(p.out.length === 3 && /^Recorded SD-.*Syn Amy/.test(p.out[1]) && p.out[2] === 'Row 8 is RECORDED, not OPEN. Nothing recorded.' &&
+     JSON.stringify(r21of34()) === JSON.stringify([B_BOB, A_AMY40]),
+     'the run records REQ-AMY under A and finds REQ-BOB, the other draft it read, already RECORDED under B on row 8: nothing more (before TR40 row 6 gave B\'s REQ-DEE draft, recorded under A)');
+  const dee = find27('REQ-DEE');
+  ok(dee.r[c27('RECORD STATUS')] === 'OPEN' && dee.r[c27('DECIDED BY')] === UB35 && dee.r[c27('Reason for the decision')] === B_DEE40,
+     'REQ-DEE, which the run never read, keeps B\'s draft, OPEN, for B to record');
+}
+{ // the read request changed before its record: nothing recorded for it, and the line says to run it again
+  const other = QUEUE_DECISIONS_V19.filter(d => d !== 'Approve sign-off')[0];
+  let p = pending40({ rows: ROWS27, prep: aDrafts40, second: () => { find27('REQ-BOB').r[c27('DECISION')] = other; } });
+  ok(p.out.length === 2 && p.out[1] === 'Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECISION changed after this run read the queue. Run this again.' &&
+     JSON.stringify(r21of34()) === JSON.stringify([A_AMY40]) && p.said.indexOf(p.out[1]) >= 0 &&
+     S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && l.detail === 'REQ-BOB | ' + p.out[1]),
+     'DECISION changed after the read: REQ-BOB is not recorded, the summary and 18 say why (before TR40 the changed decision was recorded)');
+  p = pending40({ rows: ROWS27, prep: aDrafts40,
+    second: () => { const b = find27('REQ-BOB'); b.r[c27('DECIDED BY')] = UB35; b.r[c27('Reason for the decision')] = 'Synthetic: B reason typed over'; } });
+  ok(p.out.length === 2 && p.out[1] === 'Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECIDED BY or reason changed after this run read the queue. Run this again.' &&
+     JSON.stringify(r21of34()) === JSON.stringify([A_AMY40]),
+     'DECIDED BY and reason typed over after the read: REQ-BOB is not recorded (before TR40 B\'s reason was recorded under A)');
+}
+{ // no REQUEST ID at the read (production has none): the row number, only while it names the same trainee and skill.
+  // The same race: B records Syn Bob with a RECORD tick, the run's first record re-sorts, B drafts Syn Dee on row 6.
+  let deeRow = 0, bSaid = 'not run';
+  const p = pending40({ rows: ROWS40.map(r => [r[0], r[1], '']),
+    prep: () => { noIdDraft35('Syn Amy', LEADER(), 'Synthetic: A reason for Amy')(); noIdDraft35('Syn Bob', UB35, B_BOB40)(); },
+    first: () => asB40(() => tick35(6)),
+    second: () => { deeRow = rowOf35('Syn Dee').n; bSaid = bDraftsDee40(); } });
+  const names21 = () => dataRows(TAB.SKILL_SIGNOFF).map(r => r[s27('TRAINEE')] + '|' + r[s27('Reason given')] + '|' + r[s27('DECIDED BY PERSON ID')]);
+  ok(deeRow === 6 && bSaid === '' && p.out.length === 3 && /^Recorded SD-.*Syn Bob/.test(p.out[0]) && /^Recorded SD-.*Syn Amy/.test(p.out[1]) &&
+     p.out[2] === 'Request (no REQUEST ID) (Syn Bob / Synthetic SYN-A) NOT recorded: it moved or changed after this run read the queue. Run this again.' &&
+     JSON.stringify(names21()) === JSON.stringify(['Syn Bob|' + B_BOB40 + '|P-SYN-B', 'Syn Amy|Synthetic: A reason for Amy|P-SYN-A']) &&
+     rowOf35('Syn Dee').r[c27('RECORD STATUS')] === 'OPEN' && rowOf35('Syn Dee').r[c27('DECIDED BY')] === UB35,
+     'no REQUEST ID, and B\'s draft on Syn Dee is now at the second row number: nothing recorded for it, Syn Dee stays OPEN with B\'s draft (before TR40 it was recorded under A)');
+}
+{ // control, no re-sort into a draft: every draft read is recorded, as before
+  const p = pending40({ rows: ROWS27, prep: aDrafts40 });
+  ok(p.out.length === 2 && JSON.stringify(r21of34()) === JSON.stringify([A_AMY40, A_BOB35]) && /^RECORD PENDING DECISIONS\n\nRecorded SD-/.test(p.said),
+     'control: two pending drafts, nothing else changes: both recorded under A, as before');
+}
+{ // whose identity (unchanged by TR40): the account running recordPending, with the typed DECIDED BY beside it
+  const p = pending40({ rows: ROWS27, prep: () => draft35('REQ-BOB', UB35, 'Synthetic: reason typed as B') });
+  const r21 = dataRows(TAB.SKILL_SIGNOFF);
+  ok(p.out.length === 1 && r21.length === 1 && r21[0][s27('DECIDED BY')] === 'Syn Leader Ay (typed: ' + UB35 + ')' &&
+     r21[0][s27('DECIDED BY PERSON ID')] === 'P-SYN-A',
+     'whose identity: a pending draft whose DECIDED BY names B is recorded under A, who ran recordPending, with B\'s typed name kept beside it (unchanged)');
+}
+
 F.done();
