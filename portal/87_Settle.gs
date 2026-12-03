@@ -194,7 +194,7 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
     throw new Error('That pair is no longer flagged. Reload Settle.');
   }
 
-  return {
+  var out = {
     trainee: person.name,
     tab: tab,
     source: src.title,
@@ -211,4 +211,9 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
       };
     })
   };
+  // PR6 (review RV3BI-N2): a name on two active rows - the two sides may be
+  // two people's. The caution goes with the pair; settling it is refused (K1).
+  var caution = k1CautionV1_(traineeK1V1_(person.name));
+  if (caution) { out.ambiguous = true; out.caution = caution; }
+  return out;
 }

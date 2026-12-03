@@ -465,6 +465,9 @@ function duplicateSubmissionsV1_() {
   traineesV1_().filter(function (t) { return !t.closed; }).forEach(function (t) {
     if (done[t.norm]) return;
     done[t.norm] = true;
+    // PR6 (review RV3BI-N2): for a name on two active rows, the item carries
+    // the K1 caution; the page shows it and offers no settle buttons.
+    var caution = k1CautionV1_(traineeK1V1_(t.name));
     PORTAL_SOURCES.forEach(function (src) {
       var list = markCurrentV1_(submissionsFromV1_(src, t.norm), !!src.groupBy, !!src.oncePerDay);
       var byKey = Object.create(null);
@@ -476,12 +479,14 @@ function duplicateSubmissionsV1_() {
       });
       Object.keys(byKey).forEach(function (k) {
         var pair = byKey[k];
-        out.push({
+        var item = {
           trainee: t.name, source: src.title, tab: src.tab, dupKey: k,
           group: pair[0].group || '', when: whenTextV1_(pair[0].when),
           why: dupWhyV1_(k),
           count: pair.length, rows: pair.map(function (s) { return s.row; })
-        });
+        };
+        if (caution) { item.ambiguous = true; item.caution = caution; }
+        out.push(item);
       });
     });
   });

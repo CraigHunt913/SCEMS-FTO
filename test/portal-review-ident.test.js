@@ -16,6 +16,9 @@
 //   L3    19 SKILL EVIDENCE LOG rows of a listed other spreadsheet are merged
 //         by response id + item + EVENT ID: every row of a combined response
 //         kept there is shown; only a row this book already has is left out.
+//   N2    a Settle item and its pair detail for a name on two active rows
+//         carry the K1 caution; the page shows "Two people, one name" and
+//         offers no settle buttons for it.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -460,6 +463,44 @@ section('L3  another spreadsheet\'s combined response: every row of it is in the
       'SKILL': 'IV access', 'SKILL ID': 'SK-1', 'SOURCE RESPONSE ID': 'STG-OB-REPS' })));
     ok(recordRows(rt, 'STG-OB-REPS').length === 2, 'two reps of one skill of one response in the other book: both shown');
   }
+}
+
+/* ================================================================== */
+section('N2  Settle for a name on two active rows: the caution, and no settle buttons');
+/* ================================================================== */
+{
+  const rt = world();
+  const CAUTION_RE = /active enrolments on 01 TRAINEE MASTER share this name/;
+  const inbox = val(call(rt, DIV, 'divisionInboxV1'), 'inbox');
+  const subs = inbox.duplicateSubs || [];
+  const ki = subs.findIndex(d => d.trainee === 'Kai Fern');
+  const ai = subs.findIndex(d => d.trainee === 'Alex Bramble');
+  const kai = subs[ki] || {}, alex = subs[ai] || {};
+  ok(ki >= 0 && kai.ambiguous === true && CAUTION_RE.test(kai.caution || ''),
+     'the Settle item for Kai Fern carries the caution (' + J(Object.keys(kai)) + ')');
+  ok(ai >= 0 && !('ambiguous' in alex) && !('caution' in alex), 'an item for a name on one active row is as before');
+  const det = call(rt, DIV, 'duplicatePairDetailV1', [kai.trainee, kai.tab, kai.dupKey]);
+  ok(det.ok && det.value.ambiguous === true && CAUTION_RE.test(det.value.caution || '') && det.value.sides.length === 2,
+     'and so does its pair detail' + (det.ok ? '' : ' (' + errOf(det) + ')'));
+  const detA = val(call(rt, DIV, 'duplicatePairDetailV1', [alex.trainee, alex.tab, alex.dupKey]), 'Alex pair');
+  ok(!('ambiguous' in detA) && !('caution' in detA), 'control: Alex Bramble\'s pair detail has no caution');
+
+  const boot = val(call(rt, DIV, 'refreshV1'), 'desk');
+  const p = bootPage(boot);
+  p.api.run('BOOT.data.duplicateSubs = ' + J(subs) + '; BOOT.data.inboxLoaded = true; S.divTab = "inbox"; render();');
+  ok(/two people, one name/.test(p.html()), 'the Settle picker marks the item "two people, one name"');
+  p.api.run('openSettle(' + ki + ')');
+  answer(p, rt, DIV, 'duplicatePairDetailV1');
+  const h = p.html();
+  ok(/data-k1="caution"/.test(h) && /Two people, one name/.test(h) && /Not offered/.test(h),
+     'the pair screen shows the caution and says settling is not offered');
+  ok(!/id="sbBoth"/.test(h) && !/id="sbKeep"/.test(h) && !/id="sbNot"/.test(h) && !/settleWhy/.test(h) &&
+     !/Mark this row as the one that stands/.test(h), 'and offers no reason box and no settle buttons');
+  p.api.run('S.screen="main";render();openSettle(' + ai + ')');
+  answer(p, rt, DIV, 'duplicatePairDetailV1');
+  const ha = p.html();
+  ok(!/data-k1="caution"/.test(ha) && /id="sbBoth"/.test(ha) && /settleWhy/.test(ha),
+     'control: Alex Bramble\'s pair still offers the reason box and the buttons');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

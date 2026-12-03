@@ -1773,7 +1773,7 @@ function housekeeping(d){
     h += picker('pick-sameday', subs.length+' to settle\u2026', subs.map(function(x,i){
       return { value: String(i),
                label: x.trainee + ' \u2014 ' + x.source + (x.group ? ' \u00b7 ' + x.group : '') +
-                      ' \u00b7 ' + x.when + ' (' + x.count + ')' };
+                      ' \u00b7 ' + x.when + ' (' + x.count + ')' + (x.ambiguous ? ' \u00b7 two people, one name' : '') };
     }), 'pickSettle');
   }
   if (dupes.length){
@@ -3182,6 +3182,10 @@ function paintSettle(){
   var hasLocal = (p.sides || []).some(function(s){ return Number(s.row) > 0; });
   var h = hero('Settle', p.trainee,
     esc(p.source)+(p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group) : ''))+back;
+  // Rule K1 (PR6, review RV3BI-N2): the two sides may be two people's. The
+  // caution, and no settle buttons: the server refuses a settlement anyway.
+  var k1 = p.ambiguous || meta.ambiguous;
+  if (k1) h += k1CautionHtml_(p.caution || meta.caution);
   h += '<div class="note n-info"><b>Both stay on file</b>'+esc(p.why)+
        '. Your call is who stands for the record — nothing is deleted.</div>';
 
@@ -3199,7 +3203,7 @@ function paintSettle(){
       h += '<div class="fld"><div class="l">'+esc(f.label)+'</div>'+
            '<div class="v">'+esc(f.value)+'</div></div>';
     });
-    if (canWrite() && local){
+    if (canWrite() && local && !k1){
       h += '<button class="btn '+(picked?'':'ghost')+'" style="margin-top:10px" '+
            'onclick="S.ctx.keepRow='+jsStr(String(s.row))+';render()">'+
            (picked ? 'This row stands' : 'Mark this row as the one that stands')+'</button>';
@@ -3209,6 +3213,12 @@ function paintSettle(){
 
   if (!canWrite()){
     h += '<div class="flag" style="--accent:var(--warn);margin-top:14px">'+readOnlyWhy_('settle from Field Training')+'</div>';
+    return paint(h);
+  }
+  if (k1){
+    h += '<div class="note n-warn" data-k1="settle" style="margin-top:14px"><b>Not offered</b>'+
+         'This name is on more than one active row of 01 TRAINEE MASTER, so this pair cannot be settled until '+
+         'the master is corrected. Nothing has been written.</div>';
     return paint(h);
   }
 

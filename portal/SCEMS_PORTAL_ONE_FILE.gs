@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build aa573fb8
+ * Build 43ecd026
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -6084,6 +6084,9 @@ function duplicateSubmissionsV1_() {
   traineesV1_().filter(function (t) { return !t.closed; }).forEach(function (t) {
     if (done[t.norm]) return;
     done[t.norm] = true;
+    // PR6 (review RV3BI-N2): for a name on two active rows, the item carries
+    // the K1 caution; the page shows it and offers no settle buttons.
+    var caution = k1CautionV1_(traineeK1V1_(t.name));
     PORTAL_SOURCES.forEach(function (src) {
       var list = markCurrentV1_(submissionsFromV1_(src, t.norm), !!src.groupBy, !!src.oncePerDay);
       var byKey = Object.create(null);
@@ -6095,12 +6098,14 @@ function duplicateSubmissionsV1_() {
       });
       Object.keys(byKey).forEach(function (k) {
         var pair = byKey[k];
-        out.push({
+        var item = {
           trainee: t.name, source: src.title, tab: src.tab, dupKey: k,
           group: pair[0].group || '', when: whenTextV1_(pair[0].when),
           why: dupWhyV1_(k),
           count: pair.length, rows: pair.map(function (s) { return s.row; })
-        });
+        };
+        if (caution) { item.ambiguous = true; item.caution = caution; }
+        out.push(item);
       });
     });
   });
@@ -7576,7 +7581,7 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
     throw new Error('That pair is no longer flagged. Reload Settle.');
   }
 
-  return {
+  var out = {
     trainee: person.name,
     tab: tab,
     source: src.title,
@@ -7593,6 +7598,11 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
       };
     })
   };
+  // PR6 (review RV3BI-N2): a name on two active rows - the two sides may be
+  // two people's. The caution goes with the pair; settling it is refused (K1).
+  var caution = k1CautionV1_(traineeK1V1_(person.name));
+  if (caution) { out.ambiguous = true; out.caution = caution; }
+  return out;
 }
 
 
@@ -16208,7 +16218,8 @@ var PORTAL_PAGE_HTML = [
   "      return { value: String(i),\n",
   "               label: x.trainee + ' \\u2014 ' + x.source + (x.group ? ' \\u00b7 ' + x.group ",
   ": '') +\n",
-  "                      ' \\u00b7 ' + x.when + ' (' + x.count + ')' };\n",
+  "                      ' \\u00b7 ' + x.when + ' (' + x.count + ')' + (x.ambiguous ? ' \\u00b7",
+  " two people, one name' : '') };\n",
   "    }), 'pickSettle');\n",
   "  }\n",
   "  if (dupes.length){\n",
@@ -17803,6 +17814,10 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero('Settle', p.trainee,\n",
   "    esc(p.source)+(p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group)",
   " : ''))+back;\n",
+  "  // Rule K1 (PR6, review RV3BI-N2): the two sides may be two people's. The\n",
+  "  // caution, and no settle buttons: the server refuses a settlement anyway.\n",
+  "  var k1 = p.ambiguous || meta.ambiguous;\n",
+  "  if (k1) h += k1CautionHtml_(p.caution || meta.caution);\n",
   "  h += '<div class=\"note n-info\"><b>Both stay on file</b>'+esc(p.why)+\n",
   "       '. Your call is who stands for the record — nothing is deleted.</div>';\n",
   "\n",
@@ -17820,7 +17835,7 @@ var PORTAL_PAGE_HTML = [
   "      h += '<div class=\"fld\"><div class=\"l\">'+esc(f.label)+'</div>'+\n",
   "           '<div class=\"v\">'+esc(f.value)+'</div></div>';\n",
   "    });\n",
-  "    if (canWrite() && local){\n",
+  "    if (canWrite() && local && !k1){\n",
   "      h += '<button class=\"btn '+(picked?'':'ghost')+'\" style=\"margin-top:10px\" '+\n",
   "           'onclick=\"S.ctx.keepRow='+jsStr(String(s.row))+';render()\">'+\n",
   "           (picked ? 'This row stands' : 'Mark this row as the one that stands')+'</button",
@@ -17832,6 +17847,14 @@ var PORTAL_PAGE_HTML = [
   "  if (!canWrite()){\n",
   "    h += '<div class=\"flag\" style=\"--accent:var(--warn);margin-top:14px\">'+readOnlyWhy_('s",
   "ettle from Field Training')+'</div>';\n",
+  "    return paint(h);\n",
+  "  }\n",
+  "  if (k1){\n",
+  "    h += '<div class=\"note n-warn\" data-k1=\"settle\" style=\"margin-top:14px\"><b>Not offered",
+  "</b>'+\n",
+  "         'This name is on more than one active row of 01 TRAINEE MASTER, so this pair cann",
+  "ot be settled until '+\n",
+  "         'the master is corrected. Nothing has been written.</div>';\n",
   "    return paint(h);\n",
   "  }\n",
   "\n",
@@ -18249,7 +18272,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'aa573fb8';
+var PORTAL_BUILD = '43ecd026';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
