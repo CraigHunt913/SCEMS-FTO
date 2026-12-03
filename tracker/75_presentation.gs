@@ -781,6 +781,12 @@ function evidenceSentenceV20_4_(counts, catalogEntry) {
  *  sentence. Reads the catalog for the thresholds. Writes one column. */
 function rewriteEvidenceSummariesV20_4() {
   if (!gateV20_2_('WORK QUEUE')) return;
+  // v20.8 (round 6 TR34): the queue is read and its rows written under the script lock.
+  return withScriptLockV20_1_('rewriteEvidenceSummaries', 30000, rewriteEvidenceSummariesLockedV20_8_);
+}
+
+/** v20.8 (round 6 TR34). The body of rewriteEvidenceSummariesV20_4, run under the script lock. */
+function rewriteEvidenceSummariesLockedV20_8_() {
   var t = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (!t.ok) return 'Queue not found.';
   var cSum = t.col['EVIDENCE SUMMARY'], cSkill = t.col['SKILL ID'], cTrainee = t.col['TRAINEE'];

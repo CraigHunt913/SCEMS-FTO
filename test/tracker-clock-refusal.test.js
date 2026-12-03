@@ -85,6 +85,11 @@ function world() {
   asClock();
 }
 const genuine = job => eval(job)({ triggerUid: uidOf(job), authMode: 'FULL' });
+// Round 6 TR38 (setup only): onOpen arms liveness and refreshes HOME only when the spreadsheet UI is there. Every
+// onOpen({}) in this file is someone opening the spreadsheet, which has the UI, except a web visitor's call through
+// google.script.run (asVisitor, as pinned28 does), which has none. The UI flag is restored afterwards.
+const onOpenAsCalled38 = onOpen;
+onOpen = function (e) { const ui = S.UI; if (S.ACTIVE !== VISITOR) S.UI = true; try { return onOpenAsCalled38(e); } finally { S.UI = ui; } };
 const h3 = () => String((S.SHEETS.HOME.g[2] || [])[7] || '');
 const setH3 = v => { (S.SHEETS.HOME.g[2] = S.SHEETS.HOME.g[2] || [])[7] = v; };
 const health = () => { const who = [S.ACTIVE, S.EFFECTIVE, S.UI]; asOwner(); const t = healthCheckV20_2(); [S.ACTIVE, S.EFFECTIVE, S.UI] = who; return t; };
@@ -371,14 +376,15 @@ ok(/^DELIVERY : TEST MODE.*LAST FORM RECEIVED : 12\/01 9:00 AM$/.test(h3()),
    'the next refusal after it does, keeping the last form time: ' + h3());
 onOpen({}); setH3('MARK2'); onOpen({});
 ok(h3() === 'MARK2', 'a second open within 10 minutes does not rewrite HOME');
-// onOpen is public, so a web visitor can call it: it writes the start row (once per build) and HOME H3, nothing else.
+// onOpen is public, so a web visitor can call it. Round 6 TR38 (declared change): with no spreadsheet UI it now writes
+// nothing at all (it wrote this build's start row, the HOME line and the liveness property).
 world();
 const snapOthers = () => JSON.stringify(Object.keys(S.SHEETS).filter(n => n !== TAB.LOG && n !== 'HOME').sort().map(n => [n, S.SHEETS[n].g]));
-const others0 = snapOthers();
+const others0 = snapOthers(), home0 = JSON.stringify(S.SHEETS.HOME.g);
 asVisitor(); onOpen({});
-ok(snapOthers() === others0 && LOG().length === 1 && curStarts().length === 1 && /^DELIVERY : TEST MODE/.test(h3()) &&
-   JSON.stringify(Object.keys(S.PROPS)) === '["SCEMS_LIVENESS_STARTED_BUILD"]' && S.SENT.length === 0,
-   'onOpen from a web visitor: only this build\'s start row, the HOME line and the liveness property change');
+ok(snapOthers() === others0 && LOG().length === 0 && curStarts().length === 0 && JSON.stringify(S.SHEETS.HOME.g) === home0 &&
+   JSON.stringify(Object.keys(S.PROPS)) === '[]' && S.SENT.length === 0,
+   'onOpen from a web visitor (no spreadsheet UI): nothing changes, no start row, no HOME line, no property (TR38)');
 ok(S.SENT.length === 0, 'none of this sends mail');
 
 // ---------------------------------------------------------------- //
@@ -585,13 +591,17 @@ const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0]
     if (h === 29) at29 = health();
     if (h === 31) { at31 = health(); homeStatusLineV20_8_(); }
   }
-  ok(otherStarts28().length >= 1 && curStarts().length === 1,
-     'pinned other build, ' + what + ': it writes its start row(s) (' + otherStarts28().length + '), and this build writes no new one (its window is not restarted)');
+  // Round 6 TR38 (declared change): a pinned build's onOpen through google.script.run has no UI and writes no start row.
+  ok((/onOpen/.test(what) ? otherStarts28().length === 0 : otherStarts28().length >= 1) && curStarts().length === 1,
+     'pinned other build, ' + what + ': it writes ' + (/onOpen/.test(what) ? 'no start row (TR38: no UI)' : 'its start row(s)') +
+     ' (' + otherStarts28().length + '), and this build writes no new one (its window is not restarted)');
   ok(!healthBlocker(at29, 'dailyChecks') && healthBlocker(at31, 'dailyChecks') && homeBlocker(),
      'pinned other build, ' + what + ': dailyChecks dead is reported at its window end (not at 29 h, at 31 h; health check and HOME)');
 });
 // The rows themselves: what the other build wrote after its start row decides.
-[['only a run by hand of the other build', 'dailyChecks | run by hand, not by its trigger (not counted for liveness) | build ' + OTHER28, false],
+// Round 6 TR37 (declared change): a run by hand of the other build now interrupts too (it was `false`): only a session
+// of the owner runs a job without its trigger, and from the script editor or the spreadsheet that runs the saved Code.gs.
+[['only a run by hand of the other build', 'dailyChecks | run by hand, not by its trigger (not counted for liveness) | build ' + OTHER28, true],
  ['a completion of the other build by its own trigger', 'dailyChecks | by its trigger | build ' + OTHER28, true]
 ].forEach(([what, row, interrupts]) => {
   world();
@@ -606,6 +616,50 @@ const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0]
      'another build\'s start row followed by ' + what + ': ' + (interrupts
        ? 'an interruption; this build starts a new window, no BLOCKER'
        : 'no interruption; no new start row, and dailyChecks (no completion in this build\'s 40 h window) is reported'));
+});
+SCEMS_BUILD = THIS_BUILD21;
+
+section('TR37 the RELEASE step-6 rollback: a later build that ran its jobs only by hand, or had them all refused');
+// ---------------------------------------------------------------- //
+// Round 6 (RV3BTR5-LIVE-1), probe-r6's shapes. This build is live 30 days; a later build is pasted at 14:00 and every
+// scheduled run under it is either refused ("matches no trigger of this project") or run by the owner's session (the
+// job runs; its row says "run by hand"); RELEASE step 6 rolls it back the next morning. Then 40 days of runs by their
+// triggers, with a health check twice a day (watch21). Before TR37 only a "by its trigger" row of the later build made
+// its start row an interruption, so in the run-by-hand case this build's old count went on and gave a false BLOCKER
+// for jobs that did run. In the refused case the jobs really did not run: the BLOCKER stays, as RELEASE.md says.
+/** This build live `xDays` (ends right after that day's runs, 07:00); the later build pasted 7 h later (14:00, its
+ *  onOpen and a health check); at the next 07:00 its runs fire `how`; rolled back `rbHours` after that 07:00. */
+function step6Rollback37(xDays, how, rbHours) {
+  world(); day21 = 0;
+  onOpen({}); CLOCK.forEach(j => genuine(j)); days21(xDays);
+  advance(7 * HOUR); SCEMS_BUILD = OTHER28; asOwner(); S.UI = true; onOpen({}); asClock(); health();
+  advance(17 * HOUR); day21++;
+  const due = ['dailyChecks'].concat(day21 % 7 === 0 ? CLOCK.slice(1, 5) : []);
+  due.forEach(j => { if (how === 'ownerSession') asOwner(); else asClock(); try { eval(j)({ triggerUid: 'uid-not-found-' + j, authMode: 'FULL' }); } catch (e) {} asClock(); });
+  const yRows = doneRows().filter(r => String(r[3]).indexOf('build ' + OTHER28) >= 0).map(r => String(r[3]).split(' | ').slice(0, 2).join(' | '));
+  advance(rbHours * HOUR); SCEMS_BUILD = THIS_BUILD21; asOwner(); S.UI = true; onOpen({}); asClock();
+  return { due, yRows };
+}
+const BYHAND37 = 'run by hand, not by its trigger (not counted for liveness)';
+[['Tuesday', 30, 2.5], ['Monday', 34, 3.5]].forEach(([day, xDays, rb]) => {
+  let w = step6Rollback37(xDays, 'ownerSession', rb);
+  ok(w.yRows.length === w.due.length && w.yRows.every(r => r.split(' | ')[1] === BYHAND37),
+     'setup (' + day + ', owner session): every run under the later build wrote only "' + BYHAND37 + '" (' + w.due.join(', ') + ')');
+  const t = health();
+  ok(curStarts().length === 2 && /\| first run of this Code\.gs since another build started/.test(newestStart21()) && blockerLines(t).length === 0 && !/^BLOCKER/.test(h3()),
+     day + ' rollback, the later build ran its jobs by hand: it was an interruption; this build starts a new window, no BLOCKER (before TR37: ' +
+     (day === 'Monday' ? 'dailyChecks and the four weekly jobs' : 'dailyChecks') + ' reported though they ran)');
+  const seen = Object.keys(watch21(40));
+  ok(seen.length === 0, day + ' rollback, run by hand: then 40 days of runs by their triggers, no BLOCKER at any check' + (seen.length ? ' (' + seen.join(', ') + ')' : ''));
+
+  w = step6Rollback37(xDays, 'refused', rb);
+  ok(w.yRows.length === 0 && curStarts().length === 1, 'setup (' + day + ', refused): the later build completed no job; this build writes no new start row');
+  const seen2 = watch21(40);
+  const want = (day === 'Monday' ? ['dailyChecks'].concat(CLOCK.slice(1, 5)) : ['dailyChecks']);
+  const keys = Object.keys(seen2).filter(k => !/^HOME:/.test(k)).sort();
+  ok(JSON.stringify(keys) === JSON.stringify(want.slice().sort()) && blockerLines(health()).length === 0 && !/^BLOCKER/.test(h3()),
+     day + ' rollback, every run under the later build refused: the jobs it did not run are reported (' + keys.join(', ') +
+     '), as RELEASE.md says, and none is left once this build\'s triggers have run them again: ' + JSON.stringify(seen2));
 });
 SCEMS_BUILD = THIS_BUILD21;
 
@@ -668,6 +722,100 @@ ok(JSON.stringify(S.SHEETS.HOME.g.map((r, i) => (r || []).map((v, k) => (i === 2
    'nothing else on HOME changed, and 18 SYSTEM LOG has only the one start row more');
 ok(/The HOME status line was rewritten from it \(that line only\)\. No trigger was changed\.$/.test(msg30),
    'its message says the HOME status line was rewritten, and still ends "No trigger was changed."');
+
+section('TR38 a web app left on another v20.8 version does not rewrite the HOME status line');
+// ---------------------------------------------------------------- //
+// Round 6 (RV3BTR5-LIVE-2), probe-homehide's shapes. Build Y ran 30 days by its triggers; this build is pasted on a
+// Wednesday at 14:00 and its dailyChecks never fires; the web app is left on Y (RELEASE step 4 not done), and a visitor
+// calls it every morning at 08:55, a few minutes before staff open the spreadsheet at 09:00 (one 10-minute window: the
+// HOME refresh key is shared). Before TR38, from the Monday (Y saw this build's Monday runs, took it as a rollback and
+// started a fresh window of its own) Y's onOpen, or a refused call to Y's dailyChecks, wrote HOME clean, and the 09:00
+// open skipped its refresh: HOME hid this build's dead dailyChecks on Monday and Tuesday.
+const DAYS38 = ['Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue'];
+/** Y live 30 days, this build pasted at 14:00 (opened), dailyChecks dead; for 13 days, each 08:55 the visitor `call`s
+ *  Y, then HOME is read (`before`), then staff open this build at 09:00 and HOME is read again (`after`). */
+function homehide38(call) {
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  advance(7 * HOUR); SCEMS_BUILD = THIS_BUILD21; onOpen({});
+  const seen = [];
+  for (let h = 1; h <= 13 * 24; h++) {
+    advance(HOUR);
+    const hod = (14 + h) % 24, day = DAYS38[Math.floor((14 + h) / 24) % 7];
+    if (day === 'Mon' && hod >= 5 && hod <= 8) genuine(['systemHeartbeat', 'weeklyRollup', 'weeklyRollup', 'traineeStatusCards'][hod - 5]);
+    if (hod === 9) {
+      pinned28(call);
+      const before = /^BLOCKER/.test(h3());
+      onOpen({});
+      seen.push(day + (before ? ' B' : ' -') + (/^BLOCKER/.test(h3()) ? 'B' : '-'));
+      if (day === 'Mon') genuine('supervisorDigest');
+    }
+  }
+  return seen;
+}
+[['onOpen', () => onOpen({})], ['a refused dailyChecks call', () => dailyChecks({ triggerUid: 'forged' })]].forEach(([what, call]) => {
+  const seen = homehide38(call);
+  // The window ended Thursday 20:00: from Friday every 09:00 open shows the BLOCKER, and from Saturday HOME is never
+  // clean, not even just before the open (on Friday before the open, nothing had refreshed HOME since Thursday 09:00).
+  ok(seen.length === 13 && seen.slice(1).every(x => /B$/.test(x)) && seen.slice(2).every(x => / BB$/.test(x)),
+     'web app left on Y, the visitor calls Y\'s ' + what + ' at 08:55: HOME shows this build\'s dead dailyChecks at every open from Friday ' +
+     'and is never clean from Saturday (before TR38 Monday and Tuesday were clean): ' + seen.join(', '));
+});
+{ // the guard leaves a fresh paste alone: this build pasted over Y, whose triggers ran; every run of this build refused
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = THIS_BUILD21; advance(7 * HOUR);
+  advance(17 * HOUR); refusedRun('dailyChecks'); advance(24 * HOUR); refusedRun('dailyChecks');
+  const at24 = homeBlocker();
+  advance(24 * HOUR); refusedRun('dailyChecks');
+  ok(!at24 && homeBlocker() && healthBlocker(health(), 'dailyChecks'),
+     'a fresh paste over a build that ran its triggers, every run refused: the refused run at T1 + 48 h still puts the BLOCKER on HOME (as in TR13)');
+}
+SCEMS_BUILD = THIS_BUILD21;
+
+section('TR39 the restart and the refusal de-dup act only on a row that reached 18 SYSTEM LOG');
+// ---------------------------------------------------------------- //
+// Round 6 (RV3BTR5-LIVE-3, LIVE-4). systemLog_ returns false when the row went to Logger instead (TR33). The restart
+// ignored it: it said the row was written, set the property and rewrote HOME. The clock-refusal de-dup set its
+// 10-minute key and returned true (so HOME was refreshed) though no row was written, and the next row that did reach
+// 18 then counted calls "within 10 minutes of the previous row", a row that does not exist.
+/** 18 SYSTEM LOG's row writes (5 columns) throw while `on()` is true. */
+const failingLog39 = on => {
+  const sh = S.SHEETS[TAB.LOG], gr = sh.getRange.bind(sh);
+  sh.getRange = function (r, c, nr, nc) { const a = gr(r, c, nr, nc); if (nc === 5 && on()) a.setValues = () => { throw new Error('synthetic write failure'); }; return a; };
+};
+{
+  sameBuildRepaste21();
+  onOpen({});
+  const before = h3();
+  let failing = true; failingLog39(() => failing);
+  const log0 = LOG().length, prop0 = S.PROPS.SCEMS_LIVENESS_STARTED_BUILD;
+  S.PROPS.SCEMS_LIVENESS_STARTED_BUILD = 'build 0000aaaa';            // as a rollback leaves it: another build's stamp
+  asOwner(); const msg = String(restartLivenessAfterRollbackV20_8()); asClock();
+  ok(msg === 'LIVENESS NOT RESTARTED : the row could not be written to ' + TAB.LOG + '. Nothing was changed.' &&
+     LOG().length === log0 && S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === 'build 0000aaaa' && h3() === before && /^BLOCKER/.test(before),
+     'the restart row cannot be written: it says so, sets no property and leaves the HOME BLOCKER (before TR39: "One INFO ... row was written", property set, HOME rewritten)');
+  failing = false; S.PROPS.SCEMS_LIVENESS_STARTED_BUILD = prop0;
+  asOwner(); const msg2 = String(restartLivenessAfterRollbackV20_8()); asClock();
+  ok(/^LIVENESS RESTARTED : /.test(msg2) && LOG().length === log0 + 1 && !/^BLOCKER/.test(h3()),
+     'control: once 18 SYSTEM LOG takes the row again, the restart writes it and clears HOME');
+}
+{
+  world();
+  let failing = true; failingLog39(() => failing);
+  setH3('MARK39   |   LAST FORM RECEIVED : 12/01 9:00 AM');
+  asVisitor(); dailyChecks({ triggerUid: 'f1' });                    // the row cannot be written
+  ok(refusalRows().length === 0 && h3() === 'MARK39   |   LAST FORM RECEIVED : 12/01 9:00 AM' &&
+     !('SCEMS_CLOCK_CALL_REFUSED_dailyChecks' in CACHE) && logClockCallRefusedV20_8_('weeklyRollup', 'synthetic') === false,
+     'a refused call whose row cannot be written: no 10-minute key, HOME not refreshed, and it returns false (before TR39: keyed, true)');
+  failing = false;                                                  // moments later (the cache is not cleared)
+  asVisitor(); dailyChecks({ triggerUid: 'f2' });
+  const rows = refusalRows();
+  ok(rows.length === 1 && /further refused calls to dailyChecks in the next 10 minutes are counted on the next row/.test(String(rows[0][3])) &&
+     !/came within 10 minutes of the previous row/.test(String(rows[0][3])) && 'SCEMS_CLOCK_CALL_REFUSED_dailyChecks' in CACHE,
+     'the next refused call, moments later with 18 writable again: its row is written, as a first row, and keyed (before TR39 it was only counted, after a row that does not exist)');
+  asClock();
+}
 
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');

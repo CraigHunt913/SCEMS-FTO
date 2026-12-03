@@ -244,7 +244,11 @@ function triggerEventVerdictV20_8_(handler, e) {
  *  scheduled run is the first sign that the new Code.gs is live, so the
  *  liveness clock starts there, not at the first HOME refresh. A refusal
  *  that writes its 18 SYSTEM LOG row also refreshes the HOME status line, so
- *  at most once per job every 10 minutes. */
+ *  at most once per job every 10 minutes.
+ *
+ *  v20.8 (round 6 TR38). Except when the triggers run another build
+ *  (triggersRunAnotherBuildV20_8_): a refused call to a web-app deployment
+ *  still pinned to this build then leaves the HOME status line alone. */
 function clockTriggerOnlyV20_8_(handler, e) {
   armLivenessStartV20_8_('a call to ' + handler);
   // Round 4 TR25: one read of the triggers decides and gives the reason.
@@ -261,9 +265,44 @@ function clockTriggerOnlyV20_8_(handler, e) {
   // TR13 (d): the line is computed from 18 SYSTEM LOG alone (liveness, the
   // stored delivery flag, the last form time it already shows), so a forged
   // call cannot put words on it; the 10-minute de-dup bounds the writes.
-  if (wrote) { try { homeStatusLineV20_8_(); } catch (eH) {} }
+  // Round 6 TR38: not when the triggers now run another build's Code.gs (this
+  // is a web-app deployment still pinned to this one); that build writes it.
+  if (wrote && !triggersRunAnotherBuildV20_8_(livenessBuildStampV20_8_())) { try { homeStatusLineV20_8_(); } catch (eH) {} }
   Logger.log(g.msg);
   return g.msg;
+}
+
+/** v20.8 (round 6 TR38). READ-ONLY. True when the newest "SCHEDULED JOB
+ *  COMPLETED <job> | by its trigger | <build>" row on 18 SYSTEM LOG is of
+ *  another build and build `stamp` has a start row older than that row: this
+ *  build was live before that build's code ran its triggers, and the triggers
+ *  run the latest saved Code.gs, so this execution is a web-app deployment
+ *  still pinned to this build (RELEASE step 4 not done). clockTriggerOnlyV20_8_
+ *  then leaves the HOME status line to the build the triggers run. False when
+ *  this build's own trigger row is the newest, when every start row of this
+ *  build is newer than the other build's row (a fresh paste whose runs are
+ *  refused still refreshes HOME), when there is no such row, or when 18
+ *  cannot be read. Reads from the bottom up, 500 rows at a time. */
+function triggersRunAnotherBuildV20_8_(stamp) {
+  try {
+    var sh = getSheetOrNullV20_1_(TAB.LOG);
+    var end = sh ? sh.getLastRow() : 0, other = false;
+    while (sh && end >= 5) {
+      var start = Math.max(5, end - 499);
+      var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
+      for (var i = rows.length - 1; i >= 0; i--) {
+        var ev = String(rows[i][2] || '').trim(), parts = String(rows[i][3] || '').split(' | ');
+        if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim() === SCHEDULED_JOB_BY_TRIGGER_V20_8) {
+          if (String(parts[2] || '').trim() === stamp) return false;
+          other = true;
+        } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
+          return true;
+        }
+      }
+      end = start - 1;
+    }
+  } catch (e) {}
+  return false;
 }
 
 /** The 18 SYSTEM LOG event (WARN) of a refused call to a scheduled job (TR1). */
@@ -292,7 +331,13 @@ function clockCallRefusalReasonV20_8_(handler, e) {
  *  row was written and how many refusals came after it. Those are counted,
  *  not written, and the next row gives the count. 93 ACCESS LOG still has one
  *  row per call. With no cache available it writes every time. Returns true
- *  when it wrote a row. Never throws. */
+ *  when it wrote a row. Never throws.
+ *  v20.8 (round 6 TR39). A row counts as written only when systemLog_ says
+ *  so (it returns false when the row went to Logger: no 18 SYSTEM LOG, or the
+ *  write failed). Only then is the 10-minute key set and true returned, as
+ *  logPortalPageProblemV20_8_ does since TR33; otherwise the next refused
+ *  call tries to write its row again, and clockTriggerOnlyV20_8_ does not
+ *  refresh HOME. */
 function logClockCallRefusedV20_8_(job, detail) {
   var cache = null, st = null, key = 'SCEMS_CLOCK_CALL_REFUSED_' + job, now = new Date().getTime();
   try {
@@ -306,15 +351,16 @@ function logClockCallRefusedV20_8_(job, detail) {
     return false;
   }
   var held = st ? Number(st.n) || 0 : 0;
+  var wrote = false;
   try {
-    systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
+    wrote = systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
       (held ? held + ' more refused call(s) to ' + job + ' came within 10 minutes of the previous row and were counted here, not written'
             : 'further refused calls to ' + job + ' in the next 10 minutes are counted on the next row, not written') +
       '; 93 ACCESS LOG has one row per call. The job did not run for this call. Whether its scheduled runs ' +
-      'complete is shown by the liveness check (HOME status line, health check).');
-  } catch (e3) {}
-  try { if (cache) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}
-  return true;
+      'complete is shown by the liveness check (HOME status line, health check).') === true;
+  } catch (e3) { wrote = false; }
+  try { if (cache && wrote) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}   // round 6 TR39
+  return wrote;
 }
 
 /* ---------------------------------------------------------------- *
@@ -338,6 +384,12 @@ var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
 /** Its DETAIL's second part when the job's own trigger fired it. Only those
  *  rows count for liveness; a run by hand says so and does not count. */
 var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
+/** v20.8 (round 6 TR37). How that second part starts when the job was run
+ *  without its trigger (scheduledJobDoneV20_8_): only a session of the owner
+ *  gets a job past clockTriggerOnlyV20_8_ that way (editorOnlyGateV20_8_; a
+ *  web visitor is refused before the job runs). Such a row never counts for
+ *  liveness. */
+var SCHEDULED_JOB_BY_HAND_V20_8 = 'run by hand, not by its trigger';
 /** Written once per build (TR13): one start row (rarely two; the earliest
  *  counts), at the first execution of a new Code.gs
  *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
@@ -427,7 +479,10 @@ function livenessWhenV20_8_(d) {
  *  finds the later build's start row newer than this build's (and, round 5
  *  TR28, a completion by its own trigger of that build after it), and writes
  *  a new start row ('first run of this Code.gs since another build started
- *  <when> ...'): this build's earlier rows no longer count. */
+ *  <when> ...'): this build's earlier rows no longer count.
+ *  v20.8 (round 6 TR38). onOpen calls it only on a real open, with the
+ *  spreadsheet UI; a google.script.run call to onOpen arms nothing. (TR37: a
+ *  run of the later build's job by hand counts like one by its trigger.) */
 function armLivenessStartV20_8_(source, recheck) {
   try {
     var stamp = livenessBuildStampV20_8_(), props = null;
@@ -472,19 +527,25 @@ function armLivenessStartV20_8_(source, recheck) {
  *  rewrites the HOME status line (homeStatusLineV20_8_: H3:J3 only, from the
  *  log as it now is), so a BLOCKER that line showed before the restart goes. A rollback from a later v20.8
  *  build to this one needs no such step: once the later build has completed a
- *  scheduled job by its own trigger, its start row marks it (TR28); before
- *  that, this build's window goes on, and a job that has not completed in it
- *  is still reported. */
+ *  scheduled job by its own trigger (TR28) or by hand (round 6 TR37), its
+ *  start row marks it; before that, this build's window goes on, and a job
+ *  that has not completed in it is still reported.
+ *  v20.8 (round 6 TR39): when the start row cannot be written (systemLog_
+ *  returns false: the write to 18 SYSTEM LOG failed), it says so ('LIVENESS
+ *  NOT RESTARTED : the row could not be written to 18 SYSTEM LOG. Nothing was
+ *  changed.'), and neither sets the property nor rewrites HOME. */
 function restartLivenessAfterRollbackV20_8() {
   var deny8 = editorOnlyV20_8_('restartLivenessAfterRollbackV20_8'); if (deny8) return deny8;
   var stamp = livenessBuildStampV20_8_(), msg;
   var sh = getSheetOrNullV20_1_(TAB.LOG);
   if (!sh) {
     msg = 'LIVENESS NOT RESTARTED : ' + TAB.LOG + ' was not found. Nothing was written.';
-  } else {
-    systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
+  } else if (systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
       ' (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. ' +
-      livenessWindowsTextV20_8_());
+      livenessWindowsTextV20_8_()) !== true) {
+    // v20.8 (round 6 TR39): the row went to Logger (the write to 18 failed): no property, no HOME rewrite.
+    msg = 'LIVENESS NOT RESTARTED : the row could not be written to ' + TAB.LOG + '. Nothing was changed.';
+  } else {
     try { PropertiesService.getScriptProperties().setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (eP) {}
     // v20.8 (round 5 TR30): an onOpen or a form submission of the re-pasted
     // code may already have put a BLOCKER on the HOME status line (H3:J3).
@@ -538,6 +599,18 @@ function livenessWindowsTextV20_8_() {
  *  and this build's window, and every completion in it, still counts. Once
  *  this build's window start is found, any other build's start row ends the
  *  scan, as before.
+ *  v20.8 (round 6 TR37). A "SCHEDULED JOB COMPLETED <job> | run by hand, not
+ *  by its trigger ... | <that build>" row after it makes it an interruption
+ *  too: a job runs without its trigger only in a session of the owner
+ *  (clockTriggerOnlyV20_8_ refuses a web visitor before the job runs), and
+ *  from the script editor or the spreadsheet that runs the saved Code.gs.
+ *  (The owner calling a job's name through a web-app deployment pinned to
+ *  another version would run that version; this build's window then restarts
+ *  early, which can only delay a BLOCKER, never raise one.) This covers
+ *  RELEASE step 6's rollback of a later build whose jobs wrote only such rows. A
+ *  later build whose runs were all refused wrote no completion row: its start
+ *  row still does not interrupt, and this build's count goes on (those jobs
+ *  really did not run).
  *  v20.8 (round 5 TR29). The window starts only at a start row of this build
  *  written after the latest interruption. When the scan ends at an
  *  interruption with no such row (startedAt null), the completions of this
@@ -581,6 +654,11 @@ function livenessScanV20_8_(sh, stamp) {
         if (!out.refusedByJob[head] && String(rows[i][3] || '').indexOf(CLOCK_CALL_REFUSED_TAG_V20_8 + CLOCK_CALL_NO_TRIGGER_V20_8) >= 0) {
           out.refusedByJob[head] = when;
         }
+        continue;
+      }
+      if (String(parts[1] || '').trim().indexOf(SCHEDULED_JOB_BY_HAND_V20_8) === 0 &&
+          String(parts[2] || '').trim() !== stamp) {                               // round 6 TR37
+        otherRan[String(parts[2] || '').trim()] = true;
         continue;
       }
       if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;
@@ -1589,8 +1667,13 @@ function onOpen(e) {
   // v20.8 (Phase 3b TR13): opening the spreadsheet is an execution of the new
   // build, so it arms liveness, and it refreshes the HOME status line (at
   // most once every 10 minutes) so whoever looks at HOME sees it current.
-  try { armLivenessStartV20_8_('the spreadsheet was opened'); } catch (eA) {}
-  try { homeRefreshOnOpenV20_8_(); } catch (eH) {}
+  // v20.8 (round 6 TR38): only when the spreadsheet UI is there, as on a real
+  // open. onOpen is public, so google.script.run can call it too, from a
+  // web-app deployment still pinned to another version (RELEASE step 4 not
+  // done); with no UI that call arms nothing and leaves HOME alone.
+  var opened8 = uiContextV20_8_();
+  if (opened8) { try { armLivenessStartV20_8_('the spreadsheet was opened'); } catch (eA) {} }
+  if (opened8) { try { homeRefreshOnOpenV20_8_(); } catch (eH) {} }
   try {
     var ui = SpreadsheetApp.getUi();
     ui.createMenu('SCEMS')

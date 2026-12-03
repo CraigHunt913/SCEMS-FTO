@@ -88,7 +88,10 @@ function fixPhantomsNowV20_1(confirmToken) {
   if (!list.length) return 'No phantoms to fix. The queue and the sign-off log agree.';
   // Reopen under the lock, then RELEASE it before recording: the recorder
   // takes its own lock per row, and the lock wrapper refuses to nest.
+  // v20.8 (round 6 TR34): the phantom rows are found again under the lock; the
+  // list above was read before it, and a re-sort since then moves rows.
   var reopened = withScriptLockV20_1_('fixPhantomsReopen', 60000, function () {
+    list = phantomRowsV20_1_();
     var t = queueTableV20_1_();
     var n = 0;
     list.forEach(function (p) {

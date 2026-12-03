@@ -1426,11 +1426,14 @@ function recordSkillDirectV20_1() {
   if (ui.alert('Confirm', confirmMsg, ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
 
   var qr = newIdV20_1_('QR');
-  appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [{
-    'TRAINEE': rec.name, 'SKILL': chosen.skill, 'SKILL ID': chosen.id,
-    'DECISION': 'Approve sign-off', 'DECIDED BY': decider, 'DECISION DATE': when,
-    'RATIONALE': rationale, 'RECORD STATUS': 'OPEN', 'REQUEST ID': qr
-  }], ['TRAINEE', 'SKILL', 'SKILL ID', 'RECORD STATUS', 'REQUEST ID']);
+  // v20.8 (round 6 TR34): the queue row is appended under the script lock.
+  withScriptLockV20_1_('recordSkillDirect', 30000, function () {
+    appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [{
+      'TRAINEE': rec.name, 'SKILL': chosen.skill, 'SKILL ID': chosen.id,
+      'DECISION': 'Approve sign-off', 'DECIDED BY': decider, 'DECISION DATE': when,
+      'RATIONALE': rationale, 'RECORD STATUS': 'OPEN', 'REQUEST ID': qr
+    }], ['TRAINEE', 'SKILL', 'SKILL ID', 'RECORD STATUS', 'REQUEST ID']);
+  });
 
   var t = queueTableV20_1_(), rowNum = 0;
   if (t.ok) {

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 64a576f4
+ * Build beb95caf
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -963,7 +963,11 @@ function triggerEventVerdictV20_8_(handler, e) {
  *  scheduled run is the first sign that the new Code.gs is live, so the
  *  liveness clock starts there, not at the first HOME refresh. A refusal
  *  that writes its 18 SYSTEM LOG row also refreshes the HOME status line, so
- *  at most once per job every 10 minutes. */
+ *  at most once per job every 10 minutes.
+ *
+ *  v20.8 (round 6 TR38). Except when the triggers run another build
+ *  (triggersRunAnotherBuildV20_8_): a refused call to a web-app deployment
+ *  still pinned to this build then leaves the HOME status line alone. */
 function clockTriggerOnlyV20_8_(handler, e) {
   armLivenessStartV20_8_('a call to ' + handler);
   // Round 4 TR25: one read of the triggers decides and gives the reason.
@@ -980,9 +984,44 @@ function clockTriggerOnlyV20_8_(handler, e) {
   // TR13 (d): the line is computed from 18 SYSTEM LOG alone (liveness, the
   // stored delivery flag, the last form time it already shows), so a forged
   // call cannot put words on it; the 10-minute de-dup bounds the writes.
-  if (wrote) { try { homeStatusLineV20_8_(); } catch (eH) {} }
+  // Round 6 TR38: not when the triggers now run another build's Code.gs (this
+  // is a web-app deployment still pinned to this one); that build writes it.
+  if (wrote && !triggersRunAnotherBuildV20_8_(livenessBuildStampV20_8_())) { try { homeStatusLineV20_8_(); } catch (eH) {} }
   Logger.log(g.msg);
   return g.msg;
+}
+
+/** v20.8 (round 6 TR38). READ-ONLY. True when the newest "SCHEDULED JOB
+ *  COMPLETED <job> | by its trigger | <build>" row on 18 SYSTEM LOG is of
+ *  another build and build `stamp` has a start row older than that row: this
+ *  build was live before that build's code ran its triggers, and the triggers
+ *  run the latest saved Code.gs, so this execution is a web-app deployment
+ *  still pinned to this build (RELEASE step 4 not done). clockTriggerOnlyV20_8_
+ *  then leaves the HOME status line to the build the triggers run. False when
+ *  this build's own trigger row is the newest, when every start row of this
+ *  build is newer than the other build's row (a fresh paste whose runs are
+ *  refused still refreshes HOME), when there is no such row, or when 18
+ *  cannot be read. Reads from the bottom up, 500 rows at a time. */
+function triggersRunAnotherBuildV20_8_(stamp) {
+  try {
+    var sh = getSheetOrNullV20_1_(TAB.LOG);
+    var end = sh ? sh.getLastRow() : 0, other = false;
+    while (sh && end >= 5) {
+      var start = Math.max(5, end - 499);
+      var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
+      for (var i = rows.length - 1; i >= 0; i--) {
+        var ev = String(rows[i][2] || '').trim(), parts = String(rows[i][3] || '').split(' | ');
+        if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim() === SCHEDULED_JOB_BY_TRIGGER_V20_8) {
+          if (String(parts[2] || '').trim() === stamp) return false;
+          other = true;
+        } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
+          return true;
+        }
+      }
+      end = start - 1;
+    }
+  } catch (e) {}
+  return false;
 }
 
 /** The 18 SYSTEM LOG event (WARN) of a refused call to a scheduled job (TR1). */
@@ -1011,7 +1050,13 @@ function clockCallRefusalReasonV20_8_(handler, e) {
  *  row was written and how many refusals came after it. Those are counted,
  *  not written, and the next row gives the count. 93 ACCESS LOG still has one
  *  row per call. With no cache available it writes every time. Returns true
- *  when it wrote a row. Never throws. */
+ *  when it wrote a row. Never throws.
+ *  v20.8 (round 6 TR39). A row counts as written only when systemLog_ says
+ *  so (it returns false when the row went to Logger: no 18 SYSTEM LOG, or the
+ *  write failed). Only then is the 10-minute key set and true returned, as
+ *  logPortalPageProblemV20_8_ does since TR33; otherwise the next refused
+ *  call tries to write its row again, and clockTriggerOnlyV20_8_ does not
+ *  refresh HOME. */
 function logClockCallRefusedV20_8_(job, detail) {
   var cache = null, st = null, key = 'SCEMS_CLOCK_CALL_REFUSED_' + job, now = new Date().getTime();
   try {
@@ -1025,15 +1070,16 @@ function logClockCallRefusedV20_8_(job, detail) {
     return false;
   }
   var held = st ? Number(st.n) || 0 : 0;
+  var wrote = false;
   try {
-    systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
+    wrote = systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
       (held ? held + ' more refused call(s) to ' + job + ' came within 10 minutes of the previous row and were counted here, not written'
             : 'further refused calls to ' + job + ' in the next 10 minutes are counted on the next row, not written') +
       '; 93 ACCESS LOG has one row per call. The job did not run for this call. Whether its scheduled runs ' +
-      'complete is shown by the liveness check (HOME status line, health check).');
-  } catch (e3) {}
-  try { if (cache) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}
-  return true;
+      'complete is shown by the liveness check (HOME status line, health check).') === true;
+  } catch (e3) { wrote = false; }
+  try { if (cache && wrote) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}   // round 6 TR39
+  return wrote;
 }
 
 /* ---------------------------------------------------------------- *
@@ -1057,6 +1103,12 @@ var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
 /** Its DETAIL's second part when the job's own trigger fired it. Only those
  *  rows count for liveness; a run by hand says so and does not count. */
 var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
+/** v20.8 (round 6 TR37). How that second part starts when the job was run
+ *  without its trigger (scheduledJobDoneV20_8_): only a session of the owner
+ *  gets a job past clockTriggerOnlyV20_8_ that way (editorOnlyGateV20_8_; a
+ *  web visitor is refused before the job runs). Such a row never counts for
+ *  liveness. */
+var SCHEDULED_JOB_BY_HAND_V20_8 = 'run by hand, not by its trigger';
 /** Written once per build (TR13): one start row (rarely two; the earliest
  *  counts), at the first execution of a new Code.gs
  *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
@@ -1146,7 +1198,10 @@ function livenessWhenV20_8_(d) {
  *  finds the later build's start row newer than this build's (and, round 5
  *  TR28, a completion by its own trigger of that build after it), and writes
  *  a new start row ('first run of this Code.gs since another build started
- *  <when> ...'): this build's earlier rows no longer count. */
+ *  <when> ...'): this build's earlier rows no longer count.
+ *  v20.8 (round 6 TR38). onOpen calls it only on a real open, with the
+ *  spreadsheet UI; a google.script.run call to onOpen arms nothing. (TR37: a
+ *  run of the later build's job by hand counts like one by its trigger.) */
 function armLivenessStartV20_8_(source, recheck) {
   try {
     var stamp = livenessBuildStampV20_8_(), props = null;
@@ -1191,19 +1246,25 @@ function armLivenessStartV20_8_(source, recheck) {
  *  rewrites the HOME status line (homeStatusLineV20_8_: H3:J3 only, from the
  *  log as it now is), so a BLOCKER that line showed before the restart goes. A rollback from a later v20.8
  *  build to this one needs no such step: once the later build has completed a
- *  scheduled job by its own trigger, its start row marks it (TR28); before
- *  that, this build's window goes on, and a job that has not completed in it
- *  is still reported. */
+ *  scheduled job by its own trigger (TR28) or by hand (round 6 TR37), its
+ *  start row marks it; before that, this build's window goes on, and a job
+ *  that has not completed in it is still reported.
+ *  v20.8 (round 6 TR39): when the start row cannot be written (systemLog_
+ *  returns false: the write to 18 SYSTEM LOG failed), it says so ('LIVENESS
+ *  NOT RESTARTED : the row could not be written to 18 SYSTEM LOG. Nothing was
+ *  changed.'), and neither sets the property nor rewrites HOME. */
 function restartLivenessAfterRollbackV20_8() {
   var deny8 = editorOnlyV20_8_('restartLivenessAfterRollbackV20_8'); if (deny8) return deny8;
   var stamp = livenessBuildStampV20_8_(), msg;
   var sh = getSheetOrNullV20_1_(TAB.LOG);
   if (!sh) {
     msg = 'LIVENESS NOT RESTARTED : ' + TAB.LOG + ' was not found. Nothing was written.';
-  } else {
-    systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
+  } else if (systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
       ' (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. ' +
-      livenessWindowsTextV20_8_());
+      livenessWindowsTextV20_8_()) !== true) {
+    // v20.8 (round 6 TR39): the row went to Logger (the write to 18 failed): no property, no HOME rewrite.
+    msg = 'LIVENESS NOT RESTARTED : the row could not be written to ' + TAB.LOG + '. Nothing was changed.';
+  } else {
     try { PropertiesService.getScriptProperties().setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (eP) {}
     // v20.8 (round 5 TR30): an onOpen or a form submission of the re-pasted
     // code may already have put a BLOCKER on the HOME status line (H3:J3).
@@ -1257,6 +1318,18 @@ function livenessWindowsTextV20_8_() {
  *  and this build's window, and every completion in it, still counts. Once
  *  this build's window start is found, any other build's start row ends the
  *  scan, as before.
+ *  v20.8 (round 6 TR37). A "SCHEDULED JOB COMPLETED <job> | run by hand, not
+ *  by its trigger ... | <that build>" row after it makes it an interruption
+ *  too: a job runs without its trigger only in a session of the owner
+ *  (clockTriggerOnlyV20_8_ refuses a web visitor before the job runs), and
+ *  from the script editor or the spreadsheet that runs the saved Code.gs.
+ *  (The owner calling a job's name through a web-app deployment pinned to
+ *  another version would run that version; this build's window then restarts
+ *  early, which can only delay a BLOCKER, never raise one.) This covers
+ *  RELEASE step 6's rollback of a later build whose jobs wrote only such rows. A
+ *  later build whose runs were all refused wrote no completion row: its start
+ *  row still does not interrupt, and this build's count goes on (those jobs
+ *  really did not run).
  *  v20.8 (round 5 TR29). The window starts only at a start row of this build
  *  written after the latest interruption. When the scan ends at an
  *  interruption with no such row (startedAt null), the completions of this
@@ -1300,6 +1373,11 @@ function livenessScanV20_8_(sh, stamp) {
         if (!out.refusedByJob[head] && String(rows[i][3] || '').indexOf(CLOCK_CALL_REFUSED_TAG_V20_8 + CLOCK_CALL_NO_TRIGGER_V20_8) >= 0) {
           out.refusedByJob[head] = when;
         }
+        continue;
+      }
+      if (String(parts[1] || '').trim().indexOf(SCHEDULED_JOB_BY_HAND_V20_8) === 0 &&
+          String(parts[2] || '').trim() !== stamp) {                               // round 6 TR37
+        otherRan[String(parts[2] || '').trim()] = true;
         continue;
       }
       if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;
@@ -2308,8 +2386,13 @@ function onOpen(e) {
   // v20.8 (Phase 3b TR13): opening the spreadsheet is an execution of the new
   // build, so it arms liveness, and it refreshes the HOME status line (at
   // most once every 10 minutes) so whoever looks at HOME sees it current.
-  try { armLivenessStartV20_8_('the spreadsheet was opened'); } catch (eA) {}
-  try { homeRefreshOnOpenV20_8_(); } catch (eH) {}
+  // v20.8 (round 6 TR38): only when the spreadsheet UI is there, as on a real
+  // open. onOpen is public, so google.script.run can call it too, from a
+  // web-app deployment still pinned to another version (RELEASE step 4 not
+  // done); with no UI that call arms nothing and leaves HOME alone.
+  var opened8 = uiContextV20_8_();
+  if (opened8) { try { armLivenessStartV20_8_('the spreadsheet was opened'); } catch (eA) {} }
+  if (opened8) { try { homeRefreshOnOpenV20_8_(); } catch (eH) {} }
   try {
     var ui = SpreadsheetApp.getUi();
     ui.createMenu('SCEMS')
@@ -6859,7 +6942,8 @@ function sortQueueByTraineeV20_(sheet) {
 /** Computes the checks and writes the flags onto the queue. */
 function runSkillAuditV20() {
   var deny8 = editorOnlyV20_8_('runSkillAuditV20'); if (deny8) return deny8;
-  return runSkillAuditV20_();
+  // v20.8 (round 6 TR34): it writes REVIEW on the queue rows it read; under the script lock.
+  return withScriptLockV20_1_('runSkillAuditV20', 30000, function () { return runSkillAuditV20_(); });
 }
 
 /** v20.8 (TRK-SEC): the work itself. runSkillAuditV20() above is the editor/menu
@@ -9010,11 +9094,14 @@ function recordSkillDirectV20_1() {
   if (ui.alert('Confirm', confirmMsg, ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
 
   var qr = newIdV20_1_('QR');
-  appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [{
-    'TRAINEE': rec.name, 'SKILL': chosen.skill, 'SKILL ID': chosen.id,
-    'DECISION': 'Approve sign-off', 'DECIDED BY': decider, 'DECISION DATE': when,
-    'RATIONALE': rationale, 'RECORD STATUS': 'OPEN', 'REQUEST ID': qr
-  }], ['TRAINEE', 'SKILL', 'SKILL ID', 'RECORD STATUS', 'REQUEST ID']);
+  // v20.8 (round 6 TR34): the queue row is appended under the script lock.
+  withScriptLockV20_1_('recordSkillDirect', 30000, function () {
+    appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [{
+      'TRAINEE': rec.name, 'SKILL': chosen.skill, 'SKILL ID': chosen.id,
+      'DECISION': 'Approve sign-off', 'DECIDED BY': decider, 'DECISION DATE': when,
+      'RATIONALE': rationale, 'RECORD STATUS': 'OPEN', 'REQUEST ID': qr
+    }], ['TRAINEE', 'SKILL', 'SKILL ID', 'RECORD STATUS', 'REQUEST ID']);
+  });
 
   var t = queueTableV20_1_(), rowNum = 0;
   if (t.ok) {
@@ -9344,6 +9431,19 @@ function ensureQueueRequestIdsV20_1_() {
   return added;
 }
 
+/** v20.8 (round 6 TR34). ensureQueueRequestIdsV20_1_ under the script lock,
+ *  for callers that do not hold it: it writes to the rows of the queue it
+ *  reads, so no re-sort may run in between. The lock is taken only when a row
+ *  with a trainee has no REQUEST ID; otherwise nothing is written. */
+function ensureQueueRequestIdsLockedV20_8_() {
+  var t = queueTableV20_1_();
+  if (!t.ok || t.col['REQUEST ID'] === undefined) return 0;
+  var blank = t.rows.some(function (r) {
+    return String(r[t.col['TRAINEE']] || '').trim() && !String(r[t.col['REQUEST ID']] || '').trim();
+  });
+  return blank ? withScriptLockV20_1_('queueRequestIds', 30000, ensureQueueRequestIdsV20_1_) : 0;
+}
+
 /** Re-resolves a queue row from its REQUEST ID. Row numbers are NOT stable
  *  across a call to recordDecisionForRowV20_1_: that rebuilds the matrix,
  *  which calls refreshSkillValidationQueueV19_, which re-sorts the queue by
@@ -9365,9 +9465,11 @@ function queueRowByRequestIdV20_1_(requestId) {
  *  header name rather than by fixed column number, so a column insert refuses
  *  instead of silently writing into the wrong cells. Rationale is sanitized:
  *  it is free text that recordDecisionForRowV20_1_ later reads back into the
- *  permanent sign-off record. */
-function writeQueueDecisionV20_1_(row, decision, decider, decisionDate, rationale) {
-  var t = queueTableV20_1_();
+ *  permanent sign-off record. v20.8 (round 6 TR34): `table` is optional, the
+ *  queue table the caller has just read under the script lock; without it the
+ *  queue is read here, as before. */
+function writeQueueDecisionV20_1_(row, decision, decider, decisionDate, rationale, table) {
+  var t = table || queueTableV20_1_();
   if (!t.ok) throw new Error('Queue not found; nothing written to row ' + row + '.');
   var need = ['DECISION', 'DECIDED BY', 'DECISION DATE', 'RATIONALE'];
   var idx = need.map(function (h) { return t.col[h]; });
@@ -9415,29 +9517,59 @@ function queueRequestRowV20_8_(t, expect) {
   return { row: t.firstDataRow + hits[0], r: r };
 }
 
-/** v20.8 (round 4 TR24, round 5 TR27). The guided queue loops
+/** v20.8 (round 6 TR36). The refusal when a REQUEST ID is on more than one
+ *  row of a queue table just read (a hand copy; production has none):
+ *  'REQUEST ID <id> is on two rows of 20 SKILL VALIDATION QUEUE (rows 6, 7);
+ *  nothing recorded. Fix the duplicate there first.' '' when it is on one row
+ *  or none. queueRequestRowV20_8_ finds no row for such an ID, so nothing is
+ *  written to either row. READ-ONLY. */
+function queueRequestDuplicateV20_8_(t, id) {
+  var want = String(id || '').trim();
+  if (!want || !t || !t.ok || t.col['REQUEST ID'] === undefined) return '';
+  var rows = [];
+  for (var i = 0; i < t.rows.length; i++) {
+    if (String(t.rows[i][t.col['REQUEST ID']] || '').trim() === want) rows.push(t.firstDataRow + i);
+  }
+  if (rows.length < 2) return '';
+  return 'REQUEST ID ' + want + ' is on ' + (['two', 'three', 'four'][rows.length - 2] || String(rows.length)) +
+    ' rows of ' + TAB.SKILL_VALIDATION + ' (rows ' + rows.join(', ') + '); nothing recorded. Fix the duplicate there first.';
+}
+
+/** v20.8 (round 4 TR24, round 5 TR27, round 6 TR34). The guided queue loops
  *  (workMyQueueV20_1, approveTraineeOnViewV20_1) write a decision only to the
  *  request the decider answered, and only while it still waits for one. Under
- *  the script lock, so no other writer (the single writer
- *  recordDecisionForRowV20_1_, a matrix rebuild) can change or re-sort the
- *  queue in between, it reads the queue, finds the request's row by REQUEST ID
- *  (queueRequestRowV20_8_), and writes the four decision cells
- *  (writeQueueDecisionV20_1_) there only when RECORD STATUS is OPEN and
- *  DECISION is blank. Returns '' when it wrote them; else the reason, and then
- *  nothing was written: QUEUE_REQUEST_MOVED_V20_8 when the request is not
- *  found, or no longer names the same trainee and skill;
- *  QUEUE_DECIDED_ELSEWHERE_V20_8 when it is no longer OPEN or already has a
- *  decision. */
+ *  the script lock it reads the queue once, finds the request's row by REQUEST
+ *  ID (queueRequestRowV20_8_), and writes the four decision cells there
+ *  (writeQueueDecisionV20_1_, from that same read) only when RECORD STATUS is
+ *  OPEN and DECISION is blank. Every writer that sorts or rewrites the queue's
+ *  rows holds this lock too (round 6 TR34: the matrix rebuild from the menu,
+ *  the editor and the runners included), so none can run in between. As a
+ *  last check, the row is read again just before the cells are written: if it
+ *  no longer holds this REQUEST ID, trainee and skill, or is no longer OPEN
+ *  with a blank DECISION, nothing is written. Returns '' when it wrote them;
+ *  else the reason, and then nothing was written: QUEUE_REQUEST_MOVED_V20_8
+ *  when the request is not found, or no longer names the same trainee and
+ *  skill; QUEUE_DECIDED_ELSEWHERE_V20_8 when it is no longer OPEN or already
+ *  has a decision; and (round 6 TR36) queueRequestDuplicateV20_8_'s text when
+ *  its REQUEST ID is on more than one row. */
 function writeQueueDecisionIfOpenV20_8_(expect, decision, decider, decisionDate, rationale) {
   return withScriptLockV20_1_('queueDecisionDraft', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) throw new Error('Queue not found; nothing written for request ' + (expect && expect.requestId) + '.');
     var hit = queueRequestRowV20_8_(t, expect);
-    if (!hit) return QUEUE_REQUEST_MOVED_V20_8;
-    var status = t.col['RECORD STATUS'] !== undefined ? String(hit.r[t.col['RECORD STATUS']] || '').trim() : '';
-    var drafted = t.col['DECISION'] !== undefined ? String(hit.r[t.col['DECISION']] || '').trim() : '';
-    if (status !== 'OPEN' || drafted) return QUEUE_DECIDED_ELSEWHERE_V20_8;
-    writeQueueDecisionV20_1_(hit.row, decision, decider, decisionDate, rationale);
+    // round 6 TR36: a REQUEST ID on two rows is named as a duplicate, not as moved
+    if (!hit) return queueRequestDuplicateV20_8_(t, expect && expect.requestId) || QUEUE_REQUEST_MOVED_V20_8;
+    var open = function (r) {
+      var status = t.col['RECORD STATUS'] !== undefined ? String(r[t.col['RECORD STATUS']] || '').trim() : '';
+      var drafted = t.col['DECISION'] !== undefined ? String(r[t.col['DECISION']] || '').trim() : '';
+      return status === 'OPEN' && !drafted;
+    };
+    if (!open(hit.r)) return QUEUE_DECIDED_ELSEWHERE_V20_8;
+    // round 6 TR34: the row once more, just before the writes
+    var now = t.sheet.getRange(hit.row, 1, 1, Math.max(t.headers.length, 1)).getValues()[0];
+    if (!queueRequestRowV20_8_({ ok: true, col: t.col, rows: [now], firstDataRow: hit.row }, expect)) return QUEUE_REQUEST_MOVED_V20_8;
+    if (!open(now)) return QUEUE_DECIDED_ELSEWHERE_V20_8;
+    writeQueueDecisionV20_1_(hit.row, decision, decider, decisionDate, rationale, t);
     return '';
   });
 }
@@ -9606,7 +9738,9 @@ function onSheetEdit(e) {
       }
       if (col === QUEUE_RECORD_COL_V20_1 && String(e.value) === 'TRUE') {
         e.range.setValue(false);
-        var result = recordDecisionForRowV20_1_(row);
+        // v20.8 (round 6 TR35): the request as ticked, read now, before the script lock. The single writer finds
+        // it again by its REQUEST ID under the lock and records nothing if it changed in between.
+        var result = recordDecisionForRowV20_1_(row, queueTickedRequestV20_8_(row));
         try { ss().toast(result.slice(0, 190), 'SCEMS', 8); } catch (t2) {}
         return;
       }
@@ -9755,20 +9889,55 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  re-sorted the queue. When the request is not found, no longer names the
  *  same trainee and skill, or its DECISION is not the one the decider chose,
  *  nothing is recorded and the reason is returned (and logged as SKILL
- *  DECISION BLOCKED). Callers without `expect` (the RECORD checkbox,
- *  recordPending, the stranded migration, a witnessed skill) are unchanged. */
+ *  DECISION BLOCKED). Callers without `expect` (recordPending, the
+ *  stranded migration, a witnessed skill) are unchanged.
+ *
+ *  v20.8 (round 6 TR34): the guided loops also pass `decidedBy` and
+ *  `rationale`, the DECIDED BY and reason their draft wrote. When given, the
+ *  row's DECIDED BY and reason must still be exactly those, so the single
+ *  writer records only this session's own draft, never a draft another
+ *  decider (or a hand edit) put on the row in between.
+ *
+ *  v20.8 (round 6 TR35): the RECORD checkbox passes the request as it was
+ *  ticked (queueTickedRequestV20_8_, `via` 'tick'): its REQUEST ID, trainee,
+ *  SKILL ID, SKILL, DECISION, DECIDED BY and reason, read when the edit event
+ *  is handled. It is found again by REQUEST ID as above, and nothing is
+ *  recorded when it is gone or names another trainee or skill, or when its
+ *  DECISION, DECIDED BY or reason changed after the tick. A ticked row with no
+ *  REQUEST ID (a new row before a guided loop or a record gives it one) is
+ *  still found by the ticked row number, as before, but only while that row
+ *  names the trainee, SKILL ID and SKILL that were ticked
+ *  (queueTickedRowV20_8_).
+ *
+ *  v20.8 (round 6 TR36): a REQUEST ID found on more than one row is refused
+ *  with its own text (queueRequestDuplicateV20_8_), not as moved or changed. */
 function recordDecisionForRowV20_1_(row, expect) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) return 'Queue not found.';
     if (expect) {
-      var hit = queueRequestRowV20_8_(t, expect);
-      var why = !hit ? QUEUE_REQUEST_MOVED_V20_8.replace(/ Nothing was written for this row\.$/, '')
+      var tick8 = expect.via === 'tick';
+      var hit = tick8 && !String(expect.requestId || '').trim() ? queueTickedRowV20_8_(t, row, expect)
+        : queueRequestRowV20_8_(t, expect);
+      // round 6 TR36: a REQUEST ID on two rows has its own refusal
+      var dup8 = hit ? '' : queueRequestDuplicateV20_8_(t, expect.requestId);
+      if (dup8) {
+        systemLog_('WARN', 'SKILL DECISION BLOCKED', String(expect.requestId || '').trim() + ' | ' + dup8);
+        return dup8;
+      }
+      // round 6 TR36: the sentence's own period goes too, so the refusal ends with one
+      var why = !hit ? (tick8 ? 'it is gone or changed since you ticked RECORD'
+          : QUEUE_REQUEST_MOVED_V20_8.replace(/\. Nothing was written for this row\.$/, ''))
         : (t.col['DECISION'] === undefined || String(hit.r[t.col['DECISION']] || '').trim() !== String(expect.decision || ''))
-          ? 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose' : '';
+          ? (tick8 ? 'its DECISION changed after you ticked RECORD'
+            : 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose')
+          : !queueDraftIsTheSessionsV20_8_(t, hit.r, expect)
+            ? (tick8 ? 'its DECIDED BY or reason changed after you ticked RECORD'
+              : 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft') : '';
       if (why) {
         var gone = 'Request ' + (String(expect.requestId || '').trim() || '(no REQUEST ID)') + ' (' +
-          expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.';
+          expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.' +
+          (tick8 ? ' Check the row, then tick RECORD again.' : '');
         systemLog_('WARN', 'SKILL DECISION BLOCKED', String(expect.requestId || '') + ' | ' + gone);
         return gone;
       }
@@ -9894,6 +10063,47 @@ function recordDecisionForRowV20_1_(row, expect) {
     }
     return 'Recorded ' + decisionId + ' : ' + trainee + ' / ' + skill + ' / ' + decision + '.';
   });
+}
+
+/** v20.8 (round 6 TR35). The request on queue row `row` as a RECORD tick
+ *  sees it, read when the edit event is handled, before the script lock, as
+ *  the `expect` of recordDecisionForRowV20_1_: { via: 'tick', requestId,
+ *  trainee, skillId, skill (the first 40 characters, as queueRequestRowV20_8_
+ *  compares it), decision, decidedBy, rationale }. Blank values when the queue
+ *  or the row cannot be read (the single writer then reports that). READ-ONLY. */
+function queueTickedRequestV20_8_(row) {
+  var t = queueTableV20_1_();
+  var r = (t.ok && t.rows[row - t.firstDataRow]) || [];
+  var cell = function (h) { var v = t.ok && t.col[h] !== undefined ? r[t.col[h]] : ''; return v == null ? '' : v; };
+  return { via: 'tick', requestId: String(cell('REQUEST ID')).trim(), trainee: cleanNameV20_1_(cell('TRAINEE')),
+           skillId: String(cell('SKILL ID')).trim(), skill: String(cell('SKILL')).slice(0, 40),
+           decision: String(cell('DECISION')).trim(), decidedBy: cell('DECIDED BY'), rationale: cell('RATIONALE') };
+}
+
+/** v20.8 (round 6 TR35). For a RECORD tick on a row with no REQUEST ID: the
+ *  ticked row of a queue table just read under the lock, as { row, r }, only
+ *  while it still names the ticked trainee (normalised), SKILL ID and SKILL
+ *  (the first 40 characters); otherwise null. */
+function queueTickedRowV20_8_(t, row, expect) {
+  var r = t.rows[row - t.firstDataRow] || [];
+  var cell = function (h) { return t.col[h] === undefined || r[t.col[h]] == null ? '' : r[t.col[h]]; };
+  if (normalizeNameV20_1_(cleanNameV20_1_(cell('TRAINEE'))) !== normalizeNameV20_1_(expect.trainee)) return null;
+  if (String(cell('SKILL ID')).trim() !== String(expect.skillId || '').trim()) return null;
+  if (t.col['SKILL'] !== undefined && String(cell('SKILL')).slice(0, 40) !== String(expect.skill || '')) return null;
+  return { row: row, r: r };
+}
+
+/** v20.8 (round 6 TR34). True unless `expect` names the DECIDED BY or the
+ *  reason a guided session's draft wrote (expect.decidedBy, expect.rationale)
+ *  and the queue row `r` (of table `t`) no longer holds exactly that. The
+ *  apostrophe sanitizeCellV20_1_ puts before a leading = + - @ is not part of
+ *  the value Sheets keeps, so it is ignored on both sides. */
+function queueDraftIsTheSessionsV20_8_(t, r, expect) {
+  var text = function (v) { return String(v == null ? '' : v).replace(/^'(?=[=+\-@\t\r])/, '').trim(); };
+  var cell = function (h) { return t.col[h] === undefined ? '' : text(r[t.col[h]]); };
+  if (expect.decidedBy !== undefined && cell('DECIDED BY') !== text(expect.decidedBy)) return false;
+  if (expect.rationale !== undefined && cell('RATIONALE') !== text(expect.rationale)) return false;
+  return true;
 }
 
 function statusForDecisionV20_1_(decision) {
@@ -10080,7 +10290,9 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     return 'Not run. Call applyStrandedDecisionsV20_1("RECORD STRANDED") after reviewing the preview.';
   }
   var includeClosed = includeClosedToken === 'INCLUDE CLOSED';
-  ensureQueueRequestIdsV20_1_();
+  // v20.8 (round 6 TR34): every write to the queue's rows here holds the script
+  // lock (the single writer takes its own for each row it records).
+  ensureQueueRequestIdsLockedV20_8_();
   var t = queueTableV20_1_();
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
   var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
@@ -10112,9 +10324,19 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     }
     var sh = t.sheet;
     var rat = t.col['RATIONALE'] + 1;
-    var current = String(sh.getRange(row, rat).getValue() || '');
-    if (current.indexOf('[migrated v20.1]') < 0) {
-      sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
+    var rid = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '';
+    var tagged = withScriptLockV20_1_('strandedTag', 30000, function () {
+      // round 6 TR34: the row still holds the request read above, or it is left alone
+      if (rid && String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() !== rid) return false;
+      var current = String(sh.getRange(row, rat).getValue() || '');
+      if (current.indexOf('[migrated v20.1]') < 0) {
+        sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
+      }
+      return true;
+    });
+    if (!tagged) {
+      skipped.push('row ' + row + ' ' + trainee + ' (request ' + rid + ' is no longer on that row; nothing written. Run this again)');
+      return;
     }
     try { done.push(recordDecisionForRowV20_1_(row)); }
     catch (e2) { done.push('row ' + row + ' FAILED: ' + e2); }
@@ -10495,7 +10717,7 @@ function advanceTraineeNow() {
 function workMyQueueV20_1() {
   if (!gateV20_2_('WORK QUEUE')) return;
   var ui = SpreadsheetApp.getUi();
-  ensureQueueRequestIdsV20_1_(); // every item needs a stable ID to re-find its row
+  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
@@ -10606,7 +10828,9 @@ function workMyQueueV20_1() {
       // again by REQUEST ID under the lock, and check it is still this trainee
       // and skill; liveRow is never written to.
       var want = { requestId: it.requestId, trainee: it.trainee, skillId: it.skillId, skill: it.skill,
-                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence' };
+                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence',
+                   // round 6 TR34: the single writer records only this session's own draft
+                   decidedBy: decider, rationale: sanitizeCellV20_1_(String(rationale || '')) };
       var drafted = false;
       var elsewhere = writeQueueDecisionIfOpenV20_8_(want, want.decision, decider, new Date(), rationale);
       if (elsewhere) {
@@ -10691,7 +10915,7 @@ function approveTraineeOnViewV20_1() {
   var hold8 = masterStatusWriteHoldV20_8_(rec.name);
   if (hold8) { ui.alert(rec.name + ' : nothing offered. ' + hold8.reason); return; }
 
-  ensureQueueRequestIdsV20_1_(); // every item needs a stable ID to re-find its row
+  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
   var items = [], drafts = [];
@@ -10779,7 +11003,9 @@ function approveTraineeOnViewV20_1() {
       // v20.8 (round 4 TR24, round 5 TR27): as in workMyQueueV20_1; the row is
       // found again by REQUEST ID under the lock, never written by liveRow.
       var want = { requestId: it.requestId, trainee: it.trainee, skillId: it.skillId, skill: it.skill,
-                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence' };
+                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence',
+                   // round 6 TR34: the single writer records only this session's own draft
+                   decidedBy: decider, rationale: sanitizeCellV20_1_(String(rationale || '')) };
       var drafted = false;
       var elsewhere = writeQueueDecisionIfOpenV20_8_(want, want.decision, decider, new Date(), rationale);
       if (elsewhere) {
@@ -13179,7 +13405,8 @@ function hasStrayV19_(s) { return typeof s === 'string' && s.indexOf(STRAY_V19) 
  *  decision, rationale or date is touched. */
 function repairCancelledQueueRowsV20_2() {
   if (!gateV20_2_('WORK QUEUE')) return;
-
+  // v20.8 (round 6 TR34): the queue is read and its rows re-opened under the script lock.
+  return withScriptLockV20_1_('repairCancelledQueueRows', 30000, function () {
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue tab not found.';
   var need = ['TRAINEE', 'SKILL ID', 'SKILL', 'RECORD STATUS'];
@@ -13245,6 +13472,7 @@ function repairCancelledQueueRowsV20_2() {
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
+  });
 }
 
 /* ---------------------------------------------------------------- *
@@ -13398,21 +13626,26 @@ function scemsFixSelfTest() {
   Logger.log(m); return m;
 }
 
+// v20.8 (round 6 TR34): the matrix rebuild re-sorts 20 SKILL VALIDATION QUEUE
+// (refreshSkillValidationQueueV19_), so these entries hold the script lock for
+// it, as every writer of that tab's rows does; a guided queue session's draft
+// write (writeQueueDecisionIfOpenV20_8_) relies on it.
 function seedTraineeSkills() {
   var deny8 = editorOnlyV20_8_('seedTraineeSkills'); if (deny8) return deny8;
-  try { rebuildSkillMatrixV19_(); } catch (e) {}
+  try { withScriptLockV20_1_('seedTraineeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
 }
 
 function organizeSkills() {
   var deny8 = editorOnlyV20_8_('organizeSkills'); if (deny8) return deny8;
-  try { rebuildSkillMatrixV19_(); } catch (e) {}
+  try { withScriptLockV20_1_('organizeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
 }
 
 /** Public name for the skill-matrix rebuild. The underscore form is easy to
- *  miss in the Apps Script Run dropdown; this is the one to pick. */
+ *  miss in the Apps Script Run dropdown; this is the one to pick.
+ *  v20.8 (round 6 TR34): the rebuild runs under the script lock. */
 function rebuildSkillMatrix() {
   if (!gateV20_2_('WORK QUEUE')) return;
-  rebuildSkillMatrixV19_();
+  withScriptLockV20_1_('rebuildSkillMatrix', 30000, function () { rebuildSkillMatrixV19_(); });
   var msg = 'Skill matrix rebuilt from the evidence and sign-off logs.';
   systemLog_('INFO', 'SKILL MATRIX REBUILT', 'rebuildSkillMatrix');
   Logger.log(msg);
@@ -15065,6 +15298,12 @@ function evidenceSentenceV20_4_(counts, catalogEntry) {
  *  sentence. Reads the catalog for the thresholds. Writes one column. */
 function rewriteEvidenceSummariesV20_4() {
   if (!gateV20_2_('WORK QUEUE')) return;
+  // v20.8 (round 6 TR34): the queue is read and its rows written under the script lock.
+  return withScriptLockV20_1_('rewriteEvidenceSummaries', 30000, rewriteEvidenceSummariesLockedV20_8_);
+}
+
+/** v20.8 (round 6 TR34). The body of rewriteEvidenceSummariesV20_4, run under the script lock. */
+function rewriteEvidenceSummariesLockedV20_8_() {
   var t = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (!t.ok) return 'Queue not found.';
   var cSum = t.col['EVIDENCE SUMMARY'], cSkill = t.col['SKILL ID'], cTrainee = t.col['TRAINEE'];
@@ -17307,7 +17546,10 @@ function fixPhantomsNowV20_1(confirmToken) {
   if (!list.length) return 'No phantoms to fix. The queue and the sign-off log agree.';
   // Reopen under the lock, then RELEASE it before recording: the recorder
   // takes its own lock per row, and the lock wrapper refuses to nest.
+  // v20.8 (round 6 TR34): the phantom rows are found again under the lock; the
+  // list above was read before it, and a re-sort since then moves rows.
   var reopened = withScriptLockV20_1_('fixPhantomsReopen', 60000, function () {
+    list = phantomRowsV20_1_();
     var t = queueTableV20_1_();
     var n = 0;
     list.forEach(function (p) {
@@ -18825,7 +19067,8 @@ function ELITE_ESTATE_FINISH() {
     return replayMissingSinceV20_1_('');
   });
   step(2, 'Skill matrix rebuild', function () {
-    rebuildSkillMatrixV19_();
+    // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
+    withScriptLockV20_1_('ELITE_ESTATE_FINISH rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
     return 'matrix rebuilt';
   });
   step(3, 'Engine health (confirm key column)', engineHealthCheck);
@@ -18937,7 +19180,9 @@ function FIX_MY_SHEETS() {
   }
 
   step(1, 'Rebuild the skills matrix', function () {
-    rebuildSkillMatrixV19_(); return 'readiness recalculated from the evidence log';
+    // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
+    withScriptLockV20_1_('FIX_MY_SHEETS rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    return 'readiness recalculated from the evidence log';
   });
   step(2, 'Re-open wrongly cancelled requests', function () {
     return repairCancelledQueueRowsV20_2();
@@ -19047,7 +19292,11 @@ function goLiveChecklistV20_2(operatorEmail) {
   step(2, 'Form IDs', function () { return rebuildFormIdsNow(); });
   step(3, 'Triggers', function () { return repairAllTriggersNow(); });
   step(4, 'Migration top-up', function () { return applyMigrationV20_1('APPLY V20_1'); });
-  step(5, 'Skill matrix rebuild', function () { rebuildSkillMatrixV19_(); return 'matrix rebuilt'; });
+  step(5, 'Skill matrix rebuild', function () {
+    // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
+    withScriptLockV20_1_('goLiveChecklist rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    return 'matrix rebuilt';
+  });
   step(6, 'Record tab protection', function () { return protectRecordTabsV20_2(); });
 
   L.push('');
@@ -19901,4 +20150,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '64a576f4';
+var SCEMS_BUILD = 'beb95caf';

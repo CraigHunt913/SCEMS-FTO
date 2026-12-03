@@ -36,7 +36,8 @@ function hasStrayV19_(s) { return typeof s === 'string' && s.indexOf(STRAY_V19) 
  *  decision, rationale or date is touched. */
 function repairCancelledQueueRowsV20_2() {
   if (!gateV20_2_('WORK QUEUE')) return;
-
+  // v20.8 (round 6 TR34): the queue is read and its rows re-opened under the script lock.
+  return withScriptLockV20_1_('repairCancelledQueueRows', 30000, function () {
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue tab not found.';
   var need = ['TRAINEE', 'SKILL ID', 'SKILL', 'RECORD STATUS'];
@@ -102,6 +103,7 @@ function repairCancelledQueueRowsV20_2() {
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.slice(0, 1400)); } catch (e) {}
   return msg;
+  });
 }
 
 /* ---------------------------------------------------------------- *
@@ -255,21 +257,26 @@ function scemsFixSelfTest() {
   Logger.log(m); return m;
 }
 
+// v20.8 (round 6 TR34): the matrix rebuild re-sorts 20 SKILL VALIDATION QUEUE
+// (refreshSkillValidationQueueV19_), so these entries hold the script lock for
+// it, as every writer of that tab's rows does; a guided queue session's draft
+// write (writeQueueDecisionIfOpenV20_8_) relies on it.
 function seedTraineeSkills() {
   var deny8 = editorOnlyV20_8_('seedTraineeSkills'); if (deny8) return deny8;
-  try { rebuildSkillMatrixV19_(); } catch (e) {}
+  try { withScriptLockV20_1_('seedTraineeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
 }
 
 function organizeSkills() {
   var deny8 = editorOnlyV20_8_('organizeSkills'); if (deny8) return deny8;
-  try { rebuildSkillMatrixV19_(); } catch (e) {}
+  try { withScriptLockV20_1_('organizeSkills', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) {}
 }
 
 /** Public name for the skill-matrix rebuild. The underscore form is easy to
- *  miss in the Apps Script Run dropdown; this is the one to pick. */
+ *  miss in the Apps Script Run dropdown; this is the one to pick.
+ *  v20.8 (round 6 TR34): the rebuild runs under the script lock. */
 function rebuildSkillMatrix() {
   if (!gateV20_2_('WORK QUEUE')) return;
-  rebuildSkillMatrixV19_();
+  withScriptLockV20_1_('rebuildSkillMatrix', 30000, function () { rebuildSkillMatrixV19_(); });
   var msg = 'Skill matrix rebuilt from the evidence and sign-off logs.';
   systemLog_('INFO', 'SKILL MATRIX REBUILT', 'rebuildSkillMatrix');
   Logger.log(msg);

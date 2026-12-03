@@ -1768,7 +1768,8 @@ function sortQueueByTraineeV20_(sheet) {
 /** Computes the checks and writes the flags onto the queue. */
 function runSkillAuditV20() {
   var deny8 = editorOnlyV20_8_('runSkillAuditV20'); if (deny8) return deny8;
-  return runSkillAuditV20_();
+  // v20.8 (round 6 TR34): it writes REVIEW on the queue rows it read; under the script lock.
+  return withScriptLockV20_1_('runSkillAuditV20', 30000, function () { return runSkillAuditV20_(); });
 }
 
 /** v20.8 (TRK-SEC): the work itself. runSkillAuditV20() above is the editor/menu
