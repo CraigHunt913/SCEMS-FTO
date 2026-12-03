@@ -272,6 +272,11 @@ function clockTriggerOnlyV20_8_(handler, e) {
   return g.msg;
 }
 
+/** v20.8 (round 6c TR47). Longer than any run of an earlier build that was
+ *  still going when this build was pasted can last after this build's start
+ *  row (Apps Script stops an execution long before). */
+var STRADDLE_MAX_MS_V20_8_ = 30 * 60000;
+
 /** v20.8 (round 6 TR38). READ-ONLY. True when the newest "SCHEDULED JOB
  *  COMPLETED <job> | by its trigger | <build>" row on 18 SYSTEM LOG is of
  *  another build and build `stamp` has a start row older than that row: this
@@ -299,11 +304,24 @@ function clockTriggerOnlyV20_8_(handler, e) {
  *  True only when that other build has a start row older than its completion
  *  row and newer than a start row of this build: it started after this build
  *  had started, then completed a job. A fresh paste over a build whose last
- *  run straddled the paste is then false, and its refused runs refresh HOME. */
+ *  run straddled the paste is then false, and its refused runs refresh HOME.
+ *
+ *  v20.8 (round 6c TR47): also true when that other build has a completion
+ *  "by its trigger" (its newest, when the row above is a run by hand) written
+ *  more than 30 minutes after a start row of this build
+ *  (STRADDLE_MAX_MS_V20_8_). A straddling run started before this
+ *  build's start row and Apps Script stops an execution long before 30
+ *  minutes, so such a row is the triggers running that build after this build
+ *  started. This is the RELEASE step 6 rollback from a later build whose runs
+ *  were all refused: the build rolled back to writes no new start row (TR28
+ *  passes over the refused build's), and the web app left on the refused build
+ *  must leave HOME to it once its trigger completes a job. A run-by-hand row
+ *  does not count this way: the owner can also run a job through a web app
+ *  pinned to another build. */
 function triggersRunAnotherBuildV20_8_(stamp) {
   try {
     var sh = getSheetOrNullV20_1_(TAB.LOG);
-    var end = sh ? sh.getLastRow() : 0, other = '', otherStarted = false;
+    var end = sh ? sh.getLastRow() : 0, other = '', otherStarted = false, otherAt = null;
     while (sh && end >= 5) {
       var start = Math.max(5, end - 499);
       var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
@@ -312,13 +330,19 @@ function triggersRunAnotherBuildV20_8_(stamp) {
         if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim() === SCHEDULED_JOB_BY_TRIGGER_V20_8) {
           if (String(parts[2] || '').trim() === stamp) return false;
           other = String(parts[2] || '').trim();
+          otherAt = parseDateSafeV20_1_(rows[i][0]);   // round 6c TR47: only a trigger row has a time that counts
         } else if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim().indexOf(SCHEDULED_JOB_BY_HAND_V20_8) === 0 &&
                    String(parts[2] || '').trim() !== stamp) {
           other = String(parts[2] || '').trim();   // round 6b TR42: another build's run by hand
+        } else if (other && !otherAt && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim() === SCHEDULED_JOB_BY_TRIGGER_V20_8 &&
+                   String(parts[2] || '').trim() === other) {
+          otherAt = parseDateSafeV20_1_(rows[i][0]);   // round 6c TR47: that build's newest trigger row, below its run by hand
         } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === other) {
           otherStarted = true;   // round 6b TR43: that build started before that row
-        } else if (otherStarted && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
-          return true;
+        } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
+          if (otherStarted) return true;
+          var startedAt = parseDateSafeV20_1_(rows[i][0]);   // round 6c TR47: no straddle ends this long after it
+          if (otherAt && startedAt && otherAt.getTime() - startedAt.getTime() > STRADDLE_MAX_MS_V20_8_) return true;
         }
       }
       end = start - 1;

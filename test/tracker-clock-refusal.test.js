@@ -843,6 +843,45 @@ function straddle43(straddle) {
      triggersRunAnotherBuildV20_8_(stamp) === false && homeBlocker(),
      'TR43: the owner runs a job by hand through the pinned Y after a fresh paste: the guard stays false for this build, and its refused run at T1 + 48 h puts the BLOCKER on HOME');
 }
+// Round 6c TR47 (RVTR41-LIVE-1, probe-guard2 A1 and probe-rb-pinned's shape). RELEASE step 6: Y is pasted over this
+// build and every run of Y is refused; the same day the operator rolls back to this build and leaves the web app on Y
+// (step 4 skipped). This build writes no new start row (TR28 passes over Y's, which has no completion), so after TR43
+// the guard asked as Y needed a start row of this build newer than Y's and stayed false: each forged call to Y wrote
+// HOME from Y's stale count, which shows the dailyChecks BLOCKER while this build is healthy.
+function rollback47() {
+  world(); day21 = 0;
+  SCEMS_BUILD = THIS_BUILD21; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  advance(6 * HOUR); SCEMS_BUILD = OTHER28; asOwner(); onOpen({}); asClock();   // Y pasted and opened: its start row
+  advance(18 * HOUR); refusedRun('dailyChecks');                                 // Y's dailyChecks, refused
+  advance(HOUR); SCEMS_BUILD = THIS_BUILD21;                                      // rolled back to this build, web app on Y
+  const before = triggersRunAnotherBuildV20_8_('build ' + OTHER28);
+  advance(23 * HOUR); genuine('dailyChecks'); advance(HOUR); onOpen({});
+  const opened = homeBlocker();
+  advance(15 * 60000); pinned28(() => dailyChecks({ triggerUid: 'forged' }));
+  return { before, opened, after: homeBlocker(), starts: curStarts().length, y: otherStarts28().length };
+}
+{
+  const r = rollback47();
+  ok(r.starts === 1 && r.y === 1 && r.before === false && !r.opened,
+     'setup: one start row each, Y\'s newer; before this build completes a job after the rollback the guard is false for Y (the window RELEASE names); this build\'s open shows HOME clean');
+  ok(triggersRunAnotherBuildV20_8_('build ' + OTHER28) === true && triggersRunAnotherBuildV20_8_(stamp) === false,
+     'TR47: once this build\'s trigger has completed a job after the rollback, the guard is true for Y and false for this build');
+  ok(!r.after && !healthBlocker(health(), 'dailyChecks'),
+     'TR47: a visitor\'s refused call to Y then leaves HOME to this build: no dailyChecks BLOCKER from Y\'s stale count (before TR47 it was written)');
+  advance(HOUR); asOwner(); systemHeartbeat({}); asClock();
+  ok(doneRows().slice(-1)[0][3].indexOf(BYHAND37 + ' | ' + stamp) > 0 && triggersRunAnotherBuildV20_8_('build ' + OTHER28) === true,
+     'TR47: the owner then runs one of this build\'s jobs by hand: the guard stays true for Y (this build\'s trigger row below that row still counts)');
+}
+{ // TR47 counts a trigger row only: the owner's run by hand through the pinned Y an hour after this build's start row
+  // (a fresh paste whose runs are refused) still leaves the guard false for this build, as TR43 made it
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = THIS_BUILD21; advance(7 * HOUR);
+  advance(17 * HOUR); refusedRun('dailyChecks');
+  advance(HOUR); SCEMS_BUILD = OTHER28; asOwner(); systemHeartbeat({}); asClock(); SCEMS_BUILD = THIS_BUILD21;
+  ok(doneRows().slice(-1)[0][3].indexOf(BYHAND37 + ' | build ' + OTHER28) > 0 && triggersRunAnotherBuildV20_8_(stamp) === false,
+     'TR47: a run by hand through the pinned Y an hour after this build\'s start row does not make the guard true for this build');
+}
 SCEMS_BUILD = THIS_BUILD21;
 
 section('TR39 the restart and the refusal de-dup act only on a row that reached 18 SYSTEM LOG');
