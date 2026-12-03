@@ -1677,6 +1677,9 @@ function paintDivInbox_(d, fw, house){
 function paintDivMenu_(d, closed){
   var h = '<p class="sub" style="margin-bottom:12px">Roster, reports, and desk tools — off the main Decide screen.</p>';
   var shareUrl = String((d && d.portalUrl) || BOOT.portalUrl || '').trim();
+  // Joint review PJ17 (PRE-320PX-MENU-SIDEWAYS): the setPortalShortAddress snippet is one unbroken
+  // monospace run, wider than a 320 px screen; it may break anywhere, as the address above does. So may
+  // the suggested Sites Hub address after it, the next run too wide once the snippet wraps.
   if (shareUrl){
     h += sec('Portal link for the crew');
     h += '<div class="panel" style="margin-bottom:14px">'+
@@ -1684,13 +1687,13 @@ function paintDivMenu_(d, closed){
          '<div class="mono" style="word-break:break-all;font-size:.92rem;margin:6px 0 10px">'+esc(shareUrl)+'</div>'+
          '<button type="button" class="btn ghost" onclick="copyPortalLink('+jsStr(shareUrl)+')">Copy link</button>'+
          '<p class="sub" style="margin-top:10px">Set or change the short address in the Apps Script editor with '+
-         '<span class="mono">setPortalShortAddress("https://…")</span>. '+
-         'Suggested Sites Hub: sites.google.com/view/scemsfieldtraininghub</p>'+
+         '<span class="mono" style="overflow-wrap:anywhere">setPortalShortAddress("https://…")</span>. '+
+         'Suggested Sites Hub: <span style="overflow-wrap:anywhere">sites.google.com/view/scemsfieldtraininghub</span></p>'+
          '</div>';
   } else {
     h += '<div class="note n-info" style="margin-bottom:14px"><b>No short portal address yet</b>'+
          'Deploy the web app, embed it on the Sites Hub (or a county redirect), then run '+
-         '<span class="mono">setPortalShortAddress("https://…")</span> in the portal project. '+
+         '<span class="mono" style="overflow-wrap:anywhere">setPortalShortAddress("https://…")</span> in the portal project. '+
          '<span class="mono">portalAddress()</span> prints both links.</div>';
   }
   h += '<div class="menu-list">';

@@ -625,5 +625,32 @@ section('PR4  .app clips without being a scroll container, so the top bar sticks
      'PJ2 and from 700 px wide the bar there (83 px) plus a margin (' + show(wide) + ')');
 }
 
+/* ================================================================== */
+section('PJ17  The Division Menu\'s unbroken runs may wrap, so 320 px does not scroll sideways (geometry in staging/walkthrough.js)');
+/* ================================================================== */
+{
+  // Each run of text that has no break opportunity, and the tag it sits in: that tag must let it break.
+  const runsIn = (h, token) => {
+    const out = [];
+    for (let i = h.indexOf(token); i >= 0; i = h.indexOf(token, i + 1)) {
+      const open = h.lastIndexOf('<', i), tag = h.slice(open, h.indexOf('>', open) + 1);
+      out.push(/overflow-wrap\s*:\s*anywhere|word-break\s*:\s*break-all/.test(tag) ? 'may wrap' : tag);
+    }
+    return out;
+  };
+  const rt = fresh();
+  const URL_ = 'https://example.invalid/fieldtraining';
+  for (const [label, url] of [['with a short address', URL_], ['with none yet', '']]) {
+    const p = pageAs(rt, DIV, b => { b.portalUrl = url; if (b.data) b.data.portalUrl = url; });
+    p.api.run('S.divTab="menu";render()');
+    const h = p.html();
+    const snippet = runsIn(h, 'setPortalShortAddress('), hub = runsIn(h, 'sites.google.com/view/scemsfieldtraininghub');
+    ok(snippet.length === 1 && snippet[0] === 'may wrap',
+       'PJ17 Menu ' + label + ': the setPortalShortAddress snippet may wrap (' + show(snippet) + ')');
+    ok(url ? hub.length === 1 && hub[0] === 'may wrap' : hub.length === 0,
+       'PJ17 Menu ' + label + ': the suggested Sites Hub address ' + (url ? 'may wrap' : 'is not shown') + ' (' + show(hub) + ')');
+  }
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

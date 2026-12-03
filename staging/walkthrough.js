@@ -1322,6 +1322,31 @@ async function main() {
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
+    /* ---- Joint review PJ16 / PJ17: 320 px wide, the WCAG 2.2 reflow width (no device here is that narrow) ---- */
+    CUR.role = 'division';
+    await step('layout-at-320px', async () => {
+      const vp0 = page.viewportSize();
+      try {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions'] });
+        await page.setViewportSize({ width: 320, height: 568 });
+        await as(ctx, page, 'division');
+        // PJ17 (PRE-320PX-MENU-SIDEWAYS): no Division tab scrolls sideways.
+        const off = [];
+        for (const tab of ['Decide', 'Moves', 'People', 'Inbox', 'Menu']) {
+          await F(page).getByRole('tab', { name: new RegExp('^' + tab) }).first().click();
+          await idle(page);
+          const bad = await sidewaysOffender(page);
+          if (bad) off.push(tab + ': ' + bad);
+        }
+        const vw = await appFrame(page).evaluate(() => window.innerWidth);
+        check('division-tabs-no-sideways-scroll-at-320px', vw === 320 && !off.length,
+              'width ' + vw + (off.length ? '; ' + off.join('; ') : ''));
+      } finally {
+        if (vp0) await page.setViewportSize(vp0);
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      }
+    });
+
     /* ---- Joint review PJ13: the on-request Decision Record link stays on its card ---- */
     CUR.role = 'division';
     await step('decision-link-in-place', async () => {

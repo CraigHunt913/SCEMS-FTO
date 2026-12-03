@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 7f60968f
+ * Build 389037cb
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -16779,6 +16779,12 @@ var PORTAL_PAGE_HTML = [
   "  var h = '<p class=\"sub\" style=\"margin-bottom:12px\">Roster, reports, and desk tools — off",
   " the main Decide screen.</p>';\n",
   "  var shareUrl = String((d && d.portalUrl) || BOOT.portalUrl || '').trim();\n",
+  "  // Joint review PJ17 (PRE-320PX-MENU-SIDEWAYS): the setPortalShortAddress snippet is one",
+  " unbroken\n",
+  "  // monospace run, wider than a 320 px screen; it may break anywhere, as the address abov",
+  "e does. So may\n",
+  "  // the suggested Sites Hub address after it, the next run too wide once the snippet wrap",
+  "s.\n",
   "  if (shareUrl){\n",
   "    h += sec('Portal link for the crew');\n",
   "    h += '<div class=\"panel\" style=\"margin-bottom:14px\">'+\n",
@@ -16789,16 +16795,18 @@ var PORTAL_PAGE_HTML = [
   ")+')\">Copy link</button>'+\n",
   "         '<p class=\"sub\" style=\"margin-top:10px\">Set or change the short address in the Ap",
   "ps Script editor with '+\n",
-  "         '<span class=\"mono\">setPortalShortAddress(\"https://…\")</span>. '+\n",
-  "         'Suggested Sites Hub: sites.google.com/view/scemsfieldtraininghub</p>'+\n",
+  "         '<span class=\"mono\" style=\"overflow-wrap:anywhere\">setPortalShortAddress(\"https:/",
+  "/…\")</span>. '+\n",
+  "         'Suggested Sites Hub: <span style=\"overflow-wrap:anywhere\">sites.google.com/view/",
+  "scemsfieldtraininghub</span></p>'+\n",
   "         '</div>';\n",
   "  } else {\n",
   "    h += '<div class=\"note n-info\" style=\"margin-bottom:14px\"><b>No short portal address y",
   "et</b>'+\n",
   "         'Deploy the web app, embed it on the Sites Hub (or a county redirect), then run '",
   "+\n",
-  "         '<span class=\"mono\">setPortalShortAddress(\"https://…\")</span> in the portal proje",
-  "ct. '+\n",
+  "         '<span class=\"mono\" style=\"overflow-wrap:anywhere\">setPortalShortAddress(\"https:/",
+  "/…\")</span> in the portal project. '+\n",
   "         '<span class=\"mono\">portalAddress()</span> prints both links.</div>';\n",
   "  }\n",
   "  h += '<div class=\"menu-list\">';\n",
@@ -19212,7 +19220,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '7f60968f';
+var PORTAL_BUILD = '389037cb';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
