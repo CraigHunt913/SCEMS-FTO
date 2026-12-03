@@ -582,6 +582,68 @@ function pageRec(rt, email) {
   return { api, calls, html: () => viewHtml, last: n => calls.filter(c => c.fn === n).slice(-1)[0] || null,
            paints: () => paints, scrolls: () => scrolls };
 }
+// Joint review PJ19 / PJ21 / PJ22 / PJ24: the Decision Record link slots with a small element tree.
+// Each [data-dlink] slot in the painted desk becomes a fake slot with its .dlink-body, its
+// .dlink-status line, a [data-dlink-focus] target (present when the body's markup has one) and the
+// button that was pressed (closest('[data-dlink]') is its slot). Focus, scroll and the viewport are
+// recorded so the page's own code can be run against them.
+function pageSlots(rt, email) {
+  const calls = [], nodes = {}, view = mk('view');
+  let viewHtml = '', paints = 0, scrolls = 0, active = null;
+  const slots = [], bodyNode = { name: 'page body' };
+  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; },
+    set(h) { paints++; viewHtml = String(h); slots.forEach(s => { s.isConnected = false; }); slots.length = 0; } });
+  nodes.view = view;
+  function el(name, slot) { return { name: name, slot: slot, style: {}, focus(o) { active = this; this.focusOpts = o || null; } }; }
+  function slotOf(trainee, bodyHtml, statusHtml) {
+    const s = { trainee: trainee, top: 300, height: 160, isConnected: true };
+    s.bodyEl = el('body', s); s.bodyEl.innerHTML = bodyHtml; s.bodyEl.offsetHeight = 140;
+    s.status = el('status', s); s.status.innerHTML = statusHtml;
+    s.target = el('target', s);
+    s.btn = el('button', s); s.btn.closest = sel => (sel === '[data-dlink]' ? s : null);
+    s.getAttribute = n => (n === 'data-dlink' ? trainee : null);
+    s.querySelector = sel => sel === '.dlink-body' ? s.bodyEl : sel === '.dlink-status' ? s.status :
+      sel === '[data-dlink-focus]' ? (/data-dlink-focus/.test(s.bodyEl.innerHTML) ? s.target : null) : null;
+    s.contains = e => !!e && (e === s || e.slot === s);
+    s.getBoundingClientRect = () => ({ top: s.top, bottom: s.top + s.height, left: 0, right: 320, height: s.height, width: 320 });
+    return s;
+  }
+  // The slots of the desk as painted: data-dlink, the body's markup and the status line's.
+  function mount() {
+    slots.length = 0;
+    const re = /<div class="dlink" data-dlink="([^"]*)"><div class="dlink-body"([^>]*)>([\s\S]*?)<\/div><div class="m dlink-status"[^>]*>([\s\S]*?)<\/div><\/div>/g;
+    let m;
+    while ((m = re.exec(viewHtml))) slots.push(slotOf(m[1].replace(/&#39;/g, "'").replace(/&amp;/g, '&'), m[3], m[4]));
+    return slots;
+  }
+  const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)),
+                querySelectorAll: sel => (sel === '[data-dlink]' ? slots.filter(s => s.isConnected) : []),
+                get activeElement() { return active || bodyNode; }, body: bodyNode, pressed: null };
+  const win = { scrollTo() { scrolls++; }, open() { return null; }, innerHeight: 900 };
+  function runner() {
+    const st = { ok: function () {}, fail: function () {} };
+    const p = new Proxy({}, { get(_, prop) {
+      prop = String(prop);
+      if (prop === 'withSuccessHandler') return f => { st.ok = f; return p; };
+      if (prop === 'withFailureHandler') return f => { st.fail = f; return p; };
+      if (/^with/.test(prop)) return () => p;
+      return function () { calls.push({ fn: prop, args: [].slice.call(arguments), ok: st.ok, fail: st.fail }); };
+    } });
+    return p;
+  }
+  const google = { script: { get run() { return runner(); } } };
+  const r = rt.rpc(email, 'refreshV1', []);
+  const bootObj = Object.assign({ version: 'portal-test', deferred: false, errorCode: '' }, r.value);
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };');
+  const api = fn(doc, win, () => {}, () => true, google);
+  // Press a slot's button as its onclick does (the page passes the button: this).
+  const press = s => { doc.pressed = s.btn; active = s.btn; api.run('getDecisionLink_(' + JSON.stringify(s.trainee) + ', document.pressed)'); };
+  return { api, calls, html: () => viewHtml, mount, slots: () => slots.slice(), press, doc,
+           last: n => calls.filter(c => c.fn === n).slice(-1)[0] || null, count: n => calls.filter(c => c.fn === n).length,
+           active: () => active, focusOn: e => { active = e; }, blur: () => { active = null; },
+           paints: () => paints, scrolls: () => scrolls };
+}
 {
   const rt = fresh(['md-decisions']);
   rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
@@ -715,6 +777,60 @@ function pageRec(rt, email) {
   const ctl = res[2];
   ok(ctl.offered && !ctl.ok && /^No open item on 12 DECISION QUEUE for that name/.test(ctl.msg) && ctl.forms === 0 && !ctl.wrote,
      'PJ14 control: the item closed after the home load still says there is no open item (' + show(ctl.msg.slice(0, 90)) + ')');
+}
+{
+  // Joint review PJ19 (PJ13-DUPLICATE-SLOT-KEY / PJ13-SLOT-KEYED-BY-TRAINEE): one trainee, two open
+  // Division items, two cards. Pressing the SECOND card's button: both cards show the state (the link
+  // is the trainee's), focus stays in the pressed card, and no card is left with a button that does
+  // nothing.
+  const rt = fresh(['md-decisions', 'sam-two-items']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read';
+  const p = pageSlots(rt, DIV);
+  const dd = part(p.html(), 'Decisions due');
+  const nrt = cardOf(dd, 'Sam Ledger', 'NRT outcome'), adv = cardOf(dd, 'Sam Ledger', 'Advancement review');
+  const sl = p.mount().filter(s => s.trainee === 'Sam Ledger');
+  ok(!!nrt && !!adv && nrt !== adv && sl.length === 2 &&
+     sl.every(s => /<button[^>]*onclick="getDecisionLink_\([^"]*,this\)"[^>]*>Get the Decision Record link<\/button>/.test(s.bodyEl.innerHTML)),
+     'PJ19: two open Division items for Sam Ledger: two cards, each with its own slot and button (' + sl.length + ' slot(s))');
+  const asks = () => p.count('decisionRecordLinkV1');
+  p.press(sl[1]);
+  const busyFocus = p.active();
+  ok(asks() === 1 && sl.every(s => /Preparing the Training Decision Record link/.test(s.status.innerHTML) &&
+     !/getDecisionLink_/.test(s.bodyEl.innerHTML)),
+     'PJ19: pressing the second card: one call, and both cards say the link is being prepared (' +
+     show(sl.map(s => unhtml(s.status.innerHTML).slice(0, 40))) + ')');
+  ok(busyFocus === sl[1].status, 'PJ19: focus goes to the pressed (second) card\'s status line, not the first card\'s (' +
+     show(busyFocus && busyFocus.slot ? 'slot ' + sl.indexOf(busyFocus.slot) + ' ' + busyFocus.name : busyFocus && busyFocus.name) + ')');
+  const got = rt.rpc(DIV, 'decisionRecordLinkV1', ['Sam Ledger']);
+  const call = p.last('decisionRecordLinkV1');
+  if (call && got.ok) call.ok(got.value);
+  const doneFocus = p.active();
+  ok(sl.every(s => /<a class="btn"[^>]*>Record the decision<\/a>/.test(s.bodyEl.innerHTML) && !/getDecisionLink_/.test(s.bodyEl.innerHTML)),
+     'PJ19: the answer: both cards open the record, and neither keeps a "Get the Decision Record link" button');
+  ok(doneFocus === sl[1].target, 'PJ19: and focus is on the pressed card\'s link (' +
+     show(doneFocus && doneFocus.slot ? 'slot ' + sl.indexOf(doneFocus.slot) + ' ' + doneFocus.name : doneFocus && doneFocus.name) + ')');
+  ok(p.paints() === 1 && p.scrolls() === 1, 'PJ19: still in place: the desk painted once (the load) and scrolled once (' +
+     p.paints() + ', ' + p.scrolls() + ')');
+  // A failed call, then Try again pressed on the OTHER card: a real call, not a dead button.
+  const rt2 = fresh(['md-decisions', 'sam-two-items']);
+  rt2.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt2.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt2.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  const q = pageSlots(rt2, DIV);
+  const s2 = q.mount().filter(s => s.trainee === 'Sam Ledger');
+  q.press(s2[0]);
+  const c1 = q.last('decisionRecordLinkV1');
+  if (c1) c1.fail(new Error('Synthetic failure (test).'));
+  ok(s2.length === 2 && s2.every(s => /No link yet/.test(s.bodyEl.innerHTML) && /onclick="getDecisionLink_\([^"]*,this\)"[^>]*>Try again</.test(s.bodyEl.innerHTML)) &&
+     q.active() === s2[0].target,
+     'PJ19: a failure shows on both cards with Try again; focus on the pressed card\'s words');
+  q.press(s2[1]);
+  ok(q.count('decisionRecordLinkV1') === 2 && q.active() === s2[1].status &&
+     s2.every(s => /Preparing the Training Decision Record link/.test(s.status.innerHTML)),
+     'PJ19: Try again on the other card sends a new call and moves focus there (' + q.count('decisionRecordLinkV1') + ' call(s))');
 }
 FORM_MODE = '';
 

@@ -3125,52 +3125,63 @@ function decisionLinkBodyHtml_(trainee, asked){
       '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
   return (asked && asked.error ? '<div class="note n-warn" data-dlink-focus tabindex="-1" style="margin-top:12px">'+
                                  '<b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
-    '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+')">'+
+    '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+',this)">'+
     (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+
     '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
 }
-/* The card's slot on the page now, or null (another tab or screen). */
-function decisionLinkSlot_(trainee){
-  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || [];
-  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) return all[i];
-  return null;
+/* The slots on the page now for that trainee: none on another tab or screen.
+   Joint review PJ19 (PJ13-DUPLICATE-SLOT-KEY): one trainee can have two open
+   Division items, so two cards, each with its own slot. The link is the
+   trainee's, so its state is drawn in every one of their slots, and focus
+   moves only within the slot whose button was pressed. */
+function decisionLinkSlots_(trainee){
+  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || [], out = [];
+  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) out.push(all[i]);
+  return out;
 }
-/* Draws the slot's state in place. take: move focus to it (the person just
-   pressed the button, or is still waiting on it). */
-function showDecisionLink_(trainee, take){
-  var slot = decisionLinkSlot_(trainee);
-  if (!slot) return;
+/* Draws the state in place, in every slot of that trainee. focusSlot: the
+   slot to move focus into (the pressed one, while the person is still
+   there), or null to leave focus where it is. */
+function showDecisionLink_(trainee, focusSlot){
   var asked = (S.decisionLinks || {})[trainee] || {};
-  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');
-  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
-  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
-  if (!take) return;
-  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');
+  var slots = decisionLinkSlots_(trainee);
+  for (var i = 0; i < slots.length; i++){
+    var body = slots[i].querySelector('.dlink-body'), st = slots[i].querySelector('.dlink-status');
+    if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
+    if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
+  }
+  if (!focusSlot || slots.indexOf(focusSlot) < 0) return;
+  var f = asked.busy ? focusSlot.querySelector('.dlink-status') : focusSlot.querySelector('[data-dlink-focus]');
   if (f && f.focus) f.focus();
 }
-function getDecisionLink_(trainee){
+/* btn: the button pressed (its slot takes focus); without it, the first slot. */
+function getDecisionLink_(trainee, btn){
   S.decisionLinks = S.decisionLinks || {};
+  var pressed = (btn && btn.closest && btn.closest('[data-dlink]')) || decisionLinkSlots_(trainee)[0] || null;
   var cur = S.decisionLinks[trainee];
-  if (cur && (cur.busy || cur.url)) return;
+  // Already asked for, or already here: drawn where it was pressed, never a button that does nothing.
+  if (cur && (cur.busy || cur.url)) { showDecisionLink_(trainee, pressed); return; }
   S.decisionLinks[trainee] = { busy: true };
-  showDecisionLink_(trainee, true);
-  // The answer takes focus only if the person is still on that card (or
-  // focus was lost to the page), never from wherever they have moved on to.
+  showDecisionLink_(trainee, pressed);
+  // The answer takes focus only if the person is still on the card they
+  // pressed (or focus was lost to the page), never from wherever they have
+  // moved on to.
   var stillHere = function(){
-    var slot = decisionLinkSlot_(trainee), a = document.activeElement;
-    return !!slot && (!a || a === document.body || slot.contains(a));
+    var a = document.activeElement;
+    return !!pressed && decisionLinkSlots_(trainee).indexOf(pressed) >= 0 &&
+           (!a || a === document.body || pressed.contains(a));
   };
   google.script.run
     .withSuccessHandler(function(r){
       var here = stillHere();
       S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== false }
         : { error: 'The server answered without a link. Try again.' };
-      showDecisionLink_(trainee, here);
+      showDecisionLink_(trainee, here ? pressed : null);
     })
     .withFailureHandler(function(e){
       var here = stillHere();
       S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };
-      showDecisionLink_(trainee, here);
+      showDecisionLink_(trainee, here ? pressed : null);
     })
     .decisionRecordLinkV1(trainee);
 }

@@ -580,6 +580,18 @@
       delete state.scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
     },
 
+    /* Joint review PJ19: a second open Division item for Sam Ledger (after
+     * md-decisions): an Advancement review raised by the same evaluation as
+     * the NRT outcome, as the tracker's queueAdd_ writes one row per flag.
+     * The Division's "Decisions due" then has two cards for one trainee. */
+    'sam-two-items': function (book) {
+      var dq = sheetByName(book, '12 DECISION QUEUE');
+      if (!dq) throw new Error('fixture sam-two-items: no 12 DECISION QUEUE tab (apply md-decisions first)');
+      var r = [nyDate(2026, 8, 18, 9, 0), 'Sam Ledger', 'Advancement review', 'Division Chief of Training', null, '', '', '', 'OPEN'];
+      r[4] = new GE.RealDate(r[0].getTime() + 3 * DAY_MS);   // E = A + 3
+      dq.grid.push(r);
+    },
+
     'prod-urgent': function (book) {
       var sd = book.sheets.filter(function (s) { return s.name === '04 URGENT CONCERNS RAW'; })[0];
       if (!sd) throw new Error('fixture prod-urgent: no 04 URGENT CONCERNS RAW tab');
