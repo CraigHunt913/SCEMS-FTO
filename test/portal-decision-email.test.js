@@ -161,8 +161,21 @@ section('I8  controls: other response tabs are read exactly as before');
   responseTab(rt, 'Form Responses 31', H, [[at(16, 9), 'cover.person' + DOM, 'Syn Cover', 'Jamie Rivers', 'STAGING (invented): cover.']]);
   ok(tabsSeen(rt).indexOf('Form Responses 31') >= 0, 'an Email Address tab with no "Filed by" question is still listed');
   const w = inboxWaiting(rt);
-  ok(w.waiting === baseWaiting.waiting + 1 && (w.list || []).some(x => x.tab === 'Form Responses 31'),
-     'and its response still counts as waiting (' + baseWaiting.waiting + ' -> ' + w.waiting + ')');
+  // JI6 (review PR2-HANDOVER): this header is the Trainee Handover Card's (production Form Responses 31).
+  // Its record is a 93 ACCESS LOG row, never the evidence log: listed as a handover card, never waiting.
+  ok(w.waiting === baseWaiting.waiting && !(w.list || []).some(x => x.tab === 'Form Responses 31') &&
+     !!w.handover && w.handover.responses === 1,
+     'and its response is listed as a Trainee Handover Card, not waiting (JI6) (' + baseWaiting.waiting + ' -> ' + w.waiting +
+     ', handover ' + JSON.stringify(w.handover) + ')');
+  // The same control with an Email Address tab that asks no handover question: still waiting.
+  const rtE = world();
+  responseTab(rtE, 'Form Responses 34', ['Timestamp', 'Email Address', 'Your name', 'Trainee', 'Notes'],
+    [[at(16, 9), 'cover.person' + DOM, 'Syn Cover', 'Jamie Rivers', 'STAGING (invented): a note.']]);
+  const wE = inboxWaiting(rtE);
+  ok(tabsSeen(rtE).indexOf('Form Responses 34') >= 0 && wE.waiting === baseWaiting.waiting + 1 &&
+     (wE.list || []).some(x => x.tab === 'Form Responses 34'),
+     'an Email Address tab with no "Filed by" and no handover question: its response still counts as waiting (' +
+     baseWaiting.waiting + ' -> ' + wE.waiting + ')');
   // A skills-shaped tab without Email Address: still listed (A-R13).
   const rt2 = world();
   responseTab(rt2, 'Form Responses 30', ['Timestamp', 'FTO name', 'Trainee', 'Shift date', 'Skill', 'Stage', 'Outcome',

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 7556e24a
+ * Build d28842d1
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -192,6 +192,12 @@ function targetBookV1_() {
       var missing = missingCoreTabsV1_(out.book);
       if (missing.length) { out.error = notATrackerErrorV1_(out.book, missing); out.book = null; }
     }
+    // JI5 (review PR1-HDR): nor is one whose core tab is there but whose
+    // header row cannot be read.
+    if (out.book) {
+      var unreadable = unreadableCoreHeadersV1_(out.book);
+      if (unreadable.length) { out.error = unreadableHeaderErrorV1_(out.book, unreadable); out.book = null; }
+    }
   }
   if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
   if (out.error) throw out.error;
@@ -213,6 +219,60 @@ function missingCoreTabsV1_(book) {
   return PORTAL_CORE_TABS_V1.filter(function (name) {
     try { return !book.getSheetByName(name); } catch (e) { return true; }
   });
+}
+
+/** JI5 (review PR1-HDR). Every reader takes a tab's headers from row
+ *  PORTAL.HEADER_ROW (4), as the tracker does. When 01 TRAINEE MASTER or 22
+ *  FTO ROSTER is there but row 4 holds no name header - the masthead rows
+ *  deleted so the header moved up, or the tab cleared - every row reads as
+ *  nameless: every role got an empty programme with no error, and writes
+ *  were still offered. The name headers are the ones the readers pick the
+ *  name by (traineeRowsV1_; ROSTER_NAME_HEADERS_V1). */
+function coreNameHeadersV1_(tabName) {
+  if (tabName === '01 TRAINEE MASTER') return ['TRAINEE', 'TRAINEE NAME', 'NAME'];
+  if (tabName === '22 FTO ROSTER') return ROSTER_NAME_HEADERS_V1.slice();
+  return [];
+}
+
+/** The core tabs this book has whose row PORTAL.HEADER_ROW holds none of
+ *  their name headers, read as the readers read them (trimmed, upper case,
+ *  spaces collapsed): [{ tab, why }]. A row that cannot be read at all counts,
+ *  with the reason. [] when every core tab present can be read. */
+function unreadableCoreHeadersV1_(book) {
+  var out = [];
+  PORTAL_CORE_TABS_V1.forEach(function (name) {
+    var sh = null;
+    try { sh = book.getSheetByName(name); } catch (e) { return; }   // missingCoreTabsV1_ says so
+    if (!sh) return;
+    var want = coreNameHeadersV1_(name), have = Object.create(null);
+    try {
+      var lastCol = Math.max(sh.getLastColumn(), 1);
+      sh.getRange(PORTAL.HEADER_ROW, 1, 1, lastCol).getValues()[0].forEach(function (h) {
+        have[String(h == null ? '' : h).trim().toUpperCase().replace(/\s+/g, ' ')] = true;
+      });
+    } catch (e) {
+      out.push({ tab: name, why: 'its row ' + PORTAL.HEADER_ROW + ' cannot be read (' + String((e && e.message) || e) + ')' });
+      return;
+    }
+    if (!want.some(function (h) { return have[h]; })) {
+      out.push({ tab: name, why: 'its row ' + PORTAL.HEADER_ROW + ' has no ' + want.join(' / ') + ' column' });
+    }
+  });
+  return out;
+}
+
+/** The same refusal as NOT_A_TRACKER, saying which header cannot be read. */
+function unreadableHeaderErrorV1_(book, unreadable) {
+  var name = '';
+  try { name = String(book.getName() || ''); } catch (e) {}
+  return portalBookErrorV1_('NOT_A_TRACKER',
+    'The spreadsheet the portal points at' + (name ? ' ("' + name + '")' : '') + ' opened, but its ' +
+    unreadable.map(function (u) { return u.tab + ' tab cannot be read: ' + u.why; }).join('; and its ') +
+    '. Every screen reads the column names on row ' + PORTAL.HEADER_ROW + ' of that tab (rows 1 to ' +
+    (PORTAL.HEADER_ROW - 1) + ' are the title block), so its rows would read as nobody. Nothing is shown ' +
+    'rather than an empty programme, and nothing can be written. The owner puts the title rows and the ' +
+    'header row back (File > Version history can restore them) or points the portal at the tracker (' +
+    PORTAL.PROPERTY_TARGET + ', or pointAtProductionReadOnly()).');
 }
 
 /** The NOT_A_TRACKER error: the book opened, but it is not the tracker (or
@@ -1520,21 +1580,24 @@ function readTabAllV1_(tabName) {
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
   // PR6 (review RV3BI-L3): on 19 SKILL EVIDENCE LOG one response is many rows
-  // (one per skill, reps, each with its own EVENT ID), so a row from another
-  // book is already here only when THIS book has a row with the same response
-  // id, item (SKILL ID, else the skill's name) and EVENT ID. It used to be the
-  // response id alone, and the other book's first row of a response then hid
-  // that book's own second and later rows. Only this book's rows count.
+  // (one per skill, reps), so a row from another book is already here only
+  // when THIS book has a row with the same response id and item (SKILL ID,
+  // else the skill's name). It used to be the response id alone, and the other
+  // book's first row of a response then hid that book's own second and later
+  // rows. Only this book's rows count. JI2 (review RV3BI2-S2): EVENT ID is not
+  // part of the key - a second tracker that wrote the same form response
+  // itself gives its rows their own EVENT IDs, and they are the same evidence.
+  // mergePlanV1_ uses the same key (evidenceMergeKeyV1_).
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
-  var evidenceKey = function (rid, get) {
-    var sid = String(get('SKILL ID') == null ? '' : get('SKILL ID')).trim().toLowerCase();
-    return 'EV:' + rid + '|' + (sid || normNameV1_(get('SKILL'))) + '|' +
-      String(get('EVENT ID') == null ? '' : get('EVENT ID')).trim();
-  };
+  var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
+  // book, so two rows of one other book can be told apart (sourceRowV1_).
+  var srcRows = [];
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
+    srcRows.push(0);
     var byHeader = {};
     here.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
@@ -1562,7 +1625,7 @@ function readTabAllV1_(tabName) {
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
-    src.rows.forEach(function (r) {
+    src.rows.forEach(function (r, si) {
       var empty = r.every(function (v) { return v === '' || v === null || v === undefined; });
       if (empty) return;
 
@@ -1595,14 +1658,24 @@ function readTabAllV1_(tabName) {
         return (h && byHeader[h] !== undefined) ? byHeader[h] : '';
       }));
       froms.push(name);
+      srcRows.push(src.firstDataRow + si);
     });
   });
 
   var out = { ok: true, sheet: here.sheet, headers: here.headers, col: here.col,
-              rows: rows, firstDataRow: here.firstDataRow, froms: froms,
+              rows: rows, firstDataRow: here.firstDataRow, froms: froms, srcRows: srcRows,
               combined: true };
   ALL_CACHE_V1[tabName] = out;
   return out;
+}
+
+/** JI2 (review RV3BI2-S2): when a 19 SKILL EVIDENCE LOG row from another book
+ *  is the same evidence as a row here: the same response id and item (its
+ *  SKILL ID, else the skill's name). The record (readTabAllV1_) and the merge
+ *  plan (mergePlanV1_) both use it, so they agree on what is already here. */
+function evidenceMergeKeyV1_(rid, skillId, skill) {
+  var sid = String(skillId == null ? '' : skillId).trim().toLowerCase();
+  return 'EV:' + String(rid) + '|' + (sid || normNameV1_(skill));
 }
 
 /** The row number in THIS spreadsheet, or -1 for a row that came from another
@@ -1616,6 +1689,16 @@ function realRowV1_(t, index) {
 /** Which book a row came from. '' means this one. */
 function rowSourceV1_(t, index) {
   return (t && t.froms && t.froms[index]) ? t.froms[index] : '';
+}
+
+/** JI4 (review L1-OTHERBOOK): the row's number in the sheet it came from -
+ *  this book's sheet row, or, for a row from another book, that book's sheet
+ *  row (0 when not known). With rowSourceV1_ it names one row of one book.
+ *  Never a row to write to: writes use realRowV1_, which is -1 for those. */
+function sourceRowV1_(t, index) {
+  if (!t || !t.ok) return 0;
+  if (t.froms && t.froms[index]) return (t.srcRows && t.srcRows[index]) || 0;
+  return t.firstDataRow + index;
 }
 
 function readTabUncachedV1_(tabName) {
@@ -1745,6 +1828,7 @@ function traineeRowsV1_() {
     return {
       row: realRowV1_(t, i),
       from: rowSourceV1_(t, i),
+      srcRow: sourceRowV1_(t, i),
       name: name,
       norm: normNameV1_(name),
       level: level,
@@ -1803,7 +1887,7 @@ function traineeK1V1_(name) {
  *  record whose name is on more than one active row ('' when it is not). */
 function k1CautionV1_(k) {
   if (!k || !k.ambiguous) return '';
-  var rows = k.active.map(function (t) { return t.row + (t.from ? ' (in ' + t.from + ')' : ''); });
+  var rows = k.active.map(function (t) { return masterRowKeyV1_(t) + (t.from ? ' (in ' + t.from + ')' : ''); });
   return 'Caution: ' + k.active.length + ' active enrolments on 01 TRAINEE MASTER share this name (rows ' +
     rows.join(', ') + '). The records below are joined by name, so they cannot be told apart: any of them may ' +
     'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
@@ -1814,7 +1898,16 @@ function k1CautionV1_(k) {
  *  from - the words the printable report uses. '' otherwise. */
 function k1RowNoteV1_(k, t) {
   if (!k || !k.ambiguous || !t) return '';
-  return 'Status, level, phase and officer below are row ' + t.row + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+  return 'Status, level, phase and officer below are row ' + masterRowKeyV1_(t) + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+}
+
+/** JI4 (review L1-OTHERBOOK): which master row a desk entry is, with its book
+ *  (t.from): this book's sheet row, or the row it has in the other book. A row
+ *  from another book used to be -1, so two of one other book were the same
+ *  entry to personDetailV1 and to the page. */
+function masterRowKeyV1_(t) {
+  if (!t) return -1;
+  return t.from ? (Number(t.srcRow) > 0 ? Number(t.srcRow) : -1) : t.row;
 }
 
 /** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
@@ -3055,7 +3148,7 @@ function divisionPayloadV1_() {
              // Filled by personDetailV1 when the record opens.
              skills: null, forms: null, freshness: null, detailLoaded: false };
     if (caution) {
-      entry.masterRow = t.row;
+      entry.masterRow = masterRowKeyV1_(t);
       entry.masterFrom = t.from || '';
       entry.rowNote = k1RowNoteV1_(k1, t);
     }
@@ -3220,7 +3313,10 @@ function divisionInboxV1() {
       waiting: w.waiting,
       skillsWaiting: w.skillsWaiting,
       total: w.total,
-      list: (w.waitingList || []).slice(0, 25)
+      list: (w.waitingList || []).slice(0, 25),
+      // JI6: Trainee Handover Card responses, counts only - never waiting.
+      handover: w.handover ? { responses: w.handover.responses, logged: w.handover.logged,
+                               unlogged: w.handover.unlogged, accessLog: w.handover.accessLog } : null
     };
   } catch (eW) {}
   return {
@@ -3265,7 +3361,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
   if (k.ambiguous && masterRow !== undefined && masterRow !== null && masterRow !== '') {
     var pickRow = Number(masterRow), pickFrom = String(masterFrom == null ? '' : masterFrom);
     k.active.forEach(function (t) {
-      if (!picked && t.row === pickRow && String(t.from || '') === pickFrom) picked = t;
+      if (!picked && masterRowKeyV1_(t) === pickRow && String(t.from || '') === pickFrom) picked = t;
     });
     if (!picked && viewer.role === PORTAL.ROLE.DIVISION) {
       throw new Error('Row ' + pickRow + (pickFrom ? ' (in ' + pickFrom + ')' : '') + ' of ' + PORTAL.TAB.MASTER +
@@ -3303,7 +3399,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     detailLoaded: true
   };
   if (k.ambiguous) {
-    out.row = rec.row;
+    out.row = masterRowKeyV1_(rec);
     out.from = rec.from || '';
     out.rowNote = k1RowNoteV1_(k, rec);
   }
@@ -5192,6 +5288,14 @@ function pointAtProductionReadOnly() {
       ' is the live tracker\'s address, or put the tab back under its exact name. ' +
       'Nothing was changed.');
   }
+  // JI5 (review PR1-HDR): nor one whose core tab has no readable header row.
+  var badHeaders = unreadableCoreHeadersV1_(opened);
+  if (badHeaders.length) {
+    throw new Error('"' + name + '" (' + id + ') opened, but ' + badHeaders.map(function (u) {
+      return 'on ' + u.tab + ' ' + u.why; }).join('; and ') + ', so every screen would read it as ' +
+      'nobody. Check that ' + PORTAL_PROD_ID_PROPERTY + ' is the live tracker\'s address, or put the ' +
+      'title and header rows back (row ' + PORTAL.HEADER_ROW + ' holds the column names). Nothing was changed.');
+  }
 
   var previous = props.getProperty(PORTAL.PROPERTY_TARGET) || '(none)';
   props.setProperty(PORTAL.PROPERTY_TARGET, id);
@@ -5456,8 +5560,15 @@ function productionReadinessCheck() {
   // Phase 3b PR1: every reader refuses a book without the core tabs
   // (NOT_A_TRACKER), so list what this one has and stop.
   var lacks = missingCoreTabsV1_(book);
-  if (lacks.length) {
-    say('NOT THE TRACKER: it opened, but it has no ' + lacks.join(' or ') + ' tab.');
+  // JI5 (review PR1-HDR): a core tab with no readable header row is refused
+  // the same way (targetBookV1_), so it stops here too.
+  var badHeaders = lacks.length ? [] : unreadableCoreHeadersV1_(book);
+  if (lacks.length || badHeaders.length) {
+    if (lacks.length) say('NOT THE TRACKER: it opened, but it has no ' + lacks.join(' or ') + ' tab.');
+    badHeaders.forEach(function (u) {
+      say('NOT READABLE AS THE TRACKER: on ' + u.tab + ' ' + u.why + '.');
+    });
+    if (badHeaders.length) say('Row ' + PORTAL.HEADER_ROW + ' holds the column names; rows 1 to ' + (PORTAL.HEADER_ROW - 1) + ' are the title block.');
     say('Every screen refuses it and nothing can be written, rather than show an empty programme.');
     say('');
     say('TABS');
@@ -5567,6 +5678,9 @@ function productionReadinessCheck() {
       say('  spreadsheet with nothing matching them in the logs (of ' + fw.total + ' response(s)');
       say('  in ' + fw.rows + ' row(s)). Run unprocessedResponses() to see them.');
     }
+    // JI6: handover card responses are not intake; said once, as a count.
+    var hoLine = handoverLineV1_(fw.handover);
+    if (hoLine) say('  Not counted: ' + hoLine);
   } catch (e) {}
 
   return noteV1_(lines.join('\n'));
@@ -7246,9 +7360,18 @@ function mergePlanV1_(sourceId, tabName) {
   // the columns both books share, and a match on EITHER the id or the content
   // counts as already here. Getting this wrong duplicates the record.
   var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
+  // JI2 (review RV3BI2-S2): on 19 SKILL EVIDENCE LOG a response is many rows,
+  // so a row is already here by response id AND item (evidenceMergeKeyV1_),
+  // as the record reads it (readTabAllV1_). By response id alone, one skill of
+  // a response here hid the other book's other skills from the merge while
+  // the record showed them.
+  var perRow = tabName === PORTAL.TAB.EVIDENCE;
+  var cellOf = function (col, r, H) { return col[H] === undefined ? '' : r[col[H]]; };
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
-    if (v) seen[v] = true;
+    if (v && perRow) {
+      seen[evidenceMergeKeyV1_(v, cellOf(dest.col, r, 'SKILL ID'), cellOf(dest.col, r, 'SKILL'))] = true;
+    } else if (v) seen[v] = true;
     var byHeader = {};
     dest.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     seen[sharedFingerprintV1_(dest.headers, idCol, noteCol, byHeader)] = true;
@@ -7283,7 +7406,9 @@ function mergePlanV1_(sourceId, tabName) {
     var own = srcIdCol ? String(r[src.col[srcIdCol.toUpperCase()]] || '').trim() : '';
     var shared = sharedFingerprintV1_(dest.headers, idCol, noteCol, mapped);
     var key = own || (PORTAL_MERGE_PREFIX + ':' + sourceId.slice(0, 8) + ':' + shared);
-    if (seen[key] || seen[shared]) { plan.present++; return; }
+    var mappedOf = function (H) { return dest.col[H] === undefined ? '' : mapped[dest.headers[dest.col[H]]]; };
+    var here = (own && perRow) ? seen[evidenceMergeKeyV1_(own, mappedOf('SKILL ID'), mappedOf('SKILL'))] : seen[key];
+    if (here || seen[shared]) { plan.present++; return; }
 
     var extra = spare.map(function (a) {
       var v = a.value instanceof Date ? a.value.toDateString() : a.value;
@@ -7648,17 +7773,18 @@ function settledDuplicateKeysV1_() {
  * Division settles a flagged pair. Does not delete or edit source rows.
  * @param {string} decision BOTH_STAND | KEEP_ROW | NOT_A_CONFLICT
  * @param {number=} keepRow required when KEEP_ROW
+ * @param {Array<string>=} shownKeys for a whole response (RESP:), the skill keys the page showed (JI3)
  */
-function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle, shownKeys) {
   // Phase 3b I4: under the portal lock, like every other write, so the
   // "already settled?" check and the append are one step: a second Division
   // tab cannot pass the check while the first is still writing.
   return withPortalWriteLockV1_(function () {
-    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle);
+    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle, shownKeys);
   });
 }
 
-function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle, shownKeys) {
   requireWritableV1_('settle a duplicate submission');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -7683,7 +7809,7 @@ function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reas
 
   // PR6 (review RV3BI-N1): a whole response written twice, settled once.
   if (key.indexOf('RESP:') === 0) {
-    return settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle);
+    return settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle, shownKeys);
   }
 
   var id = settlementIdV1_(trainee, tab, key);
@@ -7790,10 +7916,20 @@ function responseWriteIndexV1_(rows) {
  *  written in one step under the lock. "This one stands" (KEEP_ROW) keeps
  *  the write the marked row belongs to: each skill's row is its first row in
  *  that write; refused when the writes cannot be told apart. */
-function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle) {
+function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle, shownKeys) {
+  // JI3 (review RV3BI2-S3): the judgment covers the skills the page showed.
+  // A page that sends none predates this and cannot say what it showed.
+  if (!Array.isArray(shownKeys)) throw new Error('Reload the page and try again.');
+  var shown = Object.create(null);   // no prototype (P11)
+  shownKeys.forEach(function (k) { shown[String(k == null ? '' : k).trim()] = true; });
   var g = responseGroupRowsV1_(trainee, tab, key);
   if (g.flagged.length && !g.openKeys.length) {
     return { ok: true, message: 'Already settled. Reload if it still shows on Settle.' };
+  }
+  // A skill of this response doubled since the page was opened is one nobody
+  // looked at: refuse. A shown skill settled in the meantime is skipped.
+  if (g.openKeys.some(function (k) { return !shown[k]; })) {
+    throw new Error('This item has changed since you opened it. Nothing was written.');
   }
   if (g.open.length < 2) throw new Error('That pair is no longer flagged. Reload Settle.');
   trainee = g.person.name;
@@ -7811,11 +7947,33 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
     }
     var w = -1;
     idx.forEach(function (x) { if (x.s === marked) w = x.write; });
+    // JI1 (review RV3BI2-S1): a write pasted by hand keeps its EVENT IDs and
+    // TIMESTAMPs, so it falls in the marked row's time cluster with the write
+    // it was copied from. One EVENT ID twice in that cluster - or a skill with
+    // more than one row there and no EVENT ID to tell them apart - means the
+    // marked write cannot be separated from the other: refuse rather than
+    // record the other write's rows.
+    var seenEv = Object.create(null), perKey = Object.create(null), mixed = false;   // no prototype (P11)
+    idx.forEach(function (x) {
+      if (x.write !== w) return;
+      var e = fieldValueOfV1_(x.s, /^event\s+id$/i);
+      var k = x.s.dupKey;
+      perKey[k] = perKey[k] || { n: 0, blank: false };
+      perKey[k].n++;
+      if (!e) { perKey[k].blank = true; return; }
+      if (seenEv[e]) mixed = true;
+      seenEv[e] = true;
+    });
+    Object.keys(perKey).forEach(function (k) { if (perKey[k].n > 1 && perKey[k].blank) mixed = true; });
+    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict.');
     var missing = [];
     g.openKeys.forEach(function (k) {
       var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })
         .map(function (x) { return Number(x.s.row); }).sort(function (a, b) { return a - b; });
-      if (rowsOf.length) keepFor[k] = String(rowsOf[0]);
+      // The marked row's own skill records the marked row; every other skill
+      // its first row on this book in the same write.
+      if (k === marked.dupKey) keepFor[k] = String(marked.row);
+      else if (rowsOf.length) keepFor[k] = String(rowsOf[0]);
       else missing.push(k);
     });
     if (missing.length) {
@@ -7858,7 +8016,7 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
     dec + ' | ' + trainee + ' | ' + tab + ' | one response, ' + lines.length + ' skills | ' + why.slice(0, 100),
     'The settlement for ' + trainee + ' was recorded.');
 
-  var n = lines.length + ' skills of this response';
+  var n = lines.length + (lines.length === 1 ? ' skill' : ' skills') + ' of this response';
   var msg = 'Settled for ' + n + '. Both submissions stay on file.';
   if (dec === 'BOTH_STAND') msg = 'Both stand, for ' + n + '. Recorded — Settle will stop raising it.';
   else if (dec === 'KEEP_ROW') msg = 'The write with row ' + String(keepRow).trim() + ' stands, for ' + n + '. Every row stays on file.';
@@ -8137,7 +8295,7 @@ function traineeReportHtmlV1(traineeName) {
   });
   if (k1.ambiguous) {
     bits.push('<p class="pulled" data-k1="caution" style="color:var(--stop);margin-top:8px;font-weight:600">' +
-      esc(k1CautionV1_(k1)) + ' Status, level, phase and officer below are row ' + esc(String(person.row)) + '\'s.</p>');
+      esc(k1CautionV1_(k1)) + ' ' + esc(k1RowNoteV1_(k1, person)) + '</p>');
   }
   bits.push('</div>');
 
@@ -11576,7 +11734,8 @@ function unprocessedResponses() {
 
   report.tabs.forEach(function (t) {
     lines.push('=======================================================');
-    lines.push(t.name + (t.kind === 'skills' ? '  (skills log)' : ''));
+    lines.push(t.name + (t.kind === 'skills' ? '  (skills log)' :
+      t.kind === 'handover' ? '  (Trainee Handover Card: not counted below)' : ''));
     lines.push('  ' + t.total + ' response' + (t.total === 1 ? '' : 's') +
                ', ' + t.questions + ' questions');
     lines.push('=======================================================');
@@ -11587,6 +11746,8 @@ function unprocessedResponses() {
         (r.trainee || '(no trainee named)') +
         (r.by ? '   by ' + r.by : '') +
         (r.email ? '   ' + r.email : '') +
+        (r.handover && !r.copyOf ? (r.logged ? '   (its HANDOVER CARD row is on 93 ACCESS LOG)'
+                                             : '   (no HANDOVER CARD row on 93 ACCESS LOG near its time)') : '') +
         (r.copyOf ? '   (same response as ' + r.copyOf + '; counted once)' : ''));
     });
     lines.push('');
@@ -11602,6 +11763,8 @@ function unprocessedResponses() {
              ' cleared from the desk.');
   lines.push('  ' + report.waiting + ' waiting: ' + c.nothing + ' with nothing matching them in ' +
              PORTAL.TAB.EVIDENCE + ', ' + c.dayHint + ' with only a day hint.');
+  var hoLine = handoverLineV1_(report.handover);
+  if (hoLine) lines.push('Not counted above: ' + hoLine);
   lines.push('');
   lines.push('These are NOT lost. They are in this spreadsheet, in the tabs above,');
   lines.push('exactly as they were submitted. What has not happened is the step');
@@ -11639,6 +11802,16 @@ function unprocessedResponses() {
  *   waiting   none of those (true on the one row a response is counted on);
  *   copyOf    'tab row N' when this row is a copy of a response listed there.
  * total counts responses, rows counts rows; counts{} adds up to total.
+ *
+ * JI6 (review PR2-HANDOVER). A Trainee Handover Card tab
+ * (handoverResponseTabV1_) is left out of all of those: its answers never go
+ * to the evidence log (the card is e-mailed and its record is a HANDOVER
+ * CARD row on 93 ACCESS LOG), so nothing above could ever mark one
+ * processed. Its responses are listed on their tab (kind 'handover', never
+ * waiting) and counted in handover{}: responses (one submit time once, on
+ * any handover tab), rows, logged (paired with a 93 HANDOVER CARD row by the
+ * tracker's rule, handoverPairsV1_), unlogged, accessLog (93 could be read),
+ * tabs (those with rows).
  */
 function waitingFormResponsesV1_() {
   var tabs = formResponseTabsV1_();
@@ -11662,14 +11835,43 @@ function waitingFormResponsesV1_() {
   var counts = { inLog: 0, evidence: 0, cleared: 0, dayHint: 0, nothing: 0 };
   var waiting = 0, skillsWaiting = 0, responsesTotal = 0;
   var reviewed = reviewedFormKeysV1_();
+  var handover = { responses: 0, rows: 0, logged: 0, unlogged: 0, accessLog: false, tabs: [] };
+  var hoFirst = Object.create(null), hoCounted = [];   // no prototype (P11)
   tabs.forEach(function (t) {
     var iWho  = responseColV1_(t, [/^trainee/i]);
     var iFto  = responseColV1_(t, [/^(fto|your name)/i]);
     var iWhen = responseColV1_(t, [/shift date|^date/i]);
     var iMail = responseColV1_(t, [/^email address/i]);
     var iTs   = responseColV1_(t, [/^timestamp/i]);
-    var kind = skillsResponseTabV1_(t) ? 'skills' : 'other';
     var responses = [];
+    if (handoverResponseTabV1_(t)) {
+      // JI6: listed, never counted as intake. One response is one submit time
+      // (to the second) on any handover tab; a copy on a later tab says so.
+      t.rows.forEach(function (r, i) {
+        handover.rows++;
+        var sheetRow = i + 2;
+        var ts = (iTs >= 0 && r[iTs] !== '' && r[iTs] != null) ? asDateV1_(r[iTs]) : null;
+        var key = ts ? 'T' + Math.floor(ts.getTime() / 1000) : 'R' + t.name + '|' + sheetRow;
+        var first = hoFirst[key] || '';
+        if (!first) hoFirst[key] = t.name + ' row ' + sheetRow;
+        var x = {
+          tab: t.name, row: sheetRow,
+          trainee: iWho >= 0 ? String(r[iWho] || '').trim() : '',
+          by: iFto >= 0 ? String(r[iFto] || '').trim() : '',
+          email: iMail >= 0 ? String(r[iMail] || '').trim() : '',
+          when: ts ? ts.toDateString() : '', stamp: ts ? ts.toDateString() : '',
+          inLog: false, evidence: false, dayHint: false, deskCleared: false, waiting: false,
+          copyOf: first, kind: 'handover', handover: true, logged: false, responseId: ''
+        };
+        responses.push(x);
+        if (!first) { handover.responses++; hoCounted.push({ rec: x, at: ts ? ts.getTime() : null }); }
+      });
+      if (t.rows.length) handover.tabs.push(t.name);
+      outTabs.push({ name: t.name, kind: 'handover', total: t.rows.length,
+                     questions: t.headers.filter(String).length, waiting: 0, responses: responses });
+      return;
+    }
+    var kind = skillsResponseTabV1_(t) ? 'skills' : 'other';
     t.rows.forEach(function (r, i) {
       rowsTotal++;
       var who = iWho >= 0 ? String(r[iWho] || '').trim() : '';
@@ -11732,6 +11934,16 @@ function waitingFormResponsesV1_() {
     });
   });
 
+  // JI6: each handover response with a HANDOVER CARD row on 93 ACCESS LOG,
+  // paired as the tracker pairs them (B-16).
+  if (hoCounted.length) {
+    var acc = handoverAccessTimesV1_();
+    handover.accessLog = acc.ok;
+    var paired = handoverPairsV1_(hoCounted.map(function (h) { return h.at; }), acc.times);
+    hoCounted.forEach(function (h, i) { if (paired[i]) { h.rec.logged = true; handover.logged++; } });
+  }
+  handover.unlogged = handover.responses - handover.logged;
+
   var waitingList = [];
   outTabs.forEach(function (t) {
     t.responses.forEach(function (r) {
@@ -11751,14 +11963,89 @@ function waitingFormResponsesV1_() {
     waiting: waiting,
     skillsWaiting: skillsWaiting,
     counts: counts,
+    handover: handover,
     waitingList: waitingList.slice(0, 40)
   };
 }
 
 /** The tag unprocessedResponses() prints for one row of waitingFormResponsesV1_. */
 function waitingTagV1_(r) {
+  if (r.handover) return 'handover   ';
   return r.inLog ? 'in the log ' : r.evidence ? 'evidence   ' : r.deskCleared ? 'cleared    ' :
     r.dayHint ? 'day hint   ' : 'WAITING    ';
+}
+
+/** JI6 (review PR2-HANDOVER). The Trainee Handover Card's response tab, by
+ *  header: a tab the tracker's router gives no class (responseTabClassV1_
+ *  '') that asks 'Trainee you are covering' and 'Reason', compared trimmed,
+ *  upper case, inner whitespace collapsed. Production's (Form Responses 31,
+ *  and 21 with no rows) reads Timestamp, Email Address, Your name, Trainee
+ *  you are covering, Reason. The tracker knows the form by its title
+ *  (FORM_TITLES.HANDOVER); the card is e-mailed and its record is a
+ *  HANDOVER CARD row on 93 ACCESS LOG, never the evidence log. */
+var PORTAL_ACCESS_LOG_TAB_V1 = '93 ACCESS LOG';
+var PORTAL_HANDOVER_KIND_V1 = 'HANDOVER CARD';
+function handoverResponseTabV1_(tab) {
+  var hs = (tab && tab.headers) || [];
+  if (responseTabClassV1_(hs) !== '') return false;
+  var up = hs.map(function (h) { return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase(); });
+  return up.indexOf('TRAINEE YOU ARE COVERING') >= 0 && up.indexOf('REASON') >= 0;
+}
+
+/** JI6. The TIMESTAMPs (ms) of the HANDOVER CARD rows on 93 ACCESS LOG, read
+ *  as the tracker reads them (handoverAccessTimesV20_8_: header row 4, KIND
+ *  trimmed). ok is false when the tab, or its TIMESTAMP or KIND column, is
+ *  not there. */
+function handoverAccessTimesV1_() {
+  var t = readTabV1_(PORTAL_ACCESS_LOG_TAB_V1);
+  if (!t.ok || t.col['TIMESTAMP'] === undefined || t.col['KIND'] === undefined) return { ok: false, times: [] };
+  var out = [];
+  t.rows.forEach(function (r) {
+    if (String(r[t.col['KIND']] == null ? '' : r[t.col['KIND']]).trim() !== PORTAL_HANDOVER_KIND_V1) return;
+    var v = r[t.col['TIMESTAMP']];
+    var d = (v === '' || v == null) ? null : asDateV1_(v);
+    if (d) out.push(d.getTime());
+  });
+  return { ok: true, times: out };
+}
+
+/** JI6. The tracker's pairing of handover responses with 93 ACCESS LOG
+ *  HANDOVER CARD rows (handoverPairsV20_8_, B-16): a row is a candidate for
+ *  a response when it was written from 1 minute before to 15 minutes after
+ *  the response's Timestamp (the handler writes it in the same execution);
+ *  the closest pairs are taken first, and each response and each row is used
+ *  at most once, so one row never vouches for two responses. `stamps` are ms
+ *  (null: no Timestamp, never paired). Returns { index: true }. */
+function handoverPairsV1_(stamps, times) {
+  var cands = [];
+  (stamps || []).forEach(function (a, i) {
+    if (typeof a !== 'number' || isNaN(a)) return;
+    (times || []).forEach(function (x, j) {
+      if (x >= a - 60000 && x <= a + 15 * 60000) cands.push({ i: i, j: j, d: Math.abs(x - a) });
+    });
+  });
+  cands.sort(function (p, q) { return p.d - q.d || p.i - q.i || p.j - q.j; });
+  var usedR = Object.create(null), usedT = Object.create(null), matched = Object.create(null);
+  cands.forEach(function (c) {
+    if (usedR[c.i] || usedT[c.j]) return;
+    usedR[c.i] = true; usedT[c.j] = true; matched[c.i] = true;
+  });
+  return matched;
+}
+
+/** JI6. The informational line for handover{} of waitingFormResponsesV1_
+ *  ('' when there is no handover response). Counts and tab names only. */
+function handoverLineV1_(h) {
+  if (!h || !h.responses) return '';
+  var n = h.responses;
+  return n + ' Trainee Handover Card response' + (n === 1 ? '' : 's') + ' on ' + h.tabs.join(', ') +
+    '. The card is e-mailed and its record is a ' + PORTAL_HANDOVER_KIND_V1 + ' row on ' +
+    PORTAL_ACCESS_LOG_TAB_V1 + ', not the evidence log, so ' + (n === 1 ? 'it is' : 'they are') +
+    ' not waiting. ' + (h.accessLog
+      ? h.logged + ' of ' + n + ' found there (written from 1 minute before to 15 minutes after the response, ' +
+        'as the tracker pairs them)' + (h.unlogged ? '; ' + h.unlogged + ' not: check ' + PORTAL_ACCESS_LOG_TAB_V1 +
+        ', the card may not have been sent' : '') + '.'
+      : PORTAL_ACCESS_LOG_TAB_V1 + ' cannot be read here, so none was looked up.');
 }
 
 /** Phase 3b PR2. The tracker's join of Skills Quick Log responses to their
@@ -15505,15 +15792,16 @@ var PORTAL_PAGE_HTML = [
   "    title = 'The portal is not pointed at the tracker';\n",
   "    what = 'The spreadsheet this portal reads opened, but it is missing a tab every screen",
   " starts from '+\n",
-  "      '(01 TRAINEE MASTER or 22 FTO ROSTER). Either it is a different spreadsheet, or that",
-  " tab was '+\n",
-  "      'renamed or deleted. Showing an empty programme would be wrong, so nothing is shown ",
-  "and nothing '+\n",
-  "      'can be saved.';\n",
-  "    fix = 'Tell the owner of this portal. They put the tab back under its exact name '+\n",
-  "      '(File &gt; Version history can restore it) or point the portal at the tracker, as t",
-  "he details '+\n",
-  "      'below say, then press Try again.';\n",
+  "      '(01 TRAINEE MASTER or 22 FTO ROSTER), or the column names on row 4 of that tab cann",
+  "ot be read. '+\n",
+  "      'Either it is a different spreadsheet, or that tab was renamed, deleted or rearrange",
+  "d. Showing an '+\n",
+  "      'empty programme would be wrong, so nothing is shown and nothing can be saved.';\n",
+  "    fix = 'Tell the owner of this portal. They put the tab back under its exact name, or i",
+  "ts title and '+\n",
+  "      'header rows back where they were (File &gt; Version history can restore them), or p",
+  "oint the portal '+\n",
+  "      'at the tracker, as the details below say, then press Try again.';\n",
   "  } else if (kind === 'NOT_CONFIGURED'){\n",
   "    title = 'Field Training is not connected to a tracker';\n",
   "    what = 'This portal has not been pointed at a tracker spreadsheet, so there is nothing",
@@ -16507,6 +16795,18 @@ var PORTAL_PAGE_HTML = [
   "  } else {\n",
   "    h += '<div class=\"note n-ok\"><b>Inbox clear</b>No form responses waiting on the desk.<",
   "/div>';\n",
+  "  }\n",
+  "  // JI6: Trainee Handover Card responses are not intake, so never waiting.\n",
+  "  var ho = fw.handover || {};\n",
+  "  if (ho.responses){\n",
+  "    h += '<p class=\"sub\" style=\"margin:9px 0\">'+esc(String(ho.responses))+' Trainee Handov",
+  "er Card response'+\n",
+  "         (ho.responses === 1 ? ' is' : 's are')+' not counted here: the card is e-mailed a",
+  "nd its record is a '+\n",
+  "         'HANDOVER CARD row on 93 ACCESS LOG'+\n",
+  "         (ho.accessLog ? ' ('+esc(String(ho.logged))+' of '+esc(String(ho.responses))+' fo",
+  "und there'+\n",
+  "            (ho.unlogged ? '; check 93 ACCESS LOG for the rest' : '')+').' : '.')+'</p>';\n",
   "  }\n",
   "  if (house) h += sec('Settle')+house;\n",
   "  if (d.forms && d.forms.length) h += sec('File something')+formCards(d.forms);\n",
@@ -18482,7 +18782,10 @@ var PORTAL_PAGE_HTML = [
   "    })\n",
   "    .settleDuplicateV1(p.trainee, p.tab, p.dupKey, decision, why,\n",
   "                       c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) ",
-  "|| '');\n",
+  "|| '',\n",
+  "                       // JI3: the skills this screen showed; the server refuses if more a",
+  "re open now.\n",
+  "                       (p.keys || []).slice());\n",
   "}\n",
   "\n",
   "/* The record is its own screen with its own context. The screen it was opened\n",
@@ -18836,7 +19139,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '7556e24a';
+var PORTAL_BUILD = 'd28842d1';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

@@ -544,21 +544,24 @@ function readTabAllV1_(tabName) {
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
   // PR6 (review RV3BI-L3): on 19 SKILL EVIDENCE LOG one response is many rows
-  // (one per skill, reps, each with its own EVENT ID), so a row from another
-  // book is already here only when THIS book has a row with the same response
-  // id, item (SKILL ID, else the skill's name) and EVENT ID. It used to be the
-  // response id alone, and the other book's first row of a response then hid
-  // that book's own second and later rows. Only this book's rows count.
+  // (one per skill, reps), so a row from another book is already here only
+  // when THIS book has a row with the same response id and item (SKILL ID,
+  // else the skill's name). It used to be the response id alone, and the other
+  // book's first row of a response then hid that book's own second and later
+  // rows. Only this book's rows count. JI2 (review RV3BI2-S2): EVENT ID is not
+  // part of the key - a second tracker that wrote the same form response
+  // itself gives its rows their own EVENT IDs, and they are the same evidence.
+  // mergePlanV1_ uses the same key (evidenceMergeKeyV1_).
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
-  var evidenceKey = function (rid, get) {
-    var sid = String(get('SKILL ID') == null ? '' : get('SKILL ID')).trim().toLowerCase();
-    return 'EV:' + rid + '|' + (sid || normNameV1_(get('SKILL'))) + '|' +
-      String(get('EVENT ID') == null ? '' : get('EVENT ID')).trim();
-  };
+  var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
+  // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
+  // book, so two rows of one other book can be told apart (sourceRowV1_).
+  var srcRows = [];
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
+    srcRows.push(0);
     var byHeader = {};
     here.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
@@ -586,7 +589,7 @@ function readTabAllV1_(tabName) {
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
-    src.rows.forEach(function (r) {
+    src.rows.forEach(function (r, si) {
       var empty = r.every(function (v) { return v === '' || v === null || v === undefined; });
       if (empty) return;
 
@@ -619,14 +622,24 @@ function readTabAllV1_(tabName) {
         return (h && byHeader[h] !== undefined) ? byHeader[h] : '';
       }));
       froms.push(name);
+      srcRows.push(src.firstDataRow + si);
     });
   });
 
   var out = { ok: true, sheet: here.sheet, headers: here.headers, col: here.col,
-              rows: rows, firstDataRow: here.firstDataRow, froms: froms,
+              rows: rows, firstDataRow: here.firstDataRow, froms: froms, srcRows: srcRows,
               combined: true };
   ALL_CACHE_V1[tabName] = out;
   return out;
+}
+
+/** JI2 (review RV3BI2-S2): when a 19 SKILL EVIDENCE LOG row from another book
+ *  is the same evidence as a row here: the same response id and item (its
+ *  SKILL ID, else the skill's name). The record (readTabAllV1_) and the merge
+ *  plan (mergePlanV1_) both use it, so they agree on what is already here. */
+function evidenceMergeKeyV1_(rid, skillId, skill) {
+  var sid = String(skillId == null ? '' : skillId).trim().toLowerCase();
+  return 'EV:' + String(rid) + '|' + (sid || normNameV1_(skill));
 }
 
 /** The row number in THIS spreadsheet, or -1 for a row that came from another
@@ -640,6 +653,16 @@ function realRowV1_(t, index) {
 /** Which book a row came from. '' means this one. */
 function rowSourceV1_(t, index) {
   return (t && t.froms && t.froms[index]) ? t.froms[index] : '';
+}
+
+/** JI4 (review L1-OTHERBOOK): the row's number in the sheet it came from -
+ *  this book's sheet row, or, for a row from another book, that book's sheet
+ *  row (0 when not known). With rowSourceV1_ it names one row of one book.
+ *  Never a row to write to: writes use realRowV1_, which is -1 for those. */
+function sourceRowV1_(t, index) {
+  if (!t || !t.ok) return 0;
+  if (t.froms && t.froms[index]) return (t.srcRows && t.srcRows[index]) || 0;
+  return t.firstDataRow + index;
 }
 
 function readTabUncachedV1_(tabName) {

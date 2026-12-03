@@ -60,6 +60,14 @@ function pointAtProductionReadOnly() {
       ' is the live tracker\'s address, or put the tab back under its exact name. ' +
       'Nothing was changed.');
   }
+  // JI5 (review PR1-HDR): nor one whose core tab has no readable header row.
+  var badHeaders = unreadableCoreHeadersV1_(opened);
+  if (badHeaders.length) {
+    throw new Error('"' + name + '" (' + id + ') opened, but ' + badHeaders.map(function (u) {
+      return 'on ' + u.tab + ' ' + u.why; }).join('; and ') + ', so every screen would read it as ' +
+      'nobody. Check that ' + PORTAL_PROD_ID_PROPERTY + ' is the live tracker\'s address, or put the ' +
+      'title and header rows back (row ' + PORTAL.HEADER_ROW + ' holds the column names). Nothing was changed.');
+  }
 
   var previous = props.getProperty(PORTAL.PROPERTY_TARGET) || '(none)';
   props.setProperty(PORTAL.PROPERTY_TARGET, id);
@@ -324,8 +332,15 @@ function productionReadinessCheck() {
   // Phase 3b PR1: every reader refuses a book without the core tabs
   // (NOT_A_TRACKER), so list what this one has and stop.
   var lacks = missingCoreTabsV1_(book);
-  if (lacks.length) {
-    say('NOT THE TRACKER: it opened, but it has no ' + lacks.join(' or ') + ' tab.');
+  // JI5 (review PR1-HDR): a core tab with no readable header row is refused
+  // the same way (targetBookV1_), so it stops here too.
+  var badHeaders = lacks.length ? [] : unreadableCoreHeadersV1_(book);
+  if (lacks.length || badHeaders.length) {
+    if (lacks.length) say('NOT THE TRACKER: it opened, but it has no ' + lacks.join(' or ') + ' tab.');
+    badHeaders.forEach(function (u) {
+      say('NOT READABLE AS THE TRACKER: on ' + u.tab + ' ' + u.why + '.');
+    });
+    if (badHeaders.length) say('Row ' + PORTAL.HEADER_ROW + ' holds the column names; rows 1 to ' + (PORTAL.HEADER_ROW - 1) + ' are the title block.');
     say('Every screen refuses it and nothing can be written, rather than show an empty programme.');
     say('');
     say('TABS');
@@ -435,6 +450,9 @@ function productionReadinessCheck() {
       say('  spreadsheet with nothing matching them in the logs (of ' + fw.total + ' response(s)');
       say('  in ' + fw.rows + ' row(s)). Run unprocessedResponses() to see them.');
     }
+    // JI6: handover card responses are not intake; said once, as a count.
+    var hoLine = handoverLineV1_(fw.handover);
+    if (hoLine) say('  Not counted: ' + hoLine);
   } catch (e) {}
 
   return noteV1_(lines.join('\n'));

@@ -1,0 +1,713 @@
+// Field Training (portal) - the review of 0e6d023..52ea9dc (identity, Settle,
+// merge, intake): the fixes made on the joint branch.
+//
+//   JI1   "This one stands" on a whole response written twice: when the
+//         marked write cannot be separated from the other (a copy pasted
+//         with the same EVENT IDs and TIMESTAMPs) it is refused with nothing
+//         written; otherwise exactly the marked write's rows are recorded.
+//   JI2   another spreadsheet's 19 SKILL EVIDENCE LOG rows are already here
+//         when this book has a row with the same response id and item (SKILL
+//         ID, else the skill's name) - not EVENT ID: a second tracker's own
+//         write of the same response is shown once, unflagged, off Settle;
+//         rows only the other book has are all shown; the merge plan agrees.
+//   JI3   a grouped settlement covers only the skills the page showed: the
+//         page sends them; a skill doubled since is refused ("This item has
+//         changed since you opened it"), one settled since is skipped; an
+//         older page that sends none is told to reload. Nothing is written
+//         on a refusal.
+//   JI4   two active rows of one name kept only in a listed other book: each
+//         desk entry carries that row's number in its own book (not -1), the
+//         person sheet and its row note are that row's, and the page keeps
+//         each answer on its own entry; the printable report names the row.
+//   JI5   01 TRAINEE MASTER or 22 FTO ROSTER present but with no name header
+//         on row 4 (the title rows deleted so the header moved to row 1, or
+//         the tab cleared): NOT_A_TRACKER for every role, naming the tab and
+//         the row, no payload, mayWrite false, every write refused with
+//         nothing changed; pointAtProductionReadOnly refuses it, START and
+//         productionReadinessCheck say so. A header-only master is still
+//         read (an empty list), and so is a header in other case and spacing.
+//   JI6   the Trainee Handover Card's response tab (by header: 'Trainee you
+//         are covering' and 'Reason', no tracker class) is left out of the
+//         waiting count and listed on its own line, each response paired with
+//         a 93 ACCESS LOG HANDOVER CARD row by the tracker's rule (1 minute
+//         before to 15 after, nearest first, one to one).
+//
+// Every person, id and word is invented (addresses on @example.invalid). Runs on the
+// modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
+// per build).
+//
+//   node test/portal-joint-ident.test.js
+
+process.env.TZ = 'America/New_York';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const ROOT = path.resolve(__dirname, '..');
+
+const BUILD = (process.argv.find(a => /^--build=/.test(a)) || '').slice(8);
+if (!BUILD) {
+  let failed = 0;
+  ['modular', 'onefile'].forEach(function (b) {
+    const r = spawnSync(process.execPath, [__filename, '--build=' + b], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    process.stdout.write(r.stdout || '');
+    if (r.stderr) process.stdout.write(r.stderr);
+    if (r.status !== 0) failed++;
+    console.log('[' + b + '] ' + (r.status === 0 ? 'passed' : 'FAILED'));
+  });
+  process.exit(failed ? 1 : 0);
+}
+
+const PR = require(path.join(ROOT, 'staging/core/portal-runtime.js'));
+const GE = require(path.join(ROOT, 'staging/core/gas-emulator.js'));
+let PASS = 0, FAIL = 0;
+function ok(c, w) { if (c) { PASS++; console.log('  PASS  [' + BUILD + '] ' + w); } else { FAIL++; console.log('  FAIL  [' + BUILD + '] ' + w); } }
+function section(t) { console.log('\n' + t); }
+const J = x => JSON.stringify(x);
+
+const PORTAL_DIR = path.join(ROOT, 'portal');
+const ONE = path.join(PORTAL_DIR, 'SCEMS_PORTAL_ONE_FILE.gs');
+const SOURCES = BUILD === 'onefile'
+  ? [{ name: 'SCEMS_PORTAL_ONE_FILE', code: fs.readFileSync(ONE, 'utf8') }]
+  : fs.readdirSync(PORTAL_DIR).filter(f => /^\d\d_.*\.gs$/.test(f)).sort()
+      .map(n => ({ name: n.replace(/\.gs$/, ''), code: fs.readFileSync(path.join(PORTAL_DIR, n), 'utf8') }));
+const PAGE = BUILD === 'onefile'
+  ? new Function(fs.readFileSync(ONE, 'utf8') + '\nreturn PORTAL_PAGE_HTML;')()
+  : fs.readFileSync(path.join(PORTAL_DIR, 'Index.html'), 'utf8');
+
+const T0 = '2026-08-19T10:00:00-04:00';
+const DIV = PR.identityByKey('division').email;
+const REASON = 'Synthetic probe: program requirements reviewed with the officer.';
+
+/* ---------------- the staging book ---------------- */
+function book(rt) { const st = rt.state(); return st.books[st.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID]; }
+function tab(rt, name) { return book(rt).sheets.find(s => s.name === name); }
+function hdr(sh) { return (sh.grid[3] || []).map(h => String(h == null ? '' : h).trim().toUpperCase()); }
+function bookSnap(rt) { return JSON.stringify(book(rt).sheets.map(s => [s.name, s.grid])); }
+function call(rt, who, fn, args) { return rt.rpc(who, fn, args || []); }
+function val(r, what) { if (!r.ok) throw new Error(what + ': ' + r.error.message); return r.value; }
+function errOf(r) { return r.ok ? 'WROTE ' + J(r.value).slice(0, 120) : String(r.error && r.error.message); }
+
+/* ---------------- the page, with a fake DOM (as test/portal-ui-*.test.js) ---------------- */
+const PAGE_BODY = PAGE.slice(PAGE.lastIndexOf('<script>') + 8, PAGE.lastIndexOf('</script>'));
+function bootPage(bootObj) {
+  const nodes = {}, alerts = [], calls = [];
+  const doc = { getElementById: id => (nodes[id] = nodes[id] ||
+    { id: id, textContent: '', innerHTML: '', value: '', disabled: false, style: {} }) };
+  const win = { scrollTo() {}, open() { return null; } };
+  function chain(st) {
+    return new Proxy({}, { get(_, prop) {
+      if (prop === 'withSuccessHandler') return f => chain(Object.assign({}, st, { ok: f }));
+      if (prop === 'withFailureHandler') return f => chain(Object.assign({}, st, { fail: f }));
+      if (prop === 'withUserObject') return o => chain(Object.assign({}, st, { user: o }));
+      return function () { calls.push({ fn: String(prop), args: [].slice.call(arguments), ok: st.ok, fail: st.fail }); };
+    } });
+  }
+  const google = { script: { get run() { return chain({}); } } };
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    PAGE_BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) +
+    '\nreturn { S: S, BOOT: BOOT, render: render,' +
+    ' run: function (c, self) { return (function () { return eval(c); }).call(self); } };');
+  const api = fn(doc, win, m => alerts.push(String(m)), () => true, google);
+  return { api, calls, alerts, nodes, html: () => nodes.view.innerHTML, last: name => calls.filter(c => c.fn === name).pop() };
+}
+/** Answer the page's last call to `fn` with what the server says to `who`. */
+function answer(p, rt, who, fn) {
+  const c = p.last(fn);
+  const r = call(rt, who, fn, JSON.parse(JSON.stringify(c.args)));
+  if (r.ok) c.ok(JSON.parse(JSON.stringify(r.value))); else c.fail({ message: r.error.message });
+  return r;
+}
+
+/* ---------------- 19 SKILL EVIDENCE LOG with the tracker's header, probe rows only ---------------- */
+const EV_TAB = '19 SKILL EVIDENCE LOG';
+const H19 = ['EVENT ID', 'TIMESTAMP', 'SHIFT DATE', 'TRAINEE', 'LEVEL AT EVENT', 'PHASE', 'FTO', 'SKILL ID', 'DOMAIN', 'SKILL',
+  'CONTEXT', 'STAGE', 'OUTCOME', 'PROMPTING', 'CALL / SCENARIO REF', 'EVIDENCE NOTE', 'SOURCE FORM', 'SOURCE ROW',
+  'VALIDATION RESULT', 'ATTESTATION', 'SOURCE FORM ID', 'SOURCE RESPONSE ID', 'WRITER VERSION', 'PERSON ID', 'ASSIGNMENT ID'];
+const AT = (hh, mm, ss, ms) => new GE.RealDate(+GE.zonedToUtc(2026, 8, 17, hh, mm, ss || 0, GE.DEFAULT_TZ) + (ms || 0));
+let evSeq = 0;
+function evWorld() {
+  const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+  PR.seedStaging(rt, { clock: T0, fixtures: [] });
+  const ev = tab(rt, EV_TAB);
+  ev.grid = ev.grid.slice(0, 3).concat([H19.slice()]);
+  return rt;
+}
+function write19(rt, o) {
+  const r = Object.assign({ 'EVENT ID': 'STG-SE-' + (++evSeq), 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock',
+    'CONTEXT': 'Skills lab', 'STAGE': 'P', 'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED',
+    'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+  const ev = tab(rt, EV_TAB);
+  ev.grid.push(H19.map(h => (r[h] === undefined ? '' : r[h])));
+  return ev.grid.length;
+}
+const evItems = rt => (val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || []).filter(d => d.tab === EV_TAB);
+function evFlagged(rt, rid) {
+  const rec = val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+  const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+  return sec.current.concat(sec.earlier).filter(x => x.possibleDuplicate &&
+    (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid)).map(x => x.row).sort((a, b) => a - b);
+}
+const ofRid = (items, rid) => items.filter(d => d.dupKey.indexOf(rid) >= 0);
+function settlements(rt) {
+  const sh = tab(rt, 'PORTAL SETTLEMENTS');
+  if (!sh) return [];
+  const h = hdr(sh);
+  return sh.grid.slice(4).filter(r => r && r.some(v => v !== '' && v != null))
+    .map(r => { const o = {}; h.forEach((k, i) => { o[k] = r[i]; }); return o; });
+}
+const keepRows = rt => settlements(rt).map(r => [r['DUP KEY'], String(r['KEEP ROW'])]).sort();
+// The page sends the skill keys it showed (JI3): by default the item's keys as Settle lists it now ([] once it is gone).
+const shownKeys = (rt, key) => ((evItems(rt).filter(d => d.dupKey === key)[0] || {}).keys || []);
+const settle = (rt, key, dec, keep, keys) => call(rt, DIV, 'settleDuplicateV1',
+  ['Alex Bramble', EV_TAB, key, dec, REASON, keep == null ? '' : String(keep), 'Skill logged',
+   keys === undefined ? shownKeys(rt, key) : keys].filter((x, i) => i < 7 || x !== null));
+
+/* ================================================================== */
+section('JI1  "This one stands" records exactly the marked write, or is refused');
+/* ================================================================== */
+{
+  const CANNOT = 'These writes cannot be told apart. Pick Both stand or Not a conflict.';
+  /** Response R-CP (IV access SK-1, Intubation SK-2) and a copy pasted by
+   *  hand: the same EVENT IDs and TIMESTAMPs, OUTCOME corrected. */
+  function pasted(rt) {
+    const a = write19(rt, { 'EVENT ID': 'STG-SE-CP1', 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-CP' });
+    const b = write19(rt, { 'EVENT ID': 'STG-SE-CP2', 'TIMESTAMP': AT(21, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-CP' });
+    const c = write19(rt, { 'EVENT ID': 'STG-SE-CP1', 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'OUTCOME': 'Unsuccessful', 'SOURCE RESPONSE ID': 'R-CP' });
+    const d = write19(rt, { 'EVENT ID': 'STG-SE-CP2', 'TIMESTAMP': AT(21, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'OUTCOME': 'Unsuccessful', 'SOURCE RESPONSE ID': 'R-CP' });
+    return [a, b, c, d];
+  }
+  {
+    const rt = evWorld();
+    const rows = pasted(rt);
+    const it = ofRid(evItems(rt), 'R-CP')[0] || {};
+    ok(it.dupKey === 'RESP:R-CP' && it.count === 4 && (it.keys || []).length === 2,
+       'the pasted copy is one Settle item for the response, four rows, two skills (' + J([it.dupKey, it.count, it.keys]) + ')');
+    rows.forEach(r => {
+      const b0 = bookSnap(rt);
+      const st = settle(rt, 'RESP:R-CP', 'KEEP_ROW', r);
+      ok(!st.ok && st.error.message === CANNOT && bookSnap(rt) === b0,
+         'marking row ' + r + ': refused, the writes cannot be told apart, nothing written (' + errOf(st) + ')');
+    });
+    ok(ofRid(evItems(rt), 'R-CP').length === 1 && J(evFlagged(rt, 'R-CP')) === J(rows.slice().sort((x, y) => x - y)),
+       'the item stays on Settle and the four rows stay flagged');
+    const both = settle(rt, 'RESP:R-CP', 'BOTH_STAND');
+    ok(both.ok && settlements(rt).length === 2 && ofRid(evItems(rt), 'R-CP').length === 0,
+       'Both stand still settles it (' + (both.ok ? both.value.message : errOf(both)) + ')');
+  }
+  {
+    // Only one skill pasted with its EVENT ID: one key, settled on its own key as before.
+    const rt = evWorld();
+    const a = write19(rt, { 'EVENT ID': 'STG-SE-P1', 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-P1' });
+    write19(rt, { 'EVENT ID': 'STG-SE-P2', 'TIMESTAMP': AT(21, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-P1' });
+    const c = write19(rt, { 'EVENT ID': 'STG-SE-P1', 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-P1' });
+    const it = ofRid(evItems(rt), 'R-P1')[0] || {};
+    const st = settle(rt, it.dupKey, 'KEEP_ROW', c);
+    ok(String(it.dupKey).indexOf('ID:R-P1|') === 0 && st.ok && J(keepRows(rt)) === J([[it.dupKey, String(c)]]),
+       'control: one skill copied - its own item, and KEEP ROW is the marked row (' + J([it.dupKey, keepRows(rt), a]) + ')');
+  }
+  {
+    // The same two writes five seconds apart: told apart by time, the marked write is recorded.
+    [[0, 'first'], [1, 'second']].forEach(([pick, what]) => {
+      const rt = evWorld();
+      const w1 = [write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-5S' }),
+                  write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-5S' })];
+      const w2 = [write19(rt, { 'TIMESTAMP': AT(21, 0, 5, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-5S' }),
+                  write19(rt, { 'TIMESTAMP': AT(21, 0, 5, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-5S' })];
+      const w = pick ? w2 : w1;
+      const st = settle(rt, 'RESP:R-5S', 'KEEP_ROW', w[1]);
+      ok(st.ok && J(keepRows(rt)) === J([['ID:R-5S|sk-1', String(w[0])], ['ID:R-5S|sk-2', String(w[1])]]),
+         'control: writes 5 s apart, a row of the ' + what + ' write marked - exactly that write\'s rows recorded (' + J(keepRows(rt)) + ')');
+    });
+  }
+  {
+    // A pasted copy of the first write plus a later write an hour on: the later write can stand on its own;
+    // a row of the first write (or its copy) cannot.
+    const rt = evWorld();
+    const [a, b, c, d] = pasted(rt);
+    const e = write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-CP' });
+    const f = write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-CP' });
+    const b0 = bookSnap(rt);
+    const no = settle(rt, 'RESP:R-CP', 'KEEP_ROW', c);
+    ok(!no.ok && no.error.message === CANNOT && bookSnap(rt) === b0, 'with a third write: marking the pasted copy is still refused (' + errOf(no) + ')');
+    const yes = settle(rt, 'RESP:R-CP', 'KEEP_ROW', f);
+    ok(yes.ok && J(keepRows(rt)) === J([['ID:R-CP|sk-1', String(e)], ['ID:R-CP|sk-2', String(f)]]),
+       'and marking the hour-later write records exactly its rows (' + J([keepRows(rt), a, b, d]) + ')');
+  }
+  {
+    // Reps of a skill in the marked write (own EVENT IDs, one batch): the marked row stands for its skill.
+    const rt = evWorld();
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RP' });
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 3), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-RP' });
+    const r1 = write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RP' });
+    const r2 = write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 3), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RP' });
+    const r3 = write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 6), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-RP' });
+    const st = settle(rt, 'RESP:R-RP', 'KEEP_ROW', r2);
+    ok(st.ok && J(keepRows(rt)) === J([['ID:R-RP|sk-1', String(r2)], ['ID:R-RP|sk-2', String(r3)]]),
+       'control: reps of one skill in the marked write - the marked rep stands for its skill, the other skill\'s row of that write for it (' +
+       J([keepRows(rt), r1]) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI2  a second tracker\'s write of the same response is shown once; the merge plan agrees');
+/* ================================================================== */
+{
+  function obWorld() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS, other = st.books[otherId];
+    const sd = { sheetId: 7102, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    other.sheets.push(sd);
+    return { rt, other: sd, otherId };
+  }
+  function rowOf(o) {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  }
+  const SKILLS = [['IV access', 'SK-1'], ['Intubation', 'SK-2'], ['Tourniquet', 'SK-6']];
+  /** One write of response `rid`: the three skills, `sec` seconds after 21:00, EVENT IDs prefixed `ev`. */
+  const writeOf = (rid, ev, sec) => SKILLS.map((x, i) => ({ 'EVENT ID': ev + i, 'TIMESTAMP': AT(21, 0, sec, i * 4),
+    'SKILL': x[0], 'SKILL ID': x[1], 'SOURCE RESPONSE ID': rid }));
+  function recordRows(rt, rid) {
+    const rec = val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    return sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+  }
+  function plan(rt, otherId) {
+    const r = rt.editorRun(PR.OWNER, 'mergePlanV1_', [otherId, EV_TAB]);
+    if (r.error) throw new Error('mergePlanV1_: ' + (r.error.message || r.error));
+    return r.result;
+  }
+  const missingSkills = p => p.missing.map(m => m.row[H19.indexOf('SKILL')]).sort();
+  const reportCount = (rt, word) => {
+    const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Alex Bramble']);
+    const html = rep.ok ? String(rep.value.html || rep.value) : '';
+    return html.split(word).length - 1;
+  };
+  {
+    // The twin shape: this book wrote the response; a second tracker wrote the same
+    // response and skills itself, its own EVENT IDs, 2 s later.
+    const { rt, other, otherId } = obWorld();
+    writeOf('STG-TWIN-R', 'STG-SE-PROD-', 0).forEach(o => tab(rt, EV_TAB).grid.push(rowOf(o)));
+    const alone = reportCount(rt, 'Intubation');
+    writeOf('STG-TWIN-R', 'STG-SE-TWIN-', 2).forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-TWIN-R');
+    ok(got.length === 3 && got.every(x => x.row > 0 && !x.book), 'the twin\'s write of the same response is shown once, from this book (' +
+       J(got.map(x => [x.group, x.row > 0 ? 'here' : 'other'])) + ')');
+    ok(got.every(x => !x.possibleDuplicate) && evFlagged(rt, 'STG-TWIN-R').length === 0, 'no row is flagged as a possible duplicate');
+    ok(ofRid(evItems(rt), 'STG-TWIN-R').length === 0, 'and Settle raises nothing for it (' + J(ofRid(evItems(rt), 'STG-TWIN-R').map(d => d.dupKey)) + ')');
+    ok(reportCount(rt, 'Intubation') === alone, 'the printable report names Intubation as often as with no other book (' + alone + ')');
+    const p = plan(rt, otherId);
+    ok(p.total === 3 && p.present === 3 && p.missing.length === 0, 'the merge plan agrees: 3 already here, 0 to add (' +
+       J([p.total, p.present, p.missing.length]) + ')');
+  }
+  {
+    // L3, kept: three rows of one response only in the other book - all shown, and all three would be merged.
+    const { rt, other, otherId } = obWorld();
+    writeOf('STG-OB-CMB', 'STG-SE-OB-', 0).forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-OB-CMB');
+    const p = plan(rt, otherId);
+    ok(got.length === 3 && got.every(x => !!x.book) && p.present === 0 && J(missingSkills(p)) === J(['IV access', 'Intubation', 'Tourniquet']),
+       'a response only in the other book: all three rows shown, and the plan adds the same three (' +
+       J([got.map(x => x.group), missingSkills(p)]) + ')');
+  }
+  {
+    // This book has one skill of the response (its own EVENT ID): the other two come from the other book - in the record and in the plan.
+    const { rt, other, otherId } = obWorld();
+    tab(rt, EV_TAB).grid.push(rowOf(Object.assign(writeOf('STG-OB-ONE', 'STG-SE-HERE-', 0)[0])));
+    writeOf('STG-OB-ONE', 'STG-SE-OB1-', 2).forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-OB-ONE');
+    const fromOther = got.filter(x => !!x.book).map(x => x.group).sort();
+    const p = plan(rt, otherId);
+    ok(got.length === 3 && J(fromOther) === J(['Intubation', 'Tourniquet']) && p.present === 1 && J(missingSkills(p)) === J(fromOther),
+       'this book has one skill of it: the record shows the other two from the other book, and the plan would add exactly those (' +
+       J([got.map(x => [x.group, x.book ? 'other' : 'here']), p.present, missingSkills(p)]) + ')');
+  }
+  {
+    // Reps of one skill only in the other book: both shown, both in the plan.
+    const { rt, other, otherId } = obWorld();
+    [0, 3].forEach((ms, i) => other.grid.push(rowOf({ 'EVENT ID': 'STG-SE-OB-R' + i, 'TIMESTAMP': AT(21, 30, 0, ms),
+      'SKILL': 'IV access', 'SKILL ID': 'SK-1', 'SOURCE RESPONSE ID': 'STG-OB-REPS' })));
+    const p = plan(rt, otherId);
+    ok(recordRows(rt, 'STG-OB-REPS').length === 2 && p.missing.length === 2, 'two reps of one skill in the other book: both shown, both in the plan');
+  }
+}
+
+/* ================================================================== */
+section('JI3  a grouped settlement covers the skills the page showed, no more');
+/* ================================================================== */
+{
+  const CHANGED = 'This item has changed since you opened it. Nothing was written.';
+  const RELOAD = 'Reload the page and try again.';
+  /** R-ST: IV access and Intubation written twice (21:00, 22:00), Tourniquet once. */
+  function rst(rt) {
+    [21, 22].forEach(h => {
+      write19(rt, { 'TIMESTAMP': AT(h, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-ST' });
+      write19(rt, { 'TIMESTAMP': AT(h, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-ST' });
+    });
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 8), 'SKILL ID': 'SK-6', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-ST' });
+  }
+  const again6 = rt => write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 8), 'SKILL ID': 'SK-6', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-ST' });
+  {
+    const rt = evWorld();
+    rst(rt);
+    const shown = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    ok(shown.length === 2 && shown.indexOf('ID:R-ST|sk-6') < 0, 'the page is shown two skills (' + J(shown) + ')');
+    again6(rt);                                   // Tourniquet written again after the page opened
+    ['BOTH_STAND', 'NOT_A_CONFLICT', 'KEEP_ROW'].forEach(dec => {
+      const b0 = bookSnap(rt);
+      const r = settle(rt, 'RESP:R-ST', dec, dec === 'KEEP_ROW' ? 10 : '', shown);
+      ok(!r.ok && r.error.message === CHANGED && bookSnap(rt) === b0, dec + ' with the two shown, a third now open: refused, nothing written (' + errOf(r) + ')');
+    });
+    const now = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    const st = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', now);
+    ok(now.length === 3 && st.ok && settlements(rt).length === 3 && /3 skills/.test(st.value.message),
+       'reopened, the page shows three; settling them is recorded for three (' + (st.ok ? st.value.message : errOf(st)) + ')');
+  }
+  {
+    // Another Division tab settled one shown skill meanwhile: it is skipped, the other is recorded.
+    const rt = evWorld();
+    rst(rt);
+    const shown = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    const other = settle(rt, 'ID:R-ST|sk-1', 'NOT_A_CONFLICT');
+    const st = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', shown);
+    ok(other.ok && st.ok && J(settlements(rt).map(r => [r['DUP KEY'], r['DECISION']]).sort()) ===
+       J([['ID:R-ST|sk-1', 'NOT_A_CONFLICT'], ['ID:R-ST|sk-2', 'BOTH_STAND']]) && /for 1 skill of/.test(st.value.message),
+       'a shown skill settled meanwhile is skipped; the other is recorded (' + (st.ok ? st.value.message : errOf(st)) + ')');
+  }
+  {
+    // Both shown skills settled by another tab, then Tourniquet doubled: the first tab's press covers nothing it showed.
+    const rt = evWorld();
+    rst(rt);
+    const shown = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    settle(rt, 'ID:R-ST|sk-1', 'BOTH_STAND'); settle(rt, 'ID:R-ST|sk-2', 'BOTH_STAND');
+    again6(rt);
+    const b0 = bookSnap(rt);
+    const r = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', shown);
+    ok(!r.ok && r.error.message === CHANGED && bookSnap(rt) === b0 && ofRid(evItems(rt), 'R-ST').length === 1,
+       'both shown skills settled elsewhere, then another doubled: refused, nothing written, it stays on Settle (' + errOf(r) + ')');
+  }
+  {
+    // An older page sends no keys.
+    const rt = evWorld();
+    rst(rt);
+    const b0 = bookSnap(rt);
+    const r = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', null);
+    ok(!r.ok && r.error.message === RELOAD && bookSnap(rt) === b0, 'a page that sends no keys: "Reload the page and try again.", nothing written (' + errOf(r) + ')');
+    const one = write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-9', 'SKILL': 'Splinting', 'SOURCE RESPONSE ID': 'R-SOLO' });
+    write19(rt, { 'TIMESTAMP': AT(23, 30, 0), 'SKILL ID': 'SK-9', 'SKILL': 'Splinting', 'SOURCE RESPONSE ID': 'R-SOLO' });
+    const solo = settle(rt, 'ID:R-SOLO|sk-9', 'KEEP_ROW', one, null);
+    ok(solo.ok && J(keepRows(rt).filter(x => /R-SOLO/.test(x[0]))) === J([['ID:R-SOLO|sk-9', String(one)]]), 'control: a one-skill item settles without keys, as before (' +
+       (solo.ok ? solo.value.message : errOf(solo)) + ')');
+  }
+  {
+    // The page sends the keys its pair screen showed.
+    const rt = evWorld();
+    rst(rt);
+    const subs = val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || [];
+    const i = subs.findIndex(d => d.dupKey === 'RESP:R-ST');
+    const p = bootPage(val(call(rt, DIV, 'refreshV1'), 'desk'));
+    p.api.run('BOOT.data.duplicateSubs = ' + J(subs) + '; BOOT.data.inboxLoaded = true; S.divTab = "inbox"; render();');
+    let sent = null;
+    if (i >= 0) {
+      p.api.run('openSettle(' + i + ')');
+      const det = answer(p, rt, DIV, 'duplicatePairDetailV1');
+      p.nodes.settleWhy = Object.assign(p.nodes.settleWhy || {}, { value: REASON });
+      p.api.run('syncSettleBtns(); doSettle("BOTH_STAND")');
+      const c = p.last('settleDuplicateV1');
+      sent = c ? c.args[7] : null;
+      ok(det.ok && Array.isArray(sent) && J(sent.slice().sort()) === J(det.value.keys.slice().sort()) && sent.length === 2,
+         'the page sends the two keys its screen showed (' + J(sent) + ')');
+      const r = c ? answer(p, rt, DIV, 'settleDuplicateV1') : { ok: false, error: { message: 'not sent' } };
+      ok(r.ok && settlements(rt).length === 2, 'and the server settles exactly those (' + (r.ok ? r.value.message : errOf(r)) + ')');
+    } else ok(false, 'no grouped item to open');
+  }
+}
+
+/* ================================================================== */
+section('JI4  two active rows of one name in another book: each entry is its own row');
+/* ================================================================== */
+{
+  const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+  PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+  const st = rt.state(), other = st.books[st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS];
+  const M = tab(rt, '01 TRAINEE MASTER'), MH = M.grid[3].slice();
+  const mrow = o => MH.map(h => { const k = String(h).trim().toUpperCase(); return o[k] === undefined ? '' : o[k]; });
+  const nyD = (y, m, d) => new GE.RealDate(GE.zonedToUtc(y, m, d, 12, 0, 0, GE.DEFAULT_TZ));
+  // The other book's master: a blank row 5, then Wren Probe twice (rows 6 and 7). Nobody of that name is in this book.
+  const OM = { sheetId: 7201, name: '01 TRAINEE MASTER', grid: [['STAGING - invented data. Not a personnel record.'], [], [], MH.slice(),
+      MH.map(() => ''),
+      mrow({ 'TRAINEE': 'Wren Probe', 'EMPLOYEE ID': 'STG-W1', 'LEVEL': 'EMT', 'ASSIGNED FTO': 'Dana Whitlock', 'START DATE': nyD(2026, 7, 1),
+             'CURRENT PHASE': 'Phase 2', 'SET STATUS': 'Active', 'TRAINEE EMAIL': 'wren.one@example.invalid', 'PHASE START DATE': nyD(2026, 8, 3), 'SHIFT': 'A' }),
+      mrow({ 'TRAINEE': 'Wren Probe', 'EMPLOYEE ID': 'STG-W2', 'LEVEL': 'Paramedic', 'ASSIGNED FTO': 'Marcus Vane', 'START DATE': nyD(2026, 6, 1),
+             'CURRENT PHASE': 'Phase 4', 'SET STATUS': 'Active', 'TRAINEE EMAIL': 'wren.two@example.invalid', 'PHASE START DATE': nyD(2026, 7, 15), 'SHIFT': 'B' })],
+    maxRows: 1000, maxCols: Math.max(26, MH.length), frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+  other.sheets.push(OM);
+  const BOOKNAME = other.name;
+  const boot = val(call(rt, DIV, 'refreshV1'), 'desk');
+  const wren = boot.data.people.map((p, i) => Object.assign({ i: i }, p)).filter(p => p.name === 'Wren Probe');
+  const eA = wren.filter(p => p.level === 'EMT')[0] || {}, eB = wren.filter(p => p.level === 'Paramedic')[0] || {};
+  ok(wren.length === 2 && eA.masterRow === 6 && eB.masterRow === 7 && eA.masterFrom === BOOKNAME && eB.masterFrom === BOOKNAME,
+     'each entry carries its row in the other book, with the book (' + J(wren.map(p => [p.level, p.masterRow, p.masterFrom === BOOKNAME])) + ')');
+  ok((eB.rowNote || '').indexOf('below are row 7 (in ' + BOOKNAME + ')\'s.') >= 0 && (eA.rowNote || '').indexOf('row 6 (in ' + BOOKNAME + ')\'s.') >= 0 &&
+     !/row -1/.test(eA.rowNote + eB.rowNote + (eA.caution || '')),
+     'the row notes name the source row and book, never "row -1" (' + J([eA.rowNote, eB.rowNote]) + ')');
+  ok(/rows 6 \(in .*\), 7 \(in /.test(eA.caution || ''), 'and the caution lists both rows by their own numbers (' + (eA.caution || '').slice(0, 140) + ')');
+  const dB = call(rt, DIV, 'personDetailV1', ['Wren Probe', eB.masterRow, eB.masterFrom]);
+  const vB = dB.ok ? dB.value : {};
+  ok(dB.ok && vB.row === 7 && vB.from === BOOKNAME && vB.phase4 === true && !((vB.clearance || {}).gaps || []).some(g => /Still in Phase 2/.test(g)) &&
+     (vB.rowNote || '').indexOf('row 7 (in ' + BOOKNAME + ')\'s.') >= 0,
+     'opened from the Phase 4 row: that row\'s Phase 4 and clearance, and its note' + (dB.ok ? ' (' + J((vB.clearance || {}).gaps) + ')' : ' (' + errOf(dB) + ')'));
+  const dA = call(rt, DIV, 'personDetailV1', ['Wren Probe', eA.masterRow, eA.masterFrom]);
+  const vA = dA.ok ? dA.value : {};
+  ok(dA.ok && vA.row === 6 && vA.phase4 === false && ((vA.clearance || {}).gaps || []).some(g => /Still in Phase 2/.test(g)),
+     'opened from the Phase 2 row: that row\'s clearance (' + J((vA.clearance || {}).gaps) + ')');
+  const dX = call(rt, DIV, 'personDetailV1', ['Wren Probe', -1, BOOKNAME]);
+  ok(!dX.ok && /is no longer one of the active rows/.test(dX.error.message), 'the old key (-1) names no row and is refused (' + errOf(dX).slice(0, 90) + ')');
+  const dY = call(rt, DIV, 'personDetailV1', ['Wren Probe', 7, '']);
+  ok(!dY.ok, 'row 7 of THIS book is not that row: refused');
+
+  // The page: each card asks for its own row and keeps its own answer.
+  const p = bootPage(boot);
+  p.api.run('openPerson(' + eB.i + ')');
+  const cB = p.last('personDetailV1');
+  ok(!!cB && J(cB.args) === J(['Wren Probe', 7, BOOKNAME]), 'the page asks for the opened row (' + J(cB && cB.args) + ')');
+  answer(p, rt, DIV, 'personDetailV1');
+  const people = p.api.BOOT.data.people;
+  ok(people[eB.i].phase4 === true && people[eB.i].detailLoaded === true && people[eA.i].detailLoaded === false && people[eA.i].phase4 === false,
+     'the answer lands on that card only; the other enrolment\'s card is untouched');
+  p.api.run('S.screen="main";render();openPerson(' + eA.i + ')');
+  const cA = p.last('personDetailV1');
+  ok(!!cA && J(cA.args) === J(['Wren Probe', 6, BOOKNAME]) && cA !== cB, 'the other card asks for its own row (its own request) (' + J(cA && cA.args) + ')');
+  answer(p, rt, DIV, 'personDetailV1');
+  ok(people[eA.i].phase4 === false && people[eB.i].phase4 === true, 'each card keeps its own row\'s Phase 4');
+
+  const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Wren Probe']);
+  const html = rep.ok ? String(rep.value.html || rep.value) : '';
+  ok(rep.ok && /below are row 6 \(in /.test(html) && !/row -1/.test(html), 'the printable report names the source row and book (' + errOf(rep).slice(0, 60) + ')');
+}
+
+/* ================================================================== */
+section('JI5  a core tab whose header row cannot be read is not the tracker');
+/* ================================================================== */
+{
+  const ROLES5 = ['trainee', 'fto', 'division', 'supervisor', 'medical'];
+  const EM = k => PR.identityByKey(k).email;
+  const world5 = () => { const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } }); PR.seedStaging(rt, { clock: T0, fixtures: [] }); return rt; };
+  const allSnap = rt => JSON.stringify([rt.state().books, rt.state().scriptProperties], (k, v) => (v instanceof Date ? v.toISOString() : v));
+  const NAMEHDR = { '01 TRAINEE MASTER': /01 TRAINEE MASTER tab cannot be read: its row 4 has no TRAINEE \/ TRAINEE NAME \/ NAME column/,
+                    '22 FTO ROSTER': /22 FTO ROSTER tab cannot be read: its row 4 has no FTO NAME \/ FTO \/ NAME \/ TRAINING OFFICER column/ };
+  const CASES5 = [
+    ['01 TRAINEE MASTER', 'shift', sh => { sh.grid = sh.grid.slice(3); }],
+    ['01 TRAINEE MASTER', 'blank', sh => { sh.grid = []; }],
+    ['22 FTO ROSTER', 'shift', sh => { sh.grid = sh.grid.slice(3); }],
+    ['22 FTO ROSTER', 'blank', sh => { sh.grid = []; }]
+  ];
+  const WRITES5 = [
+    ['fto', 'createCoachingV1', ['Jamie Rivers', 'Synthetic coaching note.', 'ji5-w1']],
+    ['division', 'assignFtoV1', ['Jamie Rivers', 'Marcus Vane']],
+    ['division', 'addTraineeV1', [{ name: 'Rowan Test', level: 'EMT', fto: 'Dana Whitlock', email: 'rowan.test@' + PR.DOMAIN }]],
+    ['division', 'addFtoV1', [{ name: 'Quinn Test', email: 'quinn.test@' + PR.DOMAIN, shift: 'A' }]],
+    ['division', 'refreshValidationQueueV1', []],
+    ['division', 'syncMatrixFromEvidenceV1', []]
+  ];
+  let seenMsg = '';
+  CASES5.forEach(function (c) {
+    const label = c[0] + ' ' + c[1];
+    const rt = world5();
+    c[2](tab(rt, c[0]));
+    let allNamed = true, noPayload = true, noWrite = true, noRole = true, codes = [];
+    ROLES5.forEach(function (who) {
+      const r = call(rt, EM(who), 'refreshV1');
+      const v = r.ok ? r.value : {};
+      codes.push(v.errorCode);
+      if (!NAMEHDR[c[0]].test(String(v.error || ''))) allNamed = false;
+      if (!(v.data && Object.keys(v.data).length === 0)) noPayload = false;
+      if (v.mayWrite !== false) noWrite = false;
+      if (!(v.viewer && v.viewer.ok === false && v.viewer.role === 'NONE')) noRole = false;
+      if (who === 'division') seenMsg = String(v.error || '');
+    });
+    ok(codes.every(x => x === 'NOT_A_TRACKER'), label + ': every role gets NOT_A_TRACKER (' + J(codes) + ')');
+    ok(allNamed, label + ': the error names the tab and its row 4 (' + seenMsg.slice(0, 150) + ')');
+    ok(noPayload && noRole, label + ': no payload and no role for anyone (no empty programme, no "not on the roster")');
+    ok(noWrite, label + ': mayWrite is false for every role');
+    const before = allSnap(rt);
+    const refused = WRITES5.filter(function (w) {
+      const r = call(rt, EM(w[0]), w[1], w[2]);
+      const msg = r.ok ? J(r.value) : String(r.error && r.error.message);
+      return (!r.ok || (r.value && (r.value.ok === false || !!r.value.error))) && NAMEHDR[c[0]].test(msg);
+    }).map(w => w[1]);
+    ok(refused.length === WRITES5.length, label + ': every write is refused with that reason (' + refused.length + ' of ' + WRITES5.length + ')');
+    ok(allSnap(rt) === before, label + ': and no cell or property changed');
+  });
+
+  // The owner's tools say the same, and change nothing.
+  {
+    const rt = world5();
+    const sb = rt.state().scriptProperties.PORTAL_TARGET_SPREADSHEET_ID;
+    tab(rt, '01 TRAINEE MASTER').grid = tab(rt, '01 TRAINEE MASTER').grid.slice(3);
+    rt.state().scriptProperties.PORTAL_PRODUCTION_SPREADSHEET_ID = sb;
+    const props = J(rt.state().scriptProperties);
+    const r = rt.editorRun(PR.OWNER, 'pointAtProductionReadOnly', []);
+    const m = String((r.error && (r.error.message || r.error)) || '');
+    ok(!!r.error && /on 01 TRAINEE MASTER its row 4 has no TRAINEE/.test(m) && /Nothing was changed/.test(m) && J(rt.state().scriptProperties) === props,
+       'pointAtProductionReadOnly refuses it and changes nothing (' + (m || 'it pointed the portal there').slice(0, 120) + ')');
+    const s5 = rt.editorRun(PR.OWNER, 'START', []);
+    ok(!s5.error && /THIS IS NOT THE TRACKER/.test(String(s5.result)) && NAMEHDR['01 TRAINEE MASTER'].test(String(s5.result)),
+       'START says it is not the tracker, and why' + (s5.error ? ' (threw ' + String(s5.error.message || s5.error).slice(0, 80) + ')' : ''));
+    const c5 = rt.editorRun(PR.OWNER, 'productionReadinessCheck', []);
+    ok(!c5.error && /NOT READABLE AS THE TRACKER: on 01 TRAINEE MASTER its row 4 has no TRAINEE/.test(String(c5.result)) &&
+       /ok\s+01 TRAINEE MASTER/.test(String(c5.result)),
+       'productionReadinessCheck says which header and lists the tabs, without throwing' + (c5.error ? ' (threw ' + String(c5.error.message || c5.error).slice(0, 80) + ')' : ''));
+  }
+
+  // Controls: read as before.
+  {
+    const rt = world5();
+    const M = tab(rt, '01 TRAINEE MASTER');
+    M.grid = M.grid.slice(0, 4);                       // header-only: an empty list, faithfully
+    const v = val(call(rt, DIV, 'refreshV1'), 'refresh');
+    ok(!v.errorCode && v.viewer.ok && (v.data.people || []).length === 0 && v.mayWrite === true,
+       'control: a master with its header and no rows is read (an empty list, no error)');
+  }
+  {
+    const rt = world5();
+    const M = tab(rt, '01 TRAINEE MASTER'), R = tab(rt, '22 FTO ROSTER');
+    const mi = M.grid[3].findIndex(h => String(h).trim().toUpperCase() === 'TRAINEE');
+    const ri = R.grid[3].findIndex(h => /^FTO( NAME)?$/.test(String(h).trim().toUpperCase()));   // staging's roster says FTO
+    M.grid[3][mi] = ' Trainee ';
+    R.grid[3][ri] = 'Fto   name';
+    const v = val(call(rt, DIV, 'refreshV1'), 'refresh');
+    ok(mi >= 0 && ri >= 0 && !v.errorCode && (v.data.people || []).length > 0,
+       'control: "Trainee" and "Fto   name" on row 4 read as the name headers (' + J([mi, ri, v.errorCode, (v.data.people || []).length]) + ')');
+  }
+  {
+    const rt = world5();
+    const v = val(call(rt, DIV, 'refreshV1'), 'refresh');
+    ok(!v.errorCode && v.mayWrite === true && (v.data.people || []).length > 0, 'control: the seeded sandbox is read for the Division');
+  }
+
+  // The page paints the blocking screen with the server's words.
+  {
+    const p = bootPage({ version: 'portal-test', mode: 'STAGING', viewer: { email: DIV, role: 'NONE', name: '', ok: false, why: seenMsg },
+      data: {}, error: seenMsg, errorCode: 'NOT_A_TRACKER' });
+    const html = p.html();
+    ok(/not pointed at the tracker/i.test(html) && /column names on row 4/.test(html) && /title and header rows/.test(html) &&
+       html.indexOf('22 FTO ROSTER tab cannot be read') >= 0 && !/Division desk|in training|not set up yet/.test(html),
+       'the page: the not-the-tracker screen, saying a header row may be the cause, with the server\'s reason');
+  }
+}
+
+/* ================================================================== */
+section('JI6  Trainee Handover Card responses are not waiting; each is looked up on 93 ACCESS LOG');
+/* ================================================================== */
+{
+  const HO = ['Timestamp', 'Email Address', 'Your name', 'Trainee you are covering', 'Reason'];
+  const AH = ['ACCESS ID', 'TIMESTAMP', 'KIND', 'REQUESTED BY', 'VERIFIED EMAIL', 'AUTHORIZED', 'SUBJECT', 'DELIVERED TO', 'REASON', 'DETAIL'];
+  const HAT = (hh, mm, ss) => new GE.RealDate(+GE.zonedToUtc(2026, 8, 16, hh, mm, ss || 0, GE.DEFAULT_TZ));
+  const run6 = (rt, fn, args) => { const r = rt.editorRun(PR.OWNER, fn, args || []); if (r.error) throw new Error(fn + ': ' + (r.error.message || r.error)); return r.result; };
+  const world6 = () => { const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } }); PR.seedStaging(rt, { clock: T0, fixtures: [] }); return rt; };
+  const putTab = (rt, name, grid, frozen) => {
+    const b = book(rt), had = b.sheets.findIndex(x => x.name === name);
+    if (had >= 0) b.sheets.splice(had, 1);
+    b.sheets.push({ sheetId: 9600 + b.sheets.length, name: name, grid: grid, maxRows: 1000, maxCols: 26, frozenRows: frozen,
+      frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} });
+  };
+  const hoRow = (ts, n) => [ts, 'cover.' + n + '@example.invalid', 'Syn Cover ' + n, 'Jamie Rivers', 'STAGING (invented): cover ' + n + '.'];
+  const access = (rt, rows) => putTab(rt, '93 ACCESS LOG', [['STAGING - invented data.'], [], [], AH.slice()].concat(rows.map((r, i) =>
+    AH.map(h => ({ 'ACCESS ID': 'STG-AC-' + (i + 1), 'TIMESTAMP': r[0], 'KIND': r[1], 'REQUESTED BY': 'Syn Cover' }[h] || '')))), 4);
+  const inbox = rt => val(call(rt, DIV, 'divisionInboxV1'), 'inbox').formWaiting;
+  const base = world6(), w0 = inbox(base), r0 = run6(base, 'waitingFormResponsesV1_');
+  const onFile = u => (String(u).split('\n').filter(l => /row\(s\) on file/.test(l))[0] || '');
+
+  // Production's shape: one response, its HANDOVER CARD row written 3 minutes later.
+  {
+    const rt = world6();
+    putTab(rt, 'Form Responses 31', [HO.slice(), hoRow(HAT(9, 0), 1)], 1);
+    putTab(rt, 'Form Responses 21', [HO.slice()], 1);
+    access(rt, [[HAT(8, 0), 'WORK QUEUE'], [HAT(9, 3), 'HANDOVER CARD']]);
+    const w = inbox(rt), r = run6(rt, 'waitingFormResponsesV1_');
+    ok(w.waiting === w0.waiting && w.total === w0.total && w.skillsWaiting === w0.skillsWaiting && !(w.list || []).some(x => /^Form Responses (31|21)$/.test(x.tab)),
+       'the Division Inbox count is unchanged: the handover response is not waiting (' + J([w0.waiting, w0.total]) + ' -> ' + J([w.waiting, w.total]) + ')');
+    ok(r.rows === r0.rows && r.total === r0.total && r.copies === r0.copies, 'nor counted among the responses and rows on file');
+    ok(J(w.handover) === J({ responses: 1, logged: 1, unlogged: 0, accessLog: true }), 'the inbox carries it as a handover card, found on 93 (' + J(w.handover) + ')');
+    const t31 = r.tabs.filter(t => t.name === 'Form Responses 31')[0] || {};
+    ok(t31.kind === 'handover' && t31.waiting === 0 && (t31.responses || []).length === 1 && t31.responses[0].logged === true && t31.responses[0].waiting === false,
+       'its tab is listed as a handover tab, the response logged and not waiting');
+    const u = String(run6(rt, 'unprocessedResponses'));
+    ok(u.indexOf('Form Responses 31  (Trainee Handover Card: not counted below)') >= 0 &&
+       /\n  handover   [^\n]*\(its HANDOVER CARD row is on 93 ACCESS LOG\)/.test(u) &&
+       u.indexOf('Not counted above: 1 Trainee Handover Card response on Form Responses 31.') >= 0 &&
+       u.indexOf('1 of 1 found there') >= 0 && onFile(u).indexOf(r0.rows + ' row(s) on file: ' + r0.total + ' response(s)') === 0,
+       'unprocessedResponses() lists it on its own line, with the 93 row; the totals line counts as without it (' + onFile(u) + ')');
+    const c = String(run6(rt, 'productionReadinessCheck'));
+    ok(/Not counted: 1 Trainee Handover Card response on Form Responses 31\./.test(c), 'productionReadinessCheck says it once, as a count');
+  }
+  // The pairing: the tracker's window and one row per response.
+  {
+    const rt = world6();
+    putTab(rt, 'Form Responses 31', [HO.slice(), hoRow(HAT(9, 0), 1), hoRow(HAT(9, 5), 2), hoRow(HAT(13, 0), 3), hoRow(HAT(15, 0), 4)], 1);
+    // 9:06 is nearer 9:05 than 9:00, so it is 9:05's; 9:00 has no other row in range. 13:00 has one 2 minutes BEFORE it
+    // (outside the window). 15:00 has one 14 minutes after (inside).
+    access(rt, [[HAT(9, 6), 'HANDOVER CARD'], [HAT(12, 58), 'HANDOVER CARD'], [HAT(15, 14), 'HANDOVER CARD'], [HAT(9, 1), 'WORK QUEUE']]);
+    const r = run6(rt, 'waitingFormResponsesV1_');
+    const flags = (r.tabs.filter(t => t.name === 'Form Responses 31')[0] || { responses: [] }).responses.map(x => x.logged);
+    ok(J(flags) === J([false, true, false, true]) && r.handover.logged === 2 && r.handover.unlogged === 2 && r.waiting === r0.waiting,
+       'nearest first, one row per response, 1 minute before to 15 after, other KINDs ignored (' + J(flags) + ')');
+    const u = String(run6(rt, 'unprocessedResponses'));
+    ok(u.indexOf('2 of 4 found there') >= 0 && u.indexOf('2 not: check 93 ACCESS LOG, the card may not have been sent') >= 0 &&
+       (u.match(/no HANDOVER CARD row on 93 ACCESS LOG near its time/g) || []).length === 2,
+       'the line says how many were found, and each row without one says so');
+  }
+  // No 93 ACCESS LOG at all, a copy on a second handover tab, and header spelling.
+  {
+    const rt = world6();
+    putTab(rt, 'Form Responses 31', [HO.slice(), hoRow(HAT(9, 0), 1)], 1);
+    putTab(rt, 'Form Responses 21', [[' Timestamp', 'Email Address', 'Your name', ' trainee  you are COVERING ', 'REASON'], hoRow(HAT(9, 0), 1)], 1);
+    const w = inbox(rt), r = run6(rt, 'waitingFormResponsesV1_');
+    ok(w.waiting === w0.waiting && J(w.handover) === J({ responses: 1, logged: 0, unlogged: 1, accessLog: false }),
+       'a copy on another handover tab (header in other case and spacing) is one response, still not waiting (' + J(w.handover) + ')');
+    ok((r.tabs.filter(t => t.name === 'Form Responses 21')[0] || { responses: [{}] }).responses[0].copyOf === 'Form Responses 31 row 2',
+       'and the copy names the row it copies');
+    ok(String(run6(rt, 'unprocessedResponses')).indexOf('93 ACCESS LOG cannot be read here, so none was looked up.') >= 0,
+       'with no 93 ACCESS LOG the line says none was looked up');
+  }
+  // Controls: tabs that are not the handover card are counted as before.
+  {
+    const cases = [
+      ['no Reason question', ['Timestamp', 'Email Address', 'Your name', 'Trainee you are covering', 'Notes']],
+      ['no covering question', ['Timestamp', 'Email Address', 'Your name', 'Trainee', 'Reason']]
+    ];
+    cases.forEach(function (c) {
+      const rt = world6();
+      putTab(rt, 'Form Responses 35', [c[1].slice(), hoRow(HAT(9, 0), 1)], 1);
+      const w = inbox(rt);
+      ok(w.waiting === w0.waiting + 1 && (w.list || []).some(x => x.tab === 'Form Responses 35') && !(w.handover && w.handover.responses),
+         'control, ' + c[0] + ': an ordinary response tab, its response waiting (' + w0.waiting + ' -> ' + w.waiting + ')');
+    });
+    const rt = world6();
+    putTab(rt, 'Form Responses 36', [['Timestamp', 'FTO name', 'Trainee', 'Shift date', 'Trainee you are covering', 'Reason', 'Skill', 'Attestation'],
+      [HAT(9, 0), 'Dana Whitlock', 'Jamie Rivers', HAT(0, 0), 'Jamie Rivers', 'STAGING (invented).', 'Intubation', 'Yes']], 1);
+    const w = inbox(rt);
+    ok(w.skillsWaiting === w0.skillsWaiting + 1 && !(w.handover && w.handover.responses),
+       'control: a skills tab (Attestation and a skill) that also asks both questions is still a skills response');
+  }
+  // The page: an informational line, never a count on the Inbox tab.
+  {
+    const mk = fw => { const p = bootPage({ version: 'portal-test', mode: 'STAGING', mayWrite: true,
+        viewer: { email: DIV, role: 'DIVISION', name: 'Division', ok: true, why: '' }, data: {} });
+      return p.api.run('paintDivInbox_({ inboxLoaded: true, forms: [] }, ' + J(fw) + ', "")'); };
+    const a = mk({ waiting: 0, list: [], handover: { responses: 1, logged: 1, unlogged: 0, accessLog: true } });
+    const b = mk({ waiting: 0, list: [], handover: { responses: 2, logged: 1, unlogged: 1, accessLog: true } });
+    const c = mk({ waiting: 0, list: [] });
+    ok(/Inbox clear/.test(a) && /1 Trainee Handover Card response is not counted here/.test(a) && /\(1 of 1 found there\)/.test(a) &&
+       /2 Trainee Handover Card responses are not counted here/.test(b) && /check 93 ACCESS LOG for the rest/.test(b) &&
+       !/Handover Card/.test(c), 'the Inbox says it on its own line, and nothing when there is none');
+  }
+}
+
+console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
+process.exit(FAIL ? 1 : 0);

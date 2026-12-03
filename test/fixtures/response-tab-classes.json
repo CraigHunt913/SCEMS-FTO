@@ -1,5 +1,5 @@
 {
-  "about": "Row-1 headers of Google Forms response tabs and the class the tracker gives each (classifySheetEventV20_1_, with the TR12 decision rule). In order: skills-shaped ('Attestation' plus a skills question) -> skill-combined; column B 'FTO name' -> eval, 'Trainee' -> reflect, starting 'Have you called' -> urgent; 'Filed by' at column B, or at column C when column B is 'Email Address' -> decision (these two compared trimmed, upper-cased, inner whitespace collapsed); otherwise ''. Header names only; no response values. Read by test/portal-response-tab-classes.test.js (portal responseTabClassV1_) and meant for the tracker-side parity test.",
+  "about": "Row-1 headers of Google Forms response tabs and the class the tracker gives each (classifySheetEventV20_1_, with the TR12 decision rule). In order: skills-shaped ('Attestation' plus a skills question) -> skill-combined; column B 'FTO name' -> eval, 'Trainee' -> reflect, starting 'Have you called' -> urgent; 'Filed by' at column B, or at column C when column B is 'Email Address' -> decision (these two compared trimmed, upper-cased, inner whitespace collapsed); otherwise ''. Header names only; no response values. Read by test/portal-response-tab-classes.test.js (portal responseTabClassV1_) and test/tracker-response-tab-classes.test.js (the tracker's classifySheetEventV20_1_). The Trainee Handover Card is class '' on both sides; the portal also leaves it out of the waiting count by its header (handoverResponseTabV1_).",
   "classes": ["skill-combined", "eval", "reflect", "urgent", "decision", ""],
   "vectors": [
     {
@@ -90,6 +90,16 @@
     {
       "name": "Email Address tab with no Filed by",
       "headers": ["Timestamp", "Email Address", "Your name", "Trainee you are covering", "Reason"],
+      "class": ""
+    },
+    {
+      "name": "Trainee Handover Card, production layout (Form Responses 31 / 21)",
+      "headers": ["Timestamp", "Email Address", "Your name", "Trainee you are covering", "Reason"],
+      "class": ""
+    },
+    {
+      "name": "Trainee Handover Card with email collection off",
+      "headers": ["Timestamp", "Your name", "Trainee you are covering", "Reason"],
       "class": ""
     }
   ]

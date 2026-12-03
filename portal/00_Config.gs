@@ -171,6 +171,12 @@ function targetBookV1_() {
       var missing = missingCoreTabsV1_(out.book);
       if (missing.length) { out.error = notATrackerErrorV1_(out.book, missing); out.book = null; }
     }
+    // JI5 (review PR1-HDR): nor is one whose core tab is there but whose
+    // header row cannot be read.
+    if (out.book) {
+      var unreadable = unreadableCoreHeadersV1_(out.book);
+      if (unreadable.length) { out.error = unreadableHeaderErrorV1_(out.book, unreadable); out.book = null; }
+    }
   }
   if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
   if (out.error) throw out.error;
@@ -192,6 +198,60 @@ function missingCoreTabsV1_(book) {
   return PORTAL_CORE_TABS_V1.filter(function (name) {
     try { return !book.getSheetByName(name); } catch (e) { return true; }
   });
+}
+
+/** JI5 (review PR1-HDR). Every reader takes a tab's headers from row
+ *  PORTAL.HEADER_ROW (4), as the tracker does. When 01 TRAINEE MASTER or 22
+ *  FTO ROSTER is there but row 4 holds no name header - the masthead rows
+ *  deleted so the header moved up, or the tab cleared - every row reads as
+ *  nameless: every role got an empty programme with no error, and writes
+ *  were still offered. The name headers are the ones the readers pick the
+ *  name by (traineeRowsV1_; ROSTER_NAME_HEADERS_V1). */
+function coreNameHeadersV1_(tabName) {
+  if (tabName === '01 TRAINEE MASTER') return ['TRAINEE', 'TRAINEE NAME', 'NAME'];
+  if (tabName === '22 FTO ROSTER') return ROSTER_NAME_HEADERS_V1.slice();
+  return [];
+}
+
+/** The core tabs this book has whose row PORTAL.HEADER_ROW holds none of
+ *  their name headers, read as the readers read them (trimmed, upper case,
+ *  spaces collapsed): [{ tab, why }]. A row that cannot be read at all counts,
+ *  with the reason. [] when every core tab present can be read. */
+function unreadableCoreHeadersV1_(book) {
+  var out = [];
+  PORTAL_CORE_TABS_V1.forEach(function (name) {
+    var sh = null;
+    try { sh = book.getSheetByName(name); } catch (e) { return; }   // missingCoreTabsV1_ says so
+    if (!sh) return;
+    var want = coreNameHeadersV1_(name), have = Object.create(null);
+    try {
+      var lastCol = Math.max(sh.getLastColumn(), 1);
+      sh.getRange(PORTAL.HEADER_ROW, 1, 1, lastCol).getValues()[0].forEach(function (h) {
+        have[String(h == null ? '' : h).trim().toUpperCase().replace(/\s+/g, ' ')] = true;
+      });
+    } catch (e) {
+      out.push({ tab: name, why: 'its row ' + PORTAL.HEADER_ROW + ' cannot be read (' + String((e && e.message) || e) + ')' });
+      return;
+    }
+    if (!want.some(function (h) { return have[h]; })) {
+      out.push({ tab: name, why: 'its row ' + PORTAL.HEADER_ROW + ' has no ' + want.join(' / ') + ' column' });
+    }
+  });
+  return out;
+}
+
+/** The same refusal as NOT_A_TRACKER, saying which header cannot be read. */
+function unreadableHeaderErrorV1_(book, unreadable) {
+  var name = '';
+  try { name = String(book.getName() || ''); } catch (e) {}
+  return portalBookErrorV1_('NOT_A_TRACKER',
+    'The spreadsheet the portal points at' + (name ? ' ("' + name + '")' : '') + ' opened, but its ' +
+    unreadable.map(function (u) { return u.tab + ' tab cannot be read: ' + u.why; }).join('; and its ') +
+    '. Every screen reads the column names on row ' + PORTAL.HEADER_ROW + ' of that tab (rows 1 to ' +
+    (PORTAL.HEADER_ROW - 1) + ' are the title block), so its rows would read as nobody. Nothing is shown ' +
+    'rather than an empty programme, and nothing can be written. The owner puts the title rows and the ' +
+    'header row back (File > Version history can restore them) or points the portal at the tracker (' +
+    PORTAL.PROPERTY_TARGET + ', or pointAtProductionReadOnly()).');
 }
 
 /** The NOT_A_TRACKER error: the book opened, but it is not the tracker (or
