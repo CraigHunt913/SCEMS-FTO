@@ -78,6 +78,10 @@
 //   JI16  the Decide tab's count and its "Nothing waiting" headline take
 //         the JI15 list into account: counted when 04 was read, "No sign-off
 //         waiting" over listed concerns, "Not known" when 04 could not be read.
+//   JI17  another book's master is also left out when a row-4 label that
+//         lines up with nothing here reads as a status (NFKC letters and
+//         digits STATUS, or holding PROGRAMSTATUS or SETSTATUS): 'Status',
+//         'Program Status (current)', a fullwidth 'Program status'.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1447,6 +1451,38 @@ section('JI16  the Decide tab counts the open urgent concerns it lists, and its 
     ok(v.d.urgentNoMaster.read === true && v.d.urgentNoMaster.total === 0 && v.headline === 'Nothing waiting' && v.badge === 0 && v.pane.indexOf(TITLE) < 0,
        'control: nothing listed - "Nothing waiting", no count (' + J({ headline: v.headline, badge: v.badge }) + ')');
   }
+}
+
+/* ================================================================== */
+section('JI17  a status kept under a label the portal does not know, beside an empty \'Program status\', leaves the master out');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const FTOE17 = PR.identityByKey('fto').email;
+  const openOf = rt => { const r = rt.editorRun(PR.OWNER, 'traineesV1_', []); if (r.error) throw new Error('traineesV1_: ' + (r.error.message || r.error));
+    return r.result.filter(t => !t.closed).map(t => t.name); };
+  const namesIn = (rt, who, role) => J(val(call(rt, who, 'refreshV1'), role).data).match(/Morgan Tally|Indigo Marsh/g) || [];
+  // The reviewer's lbl.js cases a, b and m: the other book's status values under the label, an empty 'Program status' that lines up.
+  [['a', 'Status'], ['b', 'Program Status (current)'], ['m', '\uFF30rogram status']].forEach(([k, label]) => {
+    const { rt } = masterWorld({ here: 'pretty', other: h => h === 'SET STATUS' ? label : pretty(h), extra: [['Program status']] });
+    const v = lookM(rt);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && v.warn[0].indexOf('has a status column "' + label + '" that lines up with no status column here') >= 0 && /left out\./.test(v.warn[0]),
+       'case ' + k + ', the values under ' + J(label) + ': left out, and said, naming the column (' + J({ people: v.people, warn: v.warn.length }) + ')');
+    const supA = namesIn(rt, MW_SUPA, 'supervisor'), fto = namesIn(rt, FTOE17, 'fto');
+    const signIn = ['morgan.tally@example.invalid', 'indigo.marsh@example.invalid'].map(e => val(call(rt, e, 'refreshV1'), 'sign-in').viewer.role);
+    const open = openOf(rt);
+    ok(supA.indexOf('Morgan Tally') < 0 && fto.indexOf('Morgan Tally') < 0 && J(signIn) === J(['NONE', 'NONE']) && open.indexOf('Morgan Tally') < 0,
+       'case ' + k + ': the cleared trainee is on no desk, signs in nowhere, and is not in the form-choice input (traineesV1_ not closed) (' +
+       J({ supA: supA.length, fto: fto.length, signIn, inFormInput: open.indexOf('Morgan Tally') >= 0 }) + ')');
+  });
+  // Controls: a label that lines up with nothing but is not a status ('Phase status', 'Status note') beside the lined-up
+  // 'Program status' holding the values: read as before.
+  ['Phase status', 'Status note'].forEach(label => {
+    const { rt } = masterWorld({ here: 'pretty', other: pretty, extra: [[label]] });
+    const v = lookM(rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0 && openOf(rt).indexOf('Morgan Tally') < 0,
+       'control, an extra ' + J(label) + ' column: read as before, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

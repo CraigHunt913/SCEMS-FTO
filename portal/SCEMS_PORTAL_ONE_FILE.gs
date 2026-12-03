@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 4e6767c7
+ * Build 6e9ac45d
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7359,6 +7359,19 @@ function masterStatusLabelV1_(h) {
   return Object.keys(plan).some(function (k) { return plan[k] === 'SET STATUS' && bareV1_(k) === b; });
 }
 
+/** JI17 (review JI12-UNKNOWN-STATUS-LABEL-STILL-KEPT): a row-4 label that
+ *  reads as a status column although the portal does not know it - its
+ *  letters and digits, after NFKC (so a fullwidth 'Ｐrogram status' folds),
+ *  are STATUS, or hold PROGRAMSTATUS or SETSTATUS ('Status', 'Program Status
+ *  (current)'). otherMasterStatusGapV1_ asks this only of a label that lines
+ *  up with no column here, so a status kept under it would be dropped. */
+function masterStatusLikeLabelV1_(h) {
+  var s = String(h == null ? '' : h);
+  try { if (typeof s.normalize === 'function') s = s.normalize('NFKC'); } catch (e) {}
+  var b = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return b === 'STATUS' || b.indexOf('PROGRAMSTATUS') >= 0 || b.indexOf('SETSTATUS') >= 0;
+}
+
 /** JI10, JI12: can this book read the status of another book's 01 TRAINEE
  *  MASTER? statusCols are this book's columns traineeRowsV1_ reads status
  *  from, as labelled here. null when it can. { stray: '' } when none of that
@@ -7366,7 +7379,8 @@ function masterStatusLabelV1_(h) {
  *  does, but another of its status columns (masterStatusLabelV1_) lines up
  *  with none: its values would be dropped while the one that lines up, which
  *  may be empty, is read (JI12). Labels only, not cells: a stray status
- *  column that is empty leaves the master out too. */
+ *  column that is empty leaves the master out too. JI17: so does a label that
+ *  lines up with nothing here and reads as a status (masterStatusLikeLabelV1_). */
 function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols) {
   var lined = false, stray = '';
   (srcHeaders || []).forEach(function (h) {
@@ -7374,7 +7388,7 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols) {
     var target = '';
     try { target = matchHeaderV1_(h, hereHeaders); } catch (e) { target = ''; }
     if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
-    else if (!stray && masterStatusLabelV1_(h)) stray = String(h).trim();
+    else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) stray = String(h).trim();
   });
   if (!lined) return { stray: '' };
   return stray ? { stray: stray } : null;
@@ -19407,7 +19421,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '4e6767c7';
+var PORTAL_BUILD = '6e9ac45d';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
