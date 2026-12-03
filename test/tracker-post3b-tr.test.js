@@ -925,4 +925,80 @@ ok(k23.dec === '["Syn Trainee Alpha","Syn Trainee Bravo","Syn Trainee Charlie"]'
 FormApp.openByUrl = openByUrl11;
 if (!hadItemType18) delete FormApp.ItemType;
 
+// ================================================================= //
+section('TR24 the guided queue loops never overwrite a request someone else decided meanwhile');
+// ================================================================= //
+// Round 4 (RV3BTR3-DEC-5, pre-existing on the deployed line): both loops wrote the queue row before the single writer
+// checked it, and counted Approved/Returned whatever it returned. The race, as the skeptic's probe ran it: while
+// session A's second prompt is open, another authorised decider fills the row on tab 20 and ticks RECORD (the real
+// single writer runs). Synthetic people only; session A is the configured Training Division address.
+const c24 = h => col(TAB.SKILL_VALIDATION, h);
+const row24 = () => { const q = S.SHEETS[TAB.SKILL_VALIDATION].g; for (let i = 4; i < q.length; i++) if (q[i] && q[i][c24('REQUEST ID')] === 'REQ-SYN-17') return { r: q[i], n: i + 1 }; return null; };
+function race24(run, prep, answers, otherDecision) {
+  queueWorld17(); prep(); S.SYSLOG.length = 0;
+  const alerts = []; let n = 0, other = '';
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'YES'; },
+    prompt: function () {
+      n++;
+      if (n === 2) {
+        const x = row24();
+        x.r[c24('DECISION')] = otherDecision; x.r[c24('DECIDED BY')] = 'Syn Other Decider';
+        x.r[c24('DECISION DATE')] = new Date(); x.r[c24('Reason for the decision')] = 'Synthetic: the other decider\'s reason';
+        other = String(recordDecisionForRowV20_1_(x.n));
+      }
+      const a = n <= answers.length ? answers[n - 1] : null;
+      return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => (a === null ? '' : a) };
+    }
+  });
+  try { run(); } finally { SpreadsheetApp.getUi = realGetUi; }
+  return { alerts, other, x: row24().r.slice(), r21: dataRows(TAB.SKILL_SIGNOFF), log: S.SYSLOG.slice() };
+}
+[['workMyQueueV20_1', () => workMyQueueV20_1(), () => {}, 'GUIDED QUEUE SESSION', /^0 approved, 0 returned, 1 skipped via workMyQueueV20_1$/],
+ ['approveTraineeOnViewV20_1', () => approveTraineeOnViewV20_1(), viewTab17, 'TRAINEE VIEW APPROVAL SESSION', /^Syn Trainee Ok : 0 approved, 0 returned, 1 skipped$/]
+].forEach(([name, run, prep, kind, logRe]) => {
+  const w = race24(run, prep, ['R', 'Synthetic: add two more supervised reps'], 'Approve sign-off');
+  const sum = w.alerts[w.alerts.length - 1] || '';
+  ok(/^Recorded /.test(w.other), name + ': setup, the other decider\'s Approve is recorded while this session types its Return reason');
+  ok(w.x[c24('DECISION')] === 'Approve sign-off' && w.x[c24('DECIDED BY')] === 'Syn Other Decider' &&
+     w.x[c24('Reason for the decision')] === 'Synthetic: the other decider\'s reason' && w.x[c24('RECORD STATUS')] === 'RECORDED',
+     name + ': the queue row keeps the other decider\'s decision, decider and reason (before TR24 it was overwritten with this session\'s Return)');
+  ok(w.r21.length === 1 && w.r21[0][col(TAB.SKILL_SIGNOFF, 'DECISION')] === 'Approve sign-off',
+     name + ': 21 SKILL SIGN-OFF LOG holds the other decider\'s one record only');
+  ok(/Approved : 0\nReturned : 0\nSkipped : 1/.test(sum) &&
+     sum.indexOf('Synthetic Skill A SKIPPED: decided by someone else while you were answering. Nothing was written for this row.') >= 0 &&
+     !/Not recorded/.test(sum),
+     name + ': the summary counts it as skipped, with the reason (before TR24 it said Returned : 1)');
+  ok(w.log.some(l => l.kind === kind && logRe.test(l.detail)), name + ': and so does the 18 SYSTEM LOG session row');
+});
+// Session A approves; the other decider returns it while A types the approval rationale.
+{
+  const w = race24(() => workMyQueueV20_1(), () => {}, ['A', 'Synthetic: approval rationale typed by session A'], 'Return for more evidence');
+  ok(/^Recorded /.test(w.other) && w.x[c24('DECISION')] === 'Return for more evidence' && w.x[c24('RECORD STATUS')] === 'RETURNED' &&
+     w.r21.length === 1 && /Approved : 0\nReturned : 0\nSkipped : 1/.test(w.alerts[w.alerts.length - 1] || ''),
+     'workMyQueueV20_1, A while another decider returns it: the Return stands, nothing of this session\'s is written, counted as skipped');
+}
+// Counted only when the single writer says "Recorded ...".
+{
+  const real24 = recordDecisionForRowV20_1_;
+  recordDecisionForRowV20_1_ = row => 'Row ' + row + ' NOT recorded: synthetic refusal.';
+  let u;
+  try { queueWorld17(); S.SYSLOG.length = 0; u = fakeUi(['R', 'Synthetic: add two more supervised reps']); workMyQueueV20_1(); }
+  finally { SpreadsheetApp.getUi = realGetUi; recordDecisionForRowV20_1_ = real24; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(/Approved : 0\nReturned : 0\nSkipped : 0\nNot recorded : 1 \(the reason is below\)/.test(sum) && /NOT recorded: synthetic refusal\./.test(sum) &&
+     S.SYSLOG.some(l => l.kind === 'GUIDED QUEUE SESSION' && /^0 approved, 0 returned, 0 skipped, 1 not recorded via workMyQueueV20_1$/.test(l.detail)),
+     'workMyQueueV20_1: when the single writer does not record it, it is not counted as Returned; the summary says Not recorded');
+}
+// Control: no race, as before.
+{
+  queueWorld17(); S.SYSLOG.length = 0;
+  const u = fakeUi(['R', 'Synthetic: add two more supervised reps']); workMyQueueV20_1(); SpreadsheetApp.getUi = realGetUi;
+  ok(/Approved : 0\nReturned : 1\nSkipped : 0/.test(u.alerts[u.alerts.length - 1] || '') && !/Not recorded/.test(u.alerts[u.alerts.length - 1] || '') &&
+     dataRows(TAB.SKILL_SIGNOFF).length === 1 && row24().r[c24('RECORD STATUS')] === 'RETURNED' &&
+     S.SYSLOG.some(l => l.kind === 'GUIDED QUEUE SESSION' && /^0 approved, 1 returned, 0 skipped via workMyQueueV20_1$/.test(l.detail)),
+     'control, no race: Returned : 1, one 21 row, RETURNED, and the session row as before');
+}
+
 F.done();

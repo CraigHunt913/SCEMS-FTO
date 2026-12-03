@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 88dd1609
+ * Build db31e9e5
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -9309,6 +9309,31 @@ function writeQueueDecisionV20_1_(row, decision, decider, decisionDate, rational
   sh.getRange(row, idx[3] + 1).setValue(sanitizeCellV20_1_(String(rationale || '')));
 }
 
+/** v20.8 (round 4 TR24). Why the guided queue loops skip a request that
+ *  someone else decided while this session was answering its prompts. */
+var QUEUE_DECIDED_ELSEWHERE_V20_8 = 'decided by someone else while you were answering. Nothing was written for this row.';
+
+/** v20.8 (round 4 TR24). The guided queue loops (workMyQueueV20_1,
+ *  approveTraineeOnViewV20_1) write a decision only to a request still
+ *  waiting for one. Under the script lock, so the single writer
+ *  (recordDecisionForRowV20_1_, which takes the same lock) cannot record the
+ *  row in between, it re-reads queue row `row` and writes the four decision
+ *  cells (writeQueueDecisionV20_1_) only when RECORD STATUS is OPEN and
+ *  DECISION is blank. Returns '' when it wrote them, else
+ *  QUEUE_DECIDED_ELSEWHERE_V20_8, and then nothing was written. */
+function writeQueueDecisionIfOpenV20_8_(row, decision, decider, decisionDate, rationale) {
+  return withScriptLockV20_1_('queueDecisionDraft', 30000, function () {
+    var t = queueTableV20_1_();
+    if (!t.ok) throw new Error('Queue not found; nothing written to row ' + row + '.');
+    var r = t.rows[row - t.firstDataRow];
+    var status = r && t.col['RECORD STATUS'] !== undefined ? String(r[t.col['RECORD STATUS']] || '').trim() : '';
+    var drafted = r && t.col['DECISION'] !== undefined ? String(r[t.col['DECISION']] || '').trim() : '';
+    if (!r || status !== 'OPEN' || drafted) return QUEUE_DECIDED_ELSEWHERE_V20_8;
+    writeQueueDecisionV20_1_(row, decision, decider, decisionDate, rationale);
+    return '';
+  });
+}
+
 /** Loads the sign-off log indexed by decision ID and by request ID. */
 function signoffIndexV20_1_() {
   var t = readTableV20_1_(TAB.SKILL_SIGNOFF, 4);
@@ -10354,7 +10379,7 @@ function workMyQueueV20_1() {
   // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
   var decider = sessionEmailV20_1_();
   if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
-  var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
+  var approved = 0, returned = 0, skippedN = 0, notRecorded = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
     var it = items[k];
@@ -10408,11 +10433,21 @@ function workMyQueueV20_1() {
       continue;
     }
     try {
-      writeQueueDecisionV20_1_(liveRow,
+      // v20.8 (round 4 TR24): only a request still OPEN with no decision is
+      // written; one decided meanwhile by someone else is skipped, untouched.
+      var elsewhere = writeQueueDecisionIfOpenV20_8_(liveRow,
         choice === 'A' ? 'Approve sign-off' : 'Return for more evidence',
         decider, new Date(), rationale);
-      results.push(recordDecisionForRowV20_1_(liveRow));
-      if (choice === 'A') approved++; else returned++;
+      if (elsewhere) {
+        skippedN++;
+        results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: ' + elsewhere);
+        continue;
+      }
+      var recorded = String(recordDecisionForRowV20_1_(liveRow));
+      results.push(recorded);
+      // Counted only when the single writer recorded it.
+      if (/^Recorded /.test(recorded)) { if (choice === 'A') approved++; else returned++; }
+      else notRecorded++;
     } catch (e) {
       results.push(it.trainee + ' — ' + it.skill + ' FAILED: ' + e);
     }
@@ -10424,11 +10459,12 @@ function workMyQueueV20_1() {
   }
 
   var summary = 'DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
-    '\nSkipped : ' + skippedN + homeNote +
+    '\nSkipped : ' + skippedN + (notRecorded ? '\nNot recorded : ' + notRecorded + ' (the reason is below)' : '') + homeNote +
     (drafts.length ? '\n\nDraft(s) left for the tab:\n' + drafts.join('\n') : '') + heldNote +
     (results.length ? '\n\n' + results.join('\n').slice(0, 900) : '');
   systemLog_('INFO', 'GUIDED QUEUE SESSION',
-    approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped via workMyQueueV20_1');
+    approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped' +
+    (notRecorded ? ', ' + notRecorded + ' not recorded' : '') + ' via workMyQueueV20_1');
   ui.alert(summary);
 }
 
@@ -10511,7 +10547,7 @@ function approveTraineeOnViewV20_1() {
   // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
   var decider = sessionEmailV20_1_();
   if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
-  var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
+  var approved = 0, returned = 0, skippedN = 0, notRecorded = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
     var it = items[k];
@@ -10565,11 +10601,19 @@ function approveTraineeOnViewV20_1() {
       continue;
     }
     try {
-      writeQueueDecisionV20_1_(liveRow,
+      // v20.8 (round 4 TR24): as in workMyQueueV20_1.
+      var elsewhere = writeQueueDecisionIfOpenV20_8_(liveRow,
         choice === 'A' ? 'Approve sign-off' : 'Return for more evidence',
         decider, new Date(), rationale);
-      results.push(recordDecisionForRowV20_1_(liveRow));
-      if (choice === 'A') approved++; else returned++;
+      if (elsewhere) {
+        skippedN++;
+        results.push(it.skill + ' SKIPPED: ' + elsewhere);
+        continue;
+      }
+      var recorded = String(recordDecisionForRowV20_1_(liveRow));
+      results.push(recorded);
+      if (/^Recorded /.test(recorded)) { if (choice === 'A') approved++; else returned++; }
+      else notRecorded++;
     } catch (e) {
       results.push(it.skill + ' FAILED: ' + e);
     }
@@ -10585,11 +10629,12 @@ function approveTraineeOnViewV20_1() {
   } catch (eV) {}
 
   var summary = rec.name + ' — DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
-    '\nSkipped : ' + skippedN + homeNote +
+    '\nSkipped : ' + skippedN + (notRecorded ? '\nNot recorded : ' + notRecorded + ' (the reason is below)' : '') + homeNote +
     (drafts.length ? '\n\nDraft(s) left on tab 20:\n' + drafts.join('\n') : '') +
     (results.length ? '\n\n' + results.join('\n').slice(0, 800) : '');
   systemLog_('INFO', 'TRAINEE VIEW APPROVAL SESSION',
-    rec.name + ' : ' + approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped');
+    rec.name + ' : ' + approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped' +
+    (notRecorded ? ', ' + notRecorded + ' not recorded' : ''));
   ui.alert(summary);
 }
 
@@ -19667,4 +19712,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '88dd1609';
+var SCEMS_BUILD = 'db31e9e5';
