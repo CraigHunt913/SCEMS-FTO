@@ -1447,6 +1447,8 @@ function divisionPayloadV1_() {
     warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
     decisions: dd.decisions.slice(0, 25),
     decisionsTotal: dd.total,
+    decisionsOwnTotal: dd.own || 0,
+    decisionsMedicalTotal: dd.medical || 0,
     decisionsUnnamed: dd.unnamed,
     decisionsRead: dd.read,
     // Joint review UI-PR3-1: why it could not be read, for the Decide tab's headline.
@@ -2243,8 +2245,12 @@ function divisionDecisionsV1_() {
     card.linkOnRequest = own && links && !!entry && !cached;
     return card;
   });
+  // Joint review UI-PR3-3: the Division's and the Medical Director's totals
+  // over every open item, for the breakdown line and the badge (the page
+  // lists only the first 25).
+  var md = list.filter(function (c) { return c.waitingOn === 'MEDICAL_DIRECTOR'; }).length;
   return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
-           total: list.length + (q.unnamed || 0), warnings: q.warnings };
+           total: list.length + (q.unnamed || 0), own: list.length - md, medical: md, warnings: q.warnings };
 }
 
 /** Joint review UI-PR3-2: the form entry narrowed to the given prefill

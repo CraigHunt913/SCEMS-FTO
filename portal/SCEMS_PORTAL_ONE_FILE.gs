@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 43a88c52
+ * Build b7659ec0
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3094,6 +3094,8 @@ function divisionPayloadV1_() {
     warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
     decisions: dd.decisions.slice(0, 25),
     decisionsTotal: dd.total,
+    decisionsOwnTotal: dd.own || 0,
+    decisionsMedicalTotal: dd.medical || 0,
     decisionsUnnamed: dd.unnamed,
     decisionsRead: dd.read,
     // Joint review UI-PR3-1: why it could not be read, for the Decide tab's headline.
@@ -3890,8 +3892,12 @@ function divisionDecisionsV1_() {
     card.linkOnRequest = own && links && !!entry && !cached;
     return card;
   });
+  // Joint review UI-PR3-3: the Division's and the Medical Director's totals
+  // over every open item, for the breakdown line and the badge (the page
+  // lists only the first 25).
+  var md = list.filter(function (c) { return c.waitingOn === 'MEDICAL_DIRECTOR'; }).length;
   return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
-           total: list.length + (q.unnamed || 0), warnings: q.warnings };
+           total: list.length + (q.unnamed || 0), own: list.length - md, medical: md, warnings: q.warnings };
 }
 
 /** Joint review UI-PR3-2: the form entry narrowed to the given prefill
@@ -16495,12 +16501,13 @@ var PORTAL_PAGE_HTML = [
   "N QUEUE could not be read '+\n",
   "           '(see above), so it is not known whether a decision is due.</div>';\n",
   "  if (!total) return '';\n",
-  "  var md = list.length - divOwnDecisions_(d), unnamed = d.decisionsUnnamed || 0;\n",
+  "  var own = divOwnDecisions_(d), md = divMedicalDecisions_(d), unnamed = d.decisionsUnname",
+  "d || 0;\n",
   "  var h = sec('Decisions due', total)+\n",
   "    '<p class=\"sub\" style=\"margin-bottom:9px\">Open on 12 DECISION QUEUE, each with its 72-",
   "hour clock: '+\n",
-  "    (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director",
-  " (read only here)' : '')+\n",
+  "    own+' for the Division'+(md ? ', '+md+' waiting on the Medical Director (read only her",
+  "e)' : '')+\n",
   "    (unnamed ? ', '+unnamed+' naming no trainee' : '')+\n",
   "    '. A decision is recorded on the Training Decision Record form, not on this page; the ",
   "item closes when '+\n",
@@ -16522,9 +16529,18 @@ var PORTAL_PAGE_HTML = [
   "function divUnnamedDecisions_(d){\n",
   "  return d.decisionsRead === false ? 0 : (Number(d.decisionsUnnamed) || 0);\n",
   "}\n",
-  "/* The Division's own open decisions: the ones not waiting on the Medical Director. */\n",
+  "/* The Division's own open decisions: the ones not waiting on the Medical\n",
+  "   Director. Over every open item when the server sends the total (UI-PR3-3:\n",
+  "   only 25 are listed); an older server: the listed ones. */\n",
   "function divOwnDecisions_(d){\n",
+  "  if (typeof d.decisionsOwnTotal === 'number') return d.decisionsOwnTotal;\n",
   "  return (d.decisions || []).filter(function(x){ return x && x.waitingOn !== 'MEDICAL_DIRE",
+  "CTOR'; }).length;\n",
+  "}\n",
+  "/* The open items waiting on the Medical Director, counted the same way. */\n",
+  "function divMedicalDecisions_(d){\n",
+  "  if (typeof d.decisionsMedicalTotal === 'number') return d.decisionsMedicalTotal;\n",
+  "  return (d.decisions || []).filter(function(x){ return x && x.waitingOn === 'MEDICAL_DIRE",
   "CTOR'; }).length;\n",
   "}\n",
   "/* The two-key status for one releaseReady entry: the entry's own, else the\n",
@@ -19017,7 +19033,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '43a88c52';
+var PORTAL_BUILD = 'b7659ec0';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

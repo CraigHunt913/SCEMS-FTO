@@ -52,6 +52,10 @@
 //       estimated (raised + 72 h), past it the item is "overdue", the card
 //       says the due date is estimated from the raised date, and it never
 //       says the tracker's daily check reports it (that check reads E only).
+//   D11 More than 25 open items (joint review UI-PR3-3): the server sends the
+//       Division's and the Medical Director's totals over every open item,
+//       and the breakdown line and the Decide badge use them, not the 25
+//       listed.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -680,6 +684,28 @@ section('D10 "Breached" only when the due cell holds a date');
      'Alex Bramble\'s card: the same');
   ok(/Breached/i.test(jamieCard) && /daily check/i.test(jamieCard) && !/estimated/i.test(jamieCard),
      'Jamie Rivers\'s card: Breached, with the daily-check sentence, and no estimate');
+}
+
+/* ================================================================== */
+section('D11 More than 25 open: the breakdown and the badge count every open item');
+/* ================================================================== */
+{
+  const rt = fresh(['md-decisions']);
+  const g = sheet(rt, QTAB).grid;
+  for (let i = 1; i <= 30; i++) {
+    g.push([ny(8, 19, 10, i), 'Synthetic Trainee ' + String(i).padStart(2, '0'), 'NRT outcome : extend / reassign / release',
+            'Division Chief of Training', ny(8, 22, 10, i), '', '', '', 'OPEN']);
+  }
+  const d = divData(rt), t = tracker(rt);
+  ok(d.decisionsTotal === 34 && t.open === 34 && listed(d).length === 25,
+     'the tracker and the heading count 34 open; 25 are listed (' + d.decisionsTotal + ' / ' + t.open + ' / ' + listed(d).length + ')');
+  ok(d.decisionsOwnTotal === 31 && d.decisionsMedicalTotal === 3,
+     'the server sends the totals over all 34: 31 for the Division, 3 waiting on the Medical Director (' +
+     show({ own: d.decisionsOwnTotal, md: d.decisionsMedicalTotal }) + ')');
+  const p = pageAs(rt, DIV, noSignoffs), h = p.html(), dd = unhtml(part(h, 'Decisions due'));
+  ok(/31 for the Division, 3 waiting on the Medical Director/.test(dd) && /Showing 25 of 34/.test(dd),
+     'the breakdown line adds up to the heading, and says 25 of 34 are shown (' + show(dd.slice(0, 160)) + ')');
+  ok(badgeOf(h) === 31, 'the Decide badge counts the Division\'s 31, not the 22 listed (' + badgeOf(h) + ')');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

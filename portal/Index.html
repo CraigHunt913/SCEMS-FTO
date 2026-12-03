@@ -1533,10 +1533,10 @@ function divDecisionsHtml_(d){
     return sec('Decisions due')+'<div class="note n-warn"><b>Not listed here</b>12 DECISION QUEUE could not be read '+
            '(see above), so it is not known whether a decision is due.</div>';
   if (!total) return '';
-  var md = list.length - divOwnDecisions_(d), unnamed = d.decisionsUnnamed || 0;
+  var own = divOwnDecisions_(d), md = divMedicalDecisions_(d), unnamed = d.decisionsUnnamed || 0;
   var h = sec('Decisions due', total)+
     '<p class="sub" style="margin-bottom:9px">Open on 12 DECISION QUEUE, each with its 72-hour clock: '+
-    (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director (read only here)' : '')+
+    own+' for the Division'+(md ? ', '+md+' waiting on the Medical Director (read only here)' : '')+
     (unnamed ? ', '+unnamed+' naming no trainee' : '')+
     '. A decision is recorded on the Training Decision Record form, not on this page; the item closes when '+
     'the tracker processes it.</p>';
@@ -1552,9 +1552,17 @@ function divDecisionsHtml_(d){
 function divUnnamedDecisions_(d){
   return d.decisionsRead === false ? 0 : (Number(d.decisionsUnnamed) || 0);
 }
-/* The Division's own open decisions: the ones not waiting on the Medical Director. */
+/* The Division's own open decisions: the ones not waiting on the Medical
+   Director. Over every open item when the server sends the total (UI-PR3-3:
+   only 25 are listed); an older server: the listed ones. */
 function divOwnDecisions_(d){
+  if (typeof d.decisionsOwnTotal === 'number') return d.decisionsOwnTotal;
   return (d.decisions || []).filter(function(x){ return x && x.waitingOn !== 'MEDICAL_DIRECTOR'; }).length;
+}
+/* The open items waiting on the Medical Director, counted the same way. */
+function divMedicalDecisions_(d){
+  if (typeof d.decisionsMedicalTotal === 'number') return d.decisionsMedicalTotal;
+  return (d.decisions || []).filter(function(x){ return x && x.waitingOn === 'MEDICAL_DIRECTOR'; }).length;
 }
 /* The two-key status for one releaseReady entry: the entry's own, else the
    person's clearance. */
