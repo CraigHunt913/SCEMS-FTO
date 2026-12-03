@@ -130,7 +130,7 @@ item reads as breached; choose the sandbox clock again, or press "Reset sandbox"
    trashed files for good after about 30 days. This screen replaces the frozen data seen during the outage. Set
    "Tracker book" back to "Available"; the desk comes back.
 8. **Start over.** Press "Reset sandbox" in "Staging controls" and choose OK. It rebuilds the synthetic data; your
-   "View as" and "Clock" choices stay, and the clock starts again from 10:00 ET.
+   "View as" and "Clock" choices stay, and the sandbox clock starts again from 14:00 ET.
 
 `staging/walkthrough.js` checks the same screens on every run, on the staging server, partly with extra test items
 that this demo file does not have: for example `md-decision-hours-left`, `md-decision-recorded-on-the-form`,
