@@ -849,7 +849,7 @@ Object.keys(F1_SHAPES).forEach(shape => {
 })();
 
 // ================================================================= //
-section('F2  the backfill cleanup leaves open every spelling of a Medical Director item, and all the portal routes to her');
+section('F2  the backfill cleanup leaves open every spelling of a Medical Director item, and every item the portal routes to the Medical Director');
 // ================================================================= //
 // queueItemForMedicalDirectorV20_8_ read 'clinical disagreement' only at the start of ITEM and 'medical director' /
 // 'md' only as whole words after the name normaliser, so hand-typed spellings the portal shows the Medical Director

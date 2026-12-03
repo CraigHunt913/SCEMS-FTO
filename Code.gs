@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build dae27897
+ * Build 5618b718
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -16245,7 +16245,7 @@ function mdQueueTextV20_8_(v) {
 }
 
 /** Round 8b cleanup (F2). True when normalised text (mdQueueTextV20_8_)
- *  names the Medical Director or her review: 'medical director(s)' or 'med
+ *  names the Medical Director or the Medical Director's review: 'medical director(s)' or 'med
  *  director' (also run together), 'physician review', or MD / M.D. / MDs as
  *  a word. */
 function mdQueueTextNamesMdV20_8_(t) {
@@ -16261,7 +16261,7 @@ function mdQueueTextNamesMdV20_8_(t) {
  *      'Clinical'+U+2060+' disagreement') or names the Medical Director;
  *    - its OWNER (queueAdd_ routes it to DUAL_ROLE_MEDICAL_V19), DECIDED BY
  *      (where decisionAlerts_ writes a stage such as 'AWAITING MEDICAL
- *      DIRECTOR'), STATUS, or DECIDED BY and STATUS read together, names her.
+ *      DIRECTOR'), STATUS, or DECIDED BY and STATUS read together, names the Medical Director.
  *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
  *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
  *  ' ' + STATUS); the round 8b test checks that against the portal file.
@@ -18183,4 +18183,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'dae27897';
+var SCEMS_BUILD = '5618b718';
