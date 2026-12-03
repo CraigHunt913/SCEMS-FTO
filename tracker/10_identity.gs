@@ -117,10 +117,20 @@ function masterTraineeRowsV20_1_() {
 /** A Program status that means the person is no longer in training. */
 var INACTIVE_STATUS_RE_V20_8 = /closed|released|cleared|independent|withdraw|archiv/i;
 
-/** Normalised names of master trainees whose Program status is inactive. */
+/** Normalised names of master trainees who are out of training: EVERY master
+ *  row with that name has an inactive Program status.
+ *  v20.8 round 8b (G2, the single active-trainee definition shared with rule
+ *  K1): a name with an active row is not closed. One active row beside an old
+ *  cleared row (re-enrolment) is that trainee; two or more active rows are
+ *  kept visible, and the readers that show a reason say that more than one
+ *  trainee row matches the name. It marked a name closed when ANY row was, so
+ *  a re-enrolled trainee dropped off the digest, the overdue mails and HOME. */
 function closedTraineeNormsV20_8_() {
-  var out = {};
-  try { masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) out[m.norm] = true; }); } catch (e) {}
+  var closed = {}, open = {}, out = {};
+  try {
+    masterTraineeRowsV20_1_().forEach(function (m) { if (m.closed) closed[m.norm] = true; else open[m.norm] = true; });
+  } catch (e) {}
+  Object.keys(closed).forEach(function (k) { if (!open[k]) out[k] = true; });
   return out;
 }
 

@@ -631,8 +631,11 @@ function reportBulkTruncationV20_2_(purpose, sent, unsent) {
   // thing to stop it is the very condition it is reporting. Swallowing that
   // left the log saying the run was truncated and nothing saying the warning
   // about it never arrived either.
+  // v20.8 (round 8, D7 / R10): through sendMail_, like every other alert, so in
+  // TEST mode it goes to the test inbox and reaches nobody else. It called
+  // MailApp directly, which mailed the real Division Chief of Training in TEST.
   try {
-    MailApp.sendEmail(CONFIG.TCO_EMAIL, 'SCEMS : ' + purpose + ' was truncated', msg);
+    sendMail_(CONFIG.TCO_EMAIL, 'SCEMS : ' + purpose + ' was truncated', msg);
   } catch (e) {
     systemLog_('ERROR', 'TRUNCATION ALERT UNDELIVERED',
       'The warning about ' + purpose + ' could not be sent either: ' +

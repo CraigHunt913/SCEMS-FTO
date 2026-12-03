@@ -612,8 +612,9 @@ function deploymentPreflight() {
     urgent.getRange(5, 1, urgent.getLastRow() - 4, 14).getDisplayValues().forEach(function (r, i) {
       if (!r[0]) return;
       var sheetRow = i + 5;
-      if (!r[10] && !r[13]) blockers.push('Open urgent concern has no owner on tab 04 row ' + sheetRow + '.');
-      if (r[10] && !r[11]) blockers.push('Closed urgent concern has no closure date on tab 04 row ' + sheetRow + '.');
+      var open8 = urgentConcernOpenV20_8_(r[10]);   // v20.8 round 8 (D9): rule U, K = RESOLUTION (TCO)
+      if (open8 && !r[13]) blockers.push('Open urgent concern has no owner on tab 04 row ' + sheetRow + '.');
+      if (!open8 && !r[11]) blockers.push('Closed urgent concern has no closure date on tab 04 row ' + sheetRow + '.');
     });
   }
   var catalog = S.getSheetByName('15 SKILL CATALOG');

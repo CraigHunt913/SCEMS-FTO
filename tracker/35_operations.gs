@@ -51,6 +51,13 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
     }
     // the newest row belonging to this person, not simply the newest row
     var want = cleanNameV20_1_(trainee), hit = -1;
+    // v20.8 round 8b (G5): a name that cleans to '' matches no row: with no trainee name on the filing,
+    // the newest row with a blank TRAINEE cell is not "this person's" row.
+    if (!want) {
+      systemLog_('WARN', 'DECISION PHASE NOT STAMPED',
+        'The trainee name on the filing is blank, so it names no row on ' + TAB.DECISIONS + '. Nothing was written.');
+      return 'no row';
+    }
     for (var i = t.rows.length - 1; i >= 0; i--) {
       if (cleanNameV20_1_(t.rows[i][iWho]) === want) { hit = i; break; }
     }
@@ -112,7 +119,9 @@ function decisionAlerts_(v) {
   var phaseNow = rec ? rec.phase : '';
   stampDecisionPhaseV20_6_(trainee, phaseNow);
 
-  var qRow = key ? openQueueRowV19_(trainee, key) : -1;
+  // G5: a filing with no trainee name closes no Decision Queue item (a blank
+  // name would match an item whose TRAINEE cell is blank).
+  var qRow = key && cleanNameV20_1_(trainee) ? openQueueRowV19_(trainee, key) : -1;
   var dual = needsDualSignoffV19_(trainee, itemType);
 
   // ---------- paramedic release : two keys required ----------
@@ -894,10 +903,16 @@ function buildTraineeSkillsViewV19() {
 function syncNewTraineeV19_(name) {
   var props = PropertiesService.getScriptProperties();
   var last = Number(props.getProperty('ROSTER_SYNC_AT') || 0);
-  if (new Date().getTime() - last < 20000) return;
+  // v20.8 round 8 (check 6): a skipped sync used to return in silence, and the
+  // trainee it skipped got no skill matrix rows. Say so.
+  var skipped = function (why) {
+    systemLog_('WARN', 'ROSTER SYNC SKIPPED', why + ' | forms and the skill matrix were not refreshed for this edit. ' +
+      'Run previewSkillMatrixRebuildV20_8 to see what is missing.');
+  };
+  if (new Date().getTime() - last < 20000) { skipped('another roster sync ran under 20 seconds ago'); return; }
 
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
+  if (!lock.tryLock(5000)) { skipped('the script lock was busy'); return; }
   try {
     props.setProperty('ROSTER_SYNC_AT', String(new Date().getTime()));
     var notes = [];
@@ -917,7 +932,7 @@ function syncNewTraineeV19_(name) {
       if (!rec.email) gaps.push('email address, so no Monday status card');
     }
 
-    systemLog_('INFO', 'ROSTER SYNC', name + ' : ' + notes.join('; ') +
+    systemLog_(notes.some(function (n) { return / failed: /.test(n); }) ? 'WARN' : 'INFO', 'ROSTER SYNC', name + ' : ' + notes.join('; ') +
       (gaps.length ? ' | still needs: ' + gaps.join(', ') : ''));
 
     try {
@@ -984,7 +999,7 @@ function emailBannerV19_(kicker, title, subtitle, meta, hasBadge) {
 /** The full handover email for one trainee. */
 function handoverHtmlV19_(traineeName, requestedBy, reason) {
   var f = snapshotFactsV19_(traineeName);
-  if (!f || !f.name) return null;
+  if (!f || !normalizeNameV20_1_(f.name)) return null;   // G5: no card for a name that cleans to ''
   var skills = handoverSkillsV19_(traineeName);
   var progress = progressLineV19_(traineeName);
 
@@ -1110,6 +1125,7 @@ function handoverSkillsV19_(name) {
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
   var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
+  if (!key) return out;                  // G5: a blank name matches no row
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
     if (normalizeNameV20_1_(r[0]) !== key) return;
     var skill = String(r[1] || '');
@@ -2207,8 +2223,13 @@ function dailyChecks(e) {
   var masterSh = S.getSheetByName(TAB.MASTER);
   var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
   var ftoByTrainee = {}, phaseByTrainee = {};
+  // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
+  // and an active one), the active row's FTO and phase; an inactive row never
+  // replaces a row already read.
   master.forEach(function (r) {
-    if (r[0]) { ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6]; }
+    if (!r[0]) return;
+    if ((r[0] in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
+    ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6];
   });
 
   var overdue = [];
@@ -2268,31 +2289,36 @@ function dailyChecks(e) {
       breached.join('\n') + '\n\nFile the decision through the Decision Record form today.');
   }
 
-  var u = S.getSheetByName(TAB.URGENT);
-  var uLast = u.getLastRow();
-  if (uLast >= 5) {
-    var uv = u.getRange(5, 1, uLast - 4, 12).getValues();
+  // v20.8 round 8 (D9): rule U, read by header. A RESOLUTION holding only a
+  // no-break or zero-width space no longer reads as resolved, and a row
+  // marked closed without a resolution is escalated with a note.
+  var uc = readTableV20_1_(TAB.URGENT, 4);
+  if (uc.ok && uc.rows.length) {
+    var ucols = urgentColsV20_8_(uc);
     var stale = [];
-    uv.forEach(function (r) {
-      var ts = r[0], resolution = r[10];
-      if (!ts || resolution) return;
+    uc.rows.forEach(function (r) {
+      var ts = r[0];
+      if (!ts) return;
+      var st = urgentConcernStateV20_8_(r, ucols);
+      if (!st.open) return;
       if (ts instanceof Date && (today - ts) / 86400000 > 7) {
-        stale.push(r[4] + ' : ' + r[7] + ' : reported ' +
-          Utilities.formatDate(ts, 'America/New_York', 'MM/dd'));
+        stale.push(r[ucols.trainee] + ' : ' + r[ucols.category] + ' : reported ' +
+          Utilities.formatDate(ts, 'America/New_York', 'MM/dd') + (st.note ? ' : ' + st.note : ''));
       }
     });
     if (stale.length) {
       sendMail_(CONFIG.TCO_EMAIL,
         'Open Urgent Concerns Past 7 Days : ' + stale.length,
-        'These urgent concerns have no Resolution entered on tab 04 column K:\n\n' +
+        'These urgent concerns have no resolution entered in the RESOLUTION (TCO) column of tab 04:\n\n' +
         stale.join('\n') + '\n\nDocument the outcome and the close date.');
     }
   }
 
   var au = S.getSheetByName('13 AUDIT - EXCEPTION LOG');
   var flagCount = 0;
-  // v20.8 (C5): every matrix row (it read B5:G44), never the FLAG REVIEW LOG
-  viewRowsV20_8_(au, 7).forEach(function (r) {
+  // v20.8 (C5): every matrix row (it read B5:G44), never the FLAG REVIEW LOG.
+  // v20.8 round 8 (D15): active trainees only, like the HOME action panel.
+  activeAuditRowsV20_8_(au).forEach(function (r) {
     r.slice(1).forEach(function (c) { if (c === 'FLAG') flagCount++; });
   });
   if (flagCount > 0) {
@@ -2322,6 +2348,11 @@ function dailyChecks(e) {
         'These advancements were approved over 48 hours ago and the trainee\'s Current Phase on 01 TRAINEE MASTER has not moved. Phase-scoped counts are stale until it does.\n\n' + stuck.join('\n'));
     }
   }
+  // v20.8 round 8 (check 6): say when 05 SKILLS PROGRESS no longer matches what
+  // a rebuild would write. It drifted for three months unnoticed. Counts only;
+  // the rebuild itself stays a governed, owner-approved step. Round 8b (F4):
+  // one 18 SYSTEM LOG row per run and a health-check line; no mail.
+  try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
   // v20.8: the whole HOME, not only the two tiles. The action panel was rebuilt

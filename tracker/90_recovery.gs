@@ -1004,6 +1004,9 @@ function reconciliationPlanV20_8_() {
     plan.padding = { lastReal: runs.lastReal, lastRow: runs.lastRow, rows: runs.tail, tail: runs.tail,
                      interior: runs.interior, interiorRows: runs.interiorRows };
   })();
+
+  // 7. (round 8, D4) Skills Quick Log responses with no evidence rows
+  plan.skillsGaps = skillsEvidenceGapsV20_8_();
   return plan;
 }
 
@@ -1066,6 +1069,33 @@ function reconciliationPreviewV20_8() {
   L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
   L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
   L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
+  L.push('');
+  var sg = p.skillsGaps;
+  L.push('7. SKILLS QUICK LOG RESPONSES WITH NO EVIDENCE : ' + sg.none + ' of ' + sg.responses + ' response(s) on ' +
+    sg.tabs.length + ' skills response tab(s) have no row on ' + TAB.SKILL_EVIDENCE + ' (' + sg.noneWithAnswers +
+    ' with answers on a response tab; ' + sg.noneNoAnswers + ' with no answers on any tab). ' + sg.withEvidence +
+    ' have evidence: ' + sg.accepted + ' with an ACCEPTED row, ' + (sg.withEvidence - sg.accepted) + ' with REJECTED rows only' +
+    ' (' + sg.byResponseId + ' joined by response ID).');
+  if (sg.none) L.push('      The ' + sg.none + ' with none, by ingestion ledger: ' + Object.keys(sg.noneLedger).map(function (k) {
+    return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.');
+  sg.tabs.forEach(function (t) {
+    L.push('      ' + t.name + ' (' + (t.title || 'form link not readable') + ') : ' + t.rows + ' response(s), ' +
+      t.withEvidence + ' with evidence, ' + t.none + ' with none' +
+      (t.alsoElsewhere ? ' (' + t.alsoElsewhere + ' of them also on another skills tab, counted once)' : ''));
+  });
+  L.push('      One response is one submit time on any skills tab. Joined to evidence by response ID when the tab\'s form');
+  L.push('      can be opened; otherwise by trainee and FTO (read from whichever form version\'s columns hold them) and');
+  L.push('      evidence written within an hour of the response or on its shift day. A name typed on the form that the');
+  L.push('      writer resolved to another spelling is not matched this way: treat name-matched counts as a lower bound.');
+  L.push('      Ledger rows for the Skills Quick Log forms: ' + (Object.keys(sg.ledger).length ? Object.keys(sg.ledger).map(function (k) {
+    return k + ' ' + sg.ledger[k]; }).join(', ') : 'none') + (sg.nothingRecorded ? ' (' + sg.nothingRecorded +
+    ' "nothing recorded": the replay found no tapped stage)' : '') + '.');
+  L.push('      A replay is skipped for a response the ledger already holds, and records nothing for one whose answers');
+  L.push('      are not on its tab (the questions it answered are no longer on the form; an older tab may hold them).');
+  L.push('      Proposed (governed, owner approval; nothing runs from here): catchUpUnprocessedPreview() lists the');
+  L.push('      responses never processed; after approval catchUpUnprocessed(), or replayResponseV20_1(formId, responseId)');
+  L.push('      for one, replays them through onSkillsGridSubmitV20, which validates against today\'s roster, level and');
+  L.push('      catalog and stamps today\'s time. The rest need Training Division review; nothing is backfilled.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');

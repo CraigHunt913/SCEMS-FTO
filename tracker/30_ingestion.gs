@@ -179,12 +179,36 @@ function classifySheetEventV20_1_(sheet) {
   var headers = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getDisplayValues()[0]
     .map(function (h) { return String(h || '').trim(); });
   var h2 = headers[1] || '';
-  if (headers.indexOf('Skill') >= 0 && headers.indexOf('Attestation') >= 0) return 'skill-combined';
+  if (skillsResponseHeadersV20_8_(headers)) return 'skill-combined';
   if (h2 === 'FTO name') return 'eval';
   if (h2 === 'Trainee') return 'reflect';
   if (h2.indexOf('Have you called') === 0) return 'urgent';
   if (h2 === 'Filed by') return 'decision';
   return '';
+}
+
+/** v20.8 (round 8, D4). True for a Skills Quick Log response tab (the combined
+ *  form or a per-level one). Every version of those forms ends with the
+ *  'Attestation' checkbox; the shift evaluation, reflection, urgent and decision
+ *  forms have none. It must also carry a skills question: the v19 'Skill'
+ *  column, or (v20 grid forms) a 'Category [Skill]' grid column, a
+ *  '... : repetitions' answer or the unsafe-outcome question.
+ *
+ *  It used to require a 'Skill' column. The v20 combined form has none (its
+ *  skills are grid rows) but its column 2 is 'FTO name', so the production tab
+ *  (Form Responses 30) read as a shift evaluation: an unlinked submission was
+ *  mirrored onto 02 FTO SHIFT EVAL RAW 92 columns wide, and reconcile kept
+ *  listing those responses as missing evaluations. Skills are owned by
+ *  onSkillsGridSubmitV20 (formBoundTriggerPlanV20_2_); the hub never mirrors them. */
+function skillsResponseHeadersV20_8_(headers) {
+  var hs = (headers || []).map(function (h) { return String(h == null ? '' : h).trim(); });
+  if (hs.indexOf('Attestation') < 0) return false;
+  return hs.some(function (h) {
+    return h === 'Skill' || h === 'Any skill above unsuccessful or unsafe' ||
+      h.indexOf(LAB_GRID_TITLE_V20 + ' [') === 0 ||
+      (h.length > REPS_SUFFIX_V20.length && h.slice(-REPS_SUFFIX_V20.length) === REPS_SUFFIX_V20) ||
+      /^[^\[\]]+ \[[^\[\]]+\]$/.test(h);
+  });
 }
 
 /** PUBLIC HANDLER — name preserved; existing installable trigger keeps
@@ -277,10 +301,16 @@ function onHubFormSubmit(e) {
       // Do NOT erase the record that the mirror already happened; that is what
       // made a retry duplicate the row. See LEDGER_WROTE_ALREADY_V20_2.
       var wrote = alreadyMirrored || mirroredThisAttempt;
+      // v20.8 (round 8; round 8b F1): a refused (too wide) row of any kind still
+      // runs the safety path, as the LOCK BUSY path does: its alerts and Decision
+      // Queue items (read from the response by question title; a decision is not
+      // applied) and an ACTION REQUIRED notice to the Division Chief of Training.
+      var alertNote = '';
+      if (err && err.rawWidthRefused) alertNote = hubWidthRefusedV20_8_(e, key, kind, formInfo.title, err);
       if (haveLedger) {
         ledgerSetV20_1_(ledgerRow, wrote ? 'FAILED_AFTER_WRITE' : 'FAILED',
           (wrote ? '[' + kind + ' IS mirrored; the routing/alert step failed. Do not replay ' +
-                   'blind — the row is already on the RAW tab.] ' : '') + String(err));
+                   'blind — the row is already on the RAW tab.] ' : '') + String(err) + alertNote);
       }
       systemLog_('ERROR', wrote ? 'FORM ROUTING FAILED AFTER MIRROR' : 'FORM PROCESSING FAILED',
         key + ' | ' + err);
@@ -383,7 +413,211 @@ function hubLockBusyV20_8_(e, key, err) {
  *  Values are sanitized against formula injection. */
 function mirror_(tabName, vals) {
   var sh = requireSheetV20_1_(tabName);
-  sh.appendRow((vals || []).map(sanitizeCellV20_1_));
+  sh.appendRow(rawRowWithinHeaderV20_8_(sh, tabName, vals).map(sanitizeCellV20_1_));
+}
+
+/** v20.8 (round 8, D4). No ingestion path appends a row wider than the RAW
+ *  tab's header (row 4). Blank cells past the header are not data and are
+ *  dropped; a non-blank value past it means the response is not the kind the
+ *  tab holds (a skills response read as an evaluation widened 02 FTO SHIFT
+ *  EVAL RAW from 35 to 92 columns). That is refused: nothing is appended, an
+ *  18 SYSTEM LOG row says why, and the thrown error carries the reason to the
+ *  caller's ledger row (state FAILED). Returns the row to append. */
+function rawRowWithinHeaderV20_8_(sh, tabName, vals) {
+  var v = (vals || []).slice();
+  var width = 0;
+  try {
+    var hdr = sh.getRange(4, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0];
+    for (var i = hdr.length - 1; i >= 0; i--) {
+      if (String(hdr[i] == null ? '' : hdr[i]).trim()) { width = i + 1; break; }
+    }
+  } catch (eH) {}
+  var used = v.length;
+  while (used > 0 && String(v[used - 1] == null ? '' : v[used - 1]).trim() === '') used--;
+  if (used > width) {
+    systemLog_('ERROR', 'RAW ROW WIDER THAN HEADER : REFUSED',
+      tabName + ' | ' + used + ' values, header ' + width + ' columns | nothing appended');
+    var err = new Error('RAW ROW REFUSED : this response has ' + used + ' values, wider than the ' + width +
+      '-column header of "' + tabName + '" (row 4). Nothing was appended and the tab was not widened. ' +
+      'Check which form this response tab belongs to before any replay.');
+    err.rawWidthRefused = true;
+    err.rawTab = tabName; err.rawUsed = used; err.rawHeaderWidth = width;
+    throw err;
+  }
+  return v.length > width ? v.slice(0, width) : v;
+}
+
+/** v20.8 (round 8b, F1). The question titles of each hub form, in the order of
+ *  the RAW tab columns they are copied to: the positions evalAlerts_,
+ *  reflectAlerts_ and urgentAlerts_ read. Used only for a response the width
+ *  guard refused, to read its answers by question title (a form that gained a
+ *  question may have moved its other answers). Titles as the production forms
+ *  have them; the RAW tab's own row-4 header name is accepted as well.
+ *  v20.8 round 8b (G3): an entry may list several titles. The production
+ *  shift-evaluation form's question 25 is 'Skill Quick Log reminder (legacy
+ *  field - leave blank)' with an em dash, which the production export reads
+ *  as the three characters U+00E2 U+20AC U+201D; all three spellings are
+ *  accepted, so no production question falls back to its position. */
+var HUB_FORM_TITLES_V20_8 = {
+  eval: ['Timestamp', 'FTO name', 'Trainee', 'Certification level', 'Entry profile', 'Current phase', 'Shift date',
+    'Shift', 'Unit / station', 'Calls run this shift', 'Trainee role on calls', 'Focus area this shift', 'Assessment',
+    'Treatment', 'Communication', 'Documentation', 'Scene Leadership', 'Professionalism', 'Any domain scored 1 or 5?',
+    'Documented Situation narrative', 'Call number(s)', 'One clear strength', 'One thing to improve', 'Next shift focus',
+    ['Skill Quick Log reminder', 'Skill Quick Log reminder (legacy field \u2014 leave blank)',
+      'Skill Quick Log reminder (legacy field \u00e2\u20ac\u201d leave blank)'],
+    'Red flag this shift?', 'Red flag detail', 'Controlled-substance issue?',
+    'Documentation issue?', 'Not Responding to Training?', 'Prior coaching and remediation provided',
+    'What is still not improving', 'Request advancement review?', 'Division Chief of Training review needed?',
+    'Clinical disagreement to the Medical Director?'],
+  reflect: ['Timestamp', 'Trainee', 'Shift date', 'Current phase', 'What went well', 'What was hard',
+    'What I want to work on', 'Am I progressing?', 'Confidence this week', 'Feedback on your training and your FTO',
+    'Concern for the Division Chief of Training directly?', 'Concern detail'],
+  urgent: ['Timestamp', 'Have you called or texted the Division Chief of Training?', 'Your name', 'Your role',
+    'Trainee involved', 'Date', 'Shift', 'Category', 'What happened', 'Immediate action taken']
+};
+
+/** v20.8 (round 8b, F1). READ-ONLY. A refused response's answers laid out in
+ *  the RAW tab's column order, each found on the response tab (row 1) by its
+ *  question title or the RAW header name (normalised). A column whose title is
+ *  not found is read at its own position, as the normal path reads every
+ *  column, unless that position holds another known question. Returns
+ *  { values, byPosition: [RAW header], missing: [RAW header] }.
+ *  v20.8 round 8b (G3): only the form's own questions are read. RAW columns
+ *  past them (on 04 URGENT CONCERNS RAW the Division-only RESOLUTION (TCO),
+ *  DATE CLOSED, STATUS and OWNER) are left blank and listed nowhere: an
+ *  answer appended to the form never lands in them. */
+function refusedResponseValuesV20_8_(e, kind, rawTab) {
+  var vals = (e && e.values) || [];
+  var respH = [], rawH = [];
+  try {
+    var rg = e.range, sh = rg.getSheet();
+    respH = sh.getRange(1, rg.getColumn(), 1, rg.getNumColumns()).getValues()[0];
+  } catch (eH) {}
+  try {
+    var raw = getSheetOrNullV20_1_(rawTab);
+    if (raw) rawH = raw.getRange(4, 1, 1, Math.max(raw.getLastColumn(), 1)).getValues()[0];
+  } catch (eR) {}
+  var titles = HUB_FORM_TITLES_V20_8[kind] || [];
+  var n = titles.length || rawH.length;          // the form's questions only (G3)
+  var at = {};
+  respH.forEach(function (h, j) {
+    var k = normalizeNameV20_1_(h);
+    if (k) (at[k] = at[k] || []).push(j);
+  });
+  var cell = function (j) { return vals[j] === undefined || vals[j] === null ? '' : vals[j]; };
+  var found = [], claimed = {};
+  for (var i = 0; i < n; i++) {
+    var cols = [];
+    [].concat(titles[i] === undefined ? [] : titles[i], rawH[i] === undefined ? [] : [rawH[i]]).forEach(function (name) {
+      (at[normalizeNameV20_1_(name)] || []).forEach(function (j) { if (cols.indexOf(j) < 0) cols.push(j); });
+    });
+    // one title on two columns: the first that holds an answer
+    var hit = -1;
+    cols.forEach(function (j) { if (hit < 0 && String(cell(j)).trim() !== '') hit = j; });
+    if (hit < 0 && cols.length) hit = cols[0];
+    found.push(hit);
+    if (hit >= 0) claimed[hit] = true;
+  }
+  var out = { values: [], byPosition: [], missing: [] };
+  for (var c = 0; c < n; c++) {
+    var label = String(rawH[c] || [].concat(titles[c] || [])[0] || ('column ' + (c + 1))).trim();
+    if (found[c] >= 0) { out.values.push(cell(found[c])); continue; }
+    if (c < vals.length && !claimed[c]) { out.values.push(cell(c)); out.byPosition.push(label); continue; }
+    out.values.push(''); out.missing.push(label);
+  }
+  while (out.values.length < rawH.length) out.values.push('');   // RAW columns no question fills
+  return out;
+}
+
+/** v20.8 (round 8b, F1). The safety path for a response the width guard
+ *  refused (the form has more questions than its RAW tab has columns). Runs
+ *  inside onHubFormSubmit's lock, before its ledger update; best-effort: no
+ *  step stops the next. Nothing is appended and no tab is widened.
+ *    - eval / reflect / urgent: the alerts and Decision Queue items the
+ *      response raises are run now from its answers read by question title
+ *      (a safety report never waits for a replay);
+ *    - decision: NOT applied. decisionAlerts_ stamps the phase onto the newest
+ *      16 DECISIONS RAW row naming the trainee (an earlier filing, since this
+ *      one is not there), closes the matching 12 DECISION QUEUE item and counts
+ *      release keys from 16. Without the row on 16 each of those would be wrong,
+ *      so the item stays open and its 72-hour clock keeps running;
+ *    - an ACTION REQUIRED notice to the Division Chief of Training through
+ *      sendMail_ (the test inbox in TEST mode), worded like the LOCK BUSY one.
+ *  Returns the note for the ledger DETAIL. */
+function hubWidthRefusedV20_8_(e, key, kind, title, err) {
+  var sheetName = '', row = 0;
+  try { sheetName = e.range.getSheet().getName(); } catch (e1) {}
+  try { row = e.range.getRow(); } catch (e2) {}
+  var where = '"' + sheetName + '" row ' + (row || '?');
+  var rawTab = (err && err.rawTab) || '';
+  var label = { eval: 'shift evaluation', reflect: 'self-reflection', urgent: 'urgent concern',
+                decision: 'Training Decision Record' }[kind] || (kind || 'form');
+
+  var ran = false, alertErr = '', read = null;
+  if (kind === 'eval' || kind === 'reflect' || kind === 'urgent') {
+    try {
+      read = refusedResponseValuesV20_8_(e, kind, rawTab);
+      if (kind === 'eval') evalAlerts_(read.values);
+      else if (kind === 'reflect') reflectAlerts_(read.values);
+      else urgentAlerts_(read.values);
+      ran = true;
+    } catch (eA) {
+      alertErr = String(eA && eA.message ? eA.message : eA);
+      systemLog_('ERROR', 'REFUSED RESPONSE : ALERTS FAILED', kind + ' | ' + where + ' | ' + key + ' | ' + alertErr);
+    }
+  }
+
+  var note;
+  if (kind === 'decision') {
+    note = ' [Decision NOT applied: no queue item closed, no phase stamped, no release key counted.';
+  } else if (ran) {
+    note = kind === 'urgent'
+      ? ' [The urgent alert WAS sent (read by question title); a later replay sends it again.'
+      : ' [The ' + label + ' alerts WERE run (read by question title); a later replay runs them again.';
+  } else {
+    note = ' [The ' + label + ' alerts also failed: ' + alertErr + '.';
+  }
+
+  var alertsPara;
+  if (kind === 'decision') {
+    alertsPara = 'This is a Training Decision Record. It has NOT been applied: no Decision Queue item was closed, ' +
+      'no phase was stamped and no release key was counted, because each of those reads or writes ' +
+      TAB.DECISIONS + ', which does not hold this filing. A matching Decision Queue item stays open and its ' +
+      '72-hour clock keeps running. Read the decision on ' + where + '.';
+  } else if (ran) {
+    alertsPara = 'The alerts and Decision Queue items this ' + label + ' raises HAVE been sent / added now, from its ' +
+      'answers read by question title (a safety report never waits for a replay). Reprocessing it later sends them ' +
+      'again and adds any Decision Queue item again; the repeat is expected.' +
+      (read && read.byPosition.length ? '\nRead by position (question title not found): ' + read.byPosition.join(', ') + '.' : '') +
+      (read && read.missing.length ? '\nNot found on the response (read as blank): ' + read.missing.join(', ') + '.' : '');
+  } else {
+    alertsPara = 'The alerts this ' + label + ' raises could NOT all be run (' + alertErr + '). ' +
+      'Read the response on ' + where + ' by hand now.';
+  }
+
+  try {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (title || label) + ' : Form Has More Questions Than ' +
+        (rawTab || 'Its Tracker Tab'),
+      'A form submission could not be copied to the tracker: the form has more questions than the tracker tab ' +
+      'it is copied to.\n\n' +
+      'Form        : ' + (title || '(unknown)') + '  [' + (kind || 'unclassified') + ']\n' +
+      'Response    : ' + where + '\n' +
+      'Tracker tab : ' + (rawTab || '(unknown)') + '  (row-4 header: ' + (err && err.rawHeaderWidth) +
+        ' columns; this response: ' + (err && err.rawUsed) + ' answers)\n' +
+      'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
+      'Nothing was copied to ' + (rawTab || 'the tracker tab') + ' and the tab was not widened.\n\n' +
+      alertsPara + '\n\n' +
+      'Check which question was added to the form, or which form this response tab belongs to. The response stays ' +
+      'on ' + where + ' and in the form\'s own responses. Reprocessing it with backfillHubTabV20_1("' + sheetName +
+      '") is refused the same way for as long as the response is wider than the header of ' +
+      (rawTab || 'the tracker tab') + '.');
+    note += ' ACTION REQUIRED notice sent.]';
+  } catch (eN) {
+    systemLog_('ERROR', 'WIDTH-REFUSAL NOTICE NOT SENT', where + ' | ' + key + ' | ' + eN);
+    note += ' The ACTION REQUIRED notice was NOT sent: ' + eN + ']';
+  }
+  return note;
 }
 
 /* ---------------------------------------------------------------- *
@@ -627,6 +861,136 @@ function hubFormGapsV20_8_(ledger) {
   }
   tabLines.forEach(function (x) { lines.push(x); });
   return { total: total, lines: lines, unrouted: unrouted };
+}
+
+/** v20.8 (round 8, D4). READ-ONLY. Skills Quick Log responses that have no
+ *  row on 19 SKILL EVIDENCE LOG. When a tab's form can be opened, a response
+ *  is joined to its evidence by response ID (SOURCE RESPONSE ID), which is
+ *  exact. Otherwise, and for evidence written before response IDs were
+ *  stored, it is matched by name and time as below. A form keeps every earlier version's columns
+ *  on its first response tab (Trainee, Trainee 2, Trainee 3 ...), and a form
+ *  moved to a new tab copies its old responses there with only the current
+ *  questions' columns, so one response can sit on two tabs and name its
+ *  trainee on only one. Rows are therefore taken together per response (the
+ *  same submit time), identity is the first non-blank Trainee / FTO name /
+ *  Shift date column of any version, and a response counts once. Sheet rows
+ *  carry no response ID, so a response has evidence when an evidence row from
+ *  a Skills Quick Log form (the tab's own form when its link can be read)
+ *  names the same trainee and FTO (normalised) and was written from 2 minutes
+ *  before to 60 minutes after the response, or holds the same shift day.
+ *  Writes nothing, sends nothing. Returns { responses, withEvidence, accepted,
+ *  none, noneWithAnswers, noneNoAnswers, tabs: [...], ledger, nothingRecorded }. */
+function skillsEvidenceGapsV20_8_() {
+  var out = { tabs: [], responses: 0, withEvidence: 0, accepted: 0, none: 0, noneWithAnswers: 0, noneNoAnswers: 0,
+              byResponseId: 0, noneLedger: {}, ledger: {}, nothingRecorded: 0 };
+  var evByRid = {};
+  var ev = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  var evRows = [];
+  if (ev.ok) {
+    var c = ev.col;
+    var at = function (r, h) { return c[h] !== undefined ? r[c[h]] : ''; };
+    ev.rows.forEach(function (r) {
+      var src = String(at(r, 'SOURCE FORM') || '').trim();
+      if (src.indexOf(FORM_TITLES.SKILLS_COMBINED) !== 0) return;
+      var ts = parseDateSafeV20_1_(at(r, 'TIMESTAMP'));
+      var acc = String(at(r, 'VALIDATION RESULT') || '').trim() === 'ACCEPTED';
+      evRows.push({ who: normalizeNameV20_1_(at(r, 'TRAINEE')), fto: normalizeNameV20_1_(at(r, 'FTO')), src: src,
+        ts: ts ? ts.getTime() : 0, day: shiftDayKeyV20_8_(at(r, 'SHIFT DATE')), accepted: acc });
+      var rid = String(at(r, 'SOURCE RESPONSE ID') || '').trim();
+      if (rid) evByRid[rid] = (evByRid[rid] || false) || acc;
+    });
+  }
+  var blank = function (v) { return String(v == null ? '' : v).trim() === ''; };
+  var byKey = {}, order = [];
+  ss().getSheets().forEach(function (sh) {
+    var kind = '';
+    try { kind = classifySheetEventV20_1_(sh); } catch (eC) { return; }
+    if (kind !== 'skill-combined') return;
+    var last = sh.getLastRow(), lastCol = Math.max(sh.getLastColumn(), 1);
+    var hdr = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h || '').trim(); });
+    var cols = function (re) { var o = []; hdr.forEach(function (h, i) { if (re.test(h)) o.push(i); }); return o; };
+    var cT = cols(/^Trainee( \d+)?$/), cF = cols(/^FTO name( \d+)?$/), cS = cols(/^Shift date( \d+)?$/);
+    var answerCols = cols(/^(Skill|Skill \d+|[^\[\]]+ \[[^\[\]]+\]( \d+)?)$/);
+    var first = function (r, list) { for (var i = 0; i < list.length; i++) if (!blank(r[list[i]])) return r[list[i]]; return ''; };
+    var link = { formId: '', title: '' };
+    try { link = formForDestinationSheetV20_1_(sh); } catch (eF) {}
+    var title = link.title || '';
+    var ridBySec = {};                      // the form's own response ids, by submit second
+    if (link.formId) {
+      try {
+        FormApp.openById(link.formId).getResponses().forEach(function (fr) {
+          ridBySec[String(Math.floor(fr.getTimestamp().getTime() / 1000))] = String(fr.getId());
+        });
+      } catch (eR) {}
+    }
+    var t = { name: sh.getName(), title: title, rows: 0, keys: [], withEvidence: 0, none: 0, alsoElsewhere: 0 };
+    if (last >= 2) sh.getRange(2, 1, last - 1, lastCol).getValues().forEach(function (r) {
+      var when = parseDateSafeV20_1_(r[0]);
+      if (!when) return;
+      t.rows++;
+      var key = String(Math.floor(when.getTime() / 1000));
+      var rec = byKey[key];
+      if (!rec) { rec = byKey[key] = { ms: when.getTime(), who: '', fto: '', day: '', answered: false, titles: {}, tabs: 0, rid: '' }; order.push(key); }
+      rec.tabs++;
+      if (!rec.rid && ridBySec[key]) rec.rid = ridBySec[key];
+      if (!rec.who) rec.who = normalizeNameV20_1_(first(r, cT));
+      if (!rec.fto) rec.fto = normalizeNameV20_1_(first(r, cF));
+      if (!rec.day) rec.day = shiftDayKeyV20_8_(first(r, cS));
+      if (answerCols.some(function (i) { return !blank(r[i]); })) rec.answered = true;
+      if (title) rec.titles[title] = true;
+      t.keys.push(key);
+    });
+    out.tabs.push(t);
+  });
+  var lg = readTableV20_1_(TAB.LEDGER, 4);
+  var ledgerByRid = {};
+  if (lg.ok && lg.col['RESPONSE ID'] !== undefined && lg.col['STATE'] !== undefined) {
+    lg.rows.forEach(function (r) {
+      var rid = String(r[lg.col['RESPONSE ID']] || '').trim();
+      if (rid) ledgerByRid[rid] = String(r[lg.col['STATE']] || '').trim() || '(blank)';
+    });
+  }
+  order.forEach(function (key) {
+    var rec = byKey[key];
+    if (rec.rid && rec.rid in evByRid) {
+      rec.has = true; out.responses++; out.withEvidence++; out.byResponseId++;
+      if (evByRid[rec.rid]) out.accepted++;
+      return;
+    }
+    var hits = evRows.filter(function (e) {
+      // G5: a trainee or FTO name that cleans to '' matches nothing, not a blank name
+      if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
+      if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
+      return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
+    });
+    rec.has = hits.length > 0;
+    out.responses++;
+    if (rec.has) {
+      out.withEvidence++;
+      if (hits.some(function (e) { return e.accepted; })) out.accepted++;
+    } else {
+      out.none++;
+      if (rec.answered) out.noneWithAnswers++; else out.noneNoAnswers++;
+      var ls = !rec.rid ? 'response id not readable' : (ledgerByRid[rec.rid] ? 'ledger ' + ledgerByRid[rec.rid] : 'no ledger row');
+      out.noneLedger[ls] = (out.noneLedger[ls] || 0) + 1;
+    }
+  });
+  out.tabs.forEach(function (t) {
+    t.keys.forEach(function (k) {
+      if (byKey[k].has) t.withEvidence++; else t.none++;
+      if (byKey[k].tabs > 1) t.alsoElsewhere++;
+    });
+    delete t.keys;
+  });
+  if (lg.ok && lg.col['FORM TITLE'] !== undefined && lg.col['STATE'] !== undefined) {
+    lg.rows.forEach(function (r) {
+      if (String(r[lg.col['FORM TITLE']] || '').trim().indexOf(FORM_TITLES.SKILLS_COMBINED) !== 0) return;
+      var st = String(r[lg.col['STATE']] || '').trim() || '(blank)';
+      out.ledger[st] = (out.ledger[st] || 0) + 1;
+      if (lg.col['DETAIL'] !== undefined && /nothing recorded/.test(String(r[lg.col['DETAIL']] || ''))) out.nothingRecorded++;
+    });
+  }
+  return out;
 }
 
 /** Replays one form response through its owning handler. Idempotent:

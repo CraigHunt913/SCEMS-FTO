@@ -80,7 +80,9 @@ global.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock:
 
 eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (lvl, kind, detail) { SYSLOG.push({ lvl, kind, detail }); };
-sendMail_ = function () { SENT.push([].slice.call(arguments)); };
+const REAL_SEND_MAIL_ = sendMail_;
+const STUB_SEND_MAIL_ = function () { SENT.push([].slice.call(arguments)); };
+sendMail_ = STUB_SEND_MAIL_;
 
 function reset() { SYSLOG = []; SENT = []; UI_ALERTS = []; SHEETS = {}; SHEET_LIST = []; MAIL_THROWS = false; }
 function tab(name, headers, rows) {
@@ -138,6 +140,9 @@ section('The warning about a truncated send cannot itself go quiet');
 // because the daily quota ran low. Its own notification was a MailApp call in
 // an empty catch — so the single most likely thing to stop it was the exact
 // condition it reports.
+// v20.8 round 8 (D7 / R10): the notice now goes through sendMail_ (TEST-mode
+// routing), so this section runs the real sendMail_ over the throwing MailApp.
+sendMail_ = REAL_SEND_MAIL_;
 reset();
 MAIL_THROWS = true;
 reportBulkTruncationV20_2_('the weekly digest', 40, ['a@example.org', 'b@example.org']);
@@ -151,6 +156,7 @@ reset();
 reportBulkTruncationV20_2_('the weekly digest', 40, ['a@example.org']);
 ok(!SYSLOG.some(l => l.kind === 'TRUNCATION ALERT UNDELIVERED'),
    'and when it does arrive, nothing extra is said');
+sendMail_ = STUB_SEND_MAIL_;
 
 // ---------------------------------------------------------------- //
 section('Every flag on the shift evaluation now reaches somebody');
