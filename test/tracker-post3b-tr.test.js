@@ -25,6 +25,8 @@
 //   TR8  reconciliation preview section 5: a Medical Director item's manual
 //        closure is backed only by a K2-valid Medical Director filing, or a
 //        two-key release's DECIDED BY 'Training + Medical Director'
+//   TR9  one 93 ACCESS LOG grant row per top-level editor-only action (nested
+//        guarded calls add none); every refusal keeps its own row
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -478,5 +480,75 @@ ok(flagged8(), 'an Advancement review owned by the Medical Director, closed by h
 planWorld8(closedQ8('NRT outcome : extend / reassign / release', 'Division Chief of Training', 'Extend', 'Division Chief of Training'),
   [{ by: 'Syn Anyone', role: 'Division Chief of Training', item: 'NRT outcome', decision: 'Extend' }]);
 ok(!flagged8(), 'control: an item not for the Medical Director is backed by any filing for the trainee and item type, as before');
+
+// ================================================================= //
+section('TR9  one 93 grant row per top-level editor-only action; refusals stay one row each');
+// ================================================================= //
+const OWNER9 = 'owner@example.invalid';
+const AH9 = ACCESS_HEADERS_V20_1;
+function world9() {
+  F.reset(); prodTab(TAB.LOG, []); F.tab(TAB.ACCESS, AH9, []); prodTab('90 PERSON REGISTRY', []); prodTab('22 FTO ROSTER', []);
+  S.ACTIVE = OWNER9; S.EFFECTIVE = OWNER9; S.UI = false;          // the owner in the script editor
+}
+const EO9 = () => S.SHEETS[TAB.ACCESS].g.slice(4).filter(r => r && r[0] && r[AH9.indexOf('KIND')] === 'EDITOR-ONLY ACTION');
+const EO9_YES = () => EO9().filter(r => r[AH9.indexOf('AUTHORIZED')] === 'YES');
+const EO9_NO = () => EO9().filter(r => r[AH9.indexOf('AUTHORIZED')] === 'NO');
+const fnOf9 = r => String(r[AH9.indexOf('DETAIL')]).split(' | ')[0];
+const names9 = rows => rows.map(fnOf9).join(', ');
+function once9(fn) { try { fn(); } catch (e) { /* only the grant rows are under test */ } }
+// Each top-level action that calls other guarded entry points (11, 5, 3 and 2 YES rows on 0565c62).
+[['reviewDeepV20_1', () => reviewDeepV20_1()], ['reviewCoreV20_1', () => reviewCoreV20_1()],
+ ['previewMigrationV20_1', () => previewMigrationV20_1()], ['whichModeV19', () => whichModeV19()]].forEach(([name, run]) => {
+  world9(); once9(run);
+  const y = EO9_YES();
+  ok(y.length === 1 && fnOf9(y[0]) === name && EO9_NO().length === 0 &&
+     String(y[0][AH9.indexOf('DETAIL')]) === name + ' | active ' + OWNER9 + ' | effective set | allowed: the account the script runs as (the owner in the script editor)',
+     name + '() run by the owner: exactly one YES row, its own (got ' + y.length + (y.length > 1 ? ': ' + names9(y) : '') + ')');
+});
+// catchUpUnprocessed replaying 3 never-processed responses through the guarded replayResponseV20_1 (4 rows on 0565c62).
+world9();
+(function () {
+  const resp = id => ({ getId: () => id, getItemResponses: () => [], getTimestamp: () => new Date(), getRespondentEmail: () => '' });
+  const title = FORM_TITLES.HANDOVER;
+  S.FORMS['SYN-FORM-9'] = { getId: () => 'SYN-FORM-9', getTitle: () => title, getResponses: () => [resp('r1'), resp('r2'), resp('r3')],
+    getResponse: id => resp(id), getPublishedUrl: () => '' };
+  const realIds = storedFormIdsV20_1_, realOwned = formTitlesOwnedByFormTriggersV20_1_, realH = onHandoverSubmitV19;
+  let replays = 0;
+  storedFormIdsV20_1_ = () => ['SYN-FORM-9']; formTitlesOwnedByFormTriggersV20_1_ = () => [title]; onHandoverSubmitV19 = () => { replays++; };
+  try { once9(() => catchUpUnprocessed()); } finally {
+    storedFormIdsV20_1_ = realIds; formTitlesOwnedByFormTriggersV20_1_ = realOwned; onHandoverSubmitV19 = realH;
+  }
+  const y = EO9_YES();
+  ok(replays === 3 && y.length === 1 && fnOf9(y[0]) === 'catchUpUnprocessed',
+     'catchUpUnprocessed() replaying 3 responses: exactly one YES row, its own (got ' + y.length + (y.length > 1 ? ': ' + names9(y) : '') +
+     ', replays ' + replays + ')');
+})();
+// A scheduled job run by hand from inside a granted action adds no second grant row (2 on 0565c62).
+function tr9OuterRunsAJob() { var d = editorOnlyV20_8_('tr9OuterRunsAJob'); if (d) return d; return clockTriggerOnlyV20_8_('systemHeartbeat', undefined); }
+world9(); const job9 = tr9OuterRunsAJob();
+ok(job9 === '' && EO9_YES().length === 1 && fnOf9(EO9_YES()[0]) === 'tr9OuterRunsAJob',
+   'a job\'s editor-path grant inside a granted action writes no row of its own (got ' + names9(EO9_YES()) + ')');
+// Controls: separate top-level actions keep one row each, in the same execution too (pass on 0565c62).
+world9(); once9(() => versionReportV20_1()); once9(() => versionReportV20_1());
+ok(EO9_YES().length === 2 && EO9_YES().every(r => fnOf9(r) === 'versionReportV20_1'),
+   'control: the same action run twice, one after the other: two YES rows');
+world9(); once9(() => reviewDeepV20_1());
+const before9 = EO9_YES().length; once9(() => verifyAnalyticsV20_1());
+const added9 = EO9_YES().slice(before9);
+ok(added9.length === 1 && fnOf9(added9[0]) === 'verifyAnalyticsV20_1',
+   'control: a guarded function that ran nested earlier, now run on its own: it writes its own row (' + names9(added9) + ')');
+// Refusals stay one row each.
+world9(); S.ACTIVE = ''; S.EFFECTIVE = OWNER9; S.UI = false;   // a web caller: no spreadsheet UI, no trigger, nobody named
+const r9a = String(reviewDeepV20_1()), r9b = String(reviewDeepV20_1());
+ok(/^REFUSED/.test(r9a) && /^REFUSED/.test(r9b) && EO9_NO().length === 2 && EO9_YES().length === 0,
+   'control: two refused calls from the web: two NO rows, one each');
+function tr9OuterThenRefused() {
+  var d = editorOnlyV20_8_('tr9OuterThenRefused'); if (d) return d;
+  S.ACTIVE = 'someone.else@example.invalid'; S.UI = false;            // the context no longer passes
+  return checkAllFormsV19();
+}
+world9(); const r9c = String(tr9OuterThenRefused());
+ok(/^REFUSED/.test(r9c) && EO9_YES().length === 1 && EO9_NO().length === 1 && fnOf9(EO9_NO()[0]) === 'checkAllFormsV19',
+   'control: a refusal inside a granted action still writes its NO row');
 
 F.done();

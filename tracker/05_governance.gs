@@ -102,11 +102,16 @@ function attestedTiersAllowedV20_8_() {
  *  clockTriggerOnlyV20_8_ / eventTriggerOnlyV20_8_ before reaching it, and
  *  the edit trigger calls the private bodies (refreshDropdownsV20_8_,
  *  tidyForOperationsV20_8_, buildTraineeConsoleV20_8_,
- *  buildTraineeFileV20_8_), not the guarded entry points. */
+ *  buildTraineeFileV20_8_), not the guarded entry points.
+ *  v20.8 (Phase 3b TR9): one grant row per top-level action. A guarded
+ *  function that calls other guarded functions (reviewDeepV20_1 runs ten,
+ *  catchUpUnprocessed one replay per response) writes its own YES row only;
+ *  the calls it makes are granted without a row (editorOnlyDepthV20_8_).
+ *  Every refusal still writes its row. */
 function editorOnlyV20_8_(fnName) {
   var g = editorOnlyGateV20_8_(fnName);
   if (g.allowed) {
-    accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, true, g.why);
+    editorOnlyGrantV20_8_(fnName, g);
     return '';
   }
   try {
@@ -116,6 +121,46 @@ function editorOnlyV20_8_(fnName) {
   accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, false, g.why);
   Logger.log(g.msg);
   return g.msg;
+}
+
+/** v20.8 (Phase 3b TR9). The editor-only functions granted so far in this
+ *  execution (name -> true). Apps Script starts every execution (a menu
+ *  click, a Run in the script editor, a web call, a trigger) with fresh
+ *  globals, so this never outlives the action that filled it. */
+var EDITOR_ONLY_GRANTED_V20_8_ = Object.create(null);
+
+/** v20.8 (Phase 3b TR9). Records the grant of editor-only function `fnName`
+ *  (gate result `g`): one AUTHORIZED YES row on 93 ACCESS LOG when it is a
+ *  top-level action (depth 0), none when a granted editor-only function that
+ *  is still running called it. */
+function editorOnlyGrantV20_8_(fnName, g) {
+  var depth = editorOnlyDepthV20_8_(fnName);
+  EDITOR_ONLY_GRANTED_V20_8_[String(fnName)] = true;
+  if (depth === 0) accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, true, g.why);
+}
+
+/** v20.8 (Phase 3b TR9). How many editor-only functions granted in this
+ *  execution are still running beneath the call that is asking for `fnName`:
+ *  0 for a top-level action, 1 or more when one guarded function called
+ *  another. The guards are one line at the top of each function and have no
+ *  exit hook, so the depth is read from the call stack (the frames of
+ *  granted functions other than `fnName` itself) instead of being counted up
+ *  and down. If the stack cannot be read the depth is 0 and the row is
+ *  written: never fewer grant rows than top-level actions. */
+function editorOnlyDepthV20_8_(fnName) {
+  var stack = '', limit;
+  try {
+    limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    stack = String(new Error().stack || '');
+  } catch (e) { stack = ''; }
+  try { Error.stackTraceLimit = limit; } catch (e2) {}
+  var lines = stack.split('\n'), depth = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var m = /^\s*at (?:new )?([A-Za-z_$][\w$]*) \(/.exec(lines[i]);
+    if (m && m[1] !== String(fnName) && EDITOR_ONLY_GRANTED_V20_8_[m[1]] === true) depth++;
+  }
+  return depth;
 }
 
 /** v20.8 (Phase 3b TR1). editorOnlyV20_8_'s decision, with nothing logged:
@@ -181,7 +226,7 @@ function clockTriggerOnlyV20_8_(handler, e) {
   if (triggerEventIsGenuineV20_8_(handler, e)) return '';
   var g = editorOnlyGateV20_8_(handler);
   if (g.allowed) {
-    accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, true, g.why);
+    editorOnlyGrantV20_8_(handler, g);
     return '';
   }
   var why = g.why + ' | ' + CLOCK_CALL_REFUSED_TAG_V20_8 + clockCallRefusalReasonV20_8_(handler, e);
