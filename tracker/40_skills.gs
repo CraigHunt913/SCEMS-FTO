@@ -1294,6 +1294,11 @@ function buildSkillsSystem() {
 function recordSkillDirectV20_1() {
   if (!gateV20_2_('RECORD WITNESSED SKILL')) return;
   var ui = SpreadsheetApp.getUi();
+  // v20.8 (Phase 3b TR2): the sign-off is recorded in the name Google gives
+  // this session, or not at all. There is no default decider: a hard-coded
+  // name here credited a permanent sign-off to a person who was not asked.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('sign-off')); return; }
 
   var r1 = ui.prompt('Record a skill (1 of 4)',
     'Trainee name as shown on 01 TRAINEE MASTER:', ui.ButtonSet.OK_CANCEL);
@@ -1368,12 +1373,16 @@ function recordSkillDirectV20_1() {
   var when = dText ? parseDateSafeV20_1_(dText) : new Date();
   if (!when) { ui.alert('Could not read that date. Nothing recorded. Try 8/14/2026.'); return; }
 
+  // v20.8 (Phase 3b TR2; R8, SPEC-v20.2 #3): the reason is typed by the person
+  // signing, never filled in. A blank answer used to write a permanent Approve
+  // sign-off with a canned reason.
   var r4 = ui.prompt('Record a skill (4 of 4)',
-    'Rationale for the record.\nLeave BLANK for: "Directly observed and verified by the FTO Program Director"',
+    'Why is this competency signed off? Type the reason (required).\n' +
+    'It becomes the official reason on a permanent record, in your name.',
     ui.ButtonSet.OK_CANCEL);
   if (r4.getSelectedButton() !== ui.Button.OK) return;
-  var rationale = String(r4.getResponseText() || '').trim() ||
-    'Directly observed and verified by the FTO Program Director';
+  var rationale = String(r4.getResponseText() || '').trim();
+  if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
   if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
 
   // honest duplicate check across the whole sign-off log, IDs or not
@@ -1391,7 +1400,6 @@ function recordSkillDirectV20_1() {
     }
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
   var confirmMsg = rec.name + ' (' + rec.level + ')\n' + chosen.skill + '  [' + chosen.id + ']' +
     '\n\nApprove sign-off\nObserved : ' + dateKeyV20_1_(when) +
     '\nDecided by : ' + decider + '\nRationale : ' + rationale +

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build f9d39423
+ * Build cb8ea87c
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -8287,6 +8287,11 @@ function buildSkillsSystem() {
 function recordSkillDirectV20_1() {
   if (!gateV20_2_('RECORD WITNESSED SKILL')) return;
   var ui = SpreadsheetApp.getUi();
+  // v20.8 (Phase 3b TR2): the sign-off is recorded in the name Google gives
+  // this session, or not at all. There is no default decider: a hard-coded
+  // name here credited a permanent sign-off to a person who was not asked.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('sign-off')); return; }
 
   var r1 = ui.prompt('Record a skill (1 of 4)',
     'Trainee name as shown on 01 TRAINEE MASTER:', ui.ButtonSet.OK_CANCEL);
@@ -8361,12 +8366,16 @@ function recordSkillDirectV20_1() {
   var when = dText ? parseDateSafeV20_1_(dText) : new Date();
   if (!when) { ui.alert('Could not read that date. Nothing recorded. Try 8/14/2026.'); return; }
 
+  // v20.8 (Phase 3b TR2; R8, SPEC-v20.2 #3): the reason is typed by the person
+  // signing, never filled in. A blank answer used to write a permanent Approve
+  // sign-off with a canned reason.
   var r4 = ui.prompt('Record a skill (4 of 4)',
-    'Rationale for the record.\nLeave BLANK for: "Directly observed and verified by the FTO Program Director"',
+    'Why is this competency signed off? Type the reason (required).\n' +
+    'It becomes the official reason on a permanent record, in your name.',
     ui.ButtonSet.OK_CANCEL);
   if (r4.getSelectedButton() !== ui.Button.OK) return;
-  var rationale = String(r4.getResponseText() || '').trim() ||
-    'Directly observed and verified by the FTO Program Director';
+  var rationale = String(r4.getResponseText() || '').trim();
+  if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
   if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
 
   // honest duplicate check across the whole sign-off log, IDs or not
@@ -8384,7 +8393,6 @@ function recordSkillDirectV20_1() {
     }
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
   var confirmMsg = rec.name + ' (' + rec.level + ')\n' + chosen.skill + '  [' + chosen.id + ']' +
     '\n\nApprove sign-off\nObserved : ' + dateKeyV20_1_(when) +
     '\nDecided by : ' + decider + '\nRationale : ' + rationale +
@@ -8808,6 +8816,13 @@ function signoffIndexV20_1_() {
 function sessionEmailV20_1_() {
   try { return String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); }
   catch (e) { return ''; }
+}
+
+/** v20.8 (Phase 3b TR2). The refusal a menu action gives when Google does not
+ *  name the person at the keyboard. An action that records a decision in
+ *  someone's name never falls back to a default name. */
+function noSessionIdentityMessageV20_8_(what) {
+  return 'Google did not say who you are, so this ' + what + ' was not recorded. Nothing was written.';
 }
 
 /** v20.8 (Phase 3b A1). The 93 ACCESS LOG KIND of the decision-recording
@@ -9680,7 +9695,9 @@ function advanceTraineeNow() {
   var rationale = String(r3.getResponseText() || '').trim() ||
     'Phase requirements met, FTO handover accepted';
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('advancement')); return; }
   var confirmMsg = rec.name + '\n\n' + rec.phase + '  ->  ' + nextPhase +
     '\nEffective : ' + dateKeyV20_1_(eff) +
     '\nDecided by : ' + decider +
@@ -9746,7 +9763,9 @@ function workMyQueueV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
@@ -9895,7 +9914,9 @@ function approveTraineeOnViewV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
@@ -18892,4 +18913,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'f9d39423';
+var SCEMS_BUILD = 'cb8ea87c';

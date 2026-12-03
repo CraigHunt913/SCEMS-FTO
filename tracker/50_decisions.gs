@@ -391,6 +391,13 @@ function sessionEmailV20_1_() {
   catch (e) { return ''; }
 }
 
+/** v20.8 (Phase 3b TR2). The refusal a menu action gives when Google does not
+ *  name the person at the keyboard. An action that records a decision in
+ *  someone's name never falls back to a default name. */
+function noSessionIdentityMessageV20_8_(what) {
+  return 'Google did not say who you are, so this ' + what + ' was not recorded. Nothing was written.';
+}
+
 /** v20.8 (Phase 3b A1). The 93 ACCESS LOG KIND of the decision-recording
  *  authority check below. */
 var RECORD_DECISION_ACCESS_KIND_V20_8 = 'RECORD SIGN-OFF DECISION';
@@ -1261,7 +1268,9 @@ function advanceTraineeNow() {
   var rationale = String(r3.getResponseText() || '').trim() ||
     'Phase requirements met, FTO handover accepted';
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('advancement')); return; }
   var confirmMsg = rec.name + '\n\n' + rec.phase + '  ->  ' + nextPhase +
     '\nEffective : ' + dateKeyV20_1_(eff) +
     '\nDecided by : ' + decider +
@@ -1327,7 +1336,9 @@ function workMyQueueV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
@@ -1476,7 +1487,9 @@ function approveTraineeOnViewV20_1() {
     return;
   }
 
-  var decider = sessionEmailV20_1_() || 'C. Hunt';
+  // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
+  var decider = sessionEmailV20_1_();
+  if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
   var approved = 0, returned = 0, skippedN = 0, results = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
