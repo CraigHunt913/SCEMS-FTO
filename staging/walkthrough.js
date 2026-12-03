@@ -257,10 +257,14 @@ async function main() {
      scrollWidth alone could not see past 700 px wide, where .app clips its
      own overflow: content wider than the screen was cut off, not scrolled,
      and the check still passed. Now every rendered element inside .app must
-     end at or before .app's right edge and the screen's. A box that clips or
-     scrolls its own content (overflow-x not visible: a card, the tab strip)
-     is measured itself, not what it holds; a fixed box against the screen.
-     The first offender goes in the notes. */
+     end at or before .app's right edge and the screen's; a fixed box is
+     measured against the screen. Joint review UI-PR4-2: every text run too
+     (its Range rects), and a box that clips its content (overflow-x hidden or
+     clip: a card) must not cut any of it off (scrollWidth past clientWidth),
+     and what it holds is measured against its own inner edge. Only a box
+     that scrolls its content on purpose (overflow-x auto or scroll: the tab
+     strip, a wide table) is measured itself, not what it holds. The first
+     offender goes in the notes. */
   async function noSideways(page) {
     const bad = await sidewaysOffender(page);
     if (bad) note('sideways: ' + bad);
@@ -276,16 +280,36 @@ async function main() {
       if (ar.right > vw + 1) return '.app ends at ' + Math.round(ar.right) + ', past the screen (' + vw + ')';
       const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
         (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+      const words = t => { const w = t.replace(/\s+/g, ' ').trim(); return w.length > 24 ? w.slice(0, 24) + '...' : w; };
       const walk = (el, limit) => {
-        for (const c of el.children) {
+        const visible = getComputedStyle(el).visibility !== 'hidden';
+        for (const c of el.childNodes) {
+          if (c.nodeType === 3) {                                  // a text run
+            if (!visible || !c.textContent.trim()) continue;
+            const rg = document.createRange();
+            rg.selectNodeContents(c);
+            for (const rr of rg.getClientRects()) {
+              if (rr.width > 0 && rr.right > limit)
+                return 'text "' + words(c.textContent) + '" in ' + name(el) + ' ends at ' + Math.round(rr.right) +
+                  ', past ' + Math.round(limit - 1);
+            }
+            continue;
+          }
+          if (c.nodeType !== 1) continue;
           const cs = getComputedStyle(c);
           if (cs.display === 'none') continue;
           const lim = cs.position === 'fixed' ? vw + 1 : limit;
           const r = c.getBoundingClientRect();
           if ((r.width > 0 || r.height > 0) && cs.visibility !== 'hidden' && r.right > lim)
             return name(c) + ' ends at ' + Math.round(r.right) + ', past ' + Math.round(lim - 1);
-          if (cs.overflowX !== 'visible') continue;
-          const bad = walk(c, lim);
+          if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') continue;   // scrolls on purpose
+          let inner = lim;
+          if (cs.overflowX !== 'visible') {                         // hidden or clip: cuts off what it holds
+            if (c.scrollWidth > c.clientWidth + 1 && c.clientWidth > 0)
+              return name(c) + ' cuts off its content (scrollWidth ' + c.scrollWidth + ' > clientWidth ' + c.clientWidth + ')';
+            inner = Math.min(lim, r.right - (parseFloat(cs.borderRightWidth) || 0) + 1);
+          }
+          const bad = walk(c, inner);
           if (bad) return bad;
         }
         return '';
@@ -1195,6 +1219,29 @@ async function main() {
       await appFrame(page).evaluate(() => { const d = document.getElementById('stg-wide-probe'); if (d) d.remove(); });
       check('no-sideways-check-catches-content-wider-than-the-screen', !!caught, caught || 'not seen');
       check('no-sideways-check-passes-once-the-probe-is-gone', !(await sidewaysOffender(page)), '');
+      // Joint review UI-PR4-2: text runs, and content cut off inside a box that clips. An unbroken token,
+      // first in a new line of #view (past .app's edge, which clips from 700 px), then inside the first card.
+      const TOKEN = 'STAGINGUNBROKENTOKEN'.repeat(12);
+      await appFrame(page).evaluate(t => {
+        const p = document.createElement('p');
+        p.id = 'stg-text-probe'; p.className = 'sub'; p.textContent = t;
+        document.getElementById('view').appendChild(p);
+      }, TOKEN);
+      const caughtText = await sidewaysOffender(page);
+      await appFrame(page).evaluate(() => { const p = document.getElementById('stg-text-probe'); if (p) p.remove(); });
+      check('no-sideways-check-catches-unbroken-text-past-the-edge', !!caughtText, caughtText || 'not seen');
+      const inCard = await appFrame(page).evaluate(t => {
+        const m = document.querySelector('#view .card .m');
+        if (!m) return false;
+        const s = document.createElement('span');
+        s.id = 'stg-card-probe'; s.textContent = ' ' + t;
+        m.appendChild(s);
+        return true;
+      }, TOKEN);
+      const caughtCard = inCard ? await sidewaysOffender(page) : '';
+      await appFrame(page).evaluate(() => { const s = document.getElementById('stg-card-probe'); if (s) s.remove(); });
+      check('no-sideways-check-catches-text-cut-off-inside-a-card', inCard && !!caughtCard, inCard ? (caughtCard || 'not seen') : 'no card');
+      check('no-sideways-check-passes-once-the-text-probes-are-gone', !(await sidewaysOffender(page)), '');
       // The top bar (brand and the STAGING / LIVE mode) stays on screen while a long page scrolls.
       const st = await appFrame(page).evaluate(() => {
         const bar = document.querySelector('.bar');
