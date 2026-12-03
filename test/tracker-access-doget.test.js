@@ -5,10 +5,15 @@
 // returns html '' and doGet used to serve an empty page: nothing on screen
 // said what was wrong. It now serves a short plain page naming the missing
 // file. Nothing else about doGet changes: when the file is there it is served
-// exactly as before. Synthetic data only. Nothing is sent.
+// exactly as before.
+// review8 F5: a missing file, an empty file and a file that could not be
+// loaded for another reason (quota, authorisation) are told apart. The page
+// says which and never carries the error text; 18 SYSTEM LOG gets one row with
+// it. An empty (or whitespace-only) file is handled like a missing one.
+// Synthetic data only. Nothing is sent.
 //   node test/tracker-access-doget.test.js
 const F = require('./tracker-fakes.js');
-const { S, ok, section } = F;
+const { S, ok, section, prodTab } = F;
 F.install();
 
 let SERVED = null, FILE = null, OPENED = [];
@@ -22,7 +27,12 @@ const output = html => {
 };
 global.HtmlService = {
   createHtmlOutput: h => (SERVED = output(String(h))),
-  createHtmlOutputFromFile: name => { OPENED.push(name); if (FILE === null) throw new Error('No HTML file named ' + name + ' was found.'); return output(FILE); },
+  createHtmlOutputFromFile: name => {
+    OPENED.push(name);
+    if (FILE instanceof Error) throw FILE;                         // any other service error
+    if (FILE === null) throw new Error('No HTML file named ' + name + ' was found.');   // Apps Script's own wording
+    return output(FILE);
+  },
   XFrameOptionsMode: { ALLOWALL: 'ALLOWALL' }
 };
 eval(F.code());
@@ -54,5 +64,65 @@ const served = SERVED ? SERVED.html : '';
 ok(served.indexOf('data-scems-form="EVAL"') >= 0 && served.indexOf('Shift evaluation') >= 0 && !/missing/i.test(served),
    'the file is served, not the missing-file page');
 ok(served === portalHtmlV19_().html, 'byte for byte what portalHtmlV19_ builds (badge injected, links left when no form is stored)');
+
+// ---------------------------------------------------------------- //
+section('Missing, empty or unreadable: the page says which, the error text goes to 18 SYSTEM LOG (review8 F5)');
+// ---------------------------------------------------------------- //
+const logRows = () => (S.SHEETS[TAB.LOG] ? S.SHEETS[TAB.LOG].g.slice(4).filter(r => r && r[0]) : []);
+function serve(file) { world(file); prodTab(TAB.LOG, []); doGet(); return SERVED ? SERVED.html : ''; }
+const fixSteps = html => (html.split('<p>')[2] || '');
+
+const missing = serve(null);
+let logs = logRows();
+ok(/is missing from this Apps Script project/.test(missing) && !/could not be loaded/i.test(missing) && !/is empty/.test(missing),
+   'file not in the project: the page says it is missing');
+ok(missing.indexOf('No HTML file named') < 0 && missing.indexOf('was found') < 0, 'the error text is not on the page');
+ok(logs.length === 1 && logs[0][1] === 'ERROR' && logs[0][2] === 'PORTAL PAGE FILE MISSING' &&
+   String(logs[0][3]).indexOf('No HTML file named ' + PORTAL_FILE_V19 + ' was found.') >= 0,
+   'one 18 SYSTEM LOG row, PORTAL PAGE FILE MISSING, carrying the error text');
+ok(Object.keys(S.SHEETS).join() === TAB.LOG && S.SENT.length === 0 && Object.keys(S.PROPS).length === 0,
+   'nothing else is written, stored or sent');
+
+const QUOTA = 'Service invoked too many times for one day: synthetic quota text';
+const unloadable = serve(new Error(QUOTA));
+logs = logRows();
+ok(/could not be loaded/.test(unloadable) && !/missing/i.test(unloadable) && !/is empty/.test(unloadable) &&
+   unloadable.indexOf("'" + PORTAL_FILE_V19 + "'") >= 0,
+   'any other loading error: the page names the file and says it could not be loaded, not that it is missing');
+ok(unloadable.indexOf(QUOTA) < 0 && unloadable.indexOf('too many times') < 0 && /18 SYSTEM LOG/.test(unloadable),
+   'the error text stays off the page, which points at 18 SYSTEM LOG instead');
+ok(logs.length === 1 && logs[0][1] === 'ERROR' && logs[0][2] === 'PORTAL PAGE FILE COULD NOT BE LOADED' &&
+   String(logs[0][3]).indexOf(QUOTA) >= 0,
+   'one 18 SYSTEM LOG row, PORTAL PAGE FILE COULD NOT BE LOADED, carrying the error text');
+ok(unloadable.length < 1500 && !/<script/i.test(unloadable) && !/@/.test(unloadable) &&
+   SERVED.title === 'SCEMS Field Training Portal' && SERVED.xfo === 'ALLOWALL' && S.SENT.length === 0,
+   'short, plain, names nobody, same title and framing, nothing sent');
+
+[['', 'an empty file'], ['  \n\t ', 'a whitespace-only file']].forEach(([content, label]) => {
+  const page = serve(content);
+  const rows = logRows();
+  ok(page.indexOf("'" + PORTAL_FILE_V19 + "'") >= 0 && /is empty, so there is nothing to serve/.test(page) &&
+     fixSteps(page) !== '' && fixSteps(page) === fixSteps(missing),
+     label + ': handled like a missing file (a named page with the same fix steps), and it says the file is empty');
+  ok(rows.length === 1 && rows[0][1] === 'ERROR' && rows[0][2] === 'PORTAL PAGE FILE EMPTY',
+     label + ': one 18 SYSTEM LOG row, PORTAL PAGE FILE EMPTY');
+});
+
+serve(PAGE);
+ok(logRows().length === 0 && SERVED.html.indexOf('data-scems-form="EVAL"') >= 0,
+   'a file that is there is served and writes no 18 SYSTEM LOG row');
+
+// Any web visitor reaches doGet, so a broken deployment must not add a log
+// row per page load: at most one per kind every 10 minutes (script cache).
+const realCache = global.CacheService, CACHE = {};
+global.CacheService = { getScriptCache: () => ({ get: k => (k in CACHE ? CACHE[k] : null), put: (k, v) => { CACHE[k] = String(v); } }) };
+world(null); prodTab(TAB.LOG, []);
+doGet(); doGet(); doGet();
+const afterThree = logRows().length;
+FILE = new Error(QUOTA); doGet(); doGet();
+const kinds = logRows().map(r => r[2]).join(' | ');
+global.CacheService = realCache;
+ok(afterThree === 1 && kinds === 'PORTAL PAGE FILE MISSING | PORTAL PAGE FILE COULD NOT BE LOADED',
+   'three loads with the file missing write one row; two more with another error write one more (got ' + kinds + ')');
 
 F.done();

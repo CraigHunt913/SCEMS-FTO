@@ -282,6 +282,71 @@ function parseSkills(v) {
  *  Portal serving : live links injected at serve time
  * ---------------------------------------------------------------- */
 
+/** v20.8 (review8 F5). Why portalHtmlV19_ gave doGet nothing to serve, or
+ *  null when it did. kind is
+ *    'missing'    the project has no HTML file PORTAL_FILE_V19: Apps Script
+ *                 says "No HTML file named <name> was found";
+ *    'empty'      the file is there but holds nothing (or only whitespace),
+ *                 treated like a missing file;
+ *    'unloadable' the file could not be read for any other reason (quota,
+ *                 authorisation, a service error). Any error whose text is
+ *                 not the missing-file message lands here, so an unknown
+ *                 error is never reported as a missing file.
+ *  event and detail are for 18 SYSTEM LOG; detail carries the error text. */
+function portalPageProblemV20_8_(built) {
+  var b = built || {};
+  var file = String(PORTAL_FILE_V19);
+  if (!b.ok && b.how === 'file not found') {
+    var note = String(b.note || '');
+    if (/No HTML file named/i.test(note)) {
+      return { kind: 'missing', event: 'PORTAL PAGE FILE MISSING',
+               detail: "doGet: HTML file '" + file + "' is not in this project | " + note };
+    }
+    return { kind: 'unloadable', event: 'PORTAL PAGE FILE COULD NOT BE LOADED',
+             detail: "doGet: HTML file '" + file + "' could not be loaded | " + (note || '(no error text)') };
+  }
+  if (!String(b.html || '').trim()) {
+    return { kind: 'empty', event: 'PORTAL PAGE FILE EMPTY',
+             detail: "doGet: HTML file '" + file + "' is in this project but empty" };
+  }
+  return null;
+}
+
+/** v20.8 (review8 F5). Writes the problem, error text included, to
+ *  18 SYSTEM LOG. Any web visitor reaches doGet, so this writes at most one
+ *  row per kind every 10 minutes (script cache), not one per page load. With
+ *  no cache available it logs every time. Never throws. */
+function logPortalPageProblemV20_8_(problem) {
+  var cache = null, key = 'SCEMS_PAGE_PROBLEM_LOGGED_' + problem.kind, seen = false;
+  try { cache = CacheService.getScriptCache(); seen = !!(cache && cache.get(key)); } catch (e) { cache = null; seen = false; }
+  if (seen) return;
+  systemLog_('ERROR', problem.event, problem.detail);
+  try { if (cache) cache.put(key, '1', 600); } catch (e2) {}
+}
+
+/** v20.8 (review8 F5). The short plain page doGet serves instead of a blank
+ *  one. It names the file and says which problem it is; it never carries the
+ *  error text (that is on 18 SYSTEM LOG). */
+function portalPageProblemHtmlV20_8_(kind) {
+  var file = String(PORTAL_FILE_V19).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+  var what, todo;
+  if (kind === 'unloadable') {
+    what = 'The HTML file \'' + file + '\' could not be loaded just now, so there is nothing to serve. ' +
+      'The reason has been written to 18 SYSTEM LOG.';
+    todo = 'Try again in a few minutes. If this keeps happening, check 18 SYSTEM LOG in the tracker. ' +
+      'The Google Forms themselves still work.';
+  } else {
+    what = kind === 'empty'
+      ? 'The HTML file \'' + file + '\' in this Apps Script project is empty, so there is nothing to serve.'
+      : 'The HTML file \'' + file + '\' is missing from this Apps Script project, so there is nothing to serve.';
+    todo = 'In the script editor, put the page into an HTML file named \'' + file + '\', then deploy a new ' +
+      'version (Deploy, Manage deployments). The Google Forms themselves still work.';
+  }
+  return '<!DOCTYPE html><html><body style="font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em">' +
+    '<h1 style="font-size:1.3em">This page cannot be shown</h1>' +
+    '<p>' + what + '</p><p>' + todo + '</p></body></html>';
+}
+
 /** Serves the portal with the badge injected (ported portalHtmlV19_) and
  *  every card's href replaced by the CURRENT published URL of its stored
  *  form. A missing form leaves the file's static link in place, so the
@@ -289,15 +354,13 @@ function parseSkills(v) {
 function doGet() {
   var built = portalHtmlV19_();
   var html = built.html || '';
-  // v20.8 (A4): with the page file missing from the project this served an
-  // empty page that said nothing. Name the missing file instead.
-  if (!built.ok && built.how === 'file not found') {
-    var file = String(PORTAL_FILE_V19).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
-    html = '<!DOCTYPE html><html><body style="font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em">' +
-      '<h1 style="font-size:1.3em">This page cannot be shown</h1>' +
-      '<p>The HTML file \'' + file + '\' is missing from this Apps Script project, so there is nothing to serve.</p>' +
-      '<p>In the script editor, add an HTML file named \'' + file + '\', then deploy a new version ' +
-      '(Deploy, Manage deployments). The Google Forms themselves still work.</p></body></html>';
+  // v20.8 (A4, review8 F5): with the page file missing, empty or unreadable
+  // this served an empty page that said nothing. Say which, on a short plain
+  // page; the error text itself goes to 18 SYSTEM LOG, never to the page.
+  var problem = portalPageProblemV20_8_(built);
+  if (problem) {
+    logPortalPageProblemV20_8_(problem);
+    html = portalPageProblemHtmlV20_8_(problem.kind);
   }
   PORTAL_CARDS.forEach(function (card) {
     var f = getStoredFormV19_(FORM_TITLES[card.key]);
