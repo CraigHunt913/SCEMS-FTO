@@ -35,6 +35,9 @@ node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00   # see the san
 node staging/server.js --fresh --fixtures prod-urgent              # 04 URGENT CONCERNS RAW in its production shape
 node staging/server.js --fresh --clock 2026-08-19T10:00:00-04:00 --fixtures prod-urgent,md-decisions
                                           # the Medical Director's decision queue, production-shaped
+node staging/server.js --fresh --fixtures prod-shift               # no SHIFT on 01; each FTO's SHIFT on 22 (rule S)
+node staging/server.js --fresh --fixtures archive                  # 17 TRAINEE ARCHIVE for the Division's Archived list
+node staging/server.js --fresh --fixtures other-book               # a second synthetic book in PORTAL_OTHER_SPREADSHEET_IDS
 node staging/server.js --fresh --book trashed                       # the tracker in the Drive trash
 node staging/server.js --source onefile   # run portal/SCEMS_PORTAL_ONE_FILE.gs instead of the split files
 
@@ -72,8 +75,39 @@ synthetic book, and nothing else:
    rows are the **production header rows** (header names only, taken from the
    2026-12-02 snapshot schema); every row under them is invented.
    - `prod-urgent` replaces `04 URGENT CONCERNS RAW` with rows that exercise
-     every branch of the Medical Director's concerns list: open, closed by
-     date, closed by status, and a concern filed with no trainee named.
+     every branch of the Medical Director's concerns list under rule U (D9:
+     only a non-blank RESOLUTION (TCO) closes a concern): open, resolved
+     (Jamie Rivers: RESOLUTION, DATE CLOSED and STATUS Closed - hidden),
+     marked Resolved by STATUS with no resolution (Sam Ledger - still open,
+     with "Marked closed, but no resolution is recorded"), and a concern
+     filed with no trainee named. The sandbox's own `04` (from
+     `setUpStaging()`) has no RESOLUTION column, so without this fixture the
+     Medical Director's screen carries a note that every concern is treated
+     as open.
+   - `prod-shift` takes the SHIFT column off `01 TRAINEE MASTER` (as in
+     production) and adds SHIFT to `22 FTO ROSTER` (Dana Whitlock A, Marcus
+     Vane B). Under rule S (D10) a trainee's shift is then their FTO's: the A
+     supervisor sees Jamie Rivers, Alex Bramble and Theo Marsh, the B
+     supervisor Priya Okafor. Sam Ledger has no FTO, so his shift is not
+     recorded: each supervisor sees "1 active trainee has no recorded
+     shift" (no name), and the Training Division's People tab names him
+     under **Shift not recorded**.
+   - `archive` writes `17 TRAINEE ARCHIVE` with the header the tracker
+     writes (`DATE ARCHIVED, TRAINEE, LEVEL, ENTRY PROFILE, FTO, PHASE AT
+     EXIT, FINAL STATUS, EVALS LOGGED, NOTES`): Morgan Tally archived twice
+     (the newest row is listed, "2 archive entries") and Rosa Quill (also
+     still on the master), plus one evaluation for Morgan Tally on `02`. The
+     Division's Menu lists them under **Archived**; each opens the
+     read-only record view. No other role is sent the list.
+   - `other-book` builds a second invented spreadsheet ("SCEMS STAGING —
+     second tracker (invented)") holding one more evaluation for Jamie
+     Rivers, and lists it in `PORTAL_OTHER_SPREADSHEET_IDS`. `POST
+     /__staging/otherbook {"state": "trashed" | "unavailable" |
+     "unconfirmed" | "available"}` makes it unreadable the same ways as the
+     tracker (D11): trashed or unopenable, its rows are left out and every
+     role's screen says so, naming it by its place in the property, never
+     by file id; Drive not answering, its rows are shown with a note. It is
+     registered with the emulator, so reaching for it is never a tripwire.
    - `md-decisions` is the Medical Director's decision flow. `12 DECISION
      QUEUE` gets the live header row **as it is**, blank E and every label
      from E on one column to the right of its data (A-D04 / B-13), over data

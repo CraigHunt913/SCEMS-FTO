@@ -375,8 +375,11 @@ ok(releaseNormV1_('Paramedic\u00c2\u00a0') === 'paramedic', 'a stray U+00C2 and 
 ok(releaseNormV1_('\u200b Syn\u200c \u200dMEDIC\ufeff ') === 'syn medic', 'zero-width characters are removed, spacing collapsed');
 ok(releaseNormV1_('Syn\u00a0\u00a0Medic') === 'syn medic', 'no-break spaces are spaces');
 ok(releaseNormV1_(null) === '' && releaseNormV1_(undefined) === '', 'nothing normalises to blank');
-ok(normNameV1_('\u200bSyn Medic') !== 'syn medic',
-   'normNameV1_ (names everywhere else in the portal) is unchanged; only the release path uses the wider rule');
+// Round 8 (D14): normNameV1_ now matches the tracker's normalizeNameV20_1_, which
+// is this same Normalise, so names everywhere in the portal use it too.
+ok(normNameV1_('\u200bSyn Medic') === 'syn medic' &&
+   normNameV1_('Syn\u00a0\u00c2Medic\ufeff') === releaseNormV1_('Syn\u00a0\u00c2Medic\ufeff'),
+   'normNameV1_ (names everywhere else in the portal) uses the same Normalise as the release path (D14)');
 const zwFiler = JSON.parse(JSON.stringify(byId('V01')));
 zwFiler.filings[1].filedBy = '\u200b';
 vectorWorld(zwFiler);

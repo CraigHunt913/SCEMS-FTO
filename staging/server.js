@@ -13,6 +13,10 @@
  *   node staging/server.js --source onefile   # run SCEMS_PORTAL_ONE_FILE.gs instead
  *   node staging/server.js --fresh --fixtures prod-urgent   # 04 URGENT CONCERNS RAW in its production shape
  *   node staging/server.js --fresh --fixtures md-decisions  # 12 DECISION QUEUE / 16 / 02 in production shape
+ *   node staging/server.js --fresh --fixtures prod-shift    # no SHIFT on 01; each FTO's SHIFT on 22 (rule S)
+ *   node staging/server.js --fresh --fixtures archive       # 17 TRAINEE ARCHIVE in production shape
+ *   node staging/server.js --fresh --fixtures other-book    # a second synthetic book in PORTAL_OTHER_SPREADSHEET_IDS;
+ *                                                           # POST /__staging/otherbook {state} trashes / breaks it
  *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured,
  *                                                           # unconfirmed: it opens but Drive does not answer about it)
  *   node staging/server.js --port 0 --state-dir /tmp/x   # (prints the port)
@@ -251,6 +255,16 @@ const server = http.createServer(async (req, res) => {
         const b = rt.setBookState(want);
         saveState(rt.state());
         return send(res, 200, { ok: true, book: b });
+      }
+      if (p === '/__staging/otherbook') {
+        // The second synthetic book of the 'other-book' fixture (D11).
+        const want = String(body.state || '');
+        if (PR.OTHER_BOOK_STATES.indexOf(want) < 0) {
+          return send(res, 400, { error: 'state must be one of ' + PR.OTHER_BOOK_STATES.join(', ') });
+        }
+        const b = rt.setOtherBookState(want);
+        saveState(rt.state());
+        return send(res, 200, { ok: true, otherBook: b });
       }
       return send(res, 404, { error: 'not found' });
     }

@@ -9,7 +9,13 @@
  * Director's decision queue against the production-shaped 12 DECISION QUEUE
  * (fixtures prod-urgent + md-decisions), the two-key release (dual-keys),
  * and the tracker book in the Drive trash / unopenable / not configured
- * (Staging controls > Tracker book). Checks that depend on the server side
+ * (Staging controls > Tracker book). Round 8 adds: rule U on the urgent
+ * concerns (prod-urgent), rule S for shifts (prod-shift: supervisors see a
+ * count, the Division the names), the Division's read-only 17 TRAINEE
+ * ARCHIVE list (archive), a listed other spreadsheet in the trash /
+ * unopenable / unconfirmed (other-book, POST /__staging/otherbook) on every
+ * role's screen, and mayWrite false for no named role or an error (LIVE and
+ * STAGING, every book state). Checks that depend on the server side
  * of CONTRACT.md fail against a server that predates it; the report says
  * what the screen showed.
  *
@@ -45,6 +51,7 @@ const ID = {
   trainee3: 'sam.ledger@staging.invalid', fto: 'dana.whitlock@staging.invalid',
   fto2: 'marcus.vane@staging.invalid', division: 'division.lead@staging.invalid',
   supervisor: 'supervisor.a@staging.invalid', medical: 'medical.director@staging.invalid',
+  supervisorb: 'supervisor.b@staging.invalid',
   stranger: 'stranger@staging.invalid', unnamed: ''
 };
 
@@ -899,7 +906,14 @@ async function main() {
       const at = all.toLowerCase().lastIndexOf('open urgent concerns');   // the section heading, not the hero line
       const t = at < 0 ? all : all.slice(at);   // the urgent-concern cases; decisions above may name the same people
       check('md-prodshape-shows-open-cases', /Alex Bramble/.test(t) && /Priya Okafor/.test(t), '');
-      check('md-prodshape-hides-closed-and-resolved', !/Jamie Rivers|Sam Ledger/.test(t), '');
+      // Rule U (D9): only a recorded resolution closes a concern. Jamie Rivers' has one (hidden); Sam Ledger's
+      // says STATUS Resolved with nothing in RESOLUTION (TCO), so it stays open, with that said on it.
+      check('md-prodshape-hides-resolved', !/Jamie Rivers/.test(t), '');
+      const sam = t.indexOf('Sam Ledger') < 0 ? '' : t.slice(t.indexOf('Sam Ledger'), t.indexOf('Sam Ledger') + 400);
+      check('md-prodshape-marked-closed-without-resolution-stays-open',
+            !!sam && /Marked closed, but no resolution is recorded/.test(sam), sam.slice(0, 160).replace(/\n/g, ' '));
+      check('md-prodshape-open-case-without-mark-has-no-note',
+            !/Marked closed/.test(t.slice(t.indexOf('Alex Bramble'), t.indexOf('Alex Bramble') + 300)), '');
       check('md-prodshape-shows-category', /Medication/i.test(t) && /Airway/i.test(t), '');
       check('md-prodshape-newest-first', t.indexOf('Priya Okafor') < t.indexOf('Alex Bramble'), '');
       check('md-prodshape-unnamed-trainee-concern-reaches-md', /nobody is named|blank/i.test(t),
@@ -954,7 +968,9 @@ async function main() {
       const decisionsPart = t.slice(lowT.indexOf('decisions waiting for you'), lowT.lastIndexOf('open urgent concerns'));
       check('md-decision-aemt-not-routed', /Theo Marsh/.test(decisionsPart) && !/Priya Okafor/.test(decisionsPart),
             'D-2: an Advanced EMT\'s release needs no Medical Director key');
-      check('md-decision-not-routed-items-absent', !/NRT outcome/.test(t) && !/Sam Ledger/.test(t), '');
+      // Sam Ledger's NRT outcome is a Division item. (Since D9 his urgent concern, marked Resolved with no
+      // resolution recorded, is listed under Open urgent concerns, so his name is looked for in the decisions only.)
+      check('md-decision-not-routed-items-absent', !/NRT outcome/.test(t) && !/Sam Ledger/.test(decisionsPart), '');
       check('md-decision-closed-item-absent', !/Mon Aug 03 2026/.test(t), '');
       const links = await F(page).locator('a.btn', { hasText: 'Record your decision' }).count();
       check('md-decision-form-button-hidden-without-link', links === 0 && /form links are switched off/i.test(t),
@@ -1067,6 +1083,228 @@ async function main() {
       check('aemt-release-written', /cleared/i.test(status), 'SET STATUS is now ' + status);
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
+
+    /* ---- D10 / rule S: a shift is the FTO's SHIFT on 22 when 01 has none ---- */
+    CUR.role = 'supervisor';
+    await step('shift-rule-s', async () => {
+      // prod-shift: no SHIFT column on 01; Dana Whitlock A and Marcus Vane B on 22; Sam Ledger has no FTO.
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['prod-shift'] });
+      await as(ctx, page, 'supervisor');
+      const t = await viewText(page);
+      check('sup-shift-read-from-fto-roster', /Jamie Rivers/.test(t) && /Alex Bramble/.test(t) && /Theo Marsh/.test(t) &&
+            !/Priya Okafor/.test(t), t.slice(0, 160).replace(/\n/g, ' '));
+      check('sup-unknown-shift-count-shown', /Shift not recorded/i.test(t) && /1 active trainee has no recorded shift/.test(t),
+            (t.match(/[^\n]*no recorded shift[^\n]*/) || [''])[0].slice(0, 160));
+      check('sup-unknown-shift-not-named', !/Sam Ledger/.test(t), '');
+      check('sup-shift-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'shift-rule-s-supervisor', true);
+      if (dev === 'desktop') {
+        const r = await rpcIn(page, 'refreshV1', []);
+        const d = (r.ok && r.v && r.v.data) || {};
+        check('sup-payload-count-without-names', r.ok && d.noShiftCount === 1 && !/Sam Ledger/.test(JSON.stringify(r.v)),
+              'noShiftCount ' + d.noShiftCount + ', listed ' + (d.trainees || []).map(x => x.name).join(', '));
+        const rec = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
+        check('sup-still-opens-no-record', !rec.ok, JSON.stringify(rec).slice(0, 120));
+        await api(ctx, '/__staging/identity', { email: ID.supervisorb });
+        const b = await rpcIn(page, 'refreshV1', []);
+        const bd = (b.ok && b.v && b.v.data) || {};
+        check('sup-b-shift-read-from-fto-roster', (bd.trainees || []).map(x => x.name).join(',') === 'Priya Okafor' &&
+              bd.noShiftCount === 1, (bd.trainees || []).map(x => x.name).join(',') + ' / ' + bd.noShiftCount);
+      }
+      CUR.role = 'division';
+      await as(ctx, page, 'division');
+      await F(page).getByRole('tab', { name: /People/ }).click();
+      await page.waitForTimeout(200);
+      const p = await viewText(page);
+      const at = p.toLowerCase().indexOf('shift not recorded');
+      const part = at < 0 ? '' : p.slice(at, at + 600);
+      check('div-people-names-unknown-shift', /Sam Ledger/.test(part) && /shift not recorded/i.test(part) && /no FTO/.test(part),
+            part.slice(0, 200).replace(/\n/g, ' '));
+      check('div-people-unknown-shift-only-the-unknown', !/Jamie Rivers|Priya Okafor/.test(part), '');
+      check('div-people-shift-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'shift-rule-s-division-people', true);
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    /* ---- check 3: the Training Division desk lists 17 TRAINEE ARCHIVE, read only ---- */
+    CUR.role = 'division';
+    await step('archive-list', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['archive'] });
+      const ARCH_ID = await (async () => (await serverState(ctx)).scriptProperties.PORTAL_TARGET_SPREADSHEET_ID)();
+      const openArchived = async () => {
+        await F(page).getByRole('tab', { name: /Menu/ }).click();
+        await page.waitForTimeout(200);
+        const opts = await F(page).locator('#pick-archived option').allTextContents();
+        const i = opts.findIndex(o => o.indexOf('Morgan Tally') === 0);
+        return { opts, i };
+      };
+      await as(ctx, page, 'division');
+      const { opts, i } = await openArchived();
+      check('archive-section-on-division-menu', /Archived/i.test(await viewText(page)) && opts.length === 3,
+            JSON.stringify(opts).slice(0, 240));
+      check('archive-entry-shows-newest-row-and-count', i > 0 &&
+            /Closed \/ Released/.test(opts[i]) && /archived Thu Jul 02 2026/.test(opts[i]) && /2 archive entries/.test(opts[i]),
+            i > 0 ? opts[i] : '');
+      check('archive-entry-says-also-on-master', opts.some(o => /^Rosa Quill/.test(o) && /also on the trainee master/.test(o)), '');
+      const sectionControls = await appFrame(page).evaluate(() => {
+        const hs = Array.from(document.querySelectorAll('#view h2'));
+        const h = hs.find(x => /^Archived/i.test(x.textContent.trim()));
+        if (!h) return null;
+        // The section: its heading, the read-only line and the picker (the desk-details
+        // toggle after it belongs to the menu, not to this section).
+        const out = { tags: [], buttons: 0, inputs: 0, selects: 0 };
+        for (let n = h.nextElementSibling; n && n.tagName !== 'H2'; n = n.nextElementSibling) {
+          out.tags.push(n.tagName);
+          const all = [n].concat(Array.from(n.querySelectorAll('*')));
+          all.forEach(e => {
+            if (e.tagName === 'BUTTON' || e.tagName === 'A') out.buttons++;
+            if (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') out.inputs++;
+            if (e.tagName === 'SELECT') out.selects++;
+          });
+          if (n.id === 'pick-archived') break;
+        }
+        return out;
+      });
+      check('archive-section-has-no-write-controls', !!sectionControls && sectionControls.tags.join(',') === 'P,SELECT' &&
+            sectionControls.buttons === 0 && sectionControls.inputs === 0 && sectionControls.selects === 1,
+            JSON.stringify(sectionControls));
+      check('archive-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'archive-menu', true);
+      if (i > 0) {
+        await F(page).locator('#pick-archived').selectOption({ index: i });
+        await idle(page);
+        const r = await viewText(page);
+        check('archive-opens-record-view', /whole record/i.test(r) && /Morgan Tally/.test(r) && /archived-record probe/.test(r),
+              r.slice(0, 160).replace(/\n/g, ' '));
+        const ctl = await appFrame(page).evaluate(() => ({
+          fields: document.querySelectorAll('#view input, #view textarea, #view select').length,
+          buttons: Array.from(document.querySelectorAll('#view button')).map(b => b.textContent.trim())
+        }));
+        check('archive-record-view-read-only', ctl.fields === 0 && ctl.buttons.every(b => /Back|^(Show|Hide) \d+ earlier/.test(b)),
+              JSON.stringify(ctl).slice(0, 200));
+        await shot(page, 'archive-record', true);
+        await F(page).getByRole('button', { name: /Back/ }).first().click();
+        await page.waitForTimeout(200);
+        check('archive-back-returns-to-menu', (await F(page).locator('#pick-archived').count()) === 1, '');
+      } else check('archive-picker-has-morgan', false, JSON.stringify(opts));
+      if (dev === 'desktop') {
+        // Division only: nobody else is sent the list, and the archived record is refused to them.
+        for (const who of ['fto', 'trainee', 'supervisor', 'medical']) {
+          await api(ctx, '/__staging/identity', { email: ID[who] });
+          const p = await rpcIn(page, 'refreshV1', []);
+          check('archive-list-division-only-' + who, p.ok && !('archived' in (p.v.data || {})) &&
+                !/Morgan Tally/.test(JSON.stringify(p.v)), '');
+        }
+        for (const who of ['fto', 'trainee', 'supervisor']) {
+          await api(ctx, '/__staging/identity', { email: ID[who] });
+          const rec = await rpcIn(page, 'recordV1', ['Morgan Tally']);
+          check('archive-record-refused-to-' + who, !rec.ok, JSON.stringify(rec).slice(0, 120));
+        }
+        // PRODUCTION: listing and opening an archived record writes nothing.
+        await api(ctx, '/__staging/mode', { mode: 'PRODUCTION' });
+        const before = JSON.stringify((await serverState(ctx)).books[ARCH_ID].sheets);
+        await as(ctx, page, 'division');
+        const again = await openArchived();
+        if (again.i > 0) {
+          await F(page).locator('#pick-archived').selectOption({ index: again.i });
+          await idle(page);
+        }
+        const r2 = await viewText(page);
+        const after = JSON.stringify((await serverState(ctx)).books[ARCH_ID].sheets);
+        check('archive-production-opens-record', again.i > 0 && /archived-record probe/.test(r2), r2.slice(0, 120).replace(/\n/g, ' '));
+        check('archive-production-writes-nothing', before === after, before === after ? 'book unchanged' : 'the book changed');
+        await shot(page, 'archive-record-production');
+        await api(ctx, '/__staging/mode', { mode: 'STAGING' });
+      }
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    /* ---- D11: a listed other spreadsheet in the trash, unopenable or unconfirmed ---- */
+    if (dev === 'desktop') {
+      await step('other-book', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['other-book'] });
+        const OTHER = (await serverState(ctx)).scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS || '';
+        check('other-book-configured', !!OTHER, '');
+        const probe = async () => {
+          await api(ctx, '/__staging/identity', { email: ID.division });
+          const r = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
+          return r.ok && /other-book probe/.test(JSON.stringify(r.v));
+        };
+        CUR.role = 'division';
+        await as(ctx, page, 'division');
+        check('other-book-available-rows-merged', await probe(), '');
+        check('other-book-available-no-warning', !/PORTAL_OTHER_SPREADSHEET_IDS/.test(await (async () => {
+          await as(ctx, page, 'division'); return viewText(page); })()), '');
+        const SAYS = {
+          trashed: /The other spreadsheet listed in PORTAL_OTHER_SPREADSHEET_IDS[\s\S]{0,80}is in the Google Drive trash[\s\S]*left out of every screen/,
+          unavailable: /The other spreadsheet listed in PORTAL_OTHER_SPREADSHEET_IDS cannot be opened[\s\S]*left out of every screen/,
+          unconfirmed: /could not confirm that the other spreadsheet listed in PORTAL_OTHER_SPREADSHEET_IDS[\s\S]{0,80}is not in the Drive trash/
+        };
+        const OWN = { trainee: /My Line/i, fto: /Tonight/i, supervisor: /My shift/i, division: /Division desk/i,
+                      medical: /Clinical review/i };
+        for (const state of Object.keys(SAYS)) {
+          await api(ctx, '/__staging/otherbook', { state });
+          for (const who of Object.keys(OWN)) {
+            CUR.role = who;
+            await as(ctx, page, who);
+            const t = await viewText(page);
+            check('other-book-' + state + '-said-on-' + who, SAYS[state].test(t) && OWN[who].test(t),
+                  (t.match(/[^\n]*PORTAL_OTHER_SPREADSHEET_IDS[^\n]*/) || [t.slice(0, 120)])[0].slice(0, 200));
+            check('other-book-' + state + '-no-file-id-' + who, !!OTHER && t.indexOf(OTHER) < 0, '');
+            if (state === 'unconfirmed' && (who === 'division' || who === 'medical')) {
+              const at = t.indexOf('could not confirm that the other');
+              check('other-book-unconfirmed-is-a-note-' + who, at >= 0 && !/Cannot read the record/i.test(t.slice(Math.max(0, at - 40), at)), '');
+            }
+            if (who === 'trainee' || who === 'division') await shot(page, 'other-book-' + state);
+          }
+          CUR.role = 'division';
+          const merged = await probe();
+          check('other-book-' + state + (state === 'unconfirmed' ? '-rows-still-shown' : '-rows-left-out'),
+                state === 'unconfirmed' ? merged : !merged, 'other-book probe row ' + (merged ? 'present' : 'absent'));
+        }
+        const tw = (await serverState(ctx)).tripwires.filter(x => String(x.detail || x.what || '').indexOf(OTHER) >= 0 ||
+                                                               JSON.stringify(x).indexOf(OTHER) >= 0);
+        check('other-book-never-a-tripwire', tw.length === 0, JSON.stringify(tw).slice(0, 160));
+        await api(ctx, '/__staging/otherbook', { state: 'available' });
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      });
+    }
+
+    /* ---- D17: no named role, or an error, means the page may not write ---- */
+    if (dev === 'desktop') {
+      await step('maywrite-no-role', async () => {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+        for (const mode of ['LIVE', 'STAGING']) {
+          await api(ctx, '/__staging/mode', { mode });
+          for (const state of ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed']) {
+            await api(ctx, '/__staging/book', { state });
+            for (const who of ['unnamed', 'stranger', 'division']) {
+              CUR.role = who;
+              await as(ctx, page, who);
+              const pg = await appFrame(page).evaluate(() => ({
+                mayWrite: typeof BOOT.mayWrite === 'boolean' ? BOOT.mayWrite : null, canWrite: canWrite() }));
+              const r = await rpcIn(page, 'refreshV1', []);
+              const err = r.ok ? !!r.v.error : true;
+              // A named role on a readable book is the one case that may write.
+              const want = who === 'division' && !err;
+              check('maywrite-' + mode.toLowerCase() + '-' + state + '-' + who,
+                    r.ok && r.v.mayWrite === want && pg.canWrite === want,
+                    'refreshV1 mayWrite ' + (r.ok ? r.v.mayWrite : 'n/a') + ', error ' + (r.ok ? JSON.stringify(r.v.error || '').slice(0, 60) : r.m) +
+                    ', page canWrite ' + pg.canWrite);
+            }
+          }
+          await api(ctx, '/__staging/book', { state: 'available' });
+        }
+        // Before the role is resolved (doGet), the page is never told it may write.
+        await api(ctx, '/__staging/identity', { email: ID.division });
+        const dg = await ctx.request.get(BASE + '/__staging/doget', { headers: { 'x-staging': '1' } });
+        const body = String(((await dg.json()) || {}).html || '');
+        const m = body.match(/"mayWrite"\s*:\s*(true|false)/);
+        check('maywrite-doget-boot-false', !!m && m[1] === 'false', m ? m[0] : body.slice(0, 120));
+        await api(ctx, '/__staging/mode', { mode: 'STAGING' });
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      });
+    }
 
     /* ---- Interface addition C: a sheet read before an advance does not advance twice ---- */
     if (dev === 'desktop') {

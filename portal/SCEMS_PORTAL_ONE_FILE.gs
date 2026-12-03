@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build a7fd1620
+ * Build 231ffe16
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -979,8 +979,20 @@ function notNamedV1_() {
     'Account" or narrower.';
 }
 
+/** The join key for a name, identical to the tracker's normalizeNameV20_1_
+ *  (and to rule B' Normalise): String; remove the stray U+00C2 (a no-break
+ *  space read as Latin-1) and the zero-width characters U+200B, U+200C,
+ *  U+200D and U+FEFF; U+00A0 is a space; collapse whitespace; trim;
+ *  lower-case. The portal used to keep the invisible characters, so a RAW row
+ *  whose name carried one counted for the trainee in the tracker and was
+ *  missing from their portal record, with nothing said (D14). */
 function normNameV1_(s) {
-  return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  return String(s == null ? '' : s)
+    .replace(/[\u00C2\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 /** Resolves an email to a role and, for a trainee, to their own record only.
@@ -1216,6 +1228,8 @@ function rosterPeopleV1_(includeOtherBooks) {
     out.push({
       name: nm,
       norm: normNameV1_(nm),
+      // Rule S: the shift a supervisor's view reads for this officer's trainees.
+      shift: String(pickV1_(t, r, ['SHIFT']) || '').trim(),
       email: String(pickV1_(t, r, ROSTER_EMAIL_HEADERS_V1)).trim().toLowerCase(),
       active: rosterActiveV1_(raw),
       activeRaw: raw,
@@ -1364,9 +1378,12 @@ function portalPeopleV1_() {
 var TAB_CACHE_V1 = {};
 function forgetTabsV1_() {
   // The opened book (and its trash check) outlives a write; the tab data does not.
+  // So do the other books' checks (otherBookStateV1_).
   var book = TAB_CACHE_V1 ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  var others = TAB_CACHE_V1 ? TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] : null;
   TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
   if (book && !book.error) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = book;
+  if (others) TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] = others;
 }
 
 function readTabV1_(tabName) {
@@ -1416,11 +1433,18 @@ function readTabAllV1_(tabName) {
   });
 
   others.forEach(function (bookId) {
-    var name = bookId;
-    try { name = SpreadsheetApp.openById(bookId).getName(); } catch (e) {}
+    // The same checks as the target (D11): a book in the Drive trash, or one
+    // that cannot be opened, is left out, and every screen says so
+    // (otherBookWarningsV1_). It used to be opened unchecked and any failure
+    // swallowed: a trashed copy merged as if current, an unreadable one
+    // silently dropped its rows.
+    var st = otherBookStateV1_(bookId);
+    if (!st.ok) return;
+    var name = st.name || 'another spreadsheet';
     var src;
-    try { src = readTabInV1_(bookId, tabName); } catch (e) { return; }
-    if (!src || !src.ok) return;
+    try { src = readTabInV1_(bookId, tabName); }
+    catch (e) { otherBookReadFailedV1_(bookId, tabName, e); return; }
+    if (!src || !src.ok) return;   // that book has no such tab: nothing of it to merge
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 
@@ -2125,12 +2149,15 @@ function openUrgentConcernsV1_(keepUnnamed) {
   var iCat  = headerIndexV1_(t, URGENT_CATEGORY_HEADERS_V1);
   var iStat = headerIndexV1_(t, URGENT_STATUS_HEADERS_V1);
   var iShut = headerIndexV1_(t, URGENT_CLOSED_HEADERS_V1);
+  var iRes  = headerIndexV1_(t, URGENT_RESOLUTION_HEADERS_V1);
 
   var warnings = [];
   if (iWho < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
     'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
   if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
     'of what happened, so these cases are shown without one.');
+  if (iRes < 0) warnings.push(PORTAL.TAB.URGENT + ' has no RESOLUTION (TCO) column, so no concern ' +
+    'on it can be read as resolved: every one is treated as open.');
 
   var cases = [];
   t.rows.forEach(function (r, i) {
@@ -2138,9 +2165,9 @@ function openUrgentConcernsV1_(keepUnnamed) {
     var who = atV1_(r, iWho);
     if (iWho >= 0 && !who && !keepUnnamed) return;
 
-    // Already dealt with. A closed concern is history, not a question for you.
-    if (atV1_(r, iShut)) return;
-    if (/^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(atV1_(r, iStat).toUpperCase())) return;
+    // Rule U: only a recorded resolution closes a concern.
+    var state = urgentRowStateV1_(r, iRes, iStat, iShut);
+    if (!state.open) return;
 
     var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
     cases.push({
@@ -2153,7 +2180,8 @@ function openUrgentConcernsV1_(keepUnnamed) {
       category: atV1_(r, iCat),
       when: when ? when.toDateString() : 'no date on the row',
       at: when ? when.getTime() : 0,
-      what: atV1_(r, iWhat)
+      what: atV1_(r, iWhat),
+      note: state.note
     });
   });
   cases.sort(function (a, b) { return b.at - a.at; });
@@ -2173,7 +2201,10 @@ function clearanceWarningsV1_(trainee) {
   if (!open.ok) w.push('Urgent concerns cannot be read: ' + PORTAL.TAB.URGENT + ' is not in this spreadsheet');
   var mine = open.cases.filter(function (c) { return c.norm === trainee.norm; });
   if (mine.length) {
-    w.push(mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns');
+    var marked = mine.filter(function (c) { return !!c.note; }).length;
+    var note = URGENT_MARKED_CLOSED_NOTE_V1.charAt(0).toLowerCase() + URGENT_MARKED_CLOSED_NOTE_V1.slice(1);
+    w.push((mine.length === 1 ? 'Open urgent concern' : mine.length + ' open urgent concerns') +
+      (!marked ? '' : ' (' + (mine.length === 1 ? '' : marked + ' ') + note + ')'));
   }
   return w;
 }
@@ -2551,6 +2582,10 @@ function divisionPayloadV1_() {
     if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
   });
 
+  // Rule S: the shift each person is on, and who has none recorded.
+  var rosterShift = rosterShiftByNameV1_();
+  var archive = archivedTraineesV1_(all);
+
   // Home load stays sheet-only. FormApp, form-response scans, freshness, and
   // per-trainee skills used to run here for every active person — that is why
   // Division felt frozen on open. Inbox + person sheet load those on demand.
@@ -2577,8 +2612,9 @@ function divisionPayloadV1_() {
       releaseReady.push({ name: t.name, level: t.level, signed: clear.signed, total: clear.total,
                           warnings: clear.warnings, dualAuth: clear.dualAuth });
     }
+    var shiftNow = traineeShiftV1_(t, rosterShift);
     return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
-             fto: t.fto || '', shift: t.shift || '',
+             fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
              nextPhase: next,
              canAdvance: !!next,
@@ -2627,6 +2663,10 @@ function divisionPayloadV1_() {
     duplicates: dupes,
     releaseReady: releaseReady,
     people: people,
+    noShift: noShiftTraineesV1_(active, rosterShift),
+    // 17 TRAINEE ARCHIVE, read only; each entry opens the record view (check 3).
+    archived: archive.list,
+    archivedNote: archive.note,
     // Inbox extras — filled by divisionInboxV1 after first paint.
     forms: [],
     retiredForms: [],
@@ -2653,6 +2693,60 @@ function divisionPayloadV1_() {
     product: PORTAL.PRODUCT,
     portalUrl: portalPublicUrlV1_()
   };
+}
+
+/* ---------------- archived trainees (acceptance check 3) ---------------- */
+/* Three people archived off 01 TRAINEE MASTER had records no portal list
+   reached. The Training Division gets 17 TRAINEE ARCHIVE as a read-only list;
+   each entry opens the existing record view (recordV1), which the Division may
+   open for anyone and which writes nothing to the record. Division only. */
+var PORTAL_ARCHIVE_TAB_V1 = '17 TRAINEE ARCHIVE';
+
+/** { list, note }: one entry per archived person (newest archive row first),
+ *  { name, level, finalStatus, phaseAtExit, archived, entries, onMaster }.
+ *  The NOTES free text is not sent. */
+function archivedTraineesV1_(masterRows) {
+  var out = { list: [], note: '' };
+  var t = readTabAllV1_(PORTAL_ARCHIVE_TAB_V1);
+  if (!t.ok) {
+    out.note = PORTAL_ARCHIVE_TAB_V1 + ' is not in this spreadsheet, so no archived trainee can be listed.';
+    return out;
+  }
+  var iName = headerIndexV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME']);
+  if (iName < 0) {
+    out.note = PORTAL_ARCHIVE_TAB_V1 + ' has no TRAINEE column, so its rows cannot be listed by name.';
+    return out;
+  }
+  var iWhen = headerIndexV1_(t, ['DATE ARCHIVED', 'ARCHIVED', 'DATE']);
+  var iLevel = headerIndexV1_(t, ['LEVEL', 'CERT LEVEL']);
+  var iFinal = headerIndexV1_(t, ['FINAL STATUS', 'STATUS']);
+  var iPhase = headerIndexV1_(t, ['PHASE AT EXIT', 'PHASE']);
+  var onMaster = {};
+  (masterRows || []).forEach(function (m) { onMaster[m.norm] = true; });
+  var by = {}, order = [];
+  t.rows.forEach(function (r) {
+    var name = atV1_(r, iName);
+    if (!name) return;
+    var norm = normNameV1_(name);
+    var when = iWhen < 0 ? null : asDateV1_(r[iWhen]);
+    var at = when ? when.getTime() : 0;
+    var e = by[norm];
+    if (!e) { e = by[norm] = { entries: 0, at: -1 }; order.push(norm); }
+    e.entries++;
+    if (at >= e.at) {
+      e.at = at;
+      e.row = { name: name, level: atV1_(r, iLevel), finalStatus: atV1_(r, iFinal),
+                phaseAtExit: atV1_(r, iPhase), archived: when ? when.toDateString() : '' };
+    }
+  });
+  out.list = order.map(function (n) {
+    var e = by[n];
+    return { name: e.row.name, level: e.row.level, finalStatus: e.row.finalStatus,
+             phaseAtExit: e.row.phaseAtExit, archived: e.row.archived, entries: e.entries,
+             onMaster: !!onMaster[n], at: e.at };
+  }).sort(function (a, b) { return b.at - a.at; })
+    .map(function (x) { delete x.at; return x; });
+  return out;
 }
 
 /**
@@ -2733,10 +2827,63 @@ function personDetailV1(traineeName) {
   };
 }
 
+/* ---------------- shared rule S: a trainee's shift (D10) ---------------- */
+/* The supervisor screen read a SHIFT column on 01 TRAINEE MASTER, and the
+   production master has none (the shift lives on 22 FTO ROSTER), so every
+   shift-mapped supervisor saw an empty shift and "Nobody on shift". */
+
+/** The roster SHIFT of each officer, by normalised name. An officer whose
+ *  roster rows disagree, or give no shift, maps to '' (unknown): not guessed. */
+function rosterShiftByNameV1_() {
+  var seen = {};
+  rosterPeopleV1_(true).forEach(function (p) {
+    if (!p.norm) return;
+    var e = seen[p.norm] || (seen[p.norm] = {});
+    var sh = String(p.shift || '').trim();
+    if (sh) e[normNameV1_(sh)] = sh;
+  });
+  var out = {};
+  Object.keys(seen).forEach(function (n) {
+    var ks = Object.keys(seen[n]);
+    out[n] = ks.length === 1 ? seen[n][ks[0]] : '';
+  });
+  return out;
+}
+
+/** Rule S: 01 TRAINEE MASTER SHIFT when that column exists and is filled;
+ *  otherwise the SHIFT of the trainee's assigned FTO on 22 FTO ROSTER
+ *  (matched with normNameV1_); otherwise unknown. { shift, source } with
+ *  source 'master' | 'roster' | ''. */
+function traineeShiftV1_(t, rosterShift) {
+  var own = String((t && t.shift) || '').trim();
+  if (own) return { shift: own, source: 'master' };
+  var f = normNameV1_(t && t.fto);
+  var r = f && rosterShift && rosterShift[f] ? rosterShift[f] : '';
+  return r ? { shift: r, source: 'roster' } : { shift: '', source: '' };
+}
+
+/** Active trainees whose shift is unknown under rule S, for the Training
+ *  Division: named, as 'shift not recorded'. */
+function noShiftTraineesV1_(active, rosterShift) {
+  return active.filter(function (t) { return !traineeShiftV1_(t, rosterShift).shift; })
+    .map(function (t) {
+      return { name: t.name, level: t.level, fto: String(t.fto || ''), why: 'shift not recorded' };
+    });
+}
+
 function supervisorPayloadV1_(viewer) {
   var shift = normNameV1_(viewer.shift);
-  var mine = traineesV1_().filter(function (t) {
-    return !t.closed && (!shift || normNameV1_(t.shift) === shift); });
+  var rosterShift = rosterShiftByNameV1_();
+  var active = traineesV1_().filter(function (t) { return !t.closed; });
+  // Never a silent 0 (rule S): trainees whose shift is not recorded are not on
+  // any shift's list, so the screen says how many there are. A count only -
+  // supervisors open no records (R3), and the names go to the Division.
+  var noShift = 0;
+  var mine = active.filter(function (t) {
+    var sh = traineeShiftV1_(t, rosterShift).shift;
+    if (!sh) { noShift++; return !shift; }
+    return !shift || normNameV1_(sh) === shift;
+  });
   var trainees = mine.map(function (t) {
     var heat = evalHeatForV1_(t.norm);
     var why = '';
@@ -2768,6 +2915,8 @@ function supervisorPayloadV1_(viewer) {
   return {
     product: PORTAL.PRODUCT,
     shift: viewer.shift || 'All shifts',
+    shiftScoped: !!shift,
+    noShiftCount: noShift,
     hotCount: hot,
     trainees: trainees,
     forms: safeFormsV1_(function () {
@@ -2804,6 +2953,34 @@ var URGENT_WHEN_HEADERS_V1     = ['DATE', 'SHIFT DATE', 'TIMESTAMP'];
 var URGENT_CATEGORY_HEADERS_V1 = ['CATEGORY', 'CONCERN TYPE', 'TYPE'];
 var URGENT_STATUS_HEADERS_V1   = ['STATUS', 'RECORD STATUS'];
 var URGENT_CLOSED_HEADERS_V1   = ['DATE CLOSED', 'CLOSED'];
+var URGENT_RESOLUTION_HEADERS_V1 = ['RESOLUTION (TCO)', 'RESOLUTION'];
+var URGENT_MARKED_CLOSED_NOTE_V1 = 'Marked closed, but no resolution is recorded';
+
+/** Rule U Normalise for one cell: trim, U+00A0 is a space, and the stray
+ *  U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF
+ *  are removed. A cell holding only those is blank. */
+function urgentCellV1_(v) {
+  return String(v == null ? '' : v)
+    .replace(/[\u00C2\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .trim();
+}
+
+/** Shared rule U (D9; R7 is the documented rule, and the tracker's HOME
+ *  totals and dailyChecks sweep use the same one): a row on 04 URGENT
+ *  CONCERNS RAW is RESOLVED when its RESOLUTION (TCO) cell is non-blank after
+ *  Normalise, and OPEN otherwise, whatever STATUS or DATE CLOSED say. The
+ *  portal used to close a concern on DATE CLOSED or a closing STATUS word
+ *  alone, so the Medical Director stopped seeing one the tracker was still
+ *  escalating, and kept seeing one the TCO had resolved in words only.
+ *  { open, note }: note is 'Marked closed, but no resolution is recorded'
+ *  when STATUS reads a closing word or DATE CLOSED is filled on an open row. */
+function urgentRowStateV1_(r, iRes, iStat, iShut) {
+  if (iRes >= 0 && urgentCellV1_(r[iRes]) !== '') return { open: false, note: '' };
+  var marked = (iShut >= 0 && urgentCellV1_(r[iShut]) !== '') ||
+    /^(CLOSED|RESOLVED|COMPLETE|COMPLETED|NO ACTION)/.test(urgentCellV1_(iStat < 0 ? '' : r[iStat]).toUpperCase());
+  return { open: true, note: marked ? URGENT_MARKED_CLOSED_NOTE_V1 : '' };
+}
 
 function medicalPayloadV1_() {
   // Every open concern, including one filed with the Trainee field blank: it
@@ -2813,7 +2990,7 @@ function medicalPayloadV1_() {
   var open = openUrgentConcernsV1_(true);
   var cases = open.cases.map(function (c) {
     return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
-             category: c.category, when: c.when, at: c.at, what: c.what };
+             category: c.category, when: c.when, at: c.at, what: c.what, note: c.note || '' };
   });
   var dq = medicalDecisionsV1_();
   // Newest first. It showed the oldest twenty, which on a tab that only ever
@@ -3094,8 +3271,12 @@ function doGet(e) {
     boot.error = String((exT && exT.message) || exT);
     boot.errorCode = (exT && exT.portalCode) || '';
   }
-  // Script properties only, so also safe here. refreshV1 keeps it current.
-  boot.mayWrite = !boot.error && safeMayWriteV1_();
+  // False here, always: no write is accepted from a viewer without a named
+  // role (D17), and the role is resolved by refreshV1 (reading the roster
+  // opens the spreadsheet, which doGet must not do). BOOT.viewer.role is NONE
+  // until then. The page paints nothing that writes before refreshV1 answers,
+  // and takes mayWrite from that answer.
+  boot.mayWrite = false;
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -3380,7 +3561,8 @@ function recordV1(traineeName) {
  *
  *  Returns { viewer, data, mode, mayWrite, portalUrl, error, errorCode }.
  *  mayWrite is true only when an everyday write would be accepted (LIVE, or
- *  STAGING on the remembered sandbox, and the tracker readable); the page
+ *  STAGING on the remembered sandbox, the tracker readable, and a viewer
+ *  with a named role); the page
  *  keeps BOOT.mayWrite current from it rather than guessing from the mode. */
 function refreshV1() {
   var viewer, payload = {}, err = '', code = '', email = '';
@@ -3393,6 +3575,12 @@ function refreshV1() {
     var trashWarn = trashUnconfirmedWarningV1_();
     if (trashWarn && payload && typeof payload === 'object') {
       payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat([trashWarn]);
+    }
+    // A listed other spreadsheet in the trash or that cannot be opened is left
+    // out of every screen, and every role is told so (D11).
+    var otherWarn = viewer.ok ? otherBookWarningsV1_() : [];
+    if (otherWarn.length && payload && typeof payload === 'object') {
+      payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat(otherWarn);
     }
   } catch (ex) {
     // An unreachable, trashed or unconfigured tracker lands here with a code.
@@ -3408,8 +3596,9 @@ function refreshV1() {
               ok: viewer.ok, why: viewer.why },
     data: payload,
     mode: safeModeV1_(),
-    // No write can be accepted while the tracker cannot be read.
-    mayWrite: !err && safeMayWriteV1_(),
+    // No write can be accepted while the tracker cannot be read, or from a
+    // visitor with no named role (unnamed, or not on any list: D17).
+    mayWrite: !err && !!viewer.ok && viewer.role !== PORTAL.ROLE.NONE && safeMayWriteV1_(),
     portalUrl: portalPublicUrlV1_(),
     error: err,
     errorCode: code
@@ -5765,14 +5954,110 @@ function rowFingerprintV1_(headers, row) {
   return ('0000000' + h1.toString(16)).slice(-8);
 }
 
+/* ---------------- the other books, checked like the target (D11) ---------------- */
+/* A listed book was opened with no trash check and any failure was swallowed:
+   a trashed copy was merged into every screen as if it were current, and one
+   that could not be opened silently dropped its rows. Each is now checked
+   once per execution the way the target is (targetBookV1_): in the Drive
+   trash, or cannot be opened -> left out, and every screen says so in words
+   (otherBookWarningsV1_, added by refreshV1). Drive not answering about the
+   trash -> its rows are shown, with that said beside them. The file id is
+   never put in those words; the owner finds the book by its place in
+   PORTAL_OTHER_SPREADSHEET_IDS. */
+var OTHER_BOOKS_MEMO_KEY_V1 = '\u0000other-books';
+
+function otherBooksMemoV1_() {
+  if (typeof TAB_CACHE_V1 !== 'object' || !TAB_CACHE_V1) return {};
+  return TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] || (TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] = {});
+}
+
+/** How a screen names one listed book: by its place in the property. */
+function otherBookLabelV1_(id) {
+  var ids = [];
+  try { ids = otherBookIdsV1_(); } catch (e) { ids = []; }
+  var at = ids.indexOf(id);
+  if (at < 0) return 'A spreadsheet the portal was asked to read';
+  return ids.length > 1
+    ? 'Spreadsheet ' + (at + 1) + ' of the ' + ids.length + ' listed in ' + PORTAL_OTHER_IDS_PROPERTY
+    : 'The other spreadsheet listed in ' + PORTAL_OTHER_IDS_PROPERTY;
+}
+
+function withoutIdV1_(text, id) {
+  return id ? String(text == null ? '' : text).split(id).join('(that spreadsheet)') : String(text == null ? '' : text);
+}
+
+/** One listed book, opened once per execution: { id, ok, book, name, label,
+ *  problem, caution, readProblems }. ok:false means it is left out; problem
+ *  says why. */
+function otherBookStateV1_(id) {
+  var memo = otherBooksMemoV1_();
+  if (memo[id]) return memo[id];
+  var label = otherBookLabelV1_(id);
+  var out = { id: id, ok: false, book: null, name: '', label: label, problem: '', caution: '', readProblems: [] };
+  var tr = bookTrashStateV1_(id);
+  if (tr.trashed) {
+    out.problem = label + (tr.name ? ' ("' + tr.name + '")' : '') + ' is in the Google Drive trash, so nothing ' +
+      'in it is current and its rows are left out of every screen here. The owner of this portal restores it ' +
+      '(Drive > Trash > Restore) or takes it out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
+  } else {
+    try { out.book = SpreadsheetApp.openById(id); out.ok = !!out.book; }
+    catch (e) { out.book = null; out.ok = false; out.problem = withoutIdV1_((e && e.message) || e, id); }
+    if (!out.ok) {
+      out.problem = label + ' cannot be opened (' + (out.problem || 'no answer').slice(0, 200) + '), so its rows ' +
+        'are left out of every screen here. It may have been deleted, or its sharing changed. Tell the owner of ' +
+        'this portal.';
+    }
+  }
+  if (out.ok) {
+    try { out.name = String(out.book.getName() || ''); } catch (eN) { out.name = ''; }
+    if (tr.unknown) {
+      out.caution = 'The portal could not confirm that ' + label.charAt(0).toLowerCase() + label.slice(1) +
+        (out.name ? ' ("' + out.name + '")' : '') + ' is not in the Drive trash (Drive did not answer: ' +
+        withoutIdV1_(tr.why || 'no answer', id).slice(0, 160) + '). Its rows are shown; if it has been trashed ' +
+        'they are a frozen copy and not current.';
+    }
+  }
+  memo[id] = out;
+  return out;
+}
+
+/** A tab of a listed book that opened but could not be read: said, not swallowed. */
+function otherBookReadFailedV1_(id, tabName, e) {
+  var st = otherBookStateV1_(id);
+  var line = st.label + ' opened, but its tab ' + tabName + ' could not be read (' +
+    withoutIdV1_((e && e.message) || e, id).slice(0, 160) + '), so rows from that tab are left out.';
+  if (st.readProblems.indexOf(line) < 0) st.readProblems.push(line);
+}
+
+/** Every problem and caution about the listed books, for every role's screen. */
+function otherBookWarningsV1_() {
+  var ids = [];
+  try { ids = otherBookIdsV1_(); } catch (e) { return []; }
+  var out = [];
+  ids.forEach(function (id) {
+    var st = otherBookStateV1_(id);
+    if (st.problem) out.push(st.problem);
+    if (st.caution) out.push(st.caution);
+    st.readProblems.forEach(function (p) { out.push(p); });
+  });
+  return out;
+}
+
 /** What is in a spreadsheet. Read only, and safe against a book this portal
  *  knows nothing about. */
 function surveyBookV1_(id) {
   var out = { id: id, name: '', ok: false, why: '', tabs: [] };
   var book;
+  var tr = bookTrashStateV1_(id);
+  if (tr.trashed) {
+    out.name = tr.name || '';
+    out.why = 'It is in the Google Drive trash, so nothing in it is current. It is not read.';
+    return out;
+  }
   try { book = SpreadsheetApp.openById(id); out.name = book.getName(); }
   catch (e) { out.why = String(e.message || e); return out; }
   out.ok = true;
+  if (tr.unknown) out.why = 'Drive did not say whether it is in the trash (' + (tr.why || 'no answer') + ').';
 
   book.getSheets().forEach(function (sh) {
     var lastRow = sh.getLastRow(), lastCol = Math.max(sh.getLastColumn(), 1);
@@ -5802,8 +6087,18 @@ function knownTabV1_(name) {
 /** A header-mapped read of one tab in ANY book. readTabV1_ only ever opens
  *  the target, which is deliberate; this is the one place that does not. */
 function readTabInV1_(bookId, tabName) {
+  // The same trash / cannot-open checks as the target (D11). A book that fails
+  // them comes back with the reason, never as "that tab is not there".
+  var st = otherBookStateV1_(bookId);
+  if (!st.ok) {
+    return { ok: false, bookProblem: true, problem: st.problem, headers: [], col: {}, rows: [], firstDataRow: 0 };
+  }
   var sh;
-  try { sh = SpreadsheetApp.openById(bookId).getSheetByName(tabName); } catch (e) { sh = null; }
+  try { sh = st.book.getSheetByName(tabName); }
+  catch (e) {
+    otherBookReadFailedV1_(bookId, tabName, e);
+    return { ok: false, problem: st.readProblems[st.readProblems.length - 1], headers: [], col: {}, rows: [], firstDataRow: 0 };
+  }
   if (!sh) return { ok: false, headers: [], col: {}, rows: [], firstDataRow: 0 };
   var hr = PORTAL.HEADER_ROW;
   var lastCol = Math.max(sh.getLastColumn(), 1);
@@ -5822,6 +6117,11 @@ function mergePlanV1_(sourceId, tabName) {
   var plan = { source: sourceId, tab: tabName, total: 0, present: 0,
                missing: [], blocked: [], problem: '' };
 
+  // A source book in the trash, or that cannot be opened, is the problem to
+  // name first (D11), not anything about the tab.
+  var srcBook = otherBookStateV1_(sourceId);
+  if (!srcBook.ok) { plan.problem = srcBook.problem; return plan; }
+
   var dest = readTabV1_(tabName);
   if (!dest.ok) { plan.problem = tabName + ' is not in this spreadsheet.'; return plan; }
 
@@ -5834,7 +6134,7 @@ function mergePlanV1_(sourceId, tabName) {
   var noteCol = notesColumnV1_(dest);
 
   var src = readTabInV1_(sourceId, tabName);
-  if (!src.ok) { plan.problem = tabName + ' is not in the other spreadsheet.'; return plan; }
+  if (!src.ok) { plan.problem = src.problem || (tabName + ' is not in the other spreadsheet.'); return plan; }
 
   // A row can already be here without carrying the same id - it may have
   // arrived by another path entirely. So the target is fingerprinted too, over
@@ -5946,6 +6246,13 @@ function matchHeaderV1_(sourceHeader, destHeaders) {
 function mergePlanAllV1_() {
   var out = [];
   otherBookIdsV1_().forEach(function (id) {
+    // A book in the trash or that cannot be opened is one problem, said once.
+    var st = otherBookStateV1_(id);
+    if (!st.ok) {
+      out.push({ source: id, tab: '(the whole spreadsheet)', total: 0, present: 0,
+                 missing: [], blocked: [], problem: st.problem });
+      return;
+    }
     Object.keys(PORTAL.TAB).forEach(function (k) {
       var name = PORTAL.TAB[k];
       if (name === PORTAL.TAB.AUDIT) return;
@@ -12549,6 +12856,12 @@ var PORTAL_PAGE_HTML = [
   "  var t = (BOOT.data.closedPeople || [])[Number(v)];\n",
   "  if (t) openTraineeReport(t.name);\n",
   "}\n",
+  "/* An archived trainee (17 TRAINEE ARCHIVE): the existing read-only record view. */\n",
+  "function pickArchived(v){\n",
+  "  if (v === '') return;\n",
+  "  var t = (BOOT.data.archived || [])[Number(v)];\n",
+  "  if (t) openRecord(t.name);\n",
+  "}\n",
   "function pickSkill(v){ S.skillPick = (v === '' ? null : Number(v)); render(); }\n",
   "\n",
   "function render(){\n",
@@ -13568,6 +13881,22 @@ var PORTAL_PAGE_HTML = [
   "             label: t.name + ' \\u2014 ' + (t.phase || 'no phase set') +\n",
   "                    (t.needs ? ' \\u00b7 needs a look' : '') };\n",
   "  }), 'pickPerson');\n",
+  "  // Rule S: a supervisor sees these only as a count; the names are here.\n",
+  "  var noShift = d.noShift || [];\n",
+  "  if (noShift.length){\n",
+  "    h += sec('Shift not recorded', noShift.length);\n",
+  "    h += '<div class=\"note n-warn\"><b>Not on any shift\\u2019s list</b>A shift is read from",
+  " SHIFT on 01 TRAINEE MASTER, '+\n",
+  "         'or else from their FTO\\u2019s SHIFT on 22 FTO ROSTER. These active trainees have",
+  " neither, so supervisors see them '+\n",
+  "         'only as a count.</div>';\n",
+  "    noShift.forEach(function(x){\n",
+  "      h += '<div class=\"card\"><div class=\"hd\"><span class=\"h\">'+esc(x.name)+'</span>'+\n",
+  "           (x.level ? '<span class=\"chip c-mute\">'+esc(x.level)+'</span>' : '')+'</div>'+\n",
+  "           '<div class=\"m\">'+esc(x.why || 'shift not recorded')+' &middot; '+esc(x.fto ? '",
+  "FTO '+x.fto : 'no FTO')+'</div></div>';\n",
+  "    });\n",
+  "  }\n",
   "  return h;\n",
   "}\n",
   "\n",
@@ -13666,7 +13995,32 @@ var PORTAL_PAGE_HTML = [
   "                      (t.level ? ' \\u00b7 ' + t.level : '') };\n",
   "    }), 'pickClosedReport');\n",
   "  }\n",
+  "  h += archivedHtml_(d);\n",
   "  h += deskDetails(d);\n",
+  "  return h;\n",
+  "}\n",
+  "\n",
+  "/* 17 TRAINEE ARCHIVE, read only (acceptance check 3). Each entry opens the\n",
+  "   existing record view; nothing here writes. Shown only when the server sends\n",
+  "   the list. */\n",
+  "function archivedHtml_(d){\n",
+  "  if (!d || !Array.isArray(d.archived)) return '';\n",
+  "  var list = d.archived;\n",
+  "  if (!list.length){\n",
+  "    return d.archivedNote ? sec('Archived')+'<div class=\"note n-info\"><b>No archive list</",
+  "b>'+esc(d.archivedNote)+'</div>' : '';\n",
+  "  }\n",
+  "  var h = sec('Archived', list.length);\n",
+  "  h += '<p class=\"sub\" style=\"margin-bottom:9px\">Read only, from 17 TRAINEE ARCHIVE. Pick ",
+  "a name to open their whole record.</p>';\n",
+  "  h += picker('pick-archived', 'Open an archived trainee\\u2026', list.map(function(t,i){\n",
+  "    return { value: String(i),\n",
+  "             label: t.name + ' \\u2014 ' + (t.finalStatus || 'no final status') +\n",
+  "                    (t.level ? ' \\u00b7 ' + t.level : '') +\n",
+  "                    (t.archived ? ' \\u00b7 archived ' + t.archived : '') +\n",
+  "                    (t.entries > 1 ? ' \\u00b7 ' + t.entries + ' archive entries' : '') +\n",
+  "                    (t.onMaster ? ' \\u00b7 also on the trainee master' : '') };\n",
+  "  }), 'pickArchived');\n",
   "  return h;\n",
   "}\n",
   "\n",
@@ -14678,9 +15032,23 @@ var PORTAL_PAGE_HTML = [
   "    (hot ? ' &middot; <span style=\"color:var(--gold)\">'+hot+' hot tonight</span>' : ' &mid",
   "dot; all quiet'));\n",
   "  h += noticeRow(d.warnings);\n",
-  "  if (!d.trainees.length){\n",
-  "    h += '<div class=\"note n-ok\"><b>Nobody on shift</b>No active trainees are assigned to ",
-  "this shift.</div>';\n",
+  "  // Rule S: a trainee with no recorded shift is on no shift's list. Never a\n",
+  "  // silent 0: the count is said (no names - the Training Division has them).\n",
+  "  var noShift = Number(d.noShiftCount) || 0;\n",
+  "  if (noShift){\n",
+  "    h += '<div class=\"note n-warn\"><b>Shift not recorded</b>'+noShift+\n",
+  "         (noShift === 1 ? ' active trainee has' : ' active trainees have')+' no recorded s",
+  "hift, so '+\n",
+  "         (d.shiftScoped === false ? 'they are listed here with everyone else.'\n",
+  "                                  : 'this screen cannot tell whether '+(noShift === 1 ? 't",
+  "hey are' : 'any of them are')+' on yours.')+\n",
+  "         ' The Training Division has their names.</div>';\n",
+  "  }\n",
+  "  if (!(d.trainees||[]).length){\n",
+  "    if (!noShift) h += '<div class=\"note n-ok\"><b>Nobody on shift</b>No active trainees ar",
+  "e assigned to this shift.</div>';\n",
+  "    else h += '<div class=\"note n-info\"><b>Nobody listed on this shift</b>No active traine",
+  "e with a recorded shift is on this one.</div>';\n",
   "  } else {\n",
   "    h += '<p class=\"sub\">Swipe the strip. Red wants a look tonight. Tap a name for the nex",
   "t move.</p>';\n",
@@ -14778,7 +15146,10 @@ var PORTAL_PAGE_HTML = [
   "      '<span class=\"m\">Raised by '+esc(c.from)+' &middot; '+esc(c.when)+\n",
   "      (c.book ? ' &middot; in '+esc(c.book) : '')+'</span>'+\n",
   "      (c.what ? '<span class=\"m\" style=\"color:var(--ink-2);margin-top:7px\">'+esc(c.what)+'",
-  "</span>' : '');\n",
+  "</span>' : '')+\n",
+  "      // Rule U: STATUS or DATE CLOSED says closed, but no resolution is on the row.\n",
+  "      (c.note ? '<span class=\"flag\" style=\"--accent:var(--warn)\">'+esc(c.note)+'</span>' :",
+  " '');\n",
   "    if (c.named === false){\n",
   "      // Nobody is named on the row, so there is no record to open.\n",
   "      h += '<div class=\"card\"'+spine('pmd')+'>'+inner+\n",
@@ -14793,10 +15164,11 @@ var PORTAL_PAGE_HTML = [
   "  });\n",
   "  if (total > cases.length)\n",
   "    h += '<p class=\"sub\">Showing the '+cases.length+' most recent of '+total+'.</p>';\n",
-  "  h += '<div class=\"next\"><b>Read only</b>Nothing on this screen records anything. Closed ",
-  "concerns and items the '+\n",
-  "       'tracker has closed are not shown. You see the record that raised an item, not rout",
-  "ine evaluations or reflections.</div>';\n",
+  "  h += '<div class=\"next\"><b>Read only</b>Nothing on this screen records anything. A conce",
+  "rn leaves this list only '+\n",
+  "       'when a resolution is recorded on it; items the tracker has closed are not shown. Y",
+  "ou see the record that '+\n",
+  "       'raised an item, not routine evaluations or reflections.</div>';\n",
   "  paint(h);\n",
   "}\n",
   "\n",
@@ -14881,7 +15253,14 @@ var PORTAL_PAGE_HTML = [
   "   the other roles see (noticeRow). The caution is known by the server's own\n",
   "   opening words (portal/00_Config.gs, trashUnconfirmedWarningV1_); anything\n",
   "   else stays a failure to read, which is the safe way round. */\n",
-  "var CAUTIONS_ = [/^The portal could not confirm the tracker is not in the Drive trash/];\n",
+  "var CAUTIONS_ = [/^The portal could not confirm the tracker is not in the Drive trash/,\n",
+  "                 // a listed other spreadsheet that opened (portal/85_Merge.gs, otherBookS",
+  "tateV1_)\n",
+  "                 /^The portal could not confirm that .* is not in the Drive trash/,\n",
+  "                 // rule U (D9): every concern is read, and all are kept open, so it is a ",
+  "note\n",
+  "                 / has no RESOLUTION \\(TCO\\) column, so no concern on it can be read as re",
+  "solved/];\n",
   "function isCaution_(w){\n",
   "  for (var i = 0; i < CAUTIONS_.length; i++) if (CAUTIONS_[i].test(String(w || ''))) retur",
   "n true;\n",
@@ -15556,7 +15935,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'a7fd1620';
+var PORTAL_BUILD = '231ffe16';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

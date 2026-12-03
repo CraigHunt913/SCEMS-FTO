@@ -224,9 +224,11 @@ function bootOf() { return JSON.parse(doGet({}).t.boot); }
   world(mode, { target: target });
   as('chief@example.invalid');
   const r = refreshV1(), b = bootOf();
-  ok(r.mayWrite === want && b.mayWrite === want && typeof r.mayWrite === 'boolean',
-     (mode || 'unset') + ' -> ' + target + ': refreshV1.mayWrite and BOOT.mayWrite are ' + want +
-     ' (mode reads ' + r.mode + ')');
+  // Round 8 (D17): the doGet BOOT object has no resolved role yet (refreshV1
+  // resolves it), so BOOT.mayWrite is false until refreshV1 answers.
+  ok(r.mayWrite === want && b.mayWrite === false && typeof r.mayWrite === 'boolean',
+     (mode || 'unset') + ' -> ' + target + ': refreshV1.mayWrite is ' + want +
+     ' and BOOT.mayWrite is false before the role is resolved (mode reads ' + r.mode + ')');
   ok(r.mayWrite === mayWriteV1_(), '  and match mayWriteV1_(), which every write checks');
 });
 world(PORTAL.MODE_LIVE);

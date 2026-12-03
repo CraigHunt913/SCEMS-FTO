@@ -55,8 +55,20 @@ function notNamedV1_() {
     'Account" or narrower.';
 }
 
+/** The join key for a name, identical to the tracker's normalizeNameV20_1_
+ *  (and to rule B' Normalise): String; remove the stray U+00C2 (a no-break
+ *  space read as Latin-1) and the zero-width characters U+200B, U+200C,
+ *  U+200D and U+FEFF; U+00A0 is a space; collapse whitespace; trim;
+ *  lower-case. The portal used to keep the invisible characters, so a RAW row
+ *  whose name carried one counted for the trainee in the tracker and was
+ *  missing from their portal record, with nothing said (D14). */
 function normNameV1_(s) {
-  return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  return String(s == null ? '' : s)
+    .replace(/[\u00C2\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 /** Resolves an email to a role and, for a trainee, to their own record only.
@@ -292,6 +304,8 @@ function rosterPeopleV1_(includeOtherBooks) {
     out.push({
       name: nm,
       norm: normNameV1_(nm),
+      // Rule S: the shift a supervisor's view reads for this officer's trainees.
+      shift: String(pickV1_(t, r, ['SHIFT']) || '').trim(),
       email: String(pickV1_(t, r, ROSTER_EMAIL_HEADERS_V1)).trim().toLowerCase(),
       active: rosterActiveV1_(raw),
       activeRaw: raw,
@@ -440,9 +454,12 @@ function portalPeopleV1_() {
 var TAB_CACHE_V1 = {};
 function forgetTabsV1_() {
   // The opened book (and its trash check) outlives a write; the tab data does not.
+  // So do the other books' checks (otherBookStateV1_).
   var book = TAB_CACHE_V1 ? TAB_CACHE_V1[BOOK_MEMO_KEY_V1] : null;
+  var others = TAB_CACHE_V1 ? TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] : null;
   TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
   if (book && !book.error) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = book;
+  if (others) TAB_CACHE_V1[OTHER_BOOKS_MEMO_KEY_V1] = others;
 }
 
 function readTabV1_(tabName) {
@@ -492,11 +509,18 @@ function readTabAllV1_(tabName) {
   });
 
   others.forEach(function (bookId) {
-    var name = bookId;
-    try { name = SpreadsheetApp.openById(bookId).getName(); } catch (e) {}
+    // The same checks as the target (D11): a book in the Drive trash, or one
+    // that cannot be opened, is left out, and every screen says so
+    // (otherBookWarningsV1_). It used to be opened unchecked and any failure
+    // swallowed: a trashed copy merged as if current, an unreadable one
+    // silently dropped its rows.
+    var st = otherBookStateV1_(bookId);
+    if (!st.ok) return;
+    var name = st.name || 'another spreadsheet';
     var src;
-    try { src = readTabInV1_(bookId, tabName); } catch (e) { return; }
-    if (!src || !src.ok) return;
+    try { src = readTabInV1_(bookId, tabName); }
+    catch (e) { otherBookReadFailedV1_(bookId, tabName, e); return; }
+    if (!src || !src.ok) return;   // that book has no such tab: nothing of it to merge
     var srcIdCol = '';
     try { srcIdCol = responseIdColumnV1_(src); } catch (e) {}
 

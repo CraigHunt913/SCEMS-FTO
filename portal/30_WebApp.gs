@@ -27,8 +27,12 @@ function doGet(e) {
     boot.error = String((exT && exT.message) || exT);
     boot.errorCode = (exT && exT.portalCode) || '';
   }
-  // Script properties only, so also safe here. refreshV1 keeps it current.
-  boot.mayWrite = !boot.error && safeMayWriteV1_();
+  // False here, always: no write is accepted from a viewer without a named
+  // role (D17), and the role is resolved by refreshV1 (reading the roster
+  // opens the spreadsheet, which doGet must not do). BOOT.viewer.role is NONE
+  // until then. The page paints nothing that writes before refreshV1 answers,
+  // and takes mayWrite from that answer.
+  boot.mayWrite = false;
   // Naming the visitor does not open Spreadsheets. Safe during doGet.
   try {
     var email = whoIsVisitingV1_();
@@ -313,7 +317,8 @@ function recordV1(traineeName) {
  *
  *  Returns { viewer, data, mode, mayWrite, portalUrl, error, errorCode }.
  *  mayWrite is true only when an everyday write would be accepted (LIVE, or
- *  STAGING on the remembered sandbox, and the tracker readable); the page
+ *  STAGING on the remembered sandbox, the tracker readable, and a viewer
+ *  with a named role); the page
  *  keeps BOOT.mayWrite current from it rather than guessing from the mode. */
 function refreshV1() {
   var viewer, payload = {}, err = '', code = '', email = '';
@@ -326,6 +331,12 @@ function refreshV1() {
     var trashWarn = trashUnconfirmedWarningV1_();
     if (trashWarn && payload && typeof payload === 'object') {
       payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat([trashWarn]);
+    }
+    // A listed other spreadsheet in the trash or that cannot be opened is left
+    // out of every screen, and every role is told so (D11).
+    var otherWarn = viewer.ok ? otherBookWarningsV1_() : [];
+    if (otherWarn.length && payload && typeof payload === 'object') {
+      payload.warnings = (Array.isArray(payload.warnings) ? payload.warnings : []).concat(otherWarn);
     }
   } catch (ex) {
     // An unreachable, trashed or unconfigured tracker lands here with a code.
@@ -341,8 +352,9 @@ function refreshV1() {
               ok: viewer.ok, why: viewer.why },
     data: payload,
     mode: safeModeV1_(),
-    // No write can be accepted while the tracker cannot be read.
-    mayWrite: !err && safeMayWriteV1_(),
+    // No write can be accepted while the tracker cannot be read, or from a
+    // visitor with no named role (unnamed, or not on any list: D17).
+    mayWrite: !err && !!viewer.ok && viewer.role !== PORTAL.ROLE.NONE && safeMayWriteV1_(),
     portalUrl: portalPublicUrlV1_(),
     error: err,
     errorCode: code
