@@ -499,35 +499,65 @@ function backfillCleanupPlanV20_1_() {
   }
 
   // ---- tab 12 : duplicate open items, closed-trainee items, test items
+  //
+  // Round 8b cleanup (T10, P3-O2). It closed an open item 'Closed : trainee
+  // released' by 'System' whenever the trainee only LOOKED closed: a name that
+  // matched no master row (a misspelling, or one that cleans to '') counted as
+  // released, and a Medical Director review was closed like any other item,
+  // though rules R2 / R7 and B-10 close it only on a Medical Director filing.
+  // Now:
+  //   - an item for the Medical Director (queueItemForMedicalDirectorV20_8_)
+  //     is never closed here, whatever else is true; it is listed under
+  //     leftForMd;
+  //   - 'trainee released' needs positive evidence: the cleaned name has at
+  //     least one 01 TRAINEE MASTER row and every one of them is inactive
+  //     (closedTraineeNormsV20_8_); a name on no master row is never closed
+  //     and is listed under notOnMaster;
+  //   - open means not closed by the one closure rule
+  //     (decisionQueueRowClosedV20_8_), as for every other queue reader.
+  // Each planned closure carries the TRAINEE and ITEM cells it was planned
+  // on; applyBackfillCleanupV20_1 re-derives this plan and re-checks them.
   var q = ss().getSheetByName(TAB.QUEUE);
+  plan.leftForMd = [];
+  plan.notOnMaster = [];
   if (q && q.getLastRow() >= 5) {
     // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
     // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
     // items were planned, and on apply written, as 'Closed : trainee released'.
     var closed = closedTraineeNormsV20_8_(), onMaster = {};
     masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
-    var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), 6).getValues();
+    var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), 9).getValues();
     var earliest = {};
     qv.forEach(function (r, i) {
-      var name = cleanNameV20_1_(r[1]);
-      if (!name) return;
-      if (String(r[5] || '').trim()) return; // already closed/answered
       var row = 5 + i;
+      // a seeded row with nothing filed in it is not an item (DUE holds only a formula)
+      var filed = [DQ_COL_V20_8.FILED, DQ_COL_V20_8.TRAINEE, DQ_COL_V20_8.ITEM, DQ_COL_V20_8.OWNER].some(function (c) {
+        return String(r[c] == null ? '' : r[c]).trim() !== '';
+      });
+      if (!filed) return;
+      if (decisionQueueRowClosedV20_8_(r)) return; // already closed/answered
+      var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
       var norm = normalizeNameV20_1_(name);
-      var ask = String(r[2] || '').trim();
+      var ask = String(r[DQ_COL_V20_8.ITEM] || '').trim();
       var label = name + ' | ' + ask;
-      if (name.indexOf('EXAMPLE') === 0 || name.indexOf(TEST_PREFIX) === 0) {
-        plan.queueCloses.push({ row: row, note: 'Closed : test data', label: label });
+      var close = function (note) {
+        plan.queueCloses.push({ row: row, note: note, label: label,
+          trainee: String(r[DQ_COL_V20_8.TRAINEE] == null ? '' : r[DQ_COL_V20_8.TRAINEE]),
+          item: String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]) });
+      };
+      if (queueItemForMedicalDirectorV20_8_(r)) { plan.leftForMd.push({ row: row }); return; }
+      if (name && (name.indexOf('EXAMPLE') === 0 || name.indexOf(TEST_PREFIX) === 0)) {
+        close('Closed : test data');
         return;
       }
-      if (closed[norm] || !onMaster[norm]) {
-        plan.queueCloses.push({ row: row, note: 'Closed : trainee released', label: label });
+      if (!norm || !onMaster[norm]) { plan.notOnMaster.push({ row: row }); return; }
+      if (closed[norm]) {
+        close('Closed : trainee released');
         return;
       }
       var k = norm + '|' + ask.toLowerCase();
       if (earliest[k] !== undefined) {
-        var keepRow = earliest[k];
-        plan.queueCloses.push({ row: row, note: 'Duplicate : consolidated with row ' + keepRow, label: label });
+        close('Duplicate : consolidated with row ' + earliest[k]);
       } else {
         earliest[k] = row;
       }
@@ -536,6 +566,29 @@ function backfillCleanupPlanV20_1_() {
     plan.notes.push('Decision queue (12) not found — no queue cleanup planned.');
   }
   return plan;
+}
+
+/** Round 8b cleanup (T10, P3-O2; rules R2 / R7, B-10). True when a 12 DECISION
+ *  QUEUE row (read by position, DQ_COL_V20_8) belongs to the Medical Director:
+ *  its ITEM is a clinical disagreement, or its ITEM (e.g. 'Clinical
+ *  disagreement : Medical Director review'), OWNER (queueAdd_ routes it to
+ *  DUAL_ROLE_MEDICAL_V19), DECIDED BY (where decisionAlerts_ writes a stage
+ *  such as 'AWAITING MEDICAL DIRECTOR') or STATUS names the Medical Director
+ *  or MD, read after the shared Normalise. Such an item closes only on a
+ *  Medical Director filing, never by a System cleanup. READ-ONLY. */
+function queueItemForMedicalDirectorV20_8_(r) {
+  if (!r) return false;
+  if (/^clinical disagreement\b/.test(normalizeNameV20_1_(r[DQ_COL_V20_8.ITEM]))) return true;
+  return [DQ_COL_V20_8.ITEM, DQ_COL_V20_8.OWNER, DQ_COL_V20_8.DECIDED_BY, DQ_COL_V20_8.STATUS].some(function (c) {
+    return /\b(medical director|md)\b/.test(normalizeNameV20_1_(r[c]));
+  });
+}
+
+/** Round 8b cleanup (T10). One line for items the cleanup leaves open: the
+ *  count and the row numbers, nothing else. */
+function backfillLeftOpenLineV20_8_(list, title, why) {
+  return 'Tab 12 open items ' + title + ' : ' + list.length +
+    (list.length ? '  (rows ' + list.map(function (x) { return x.row; }).join(', ') + ')' : '') + '  - ' + why;
 }
 
 /** READ-ONLY preview of the cleanup. */
@@ -550,6 +603,11 @@ function previewBackfillCleanupV20_1() {
   L.push('');
   L.push('Tab 12 open items to close : ' + p.queueCloses.length);
   p.queueCloses.forEach(function (x) { L.push('   row ' + x.row + ' : ' + x.label + '  → ' + x.note); });
+  L.push('');
+  L.push(backfillLeftOpenLineV20_8_(p.leftForMd, 'left for the Medical Director',
+    'never closed here: a Medical Director review closes only on a Medical Director filing'));
+  L.push(backfillLeftOpenLineV20_8_(p.notOnMaster, 'name not found on the master',
+    'never closed here: the TRAINEE matches no 01 TRAINEE MASTER row, so nothing shows the trainee was released; correct the name'));
   p.notes.forEach(function (n) { L.push(n); });
   L.push('');
   L.push('Date-only legacy mirror rows are left untouched, always.');
@@ -566,6 +624,8 @@ function applyBackfillCleanupV20_1(confirmToken) {
     return 'Not run. Review previewBackfillCleanupV20_1(), then use stepK_cleanBackfill.';
   }
   return withScriptLockV20_1_('cleanBackfill', 60000, function () {
+    // Round 8b cleanup (T10): the plan is derived here, under the lock, by the
+    // same function the preview runs, never taken from an earlier preview.
     var p = backfillCleanupPlanV20_1_();
     var m = getSheetOrNullV20_1_(TAB.EVAL);
     var deleted = 0;
@@ -575,9 +635,18 @@ function applyBackfillCleanupV20_1(confirmToken) {
         .forEach(function (row) { m.deleteRow(row); deleted++; });
     }
     var q = ss().getSheetByName(TAB.QUEUE);
-    var closedN = 0;
+    var closedN = 0, changed = [];
     if (q) {
       p.queueCloses.forEach(function (x) {
+        // Round 8b cleanup (T10): the row must still be the open item it was
+        // planned on (same TRAINEE and ITEM cells, still open), or it is left.
+        var now = q.getRange(x.row, 1, 1, 9).getValues()[0];
+        if (decisionQueueRowClosedV20_8_(now) || queueItemForMedicalDirectorV20_8_(now) ||
+            String(now[DQ_COL_V20_8.TRAINEE] == null ? '' : now[DQ_COL_V20_8.TRAINEE]) !== x.trainee ||
+            String(now[DQ_COL_V20_8.ITEM] == null ? '' : now[DQ_COL_V20_8.ITEM]) !== x.item) {
+          changed.push(x.row);
+          return;
+        }
         q.getRange(x.row, 6).setValue(x.note);
         q.getRange(x.row, 7).setValue('System');
         q.getRange(x.row, 8).setValue(new Date());
@@ -587,8 +656,16 @@ function applyBackfillCleanupV20_1(confirmToken) {
     try { refreshHomeNowV20_1_(); } catch (eH) {}
     var msg = 'BACKFILL CLEANUP COMPLETE\n\nEcho rows deleted from tab 02 : ' + deleted +
       '\nTab 12 items closed : ' + closedN +
+      (changed.length ? '\nTab 12 rows left because they changed while this ran : ' + changed.length +
+        ' (rows ' + changed.join(', ') + ')' : '') +
+      '\n' + backfillLeftOpenLineV20_8_(p.leftForMd || [], 'left for the Medical Director',
+        'never closed here: a Medical Director review closes only on a Medical Director filing') +
+      '\n' + backfillLeftOpenLineV20_8_(p.notOnMaster || [], 'name not found on the master',
+        'never closed here: correct the name on tab 12 or 01 TRAINEE MASTER') +
       '\n\nRun previewBackfillCleanupV20_1 again — it should report 0 and 0.';
-    systemLog_('WARN', 'BACKFILL CLEANUP APPLIED', deleted + ' mirror echoes deleted, ' + closedN + ' queue items closed');
+    systemLog_('WARN', 'BACKFILL CLEANUP APPLIED', deleted + ' mirror echoes deleted, ' + closedN + ' queue items closed, ' +
+      (p.leftForMd || []).length + ' left for the Medical Director, ' + (p.notOnMaster || []).length +
+      ' left with a name not found on the master' + (changed.length ? ', ' + changed.length + ' changed while running' : ''));
     Logger.log(msg);
     return msg;
   });

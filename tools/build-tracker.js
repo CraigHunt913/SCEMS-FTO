@@ -6,6 +6,10 @@
  * files, but pasting fifteen times is fifteen chances to paste one of them
  * into the wrong place.
  *
+ *   node tools/build-tracker.js            writes Code.gs
+ *   node tools/build-tracker.js --check    writes nothing; exits non-zero if
+ *                                          Code.gs is not a fresh build
+ *
  * Two things this refuses to do:
  *
  *   LOSE ANYTHING   Every declaration in the original must come out the other
@@ -232,6 +236,43 @@ function verify(originalPath, built) {
 }
 
 module.exports = { splitOut, build, buildHash, verify, everyLineSurvived, OBSOLETE, SRC };
+
+/** P3-O3: `node tools/build-tracker.js --check`, the twin of
+ *  tools/build-one-file.js --check. Writes nothing at all (not Code.gs, not
+ *  the frozen fixture the write mode creates when it is missing). Exit 0 when
+ *  Code.gs is exactly what a fresh build gives, SCEMS_BUILD stamp included;
+ *  otherwise exit 1 with a one-line reason on stderr. */
+function check(codePath) {
+  const built = build();
+  const v = verify(path.join(ROOT, 'test', 'fixtures', 'Code-after-refile.gs'), built);
+  if (v.misordered.length) {
+    return { ok: false, why: 'a declaration moved above something it is built from (' + v.misordered.join(', ') + ')' };
+  }
+  if (!fs.existsSync(codePath)) return { ok: false, why: 'Code.gs is missing' };
+  const current = fs.readFileSync(codePath, 'utf8');
+  if (current === built) return { ok: true, why: 'Code.gs is up to date (build ' + buildHash() + ')' };
+  const stamp = s => (s.match(/^var SCEMS_BUILD = '([0-9a-f]{8})';$/m) || [])[1];
+  const have = stamp(current), want = buildHash();
+  let why;
+  if (!have) why = 'Code.gs has no SCEMS_BUILD stamp (cut short or hand-edited); the sources build ' + want;
+  else if (have !== want) why = 'Code.gs is stamped ' + have + ' but tracker/*.gs builds ' + want;
+  else {
+    const a = current.split('\n'), b = built.split('\n');
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    why = 'Code.gs differs from a fresh build at line ' + (i + 1) + ' (stamp ' + have + ' matches, so Code.gs itself was edited)';
+  }
+  return { ok: false, why: why };
+}
+
+module.exports.check = check;
+
+if (require.main === module && process.argv.indexOf('--check') >= 0) {
+  const r = check(path.join(ROOT, 'Code.gs'));
+  if (r.ok) { console.log(r.why); process.exit(0); }
+  console.error('Code.gs is STALE: ' + r.why + '. Run: node tools/build-tracker.js');
+  process.exit(1);
+}
 
 if (require.main === module) {
   const CODE = path.join(ROOT, 'Code.gs');

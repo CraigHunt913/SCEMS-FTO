@@ -16,6 +16,8 @@
 //       release / close / advance WRITE GUARD (keys still read the cell as written)
 //   T9  an ACTIVE cell (90 PERSON REGISTRY, 22 FTO ROSTER) is read without its
 //       invisible characters: "N"+U+200B grants no role
+//   T10 (P3-O2) the backfill cleanup never closes a Medical Director item, and
+//       closes 'trainee released' only when the name's every master row is inactive
 //   U   rule U note: what a word is (the lead's shared vectors)
 // Synthetic people and addresses only; invisible characters are written as escapes.
 //   node test/tracker-cleanup-round8b.test.js
@@ -608,5 +610,71 @@ ok(resolveAuthorizedActorV20_1_(T9_LEADER).roles.length === 0 && resolveAuthoriz
 ['N', 'n', 'No', 'NO', ' no '].forEach(v => ok(activeCellIsNoV20_8_(v), 'activeCellIsNoV20_8_(' + show(v) + ') is inactive'));
 [null, undefined, '', 'Y', 'Inactive', 'FALSE', 'Nope', 'N/A', 0].forEach(v =>
   ok(!activeCellIsNoV20_8_(v), 'activeCellIsNoV20_8_(' + (v === undefined ? 'undefined' : show(v)) + ') is active (only N / No are inactive; owner question)'));
+
+// ================================================================= //
+section('T10 (P3-O2)  backfill cleanup: never a Medical Director item, and "released" only on positive evidence');
+// ================================================================= //
+// applyBackfillCleanupV20_1 ('CLEAN BACKFILL') closed open 12 DECISION QUEUE items 'Closed : trainee released'
+// by 'System' whenever the trainee only looked closed. Rows 5.. below, by position (DQ_COL_V20_8).
+function cleanupWorld(extraMaster) {
+  F.reset(); asDivision();
+  prodTab(TAB.MASTER, [
+    { 'Trainee': 'Syn Gone', 'Level': 'EMT', 'Current Phase': 'Phase 4', 'Program status': 'Closed / Released' },
+    { 'Trainee': 'Syn Re', 'Level': 'EMT', 'Current Phase': 'Phase 4', 'Program status': CLEARED },
+    { 'Trainee': 'Syn Re', 'Level': 'Paramedic', 'Current Phase': 'Phase 1', 'Program status': 'Active' }].concat(extraMaster || []));
+  const d = daysAgo(4), DIV = 'Division Chief of Training';
+  tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], [
+    [d, 'Syn Gone', 'Clinical disagreement : Medical Director review', 'Medical Director', '', '', '', '', ''],  // 5  MD item
+    [d, 'Syn Gone', 'Advancement review', DIV, '', '', 'AWAITING MEDICAL DIRECTOR', '', ''],                    // 6  awaiting the MD
+    [d, 'Syn Gnoe', 'Advancement review', DIV, '', '', '', '', ''],                                              // 7  misspelt
+    [d, '\u200B', 'Advancement review', DIV, '', '', '', '', ''],                                                // 8  cleans to ''
+    [d, 'Syn Re', 'Advancement review', DIV, '', '', '', '', ''],                                                // 9  re-enrolled
+    [d, 'Syn Gone', 'NRT outcome : extend / reassign / release', DIV, '', '', '', '', ''],                       // 10 ordinary, closed trainee
+    [d, 'Syn Gone', 'Advancement review', DIV, '', '', '', '', 'CLOSED'],                                        // 11 STATUS CLOSED already
+    [d, 'Syn Gone', 'Advancement review', 'MD', '', '', '', '', '']]);                                           // 12 owner "MD"
+}
+const qRow = row => S.SHEETS[TAB.QUEUE].g[row - 1];
+const rowsOf = list => (list || []).map(x => x.row).join(',');
+cleanupWorld();
+let bp = backfillCleanupPlanV20_1_();
+ok(rowsOf(bp.queueCloses) === '10' && bp.queueCloses[0].note === 'Closed : trainee released',
+   'the plan closes only row 10, an ordinary item for a trainee whose every master row is closed - planned: ' + rowsOf(bp.queueCloses));
+ok(rowsOf(bp.leftForMd) === '5,6,12',
+   'a "Clinical disagreement : Medical Director review" item, an item AWAITING MEDICAL DIRECTOR and one owned by "MD" are left for the Medical Director (rows 5, 6, 12) - got ' + rowsOf(bp.leftForMd));
+ok(rowsOf(bp.notOnMaster) === '7,8',
+   'a misspelt name and a name that cleans to \'\' are never closed and are listed as not found on the master (rows 7, 8) - got ' + rowsOf(bp.notOnMaster));
+ok(!bp.queueCloses.some(x => x.row === 9), 'the re-enrolled trainee\'s item stays open (already right since e6d8817, G2)');
+ok(!bp.queueCloses.some(x => x.row === 11), 'an item STATUS already reads CLOSED is not "closed" again (the one closure rule)');
+const pv10 = String(previewBackfillCleanupV20_1());
+const mdLine = pv10.split('\n').filter(l => /left for the Medical Director/.test(l))[0] || '';
+const nfLine = pv10.split('\n').filter(l => /name not found on the master/.test(l))[0] || '';
+ok(/Tab 12 open items to close : 1\b/.test(pv10) && /: 3  \(rows 5, 6, 12\)/.test(mdLine) && /: 2  \(rows 7, 8\)/.test(nfLine) &&
+   !/Syn/.test(mdLine + nfLine),
+   'the preview lists both groups with counts and row numbers only, no names');
+let beforeQ = JSON.stringify(S.SHEETS[TAB.QUEUE].g.slice(4).map((r, i) => i === 5 ? null : r));
+const ap10 = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+ok(/Tab 12 items closed : 1\b/.test(ap10) && qRow(10)[5] === 'Closed : trainee released' && qRow(10)[6] === 'System',
+   'apply closes what the preview listed, and only that (1 item, row 10, by System)');
+ok(JSON.stringify(S.SHEETS[TAB.QUEUE].g.slice(4).map((r, i) => i === 5 ? null : r)) === beforeQ,
+   'apply leaves the Medical Director items, the misspelt and blank names, the re-enrolled trainee and the STATUS-closed item exactly as they were');
+ok(/left for the Medical Director : 3/.test(ap10) && /name not found on the master : 2/.test(ap10),
+   'the apply result reports the two groups it left open');
+// apply re-derives the plan: a change after the preview is honoured
+cleanupWorld();
+ok(/Tab 12 open items to close : 1\b/.test(String(previewBackfillCleanupV20_1())), 're-derive: the preview plans row 10');
+S.SHEETS[TAB.MASTER].g.push(F.prodRow(TAB.MASTER, { 'Trainee': 'Syn Gone', 'Level': 'Paramedic', 'Current Phase': 'Phase 1', 'Program status': 'Active' }));
+const ap10b = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+ok(/Tab 12 items closed : 0\b/.test(ap10b) && !qRow(10)[5],
+   're-derive: the trainee is re-enrolled after the preview, and apply closes nothing (it plans again, under the lock)');
+// apply re-checks each planned row before it writes
+cleanupWorld();
+const realPlan = backfillCleanupPlanV20_1_;
+backfillCleanupPlanV20_1_ = function () {
+  const p = realPlan(); qRow(10)[1] = 'Syn Other'; return p;      // the row changes between planning and writing
+};
+const ap10c = String(applyBackfillCleanupV20_1('CLEAN BACKFILL'));
+backfillCleanupPlanV20_1_ = realPlan;
+ok(/Tab 12 items closed : 0\b/.test(ap10c) && /changed while this ran : 1 \(rows 10\)/.test(ap10c) && !qRow(10)[5],
+   'a planned row that no longer holds the planned TRAINEE is left, and said');
 
 F.done();
