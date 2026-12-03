@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build f3a6e423
+ * Build 3fbe0db6
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1693,7 +1693,8 @@ function readTabAllV1_(tabName) {
  *  LOG rows of THIS book a row from another book is already here as. add()
  *  takes each of this book's rows; has() asks for the other book's row. It is
  *  here when this book has a row of the same response id and item:
- *    - the same SKILL ID; or
+ *    - the same SKILL ID, compared as the duplicate rule compares it
+ *      (skillItemKeyV1_, JI11); or
  *    - when either side's SKILL ID is blank, the same skill name (normNameV1_)
  *      - the rule markCurrentV1_ keys a response's skill by (PR6 L2,
  *      blankId), so a row the record would call the same skill written twice
@@ -1702,7 +1703,9 @@ function readTabAllV1_(tabName) {
  *  so they agree on what is already here. */
 function evidenceMergeIndexV1_() {
   var byId = Object.create(null), byName = Object.create(null), blankName = Object.create(null);   // no prototype (P11)
-  var sidOf = function (v) { return String(v == null ? '' : v).trim().toLowerCase(); };
+  // JI11 (review JI8-SKILLID-NORM): the SKILL ID as responseItemOfV1_ keys it
+  // (inner whitespace, NBSP included, as one space), not trimmed alone.
+  var sidOf = skillItemKeyV1_;
   return {
     add: function (rid, skillId, skill) {
       var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
@@ -6157,7 +6160,14 @@ function responseIdOfV1_(s) {
  *  parts of it, not two copies (I7). */
 function responseItemOfV1_(s) {
   var id = fieldValueOfV1_(s, /^skill\s+id$/i);
-  return String(id || s.group || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return skillItemKeyV1_(id || s.group || '');
+}
+/** A SKILL ID (or skill) as the duplicate rule compares it: any run of
+ *  whitespace, a no-break space included, as one space, trimmed, lower case.
+ *  JI11 (review JI8-SKILLID-NORM): evidenceMergeIndexV1_ keys a SKILL ID with
+ *  this too, so 'SK 1' and 'SK  1' are one item there as they are here. */
+function skillItemKeyV1_(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 /** The skill a row records, by name (normNameV1_), for a response whose rows
  *  of that skill do not all carry a SKILL ID (PR6, review RV3BI-L2): keyed by
@@ -19240,7 +19250,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'f3a6e423';
+var PORTAL_BUILD = '3fbe0db6';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

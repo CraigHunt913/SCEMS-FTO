@@ -51,6 +51,11 @@
 //         it shows as cleared was an active trainee here. This book's own
 //         master is read as before; a book whose status column does line up
 //         is read as before.
+//   JI11  the SKILL ID key of that index is normalised as the duplicate rule
+//         keys it (responseItemOfV1_: inner whitespace, NBSP included, to one
+//         space, trimmed, lower case): 'SK 1' here and 'SK  1' or 'SK'+NBSP+'1'
+//         in the other book are one item, shown once, off Settle, present in
+//         the plan.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1059,6 +1064,63 @@ section('JI10  a listed book\'s master whose status column does not line up with
          'control, ' + label + ': the cleared trainee reads as cleared, the active one is listed from the other book, nothing is said (' +
          J({ indigo: im.map(p => p.status), supA: sup.filter(n => /Morgan|Indigo/.test(n)), warned }) + ')');
     });
+}
+
+/* ================================================================== */
+section('JI11  a twin row whose SKILL ID differs only in inner whitespace is the same item');
+/* ================================================================== */
+{
+  function obWorld11() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS;
+    const sd = { sheetId: 7111, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    st.books[otherId].sheets.push(sd);
+    return { rt, other: sd, otherId };
+  }
+  const row11 = o => {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0),
+      'SKILL': 'IV access' }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  };
+  function look11(w, rid) {
+    const rec = val(call(w.rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    const got = sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+    const pr = w.rt.editorRun(PR.OWNER, 'mergePlanV1_', [w.otherId, EV_TAB]);
+    if (pr.error) throw new Error('mergePlanV1_: ' + (pr.error.message || pr.error));
+    const p = pr.result;
+    return { got, flagged: got.filter(x => x.possibleDuplicate).length, items: ofRid(evItems(w.rt), rid).length,
+             plan: [p.total, p.present, p.missing.length], where: got.map(x => x.row > 0 ? 'here' : 'other') };
+  }
+  const NB = ' ';
+  // [here SKILL ID, other book's SKILL ID, ms after this book's row, label]
+  [['SK-1', 'SK-1', 2000, 'control \'SK-1\' / \'SK-1\''],
+   ['SK 1', 'SK  1', 2000, '\'SK 1\' / \'SK  1\' (two spaces)'],
+   ['SK 1', 'SK' + NB + '1', 2000, '\'SK 1\' / \'SK\'+NBSP+\'1\''],
+   ['SK  1', ' sk 1 ', 2000, '\'SK  1\' / \' sk 1 \' (case and outer spaces too)'],
+   ['SK 1', 'SK  1', 0, '\'SK 1\' / \'SK  1\' written at the same moment']].forEach(([idH, idO, dt, label], n) => {
+    const w = obWorld11(), rid = 'R-S11-' + n;
+    tab(w.rt, EV_TAB).grid.push(row11({ 'EVENT ID': 'STG-S11-H' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': idH, 'SOURCE RESPONSE ID': rid }));
+    w.other.grid.push(row11({ 'EVENT ID': 'STG-S11-T' + n, 'TIMESTAMP': AT(21, 0, 0, dt), 'SKILL ID': idO, 'SOURCE RESPONSE ID': rid }));
+    const r = look11(w, rid);
+    ok(J(r.where) === J(['here']) && r.flagged === 0 && r.items === 0 && J(r.plan) === J([1, 1, 0]),
+       label + ': shown once from this book, unflagged, no Settle item; the plan says 1 present (' +
+       J({ where: r.where, flagged: r.flagged, items: r.items, plan: r.plan }) + ')');
+  });
+  // Controls: two different SKILL IDs are two items, with or without inner spaces.
+  [['SK 1', 'SK 2'], ['SK-1', 'SK-11']].forEach(([idH, idO], n) => {
+    const w = obWorld11(), rid = 'R-S11-C' + n;
+    tab(w.rt, EV_TAB).grid.push(row11({ 'EVENT ID': 'STG-S11-HC' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': idH, 'SOURCE RESPONSE ID': rid }));
+    w.other.grid.push(row11({ 'EVENT ID': 'STG-S11-TC' + n, 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': idO, 'SOURCE RESPONSE ID': rid }));
+    const r = look11(w, rid);
+    ok(J(r.where.slice().sort()) === J(['here', 'other']) && r.flagged === 0 && J(r.plan) === J([1, 0, 1]),
+       'control, \'' + idH + '\' / \'' + idO + '\': two items - shown from both books, unflagged, the plan adds it (' +
+       J({ where: r.where, flagged: r.flagged, plan: r.plan }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

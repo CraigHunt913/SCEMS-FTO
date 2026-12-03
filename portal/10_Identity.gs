@@ -657,7 +657,8 @@ function readTabAllV1_(tabName) {
  *  LOG rows of THIS book a row from another book is already here as. add()
  *  takes each of this book's rows; has() asks for the other book's row. It is
  *  here when this book has a row of the same response id and item:
- *    - the same SKILL ID; or
+ *    - the same SKILL ID, compared as the duplicate rule compares it
+ *      (skillItemKeyV1_, JI11); or
  *    - when either side's SKILL ID is blank, the same skill name (normNameV1_)
  *      - the rule markCurrentV1_ keys a response's skill by (PR6 L2,
  *      blankId), so a row the record would call the same skill written twice
@@ -666,7 +667,9 @@ function readTabAllV1_(tabName) {
  *  so they agree on what is already here. */
 function evidenceMergeIndexV1_() {
   var byId = Object.create(null), byName = Object.create(null), blankName = Object.create(null);   // no prototype (P11)
-  var sidOf = function (v) { return String(v == null ? '' : v).trim().toLowerCase(); };
+  // JI11 (review JI8-SKILLID-NORM): the SKILL ID as responseItemOfV1_ keys it
+  // (inner whitespace, NBSP included, as one space), not trimmed alone.
+  var sidOf = skillItemKeyV1_;
   return {
     add: function (rid, skillId, skill) {
       var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
