@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 22d56561
+ * Build 879d171c
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1047,8 +1047,19 @@ var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
  *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
  *  liveness is counted from here, so a new Code.gs is not reported overdue
  *  before its jobs have had their first chance, and a start row of an
- *  earlier build never counts. */
+ *  earlier build never counts.
+ *  v20.8 (round 4 TR21). Each return of a build gets its own window. When a
+ *  start row of another build is newer than this build's newest start row,
+ *  another Code.gs ran in between (a later build rolled back to this one):
+ *  the next execution of this build writes a new start row, and only this
+ *  build's rows after it count. The deployed v20.7.1 writes no row that
+ *  identifies it, so a re-paste of this same build after a rollback to it is
+ *  marked by hand: restartLivenessAfterRollbackV20_8 writes a start row
+ *  whose second part is LIVENESS_RESTART_V20_8, and only rows after it count. */
 var SCHEDULED_JOB_LIVENESS_STARTED_V20_8 = 'SCHEDULED JOB LIVENESS STARTED';
+/** v20.8 (round 4 TR21). The second part of the start row that
+ *  restartLivenessAfterRollbackV20_8 writes. The window starts there. */
+var LIVENESS_RESTART_V20_8 = 're-paste after rollback';
 /** The script property holding the build stamp whose start row is already on
  *  18 SYSTEM LOG, so an execution need not read the log to know (TR13). */
 var LIVENESS_STARTED_PROP_V20_8 = 'SCEMS_LIVENESS_STARTED_BUILD';
@@ -1067,9 +1078,13 @@ var SCHEDULED_JOB_LIVENESS_ADVICE_V20_8 = 'Look at Triggers (do not change them)
  *  early writes none. Never throws.
  *  v20.8 (Phase 3b TR14). The third part is the build stamp
  *  ('build <SCEMS_BUILD>'): "<job> | by its trigger | build <stamp>[ | note]".
- *  Liveness counts only rows of the current build, so after a rollback and a
- *  re-paste the rows of the earlier run (or of builds before TR14, which
- *  have no stamp) never count. */
+ *  Liveness counts only rows of the current build: rows of another build, or
+ *  of builds before TR14 (which have no stamp), never count.
+ *  v20.8 (round 4 TR21). Nor do this build's own rows from before its current
+ *  window: an unchanged Code.gs has the same stamp, so after a rollback the
+ *  window restarts at a later build's start row (a later build rolled back to
+ *  this one) or at the row restartLivenessAfterRollbackV20_8 writes (this
+ *  Code.gs pasted again after a rollback to v20.7.1). */
 function scheduledJobDoneV20_8_(job, e, note) {
   var how = SCHEDULED_JOB_BY_TRIGGER_V20_8;
   try { if (!triggerEventIsGenuineV20_8_(job, e)) how = 'run by hand, not by its trigger (not counted for liveness)'; }
@@ -1101,7 +1116,12 @@ function livenessWhenV20_8_(d) {
  *  there and nothing is read or written. `recheck` reads the log even when
  *  the property says so (the HOME line and the health check, when they find
  *  no start row). Two executions in the same second could both write one;
- *  the earliest counts. Returns true when it wrote the row. Never throws. */
+ *  the earliest counts. Returns true when it wrote the row. Never throws.
+ *  v20.8 (round 4 TR21). After a later build was rolled back to this one,
+ *  the property names the later build, so the next execution reads the log,
+ *  finds the later build's start row newer than this build's, and writes a
+ *  new start row ('first run of this Code.gs since another build started
+ *  <when> ...'): this build's earlier rows no longer count. */
 function armLivenessStartV20_8_(source, recheck) {
   try {
     var stamp = livenessBuildStampV20_8_(), props = null;
@@ -1111,17 +1131,64 @@ function armLivenessStartV20_8_(source, recheck) {
     }
     var sh = getSheetOrNullV20_1_(TAB.LOG);
     if (!sh) return false;
-    var have = !!livenessScanV20_8_(sh, stamp).startedAt;
+    // TR21: this build is armed when its current window has a start row (or,
+    // as scheduledJobLivenessV20_8_ reads it, a completion row). A start row of
+    // another build newer than all of this build's closes the old window.
+    var sc = livenessScanV20_8_(sh, stamp);
+    var have = !!(sc.startedAt || sc.earliestDone);
     if (!have) {
-      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | first run of this Code.gs seen (' +
-        String(source || 'an execution') + '). Liveness counts from here: each scheduled job must complete from its ' +
-        'own trigger within its interval plus a margin (' +
-        SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
-        '), or the HOME status line and the health check report it.');
+      systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' +
+        (sc.interruptedAt
+          ? 'first run of this Code.gs since another build started ' + livenessWhenV20_8_(sc.interruptedAt) + ' (' +
+            String(source || 'an execution') + '). Rows of this build from before that do not count. '
+          : 'first run of this Code.gs seen (' + String(source || 'an execution') + '). ') +
+        livenessWindowsTextV20_8_());
     }
     if (props) { try { props.setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (e2) {} }
     return !have;
   } catch (err) { return false; }
+}
+
+/** v20.8 (round 4 TR21). EDITOR-ONLY. Run once, from the script editor (Run)
+ *  or the spreadsheet, right after pasting this same Code.gs again following
+ *  a rollback to v20.7.1. That release writes nothing to 18 SYSTEM LOG that
+ *  identifies it, so without this row the liveness check would count this
+ *  build's start and completion rows from before the rollback and report
+ *  every job whose last such row is older than its window as NOT COMPLETING.
+ *  It writes one INFO "SCHEDULED JOB LIVENESS STARTED" row,
+ *  'build <SCEMS_BUILD> | re-paste after rollback (...)', and sets the script
+ *  property SCEMS_LIVENESS_STARTED_BUILD to this build. Liveness then counts
+ *  from that row only: a job that does not complete from its own trigger
+ *  within its interval plus a margin from now is still reported. It changes
+ *  no trigger, form, mail setting or other row. A rollback from a later v20.8
+ *  build to this one needs no such step (the later build's start row marks
+ *  it). */
+function restartLivenessAfterRollbackV20_8() {
+  var deny8 = editorOnlyV20_8_('restartLivenessAfterRollbackV20_8'); if (deny8) return deny8;
+  var stamp = livenessBuildStampV20_8_(), msg;
+  var sh = getSheetOrNullV20_1_(TAB.LOG);
+  if (!sh) {
+    msg = 'LIVENESS NOT RESTARTED : ' + TAB.LOG + ' was not found. Nothing was written.';
+  } else {
+    systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
+      ' (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. ' +
+      livenessWindowsTextV20_8_());
+    try { PropertiesService.getScriptProperties().setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (eP) {}
+    msg = 'LIVENESS RESTARTED : ' + stamp + '\n\n' +
+      'One INFO "' + SCHEDULED_JOB_LIVENESS_STARTED_V20_8 + '" row (' + LIVENESS_RESTART_V20_8 + ') was written to ' +
+      TAB.LOG + '. Liveness counts from now: each scheduled job must complete from its own trigger within its ' +
+      'interval plus a margin, or the HOME status line and the health check report it. No trigger was changed.';
+  }
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg); } catch (eU) {}
+  return msg;
+}
+
+/** The rest of every liveness start row: what liveness counts from it. */
+function livenessWindowsTextV20_8_() {
+  return 'Liveness counts from here: each scheduled job must complete from its own trigger within its interval plus a ' +
+    'margin (' + SCHEDULED_JOBS_V20_8.map(function (j) { return j.job + ' ' + j.everyHours + '+' + j.marginHours + ' h'; }).join(', ') +
+    '), or the HOME status line and the health check report it.';
 }
 
 /** v20.8 (Phase 3b TR13). READ-ONLY. Reads 18 SYSTEM LOG from the bottom up,
@@ -1131,15 +1198,26 @@ function armLivenessStartV20_8_(source, recheck) {
  *  "SCHEDULED JOB COMPLETED <job> | by its trigger | <stamp>" row per job
  *  (TR14: a row of another build, or with no stamp, never counts), the
  *  earliest such row, and per job the latest refused call whose triggerUid
- *  matches no trigger of this project. */
+ *  matches no trigger of this project.
+ *  v20.8 (round 4 TR21). Only the build's current window counts. Going up
+ *  from the bottom, the window ends at this build's newest start row (and an
+ *  earlier one of the same build in that chunk, before any boundary: the
+ *  earliest counts). A boundary stops the scan: a start row of another build
+ *  (or an unstamped one), and this build's own restart row
+ *  (LIVENESS_RESTART_V20_8), which is itself the window's start. Rows above
+ *  this build's newest start row are not collected. When a start row of
+ *  another build comes before any start row of this build, `interruptedAt`
+ *  is its time and this build has no window yet (startedAt null): rows of
+ *  this build from before it never count. */
 function livenessScanV20_8_(sh, stamp) {
-  var out = { startedAt: null, lastByJob: Object.create(null), earliestDone: null, refusedByJob: Object.create(null) };
+  var out = { startedAt: null, lastByJob: Object.create(null), earliestDone: null, refusedByJob: Object.create(null),
+              interruptedAt: null, restartedAt: null };
   var jobs = SCHEDULED_JOBS_V20_8.map(function (j) { return j.job; });
-  var found = 0, end = sh ? sh.getLastRow() : 0;
-  while (sh && end >= 5 && found < jobs.length) {
+  var found = 0, end = sh ? sh.getLastRow() : 0, stop = false;
+  while (sh && end >= 5 && found < jobs.length && !stop) {
     var start = Math.max(5, end - 499);
     var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
-    for (var i = rows.length - 1; i >= 0; i--) {
+    for (var i = rows.length - 1; i >= 0 && !stop; i--) {
       var ev = String(rows[i][2] || '').trim();
       if (ev !== SCHEDULED_JOB_DONE_V20_8 && ev !== SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && ev !== CLOCK_CALL_REFUSED_V20_8) continue;
       var when = parseDateSafeV20_1_(rows[i][0]);
@@ -1147,9 +1225,19 @@ function livenessScanV20_8_(sh, stamp) {
       var parts = String(rows[i][3] || '').split(' | ');
       var head = String(parts[0] || '').trim();
       if (ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8) {
-        if (head === stamp && (!out.startedAt || when < out.startedAt)) out.startedAt = when;
+        if (head !== stamp) {                                                   // TR21: another build ran
+          if (!out.startedAt) out.interruptedAt = when;
+          stop = true;
+          continue;
+        }
+        if (!out.startedAt || when < out.startedAt) out.startedAt = when;
+        if (String(parts[1] || '').trim().indexOf(LIVENESS_RESTART_V20_8) === 0) {   // TR21: re-paste marked by hand
+          out.restartedAt = when;
+          stop = true;
+        }
         continue;
       }
+      if (out.startedAt) continue;                                              // TR21: before the window
       if (jobs.indexOf(head) < 0) continue;
       if (ev === CLOCK_CALL_REFUSED_V20_8) {
         if (!out.refusedByJob[head] && String(rows[i][3] || '').indexOf(CLOCK_CALL_REFUSED_TAG_V20_8 + CLOCK_CALL_NO_TRIGGER_V20_8) >= 0) {
@@ -19528,4 +19616,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '22d56561';
+var SCEMS_BUILD = '879d171c';
