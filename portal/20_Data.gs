@@ -2047,12 +2047,20 @@ var EVAL_FLAG_HEADERS_V1 = {
 var EVAL_FLAG_WORDS_V1 = { clinical: 'Clinical disagreement', advancement: 'Advancement review',
                            nrt: 'NRT designation' };
 
+/** Joint review (PR3-K1-NRT-EVIDENCE): what an evidence line says in place of
+ *  its written text when the item's name is on more than one active row. */
+var K1_EVIDENCE_HELD_V1 = 'Its written text is not shown: more than one active row on 01 TRAINEE MASTER ' +
+  'shares this name, so it may belong to the other enrolment.';
+
 /** The record(s) that raised an item. For a clinical disagreement, an
  *  advancement request or an NRT outcome: the shift evaluation that ticked
  *  that box, at or before the item was raised. For an advancement awaiting the Medical
  *  Director: the Division Chief's decision record filed since. Nothing is
- *  guessed at: when no row fits, the list is empty. */
-function decisionEvidenceV1_(item) {
+ *  guessed at: when no row fits, the list is empty. ambiguous (rule K1, the
+ *  name is on more than one active master row): each record keeps its label,
+ *  its date and what was ticked or decided, and its written text (Strength,
+ *  Improve, Rationale) is withheld, since it may be the other enrolment's. */
+function decisionEvidenceV1_(item, ambiguous) {
   var out = [];
   if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
@@ -2083,8 +2091,12 @@ function decisionEvidenceV1_(item) {
         hits.slice(0, 1).forEach(function (h) {
           var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
           var parts = [EVAL_FLAG_WORDS_V1[kind] + ' marked Yes.'];
-          if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
-          if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          if (ambiguous) {
+            if (atV1_(h.r, iStr) || atV1_(h.r, iImp)) parts.push(K1_EVIDENCE_HELD_V1);
+          } else {
+            if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
+            if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          }
           out.push({
             label: 'Shift evaluation' + (atV1_(h.r, iFto) ? ' by ' + atV1_(h.r, iFto) : ''),
             when: shift ? shift.toDateString() : (h.ts ? h.ts.toDateString() : 'no date on the row'),
@@ -2116,7 +2128,8 @@ function decisionEvidenceV1_(item) {
               (atV1_(r, dBy) ? ' filed by ' + atV1_(r, dBy) : ''),
             when: ts ? ts.toDateString() : 'no date on the row',
             summary: 'Decision: ' + (atV1_(r, dWhat) || '(blank)') +
-              (atV1_(r, dWhy) ? '. Rationale: ' + atV1_(r, dWhy).slice(0, 240) : '')
+              (!atV1_(r, dWhy) ? '' : (ambiguous ? '. ' + K1_EVIDENCE_HELD_V1
+                                                  : '. Rationale: ' + atV1_(r, dWhy).slice(0, 240)))
           });
         });
       }
@@ -2162,9 +2175,13 @@ function decisionRecordUrlV1_(entry, links, trainee, filedBy) {
 }
 
 /** One open 12 item as a decider's screen shows it, display strings only: the
- *  Medical Director's list and the Division's "Decisions due" (PR3) both. */
+ *  Medical Director's list and the Division's "Decisions due" (PR3) both.
+ *  Rule K1 (joint review PR3-K1-NRT-EVIDENCE): a name on more than one active
+ *  master row carries the caution and the ambiguous flag on either list, and
+ *  its evidence is withheld to labels (decisionEvidenceV1_). */
 function decisionCardV1_(it, url) {
   var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+  var caution = it.norm ? k1CautionV1_(traineeK1V1_(it.trainee)) : '';
   return {
     trainee: it.trainee,
     item: it.item,
@@ -2175,8 +2192,10 @@ function decisionCardV1_(it, url) {
     deadline: decisionDeadlineV1_(it),
     status: awaiting || it.status || 'OPEN',
     owner: it.owner,
-    evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
-    decisionFormUrl: url || ''
+    evidence: decisionEvidenceV1_(it, !!caution).concat(releaseKeysEvidenceV1_(it)),
+    decisionFormUrl: url || '',
+    ambiguous: !!caution,
+    caution: caution
   };
 }
 

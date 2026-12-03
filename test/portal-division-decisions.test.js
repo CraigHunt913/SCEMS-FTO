@@ -27,6 +27,13 @@
 //       the Medical Director's card (one renderer), items waiting on the
 //       Medical Director labelled read only, the deadline words, the link or
 //       why there is none, an unreadable tab said, nothing when nothing is open.
+//   D7  Rule K1 on a decision card (joint review PR3-K1-NRT-EVIDENCE): a name
+//       on two active 01 TRAINEE MASTER rows. The card builder both lists use
+//       sets the caution and the ambiguous flag, so the Division's NRT card is
+//       cautioned like the Medical Director's; the evaluation joined by that
+//       name keeps its label, and its Strength / Improve (and a Decision
+//       Record's Rationale) are withheld, since they may be the other
+//       enrolment's.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -383,6 +390,72 @@ function cardOf(sec, who, what) {
   const d = divData(rt), h = pageAs(rt, DIV).html();
   ok(d.decisionsTotal === 0 && tracker(rt).open === 0 && !part(h, 'Decisions due'),
      'nothing open on 12: no section (the tracker counts 0 as well)');
+}
+
+/* ================================================================== */
+section('D7  Rule K1: a name on two active master rows is cautioned on every decision card');
+/* ================================================================== */
+const K1_CAUTION_RE = /active enrolments on 01 TRAINEE MASTER share this name/;
+function k1World(names) {
+  const rt = fresh(['md-decisions']);
+  const M = sheet(rt, '01 TRAINEE MASTER'), MH = M.grid[3].map(h => String(h).toUpperCase());
+  names.forEach(function (n, i) {
+    const src = M.grid.find((r, j) => j > 3 && r && r[MH.indexOf('TRAINEE')] === n);
+    const twin = src.slice();
+    twin[MH.indexOf('EMPLOYEE ID')] = 'STG-K1-' + (i + 1);
+    twin[MH.indexOf('TRAINEE EMAIL')] = 'k1.twin.' + (i + 1) + '@' + PR.DOMAIN;
+    twin[MH.indexOf('SET STATUS')] = 'Active';
+    M.grid.push(twin);
+  });
+  // Sam Ledger's NRT evaluation, with marked text: it may be either enrolment's.
+  const ev = sheet(rt, '02 FTO SHIFT EVAL RAW'), H = ev.grid[3].map(h => String(h).toUpperCase());
+  const r = H.map(() => '');
+  r[H.indexOf('TIMESTAMP')] = ny(8, 18, 8, 30); r[H.indexOf('SHIFT DATE')] = ny(8, 18, 8, 30);
+  r[H.indexOf('FTO')] = 'Marcus Vane'; r[H.indexOf('TRAINEE')] = 'Sam Ledger'; r[H.indexOf('NRT')] = 'Yes';
+  r[H.indexOf('STRENGTH')] = 'ZQK1STRX synthetic.'; r[H.indexOf('IMPROVE')] = 'ZQK1IMPX synthetic.';
+  ev.grid.push(r);
+  return rt;
+}
+const narrative = e => /Strength:|Improve:|Rationale:|ZQK1/.test(e.summary || '');
+{
+  const rt = k1World(['Sam Ledger']);
+  const d = divData(rt);
+  const sam = find(d, 'Sam Ledger');
+  ok(!!sam && sam.ambiguous === true && K1_CAUTION_RE.test(sam.caution || ''),
+     'the Division\'s NRT card for a name on two active rows carries the caution and the ambiguous flag (' +
+     show(sam && { ambiguous: sam.ambiguous, caution: !!sam.caution }) + ')');
+  const e = (sam && sam.evidence) || [];
+  ok(e.length === 1 && e[0].label === 'Shift evaluation by Marcus Vane' && /^NRT designation marked Yes\./.test(e[0].summary) &&
+     !narrative(e[0]) && /not shown/.test(e[0].summary),
+     'its evaluation keeps the label; Strength and Improve are withheld, and it says so (' +
+     show(e.map(x => ({ label: x.label, summary: String(x.summary).replace(/ZQK1\w+/g, '<marker>') }))) + ')');
+  const jamie = find(d, 'Jamie Rivers');
+  ok(!!jamie && jamie.ambiguous === false && jamie.caution === '' && (jamie.evidence || []).some(x => /Strength:/.test(x.summary)),
+     'a name on one active row: no caution, and its evaluation text is shown as before');
+  const h = pageAs(rt, DIV).html(), dd = part(h, 'Decisions due');
+  const at = dd.indexOf('>Sam Ledger<');
+  const before = at < 0 ? '' : dd.slice(0, at);
+  const lastCard = before.lastIndexOf('<div class="card"'), lastCaution = before.lastIndexOf('data-k1="caution"');
+  ok(at >= 0 && lastCaution >= 0 && lastCaution > before.lastIndexOf('<div class="card"', lastCard - 1) && lastCaution < lastCard,
+     'the page paints the caution right above the Division\'s NRT card');
+  ok(!/ZQK1/.test(h), 'nothing of the withheld evaluation text reaches the Division\'s page');
+}
+{
+  // The Medical Director's list is built by the same card: an ambiguous clinical and advancement item.
+  const rt = k1World(['Jamie Rivers', 'Theo Marsh']);
+  const m = mdData(rt), d = divData(rt);
+  const mj = (m.decisions || []).find(x => x.trainee === 'Jamie Rivers'), mt = (m.decisions || []).find(x => x.trainee === 'Theo Marsh');
+  ok(!!mj && !!mt && mj.ambiguous === true && mt.ambiguous === true && K1_CAUTION_RE.test(mj.caution) && K1_CAUTION_RE.test(mt.caution),
+     'the Medical Director\'s cards for those names carry the caution');
+  ok(!!mj && (mj.evidence || []).length >= 1 && !(mj.evidence || []).some(narrative) &&
+     /^Clinical disagreement marked Yes\./.test(mj.evidence[0].summary),
+     'the clinical evaluation keeps its label; its text is withheld (' + show(mj && mj.evidence.map(x => x.label.replace(/ by .*/, ' by <fto>'))) + ')');
+  const rec = mt ? (mt.evidence || []).find(x => /^Training Decision Record/.test(x.label)) : null;
+  ok(!!rec && /^Decision: /.test(rec.summary) && !narrative(rec) && /not shown/.test(rec.summary),
+     'the Decision Record keeps its decision; its Rationale is withheld');
+  const dj = find(d, 'Jamie Rivers');
+  ok(!!dj && !!mj && dj.caution === mj.caution && JSON.stringify(dj.evidence) === JSON.stringify(mj.evidence),
+     'the Division\'s read-only copy of that item shows the same caution and evidence as the Medical Director\'s');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
