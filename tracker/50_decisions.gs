@@ -393,6 +393,24 @@ function queueRequestRowV20_8_(t, expect) {
   return { row: t.firstDataRow + hits[0], r: r };
 }
 
+/** v20.8 (round 6 TR36). The refusal when a REQUEST ID is on more than one
+ *  row of a queue table just read (a hand copy; production has none):
+ *  'REQUEST ID <id> is on two rows of 20 SKILL VALIDATION QUEUE (rows 6, 7);
+ *  nothing recorded. Fix the duplicate there first.' '' when it is on one row
+ *  or none. queueRequestRowV20_8_ finds no row for such an ID, so nothing is
+ *  written to either row. READ-ONLY. */
+function queueRequestDuplicateV20_8_(t, id) {
+  var want = String(id || '').trim();
+  if (!want || !t || !t.ok || t.col['REQUEST ID'] === undefined) return '';
+  var rows = [];
+  for (var i = 0; i < t.rows.length; i++) {
+    if (String(t.rows[i][t.col['REQUEST ID']] || '').trim() === want) rows.push(t.firstDataRow + i);
+  }
+  if (rows.length < 2) return '';
+  return 'REQUEST ID ' + want + ' is on ' + (['two', 'three', 'four'][rows.length - 2] || String(rows.length)) +
+    ' rows of ' + TAB.SKILL_VALIDATION + ' (rows ' + rows.join(', ') + '); nothing recorded. Fix the duplicate there first.';
+}
+
 /** v20.8 (round 4 TR24, round 5 TR27, round 6 TR34). The guided queue loops
  *  (workMyQueueV20_1, approveTraineeOnViewV20_1) write a decision only to the
  *  request the decider answered, and only while it still waits for one. Under
@@ -408,13 +426,15 @@ function queueRequestRowV20_8_(t, expect) {
  *  else the reason, and then nothing was written: QUEUE_REQUEST_MOVED_V20_8
  *  when the request is not found, or no longer names the same trainee and
  *  skill; QUEUE_DECIDED_ELSEWHERE_V20_8 when it is no longer OPEN or already
- *  has a decision. */
+ *  has a decision; and (round 6 TR36) queueRequestDuplicateV20_8_'s text when
+ *  its REQUEST ID is on more than one row. */
 function writeQueueDecisionIfOpenV20_8_(expect, decision, decider, decisionDate, rationale) {
   return withScriptLockV20_1_('queueDecisionDraft', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) throw new Error('Queue not found; nothing written for request ' + (expect && expect.requestId) + '.');
     var hit = queueRequestRowV20_8_(t, expect);
-    if (!hit) return QUEUE_REQUEST_MOVED_V20_8;
+    // round 6 TR36: a REQUEST ID on two rows is named as a duplicate, not as moved
+    if (!hit) return queueRequestDuplicateV20_8_(t, expect && expect.requestId) || QUEUE_REQUEST_MOVED_V20_8;
     var open = function (r) {
       var status = t.col['RECORD STATUS'] !== undefined ? String(r[t.col['RECORD STATUS']] || '').trim() : '';
       var drafted = t.col['DECISION'] !== undefined ? String(r[t.col['DECISION']] || '').trim() : '';
@@ -763,7 +783,10 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  REQUEST ID (a new row before a guided loop or a record gives it one) is
  *  still found by the ticked row number, as before, but only while that row
  *  names the trainee, SKILL ID and SKILL that were ticked
- *  (queueTickedRowV20_8_). */
+ *  (queueTickedRowV20_8_).
+ *
+ *  v20.8 (round 6 TR36): a REQUEST ID found on more than one row is refused
+ *  with its own text (queueRequestDuplicateV20_8_), not as moved or changed. */
 function recordDecisionForRowV20_1_(row, expect) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
@@ -772,8 +795,15 @@ function recordDecisionForRowV20_1_(row, expect) {
       var tick8 = expect.via === 'tick';
       var hit = tick8 && !String(expect.requestId || '').trim() ? queueTickedRowV20_8_(t, row, expect)
         : queueRequestRowV20_8_(t, expect);
+      // round 6 TR36: a REQUEST ID on two rows has its own refusal
+      var dup8 = hit ? '' : queueRequestDuplicateV20_8_(t, expect.requestId);
+      if (dup8) {
+        systemLog_('WARN', 'SKILL DECISION BLOCKED', String(expect.requestId || '').trim() + ' | ' + dup8);
+        return dup8;
+      }
+      // round 6 TR36: the sentence's own period goes too, so the refusal ends with one
       var why = !hit ? (tick8 ? 'it is gone or changed since you ticked RECORD'
-          : QUEUE_REQUEST_MOVED_V20_8.replace(/ Nothing was written for this row\.$/, ''))
+          : QUEUE_REQUEST_MOVED_V20_8.replace(/\. Nothing was written for this row\.$/, ''))
         : (t.col['DECISION'] === undefined || String(hit.r[t.col['DECISION']] || '').trim() !== String(expect.decision || ''))
           ? (tick8 ? 'its DECISION changed after you ticked RECORD'
             : 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose')

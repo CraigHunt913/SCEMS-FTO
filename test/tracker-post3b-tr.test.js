@@ -1230,10 +1230,12 @@ const untouched27 = (w, ids) => ids.every(id => { const x = w.find(id); return x
   const want = { requestId: 'REQ-BOB', trainee: 'Syn Bob', skillId: 'SYN-A', skill: 'Synthetic SYN-A' };
   const a = writeQueueDecisionIfOpenV20_8_(want, 'Approve sign-off', 'Syn Decider', new Date(), 'Synthetic: r');
   const b = writeQueueDecisionIfOpenV20_8_(Object.assign({}, want, { requestId: 'REQ-GONE' }), 'Approve sign-off', 'Syn Decider', new Date(), 'Synthetic: r');
-  ok(a === QUEUE_REQUEST_MOVED_V20_8 && b === QUEUE_REQUEST_MOVED_V20_8 &&
+  // round 6 TR36 (declared change): a REQUEST ID on two rows has its own reason; it was the moved-or-changed one.
+  ok(a === 'REQUEST ID REQ-BOB is on two rows of ' + Q27 + ' (rows 6, 7); nothing recorded. Fix the duplicate there first.' &&
+     b === QUEUE_REQUEST_MOVED_V20_8 &&
      dataRows(Q27).every(r => !String(r[c27('DECISION')] || '').trim()) &&
      QUEUE_REQUEST_MOVED_V20_8 === 'this request moved or changed while you were answering. Nothing was written for this row.',
-     'writeQueueDecisionIfOpenV20_8_: a REQUEST ID on two rows, or one no longer on the queue, writes nothing and gives the moved-or-changed reason');
+     'writeQueueDecisionIfOpenV20_8_: a REQUEST ID on two rows, or one no longer on the queue, writes nothing; the duplicate is named as one (TR36), the missing one gives the moved-or-changed reason');
 }
 
 // ================================================================= //
@@ -1537,6 +1539,42 @@ const noIdDraft35 = (name, by, why) => () => { const x = rowOf35(name); x.r[c27(
   ok(out.length === 1 && out[0] === 'Request (no REQUEST ID) (Syn Bob / Synthetic SYN-A) NOT recorded: it is gone or changed since you ticked RECORD. Check the row, then tick RECORD again.' &&
      dataRows(TAB.SKILL_SIGNOFF).length === 0 && rowOf35('Syn Cal').r[c27('RECORD STATUS')] === 'OPEN' && rowOf35('Syn Bob').r[c27('RECORD STATUS')] === 'OPEN',
      'no REQUEST ID, and another trainee\'s drafted row is now at the ticked row number: nothing recorded (before TR35 Syn Cal was recorded under A)');
+}
+
+section('TR36 the single writer\'s refusals end with one period, and a REQUEST ID on two rows is named as a duplicate');
+// ================================================================= //
+// Round 6 (RV3BTR5-DEC-3, DEC-4). The moved refusal ended "...while you were answering.." (the sentence kept its own
+// period and another was added). A REQUEST ID already on two rows (a hand copy) was skipped as "moved or changed while
+// you were answering", though neither happened; it now gets its own text, naming the rows. Nothing is written either way.
+const DUP36 = id => 'REQUEST ID ' + id + ' is on two rows of ' + Q27 + ' (rows 6, 7); nothing recorded. Fix the duplicate there first.';
+{
+  world27(ROWS27);
+  const gone = String(recordDecisionForRowV20_1_(0, { requestId: 'REQ-GONE', trainee: 'Syn Bob', skillId: 'SYN-A', skill: 'Synthetic SYN-A', decision: 'Approve sign-off' }));
+  ok(gone === 'Request REQ-GONE (Syn Bob / Synthetic SYN-A) NOT recorded: this request moved or changed while you were answering.' &&
+     dataRows(TAB.SKILL_SIGNOFF).length === 0,
+     'the single writer\'s moved refusal, in full: one period at the end (it ended "answering..")');
+  const w = race27({ model: 'none', run: WQ27, answers: BOB_A, rows: ROWS27, atLock: 2, atLockDo: () => { find27('REQ-BOB').r[1] = 'Syn Bobby'; } });
+  ok(w.sum.split('\n').indexOf('Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: this request moved or changed while you were answering.') >= 0 &&
+     w.sum.indexOf('answering..') < 0, 'and so in the guided session\'s summary line');
+}
+{ // the reviewer's X7: REQ-CAL is on Bob's row too, before the session starts
+  world27(ROWS27);
+  find27('REQ-BOB').r[c27('REQUEST ID')] = 'REQ-CAL';
+  const before = JSON.stringify(dataRows(Q27));
+  const u = fakeUi(['S', 'A', 'Synthetic: approval rationale written for Bob', 'A', 'Synthetic: approval rationale written for Cal']);
+  try { workMyQueueV20_1(); } finally { SpreadsheetApp.getUi = realGetUi; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(sum.indexOf('Syn Bob — Synthetic SYN-A SKIPPED: ' + DUP36('REQ-CAL')) >= 0 &&
+     sum.indexOf('Syn Cal — Synthetic SYN-A SKIPPED: ' + DUP36('REQ-CAL')) >= 0 && sum.indexOf('moved or changed') < 0 &&
+     JSON.stringify(dataRows(Q27)) === before && dataRows(TAB.SKILL_SIGNOFF).length === 0,
+     'X7 (reviewer): a REQUEST ID on two rows before the session: both items are skipped naming the duplicate and its rows, nothing is written (it said "moved or changed while you were answering")');
+}
+{ // the single writer: a RECORD tick on a row whose REQUEST ID is also on another row
+  const out = ticks35({ rows: ROWS27, prep: () => { draft35('REQ-BOB', LEADER(), 'Synthetic: A reason for Bob'); find27('REQ-CAL').r[c27('REQUEST ID')] = 'REQ-BOB'; } },
+    () => tick35(6));
+  ok(out.length === 1 && out[0] === DUP36('REQ-BOB') && dataRows(TAB.SKILL_SIGNOFF).length === 0 &&
+     S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && l.detail === 'REQ-BOB | ' + DUP36('REQ-BOB')),
+     'a RECORD tick on a row whose REQUEST ID is on two rows: the single writer names the duplicate, records nothing, logs it');
 }
 
 F.done();
