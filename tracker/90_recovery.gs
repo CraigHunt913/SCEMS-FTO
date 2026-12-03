@@ -523,7 +523,10 @@ function backfillCleanupPlanV20_1_() {
   // Now:
   //   - an item for the Medical Director (queueItemForMedicalDirectorV20_8_)
   //     is never closed here, whatever else is true; it is listed under
-  //     leftForMd;
+  //     leftForMd. (Phase 3b TR7: this predicate is wider than the items rule
+  //     K2 governs and the items CLOSE TRAINEE leaves open, which are the
+  //     clinical-disagreement items only; the cleanup keeps it on purpose, as
+  //     the more conservative reading.)
   //   - 'trainee released' needs positive evidence: the cleaned name has at
   //     least one 01 TRAINEE MASTER row and every one of them is inactive
   //     (closedTraineeNormsV20_8_); a name on no master row is never closed
@@ -627,8 +630,14 @@ function mdQueueTextNamesMdV20_8_(t) {
  *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
  *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
  *  ' ' + STATUS); the round 8b test checks that against the portal file.
- *  Such an item closes only on a Medical Director filing, never by a System
- *  cleanup. READ-ONLY. */
+ *  The backfill cleanup never closes such an item.
+ *  Phase 3b TR7 (scope): rule K2 (only the Medical Director on record closes
+ *  it) applies to the clinical-disagreement items among them
+ *  (clinicalDisagreementItemV20_8_), which are also the only ones CLOSE
+ *  TRAINEE leaves open. An item selected here only by OWNER, DECIDED BY or
+ *  STATUS (an NRT or one-key Advancement item) closes on the filing its own
+ *  key accepts; the cleanup's wider reading is deliberate and more
+ *  conservative. READ-ONLY. */
 function queueItemForMedicalDirectorV20_8_(r) {
   if (!r) return false;
   var item = mdQueueTextV20_8_(r[DQ_COL_V20_8.ITEM]);

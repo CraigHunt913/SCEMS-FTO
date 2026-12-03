@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 52f63450
+ * Build 0c18e94b
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -4970,9 +4970,16 @@ function decisionAlerts_(v, verifiedEmail) {
   // (rule K2, the release key's own test, mdOnRecordMismatchV20_8_: the
   // verified email when the filing has one, else FILED BY without one leading
   // "Dr"). It used to close on any filing whose chosen ROLE was Medical
-  // Director. Which items are the Medical Director's is
-  // queueItemForMedicalDirectorV20_8_, the rule the backfill cleanup and
-  // CLOSE TRAINEE use.
+  // Director.
+  // Phase 3b TR7 (scope, as built): K2 applies to clinical-disagreement items
+  // only. A filing of Item type 'Clinical disagreement' finds its item by
+  // 'Clinical' in ITEM (key 'Clinical'; clinicalDisagreementItemV20_8_, the
+  // items CLOSE TRAINEE leaves open), and each such item is also one
+  // queueItemForMedicalDirectorV20_8_ selects. Other items that predicate
+  // selects (an NRT or one-key Advancement item whose OWNER or DECIDED BY names
+  // the Medical Director) are not under K2: they close on the filing their own
+  // key accepts, below. The backfill cleanup keeps the wider predicate and
+  // leaves all of them open, which is more conservative.
   if (key === 'Clinical' && qRow > 0) {
     var qCells = S.getSheetByName(TAB.QUEUE).getRange(qRow, 1, 1, 9).getValues()[0];
     if (queueItemForMedicalDirectorV20_8_(qCells)) {
@@ -17102,7 +17109,10 @@ function backfillCleanupPlanV20_1_() {
   // Now:
   //   - an item for the Medical Director (queueItemForMedicalDirectorV20_8_)
   //     is never closed here, whatever else is true; it is listed under
-  //     leftForMd;
+  //     leftForMd. (Phase 3b TR7: this predicate is wider than the items rule
+  //     K2 governs and the items CLOSE TRAINEE leaves open, which are the
+  //     clinical-disagreement items only; the cleanup keeps it on purpose, as
+  //     the more conservative reading.)
   //   - 'trainee released' needs positive evidence: the cleaned name has at
   //     least one 01 TRAINEE MASTER row and every one of them is inactive
   //     (closedTraineeNormsV20_8_); a name on no master row is never closed
@@ -17206,8 +17216,14 @@ function mdQueueTextNamesMdV20_8_(t) {
  *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
  *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
  *  ' ' + STATUS); the round 8b test checks that against the portal file.
- *  Such an item closes only on a Medical Director filing, never by a System
- *  cleanup. READ-ONLY. */
+ *  The backfill cleanup never closes such an item.
+ *  Phase 3b TR7 (scope): rule K2 (only the Medical Director on record closes
+ *  it) applies to the clinical-disagreement items among them
+ *  (clinicalDisagreementItemV20_8_), which are also the only ones CLOSE
+ *  TRAINEE leaves open. An item selected here only by OWNER, DECIDED BY or
+ *  STATUS (an NRT or one-key Advancement item) closes on the filing its own
+ *  key accepts; the cleanup's wider reading is deliberate and more
+ *  conservative. READ-ONLY. */
 function queueItemForMedicalDirectorV20_8_(r) {
   if (!r) return false;
   var item = mdQueueTextV20_8_(r[DQ_COL_V20_8.ITEM]);
@@ -19170,4 +19186,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '52f63450';
+var SCEMS_BUILD = '0c18e94b';

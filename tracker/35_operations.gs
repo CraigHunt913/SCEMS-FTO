@@ -325,9 +325,16 @@ function decisionAlerts_(v, verifiedEmail) {
   // (rule K2, the release key's own test, mdOnRecordMismatchV20_8_: the
   // verified email when the filing has one, else FILED BY without one leading
   // "Dr"). It used to close on any filing whose chosen ROLE was Medical
-  // Director. Which items are the Medical Director's is
-  // queueItemForMedicalDirectorV20_8_, the rule the backfill cleanup and
-  // CLOSE TRAINEE use.
+  // Director.
+  // Phase 3b TR7 (scope, as built): K2 applies to clinical-disagreement items
+  // only. A filing of Item type 'Clinical disagreement' finds its item by
+  // 'Clinical' in ITEM (key 'Clinical'; clinicalDisagreementItemV20_8_, the
+  // items CLOSE TRAINEE leaves open), and each such item is also one
+  // queueItemForMedicalDirectorV20_8_ selects. Other items that predicate
+  // selects (an NRT or one-key Advancement item whose OWNER or DECIDED BY names
+  // the Medical Director) are not under K2: they close on the filing their own
+  // key accepts, below. The backfill cleanup keeps the wider predicate and
+  // leaves all of them open, which is more conservative.
   if (key === 'Clinical' && qRow > 0) {
     var qCells = S.getSheetByName(TAB.QUEUE).getRange(qRow, 1, 1, 9).getValues()[0];
     if (queueItemForMedicalDirectorV20_8_(qCells)) {

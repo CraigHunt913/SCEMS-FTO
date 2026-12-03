@@ -20,6 +20,8 @@
 //        other item (two-key Advancement reviews included) closes as on
 //        54f36cc; a left-open item is still closed by the Medical Director's
 //        own filing after the trainee is archived
+//   TR7  the comments say rule K2 governs clinical-disagreement items only (the
+//        backfill cleanup's wider predicate is kept and noted); pinned
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -410,5 +412,29 @@ c6 = close6('Syn Trainee Alpha');
 ok(qRow6(5)[5] === 'Closed : trainee released' && qRow6(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill request/.test(c6.out) &&
    !/left OPEN/.test(c6.out),
    'CLOSE TRAINEE closes it ("Closed : trainee released", System), so it no longer stays open for good');
+
+// ================================================================= //
+section('TR7  rule K2 governs clinical-disagreement items; the comments say so');
+// ================================================================= //
+{
+  const s35b = src5('35_operations.gs'), s90b = src5('90_recovery.gs');
+  const da = s35b.slice(s35b.indexOf('// ---------- clinical disagreement : the Medical Director decides'), s35b.indexOf("if (key === 'Clinical' && qRow > 0)"));
+  ok(/K2 applies to clinical-disagreement items\s*\/\/\s*only/.test(da) && !/the rule the backfill cleanup and\s*\/\/\s*CLOSE TRAINEE use/.test(da) &&
+     /The backfill cleanup keeps the wider predicate/.test(da),
+     'decisionAlerts_: K2 applies to clinical-disagreement items only; other items the predicate selects close on their own key');
+  const qd = s90b.slice(s90b.lastIndexOf('/**', s90b.indexOf('function queueItemForMedicalDirectorV20_8_(')), s90b.indexOf('function queueItemForMedicalDirectorV20_8_('));
+  ok(!/Such an item closes only on a Medical Director filing, never by a System\s+\*\s+cleanup/.test(qd) &&
+     /rule K2 \(only the Medical Director on record closes\s+\*\s+it\) applies to the clinical-disagreement items among them/.test(qd),
+     'queueItemForMedicalDirectorV20_8_ no longer says every item it selects closes only on a Medical Director filing');
+  ok(/this predicate is wider than the items rule\s*\/\/\s*K2 governs/.test(s90b), 'the backfill cleanup notes that its wider predicate is deliberate');
+}
+// Pins (behaviour unchanged by TR7): which filings close which item.
+closeWorld6([Q6('NRT outcome : extend / reassign / release', 'Medical Director'), Q6('Clinical disagreement : Medical Director review', 'Medical Director')]);
+ok(queueItemForMedicalDirectorV20_8_(qRow6(5)) && !clinicalDisagreementItemV20_8_(qRow6(5)) && clinicalDisagreementItemV20_8_(qRow6(6)),
+   'pin: an NRT item owned by the Medical Director is selected by the wide predicate but is not a clinical-disagreement item');
+file6('Syn Somebody Else', 'Division Chief of Training', 'NRT outcome', 'Extend');
+file6('Syn Somebody Else', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
+ok(qRow6(5)[5] === 'Extend' && qRow6(6)[5] === '',
+   'pin: the NRT item closes on its own key\'s filing; the clinical-disagreement item stays open for a filer not on record (K2)');
 
 F.done();
