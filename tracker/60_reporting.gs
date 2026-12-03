@@ -140,18 +140,43 @@ function traineeStatusCards(e) {
   var skipped = [];
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_. r.name is the
   // cleaned master name; the view row holds the raw text.
+  // v20.8 round 8b (rule K1): a card goes to the one active master row of its
+  // name. Two or more ACTIVE rows with one name are two people (or a mistake):
+  // no card for that name - a card must never carry another person's record -
+  // and the Training Division is told why. activeRowByNorm is the sheet row of
+  // the active row, so a re-enrolled trainee's card is built from the 09
+  // TRAINEE VIEW row on that row (the view mirrors 06, which mirrors 01, row
+  // for row), not from the old enrolment's row.
+  var activeRowsByNorm = {}, activeRowByNorm = {}, dupNorms = {}, dupNotes = [];
   activeTraineesV20_1_().forEach(function (r) {
     if (String(r.name).indexOf('EXAMPLE') === 0) return;
-    if (r.email) emailByTrainee[r.norm] = r.email;
-    else skipped.push(r.name);
+    (activeRowsByNorm[r.norm] = activeRowsByNorm[r.norm] || []).push(r);
+  });
+  Object.keys(activeRowsByNorm).forEach(function (norm) {
+    var rs = activeRowsByNorm[norm];
+    if (rs.length > 1) {
+      dupNorms[norm] = true;
+      dupNotes.push(rs[0].name + ' : ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ' (' + rs.length + ' active rows on ' +
+        TAB.MASTER + ': ' + rs.map(function (x) { return x.row; }).join(', ') + ')');
+      return;
+    }
+    activeRowByNorm[norm] = rs[0].row;
+    if (rs[0].email) emailByTrainee[norm] = rs[0].email;
+    else skipped.push(rs[0].name);
   });
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
-  var sentN = 0, unsent = [];
-  view.forEach(function (r) {
+  var viewCount = {};
+  view.forEach(function (r) { var n = normalizeNameV20_1_(r[0]); if (n) viewCount[n] = (viewCount[n] || 0) + 1; });
+  var sentN = 0, unsent = [], carded = {}, noViewRow = [];
+  view.forEach(function (r, vi) {
     // v20.8 round 8b (G5): a name that cleans to '' matches no row (blank, spaces, invisible characters).
     var vNorm = normalizeNameV20_1_(r[0]);
-    var email = vNorm ? emailByTrainee[vNorm] : '';
+    var email = vNorm && !dupNorms[vNorm] ? emailByTrainee[vNorm] : '';
     if (!r[0] || !email || String(r[0]).indexOf('EXAMPLE') === 0) return;
+    // round 8b (K1): with more than one view row of the name, only the one on the active master row.
+    if (viewCount[vNorm] > 1 && 5 + vi !== activeRowByNorm[vNorm]) return;
+    if (carded[vNorm]) return;
+    carded[vNorm] = true;
     if (!mailBudgetOkV20_2_('Trainee status cards', sentN + 1)) { unsent.push(String(r[0])); return; }
     var due = r[10] instanceof Date ? Utilities.formatDate(r[10], 'America/New_York', 'yyyy-MM-dd') : 'none scheduled';
     var body =
@@ -175,6 +200,20 @@ function traineeStatusCards(e) {
       'Trainee Cards : ' + skipped.length + ' Trainee(s) Have No Email on File',
       'These Active trainees received no status card because TRAINEE EMAIL on 01 TRAINEE MASTER is blank:\n\n' +
       skipped.join('\n') + '\n\nAdd their email addresses so they get their Monday card.');
+  }
+  // round 8b (K1): a name whose 09 TRAINEE VIEW rows could not be told apart gets no card either.
+  Object.keys(emailByTrainee).forEach(function (norm) {
+    if (viewCount[norm] > 1 && !carded[norm]) {
+      noViewRow.push(activeRowsByNorm[norm][0].name + ' : ' + viewCount[norm] + ' rows on 09 TRAINEE VIEW have this ' +
+        'name and none is on the active ' + TAB.MASTER + ' row (' + activeRowByNorm[norm] + ')');
+    }
+  });
+  if (dupNotes.length || noViewRow.length) {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'Trainee Cards : ' + (dupNotes.length + noViewRow.length) + ' Trainee(s) Not Sent a Card : TRAINING DIVISION COPY',
+      'These names received no status card, because it could carry the wrong record (another person\'s, or an old enrolment\'s):\n\n' +
+      dupNotes.concat(noViewRow).join('\n') +
+      '\n\nCorrect 01 TRAINEE MASTER (one active row per trainee) so they get their Monday card.');
   }
 }
 
@@ -1535,22 +1574,41 @@ var URGENT_MARKED_CLOSED_NOTE_V20_8 = 'Marked closed, but no resolution is recor
 var URGENT_CLOSED_STARTS_V20_8 = ['closed', 'resolved', 'complete', 'completed', 'done', 'case closed', 'no action'];
 /** Negations, matched as WHOLE words; any word ending in n't (straight or
  *  curly apostrophe) is one too. 'cannot', 'noted', 'notified' and 'opening'
- *  are not negations. A hyphenated word is also read part by part, so
- *  'Closed (re-opened)' and 'Closed (re-open)' get no note. */
+ *  are not negations. A hyphen separates words (below), so 'Closed
+ *  (re-opened)' and 'Closed (re-open)' get no note. */
 var URGENT_NEGATIONS_V20_8 = ['not', 'never', 'open', 'opened', 'reopen', 'reopened', 're-opened', 'pending'];
 
-/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.) */
+/** v20.8 round 8b (lead, "Rule U note, what a word is"; tracker and portal
+ *  identical). A WORD is a maximal run of letters (\p{L}), digits (\p{N})
+ *  and apostrophes (' or U+2019). Every other character - space, hyphen,
+ *  underscore, slash, brackets, punctuation - separates words, so
+ *  "closed don't-know" holds the word don't and 'Resolved_pending' the word
+ *  pending, while "closed'not" is one word. The patterns are built at call
+ *  time: a runtime whose parser has no Unicode property escapes gets the
+ *  explicit letter ranges instead of a syntax error. */
+function urgentWordPatternsV20_8_() {
+  try {
+    return { words: new RegExp('[\\p{L}\\p{N}\'\\u2019]+', 'gu'), alnumFirst: new RegExp('^[\\p{L}\\p{N}]', 'u') };
+  } catch (e) {
+    var L = '0-9A-Za-z\\u00AA\\u00B5\\u00BA\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0370-\\u03FF' +
+            '\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF';
+    return { words: new RegExp('[' + L + '\'\\u2019]+', 'g'), alnumFirst: new RegExp('^[' + L + ']') };
+  }
+}
+
+/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.)
+ *  It BEGINS WITH a listed word (a test on the normalised string: the listed
+ *  word is not followed by a letter or digit) and none of its words is a
+ *  negation. */
 function urgentStatusReadsClosedV20_8_(status) {
   var s = normaliseUrgentTextV20_8_(status).toLowerCase().replace(/\s+/g, ' ');
+  var p = urgentWordPatternsV20_8_();
   var begins = URGENT_CLOSED_STARTS_V20_8.some(function (w) {
-    return s.indexOf(w) === 0 && !/[a-z0-9]/.test(s.charAt(w.length));
+    return s.indexOf(w) === 0 && !p.alnumFirst.test(s.slice(w.length));
   });
   if (!begins) return false;
-  return !s.split(/[^a-z0-9'\u2019-]+/).some(function (word) {
-    var w = word.replace(/^['\u2019-]+|['\u2019-]+$/g, '');
-    if (!w) return false;
-    if (/n['\u2019]t$/.test(w)) return true;
-    return [w].concat(w.split('-')).some(function (part) { return URGENT_NEGATIONS_V20_8.indexOf(part) >= 0; });
+  return !(s.match(p.words) || []).some(function (word) {
+    return /n['\u2019]t$/.test(word) || URGENT_NEGATIONS_V20_8.indexOf(word) >= 0;
   });
 }
 

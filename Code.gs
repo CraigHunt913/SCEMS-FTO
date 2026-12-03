@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 3e9a7f69
+ * Build e16f5f8e
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1197,6 +1197,8 @@ function skillReadinessNowV20_2_(trainee, skillId) {
   var cT = t.col['TRAINEE'], cS = t.col['SKILL ID'], cR = t.col['READINESS'];
   if (cT === undefined || cS === undefined || cR === undefined) return '';
   var tn = normalizeNameV20_1_(trainee);
+  // v20.8 round 8b (G5): a name that cleans to '' is no name; it matched a matrix row whose TRAINEE is blank.
+  if (!tn) return '';
   var sid = String(skillId || '').trim();
   for (var i = 0; i < t.rows.length; i++) {
     if (normalizeNameV20_1_(t.rows[i][cT]) !== tn) continue;
@@ -1335,6 +1337,8 @@ function flagHasOwnershipV20_2_(sh, trainee, flagType) {
   if (!log) return false;
   var rows = sh.getRange(log.firstEntry, 1, log.lastEntry - log.firstEntry + 1, 6).getDisplayValues();
   var tn = normalizeNameV20_1_(trainee);
+  // v20.8 round 8b (G5): a name that cleans to '' owns nothing; it matched a log row whose TRAINEE is blank.
+  if (!tn) return false;
   var ft = String(flagType || '').trim().toUpperCase();
   for (var i = 0; i < rows.length; i++) {
     if (normalizeNameV20_1_(rows[i][1]) !== tn) continue;
@@ -2093,6 +2097,21 @@ function resolveTraineeV20_1_(name) {
         return { ok: false, record: null, personId: hits[0].personId, ambiguous: [],
                  reason: 'not on 01 TRAINEE MASTER (closed or archived?)' };
       }
+      // v20.8 round 8b (rule K1): with more than one master row of the name, the
+      // single active row (it took the first row, which could be the cleared one).
+      // Two or more active rows: ambiguous (fail closed). No active row: the first
+      // row, as before; it is closed, and every caller refuses a closed trainee.
+      if (masterHit.length > 1) {
+        var regPick = singleActiveMasterRowV20_8_(masterHit);
+        if (regPick.record) return { ok: true, record: regPick.record, personId: hits[0].personId, ambiguous: [], reason: '' };
+        if (regPick.active > 1 || regPick.inDoubt.length) {
+          return { ok: false, record: null, personId: hits[0].personId,
+                   ambiguous: masterHit.map(function (x) { return 'master row ' + x.row; }),
+                   reason: regPick.inDoubt.length ? hiddenStatusReasonV20_8_(regPick.inDoubt)
+                     : 'ambiguous: ' + regPick.active + ' active master rows share this name (' +
+                       DUPLICATE_TRAINEE_PHRASE_V20_8 + ')' };
+        }
+      }
       return { ok: true, record: masterHit[0], personId: hits[0].personId, ambiguous: [], reason: '' };
     }
     if (hits.length > 1) {
@@ -2103,10 +2122,54 @@ function resolveTraineeV20_1_(name) {
   var m = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
   if (m.length === 1) return { ok: true, record: m[0], personId: '', ambiguous: [], reason: '' };
   if (m.length > 1) {
+    // v20.8 round 8b (rule K1): a cleared row beside one active row is that
+    // trainee (re-enrolment), not 'ambiguous'. Not exactly one active: ambiguous.
+    var pick = singleActiveMasterRowV20_8_(m);
+    if (pick.record) return { ok: true, record: pick.record, personId: '', ambiguous: [], reason: '' };
     return { ok: false, record: null, personId: '', ambiguous: m.map(function (x) { return 'master row ' + x.row; }),
-             reason: 'ambiguous: ' + m.length + ' master rows share this name' };
+             reason: pick.inDoubt.length ? hiddenStatusReasonV20_8_(pick.inDoubt)
+               : 'ambiguous: ' + m.length + ' master rows share this name' };
   }
   return { ok: false, record: null, personId: '', ambiguous: [], reason: 'not found' };
+}
+
+/** v20.8 round 8b (rule K1). Which of one name's 01 TRAINEE MASTER rows (as
+ *  masterTraineeRowsV20_1_ reads them) is the trainee: one row is; of more
+ *  than one, the single row that is active by the one active-trainee
+ *  definition (`closed` false, as closedTraineeNormsV20_8_ and
+ *  traineeRecordV19_ read it). { record: that row, or null when not exactly
+ *  one is active; active: how many rows are active; inDoubt: the rows whose
+ *  status hides an inactive word (statusHidesInactiveV20_8_) }.
+ *  Round 8b cleanup (T8b): with more than one row, a row in doubt is never
+ *  picked: the name is unresolved (fail closed), as it was before K1 came to
+ *  this function. A 'Clo'+U+200B+'sed' row beside an old 'Closed / Released'
+ *  row would otherwise be the one active row, and could be advanced, given
+ *  evidence or archived. One row on its own is unchanged. */
+function singleActiveMasterRowV20_8_(rows) {
+  if (rows.length === 1) return { record: rows[0], active: rows[0].closed ? 0 : 1, inDoubt: [] };
+  var act = rows.filter(function (r) { return !r.closed; });
+  var doubt = rows.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
+  return { record: act.length === 1 && !doubt.length ? act[0] : null, active: act.length, inDoubt: doubt };
+}
+
+/** Round 8b cleanup (T8b). True when a PROGRAM STATUS reads active as the
+ *  cell reads (INACTIVE_STATUS_RE_V20_8 on the raw text, the one definition)
+ *  but inactive once the invisible characters U+200B-U+200D, U+2060, U+FEFF,
+ *  U+00C2 and U+00AD are removed and U+00A0 is read as a space: 'Clo' +
+ *  U+200B + 'sed'. It does not change the definition; resolveTraineeV20_1_
+ *  uses it only to refuse to choose. */
+function statusHidesInactiveV20_8_(status) {
+  var raw = String(status == null ? '' : status);
+  if (INACTIVE_STATUS_RE_V20_8.test(raw)) return false;
+  return INACTIVE_STATUS_RE_V20_8.test(raw.replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' '));
+}
+
+/** The refusal reason for rows whose status hides an inactive word. */
+function hiddenStatusReasonV20_8_(rows) {
+  return 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
+    rows.map(function (x) { return x.row; }).join(', ') + ' holds an invisible character inside a word that ' +
+    'reads closed or cleared, so it cannot be told whether that row is active. Retype that cell, then try again.';
 }
 
 /** Resolves an FTO by display name against the roster. */
@@ -2318,8 +2381,10 @@ function identityIssuesV20_1_() {
 
   var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (q.ok) {
-    var closedNorms = {};
-    trainees.forEach(function (t) { if (t.closed) closedNorms[t.norm] = t.name; });
+    // v20.8 round 8b (G2): a name is closed only when EVERY master row with it is
+    // inactive (closedTraineeNormsV20_8_); a re-enrolled trainee is not.
+    var allClosed = closedTraineeNormsV20_8_(), closedNorms = {};
+    trainees.forEach(function (t) { if (allClosed[t.norm]) closedNorms[t.norm] = t.name; });
     q.rows.forEach(function (r, k) {
       var tn = normalizeNameV20_1_(r[q.col['TRAINEE']]);
       var st = String(r[q.col['RECORD STATUS']] || '').trim();
@@ -6231,17 +6296,22 @@ function dailyChecks(e) {
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
+  // v20.8 round 8b (G5): keyed by the cleaned name (normalizeNameV20_1_) on both
+  // sides, and a name that cleans to '' is no name. They were keyed by the raw
+  // cell, so a trailing no-break space split one person's rows.
   master.forEach(function (r) {
-    if (!r[0]) return;
-    if ((r[0] in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
-    ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6];
+    var mNorm = normalizeNameV20_1_(r[0]);
+    if (!mNorm) return;
+    if ((mNorm in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
+    ftoByTrainee[mNorm] = r[4]; phaseByTrainee[mNorm] = r[6];
   });
 
   var overdue = [];
   engineRows_().forEach(function (r) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
-      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' + (ftoByTrainee[r[0]] || 'unassigned') + ')');
+      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' +
+        (ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
@@ -6254,15 +6324,22 @@ function dailyChecks(e) {
   var last = ev.getLastRow();
   if (last >= 6) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
-    var byTrainee = {};
-    data.forEach(function (r) { if (r[2]) { (byTrainee[r[2]] = byTrainee[r[2]] || []).push(r); } });
+    // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
+    // '' are nobody's, so two nameless evaluations are never one trainee's pair.
+    var byTrainee = {}, shownAs = {};
+    data.forEach(function (r) {
+      var eNorm = normalizeNameV20_1_(r[2]);
+      if (!eNorm) return;
+      if (!(eNorm in shownAs)) shownAs[eNorm] = cleanNameV20_1_(r[2]);
+      (byTrainee[eNorm] = byTrainee[eNorm] || []).push(r);
+    });
     var flags = [];
     Object.keys(byTrainee).forEach(function (t) {
       var rows = byTrainee[t];
       if (rows.length < 2) return;
       var a = rows[rows.length - 2], b = rows[rows.length - 1];
       DOMAIN_NAMES.forEach(function (d, i) {
-        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(t + ' : ' + d + ' below standard on the last two evaluations');
+        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(shownAs[t] + ' : ' + d + ' below standard on the last two evaluations');
       });
     });
     if (flags.length) {
@@ -6341,7 +6418,7 @@ function dailyChecks(e) {
       var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
-      var phaseNow = phaseByTrainee[trainee];
+      var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map
       if (phaseNow && phaseThen && phaseNow === phaseThen) {
         stuck.push(trainee + ' : approved ' + Utilities.formatDate(ts, 'America/New_York', 'MM/dd') +
           ' : still shows ' + phaseNow + ' on 01 TRAINEE MASTER');
@@ -8291,11 +8368,19 @@ function onSheetEdit(e) {
 
 /** v20.8 (round 8b, acceptance check 9). The 90 PERSON REGISTRY PERSON ID of
  *  the acting account, or '' when it cannot be named without guessing:
- *  exactly one ACTIVE registry row (a blank ACTIVE cell is Y; only N is
- *  inactive, as loadRegistryV20_1_ reads it) has this EMAIL (trimmed, any
- *  case), and that row has a PERSON ID. No registry, no such row, more than
- *  one (one address on a LEADER row and an FTO row), or a blank PERSON ID:
- *  ''. READ-ONLY. */
+ *  exactly one ACTIVE registry row has this EMAIL (trimmed, any case), and
+ *  that row has a PERSON ID. ACTIVE is the identity rule loadRegistryV20_1_
+ *  applies (the registry's active test, which grants roles): a row is
+ *  inactive when its ACTIVE cell is N or No in any case, read after the
+ *  invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
+ *  removed, U+00A0 is read as a space and the text is trimmed; a blank cell,
+ *  or no ACTIVE column, is Y. (Round 8b cleanup T8a: it read only 'N' as
+ *  inactive, so a row marked 'No' still counted here.) The K2 Medical
+ *  Director reading (blank / y / yes) is a different, stricter rule and is
+ *  not this one. No registry, no such row, more than one (one address on a
+ *  LEADER row and an FTO row, even with the same PERSON ID), or a blank
+ *  PERSON ID: ''. The shared table of cases is PERSONID_TABLE in
+ *  test/tracker-cleanup-round8b.test.js. READ-ONLY. */
 function registryPersonIdForEmailV20_8_(email) {
   var e = String(email || '').trim().toLowerCase();
   if (!e) return '';
@@ -8304,7 +8389,8 @@ function registryPersonIdForEmailV20_8_(email) {
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
     return t.col['ACTIVE'] === undefined ||
-      String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']]).trim().toUpperCase() !== 'N';
+      !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']])
+        .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
   });
   return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
 }
@@ -8561,11 +8647,9 @@ function previewStrandedDecisionsV20_1() {
   var deny8 = editorOnlyV20_8_('previewStrandedDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   var idx = signoffIndexV20_1_();
   var L = ['STRANDED DECISION MIGRATION PREVIEW — READ ONLY. Nothing was written.', ''];
   var n = 0;
@@ -8614,11 +8698,9 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   var includeClosed = includeClosedToken === 'INCLUDE CLOSED';
   ensureQueueRequestIdsV20_1_();
   var t = queueTableV20_1_();
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   var done = [], skipped = [];
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
@@ -8977,11 +9059,9 @@ function workMyQueueV20_1() {
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
   var items = [], drafts = [];
   t.rows.forEach(function (r, i) {
@@ -9376,18 +9456,43 @@ function traineeStatusCards(e) {
   var skipped = [];
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_. r.name is the
   // cleaned master name; the view row holds the raw text.
+  // v20.8 round 8b (rule K1): a card goes to the one active master row of its
+  // name. Two or more ACTIVE rows with one name are two people (or a mistake):
+  // no card for that name - a card must never carry another person's record -
+  // and the Training Division is told why. activeRowByNorm is the sheet row of
+  // the active row, so a re-enrolled trainee's card is built from the 09
+  // TRAINEE VIEW row on that row (the view mirrors 06, which mirrors 01, row
+  // for row), not from the old enrolment's row.
+  var activeRowsByNorm = {}, activeRowByNorm = {}, dupNorms = {}, dupNotes = [];
   activeTraineesV20_1_().forEach(function (r) {
     if (String(r.name).indexOf('EXAMPLE') === 0) return;
-    if (r.email) emailByTrainee[r.norm] = r.email;
-    else skipped.push(r.name);
+    (activeRowsByNorm[r.norm] = activeRowsByNorm[r.norm] || []).push(r);
+  });
+  Object.keys(activeRowsByNorm).forEach(function (norm) {
+    var rs = activeRowsByNorm[norm];
+    if (rs.length > 1) {
+      dupNorms[norm] = true;
+      dupNotes.push(rs[0].name + ' : ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ' (' + rs.length + ' active rows on ' +
+        TAB.MASTER + ': ' + rs.map(function (x) { return x.row; }).join(', ') + ')');
+      return;
+    }
+    activeRowByNorm[norm] = rs[0].row;
+    if (rs[0].email) emailByTrainee[norm] = rs[0].email;
+    else skipped.push(rs[0].name);
   });
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
-  var sentN = 0, unsent = [];
-  view.forEach(function (r) {
+  var viewCount = {};
+  view.forEach(function (r) { var n = normalizeNameV20_1_(r[0]); if (n) viewCount[n] = (viewCount[n] || 0) + 1; });
+  var sentN = 0, unsent = [], carded = {}, noViewRow = [];
+  view.forEach(function (r, vi) {
     // v20.8 round 8b (G5): a name that cleans to '' matches no row (blank, spaces, invisible characters).
     var vNorm = normalizeNameV20_1_(r[0]);
-    var email = vNorm ? emailByTrainee[vNorm] : '';
+    var email = vNorm && !dupNorms[vNorm] ? emailByTrainee[vNorm] : '';
     if (!r[0] || !email || String(r[0]).indexOf('EXAMPLE') === 0) return;
+    // round 8b (K1): with more than one view row of the name, only the one on the active master row.
+    if (viewCount[vNorm] > 1 && 5 + vi !== activeRowByNorm[vNorm]) return;
+    if (carded[vNorm]) return;
+    carded[vNorm] = true;
     if (!mailBudgetOkV20_2_('Trainee status cards', sentN + 1)) { unsent.push(String(r[0])); return; }
     var due = r[10] instanceof Date ? Utilities.formatDate(r[10], 'America/New_York', 'yyyy-MM-dd') : 'none scheduled';
     var body =
@@ -9411,6 +9516,20 @@ function traineeStatusCards(e) {
       'Trainee Cards : ' + skipped.length + ' Trainee(s) Have No Email on File',
       'These Active trainees received no status card because TRAINEE EMAIL on 01 TRAINEE MASTER is blank:\n\n' +
       skipped.join('\n') + '\n\nAdd their email addresses so they get their Monday card.');
+  }
+  // round 8b (K1): a name whose 09 TRAINEE VIEW rows could not be told apart gets no card either.
+  Object.keys(emailByTrainee).forEach(function (norm) {
+    if (viewCount[norm] > 1 && !carded[norm]) {
+      noViewRow.push(activeRowsByNorm[norm][0].name + ' : ' + viewCount[norm] + ' rows on 09 TRAINEE VIEW have this ' +
+        'name and none is on the active ' + TAB.MASTER + ' row (' + activeRowByNorm[norm] + ')');
+    }
+  });
+  if (dupNotes.length || noViewRow.length) {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'Trainee Cards : ' + (dupNotes.length + noViewRow.length) + ' Trainee(s) Not Sent a Card : TRAINING DIVISION COPY',
+      'These names received no status card, because it could carry the wrong record (another person\'s, or an old enrolment\'s):\n\n' +
+      dupNotes.concat(noViewRow).join('\n') +
+      '\n\nCorrect 01 TRAINEE MASTER (one active row per trainee) so they get their Monday card.');
   }
 }
 
@@ -10771,22 +10890,41 @@ var URGENT_MARKED_CLOSED_NOTE_V20_8 = 'Marked closed, but no resolution is recor
 var URGENT_CLOSED_STARTS_V20_8 = ['closed', 'resolved', 'complete', 'completed', 'done', 'case closed', 'no action'];
 /** Negations, matched as WHOLE words; any word ending in n't (straight or
  *  curly apostrophe) is one too. 'cannot', 'noted', 'notified' and 'opening'
- *  are not negations. A hyphenated word is also read part by part, so
- *  'Closed (re-opened)' and 'Closed (re-open)' get no note. */
+ *  are not negations. A hyphen separates words (below), so 'Closed
+ *  (re-opened)' and 'Closed (re-open)' get no note. */
 var URGENT_NEGATIONS_V20_8 = ['not', 'never', 'open', 'opened', 'reopen', 'reopened', 're-opened', 'pending'];
 
-/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.) */
+/** v20.8 round 8b (lead, "Rule U note, what a word is"; tracker and portal
+ *  identical). A WORD is a maximal run of letters (\p{L}), digits (\p{N})
+ *  and apostrophes (' or U+2019). Every other character - space, hyphen,
+ *  underscore, slash, brackets, punctuation - separates words, so
+ *  "closed don't-know" holds the word don't and 'Resolved_pending' the word
+ *  pending, while "closed'not" is one word. The patterns are built at call
+ *  time: a runtime whose parser has no Unicode property escapes gets the
+ *  explicit letter ranges instead of a syntax error. */
+function urgentWordPatternsV20_8_() {
+  try {
+    return { words: new RegExp('[\\p{L}\\p{N}\'\\u2019]+', 'gu'), alnumFirst: new RegExp('^[\\p{L}\\p{N}]', 'u') };
+  } catch (e) {
+    var L = '0-9A-Za-z\\u00AA\\u00B5\\u00BA\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0370-\\u03FF' +
+            '\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF';
+    return { words: new RegExp('[' + L + '\'\\u2019]+', 'g'), alnumFirst: new RegExp('^[' + L + ']') };
+  }
+}
+
+/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.)
+ *  It BEGINS WITH a listed word (a test on the normalised string: the listed
+ *  word is not followed by a letter or digit) and none of its words is a
+ *  negation. */
 function urgentStatusReadsClosedV20_8_(status) {
   var s = normaliseUrgentTextV20_8_(status).toLowerCase().replace(/\s+/g, ' ');
+  var p = urgentWordPatternsV20_8_();
   var begins = URGENT_CLOSED_STARTS_V20_8.some(function (w) {
-    return s.indexOf(w) === 0 && !/[a-z0-9]/.test(s.charAt(w.length));
+    return s.indexOf(w) === 0 && !p.alnumFirst.test(s.slice(w.length));
   });
   if (!begins) return false;
-  return !s.split(/[^a-z0-9'\u2019-]+/).some(function (word) {
-    var w = word.replace(/^['\u2019-]+|['\u2019-]+$/g, '');
-    if (!w) return false;
-    if (/n['\u2019]t$/.test(w)) return true;
-    return [w].concat(w.split('-')).some(function (part) { return URGENT_NEGATIONS_V20_8.indexOf(part) >= 0; });
+  return !(s.match(p.words) || []).some(function (word) {
+    return /n['\u2019]t$/.test(word) || URGENT_NEGATIONS_V20_8.indexOf(word) >= 0;
   });
 }
 
@@ -11366,8 +11504,10 @@ function repairCancelledQueueRowsV20_2() {
   var openKeys = {};
   t.rows.forEach(function (r) {
     if (String(r[t.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
-    openKeys[normalizeNameV20_1_(cleanNameV20_1_(r[t.col['TRAINEE']])) + '||' +
-             String(r[t.col['SKILL ID']] || '').trim()] = true;
+    // v20.8 round 8b (G5): a blank-named OPEN row owns nothing (a name that cleans to '' is no name).
+    var openNorm = normalizeNameV20_1_(r[t.col['TRAINEE']]);
+    if (!openNorm) return;
+    openKeys[openNorm + '||' + String(r[t.col['SKILL ID']] || '').trim()] = true;
   });
 
   var reopened = [], leftAlone = [], scanned = 0;
@@ -14132,9 +14272,12 @@ function explainFlagsV20_1() {
       lit++;
       var norm = normalizeNameV20_1_(name);
       L.push('■ ' + name + ' — ' + heads[c] + '   (matrix cell ' + String.fromCharCode(66 + c) + (5 + i) + ')');
-      var rec = master[norm];
+      // v20.8 round 8b (G5): a name that cleans to '' (only invisible characters) is no name. The FLAG
+      // is still listed; no tab 01, engine or 02 row is joined to it (it took every blank-TRAINEE 02 row).
+      if (!norm) L.push('   the TRAINEE cell holds no visible name, so no record is joined to this flag');
+      var rec = norm ? master[norm] : null;
       if (rec) L.push('   tab 01 says: phase [' + (rec.phase || '') + '], level [' + (rec.level || '') + '], FTO [' + (rec.fto || '') + ']');
-      var er = engRows[norm];
+      var er = norm ? engRows[norm] : null;
       if (er) {
         L.push('   engine row: evals ' + (er[6] || 0) + ' | days since last ' + (er[8] === '' ? '-' : er[8]) +
                ' | day in phase ' + (er[20] || 0) + ' | engine phase/status [' + String(er[4] || '') + '] [' + String(er[17] || '') + ']');
@@ -14142,7 +14285,8 @@ function explainFlagsV20_1() {
       if (ev.ok) {
         var mine = [];
         ev.rows.forEach(function (r2, k2) {
-          if (normalizeNameV20_1_(String(r2[2] || '')) !== norm) return;
+          var n2 = normalizeNameV20_1_(String(r2[2] || ''));
+          if (!n2 || n2 !== norm) return;             // G5: a 02 row whose name cleans to '' is skipped
           var bits = [];
           ev.headers.forEach(function (h, hi) {
             var hv = String(r2[hi] == null ? '' : r2[hi]).trim();
@@ -15857,11 +16001,11 @@ function backfillCleanupPlanV20_1_() {
   // ---- tab 12 : duplicate open items, closed-trainee items, test items
   var q = ss().getSheetByName(TAB.QUEUE);
   if (q && q.getLastRow() >= 5) {
-    var closed = {}, onMaster = {};
-    masterTraineeRowsV20_1_().forEach(function (mm) {
-      onMaster[mm.norm] = true;
-      if (mm.closed) closed[mm.norm] = true;
-    });
+    // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
+    // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
+    // items were planned, and on apply written, as 'Closed : trainee released'.
+    var closed = closedTraineeNormsV20_8_(), onMaster = {};
+    masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
     var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), 6).getValues();
     var earliest = {};
     qv.forEach(function (r, i) {
@@ -17730,4 +17874,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '3e9a7f69';
+var SCEMS_BUILD = 'e16f5f8e';

@@ -525,11 +525,19 @@ function onSheetEdit(e) {
 
 /** v20.8 (round 8b, acceptance check 9). The 90 PERSON REGISTRY PERSON ID of
  *  the acting account, or '' when it cannot be named without guessing:
- *  exactly one ACTIVE registry row (a blank ACTIVE cell is Y; only N is
- *  inactive, as loadRegistryV20_1_ reads it) has this EMAIL (trimmed, any
- *  case), and that row has a PERSON ID. No registry, no such row, more than
- *  one (one address on a LEADER row and an FTO row), or a blank PERSON ID:
- *  ''. READ-ONLY. */
+ *  exactly one ACTIVE registry row has this EMAIL (trimmed, any case), and
+ *  that row has a PERSON ID. ACTIVE is the identity rule loadRegistryV20_1_
+ *  applies (the registry's active test, which grants roles): a row is
+ *  inactive when its ACTIVE cell is N or No in any case, read after the
+ *  invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
+ *  removed, U+00A0 is read as a space and the text is trimmed; a blank cell,
+ *  or no ACTIVE column, is Y. (Round 8b cleanup T8a: it read only 'N' as
+ *  inactive, so a row marked 'No' still counted here.) The K2 Medical
+ *  Director reading (blank / y / yes) is a different, stricter rule and is
+ *  not this one. No registry, no such row, more than one (one address on a
+ *  LEADER row and an FTO row, even with the same PERSON ID), or a blank
+ *  PERSON ID: ''. The shared table of cases is PERSONID_TABLE in
+ *  test/tracker-cleanup-round8b.test.js. READ-ONLY. */
 function registryPersonIdForEmailV20_8_(email) {
   var e = String(email || '').trim().toLowerCase();
   if (!e) return '';
@@ -538,7 +546,8 @@ function registryPersonIdForEmailV20_8_(email) {
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
     return t.col['ACTIVE'] === undefined ||
-      String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']]).trim().toUpperCase() !== 'N';
+      !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']])
+        .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
   });
   return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
 }
@@ -795,11 +804,9 @@ function previewStrandedDecisionsV20_1() {
   var deny8 = editorOnlyV20_8_('previewStrandedDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   var idx = signoffIndexV20_1_();
   var L = ['STRANDED DECISION MIGRATION PREVIEW — READ ONLY. Nothing was written.', ''];
   var n = 0;
@@ -848,11 +855,9 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   var includeClosed = includeClosedToken === 'INCLUDE CLOSED';
   ensureQueueRequestIdsV20_1_();
   var t = queueTableV20_1_();
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
   var done = [], skipped = [];
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
@@ -1211,11 +1216,9 @@ function workMyQueueV20_1() {
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
   var items = [], drafts = [];
   t.rows.forEach(function (r, i) {

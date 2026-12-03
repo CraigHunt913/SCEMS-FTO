@@ -501,11 +501,11 @@ function backfillCleanupPlanV20_1_() {
   // ---- tab 12 : duplicate open items, closed-trainee items, test items
   var q = ss().getSheetByName(TAB.QUEUE);
   if (q && q.getLastRow() >= 5) {
-    var closed = {}, onMaster = {};
-    masterTraineeRowsV20_1_().forEach(function (mm) {
-      onMaster[mm.norm] = true;
-      if (mm.closed) closed[mm.norm] = true;
-    });
+    // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
+    // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
+    // items were planned, and on apply written, as 'Closed : trainee released'.
+    var closed = closedTraineeNormsV20_8_(), onMaster = {};
+    masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
     var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), 6).getValues();
     var earliest = {};
     qv.forEach(function (r, i) {

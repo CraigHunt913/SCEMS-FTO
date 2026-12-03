@@ -2235,17 +2235,22 @@ function dailyChecks(e) {
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
+  // v20.8 round 8b (G5): keyed by the cleaned name (normalizeNameV20_1_) on both
+  // sides, and a name that cleans to '' is no name. They were keyed by the raw
+  // cell, so a trailing no-break space split one person's rows.
   master.forEach(function (r) {
-    if (!r[0]) return;
-    if ((r[0] in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
-    ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6];
+    var mNorm = normalizeNameV20_1_(r[0]);
+    if (!mNorm) return;
+    if ((mNorm in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
+    ftoByTrainee[mNorm] = r[4]; phaseByTrainee[mNorm] = r[6];
   });
 
   var overdue = [];
   engineRows_().forEach(function (r) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
-      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' + (ftoByTrainee[r[0]] || 'unassigned') + ')');
+      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' +
+        (ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
@@ -2258,15 +2263,22 @@ function dailyChecks(e) {
   var last = ev.getLastRow();
   if (last >= 6) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
-    var byTrainee = {};
-    data.forEach(function (r) { if (r[2]) { (byTrainee[r[2]] = byTrainee[r[2]] || []).push(r); } });
+    // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
+    // '' are nobody's, so two nameless evaluations are never one trainee's pair.
+    var byTrainee = {}, shownAs = {};
+    data.forEach(function (r) {
+      var eNorm = normalizeNameV20_1_(r[2]);
+      if (!eNorm) return;
+      if (!(eNorm in shownAs)) shownAs[eNorm] = cleanNameV20_1_(r[2]);
+      (byTrainee[eNorm] = byTrainee[eNorm] || []).push(r);
+    });
     var flags = [];
     Object.keys(byTrainee).forEach(function (t) {
       var rows = byTrainee[t];
       if (rows.length < 2) return;
       var a = rows[rows.length - 2], b = rows[rows.length - 1];
       DOMAIN_NAMES.forEach(function (d, i) {
-        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(t + ' : ' + d + ' below standard on the last two evaluations');
+        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(shownAs[t] + ' : ' + d + ' below standard on the last two evaluations');
       });
     });
     if (flags.length) {
@@ -2345,7 +2357,7 @@ function dailyChecks(e) {
       var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
-      var phaseNow = phaseByTrainee[trainee];
+      var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map
       if (phaseNow && phaseThen && phaseNow === phaseThen) {
         stuck.push(trainee + ' : approved ' + Utilities.formatDate(ts, 'America/New_York', 'MM/dd') +
           ' : still shows ' + phaseNow + ' on 01 TRAINEE MASTER');

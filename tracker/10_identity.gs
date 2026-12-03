@@ -245,6 +245,21 @@ function resolveTraineeV20_1_(name) {
         return { ok: false, record: null, personId: hits[0].personId, ambiguous: [],
                  reason: 'not on 01 TRAINEE MASTER (closed or archived?)' };
       }
+      // v20.8 round 8b (rule K1): with more than one master row of the name, the
+      // single active row (it took the first row, which could be the cleared one).
+      // Two or more active rows: ambiguous (fail closed). No active row: the first
+      // row, as before; it is closed, and every caller refuses a closed trainee.
+      if (masterHit.length > 1) {
+        var regPick = singleActiveMasterRowV20_8_(masterHit);
+        if (regPick.record) return { ok: true, record: regPick.record, personId: hits[0].personId, ambiguous: [], reason: '' };
+        if (regPick.active > 1 || regPick.inDoubt.length) {
+          return { ok: false, record: null, personId: hits[0].personId,
+                   ambiguous: masterHit.map(function (x) { return 'master row ' + x.row; }),
+                   reason: regPick.inDoubt.length ? hiddenStatusReasonV20_8_(regPick.inDoubt)
+                     : 'ambiguous: ' + regPick.active + ' active master rows share this name (' +
+                       DUPLICATE_TRAINEE_PHRASE_V20_8 + ')' };
+        }
+      }
       return { ok: true, record: masterHit[0], personId: hits[0].personId, ambiguous: [], reason: '' };
     }
     if (hits.length > 1) {
@@ -255,10 +270,54 @@ function resolveTraineeV20_1_(name) {
   var m = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
   if (m.length === 1) return { ok: true, record: m[0], personId: '', ambiguous: [], reason: '' };
   if (m.length > 1) {
+    // v20.8 round 8b (rule K1): a cleared row beside one active row is that
+    // trainee (re-enrolment), not 'ambiguous'. Not exactly one active: ambiguous.
+    var pick = singleActiveMasterRowV20_8_(m);
+    if (pick.record) return { ok: true, record: pick.record, personId: '', ambiguous: [], reason: '' };
     return { ok: false, record: null, personId: '', ambiguous: m.map(function (x) { return 'master row ' + x.row; }),
-             reason: 'ambiguous: ' + m.length + ' master rows share this name' };
+             reason: pick.inDoubt.length ? hiddenStatusReasonV20_8_(pick.inDoubt)
+               : 'ambiguous: ' + m.length + ' master rows share this name' };
   }
   return { ok: false, record: null, personId: '', ambiguous: [], reason: 'not found' };
+}
+
+/** v20.8 round 8b (rule K1). Which of one name's 01 TRAINEE MASTER rows (as
+ *  masterTraineeRowsV20_1_ reads them) is the trainee: one row is; of more
+ *  than one, the single row that is active by the one active-trainee
+ *  definition (`closed` false, as closedTraineeNormsV20_8_ and
+ *  traineeRecordV19_ read it). { record: that row, or null when not exactly
+ *  one is active; active: how many rows are active; inDoubt: the rows whose
+ *  status hides an inactive word (statusHidesInactiveV20_8_) }.
+ *  Round 8b cleanup (T8b): with more than one row, a row in doubt is never
+ *  picked: the name is unresolved (fail closed), as it was before K1 came to
+ *  this function. A 'Clo'+U+200B+'sed' row beside an old 'Closed / Released'
+ *  row would otherwise be the one active row, and could be advanced, given
+ *  evidence or archived. One row on its own is unchanged. */
+function singleActiveMasterRowV20_8_(rows) {
+  if (rows.length === 1) return { record: rows[0], active: rows[0].closed ? 0 : 1, inDoubt: [] };
+  var act = rows.filter(function (r) { return !r.closed; });
+  var doubt = rows.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
+  return { record: act.length === 1 && !doubt.length ? act[0] : null, active: act.length, inDoubt: doubt };
+}
+
+/** Round 8b cleanup (T8b). True when a PROGRAM STATUS reads active as the
+ *  cell reads (INACTIVE_STATUS_RE_V20_8 on the raw text, the one definition)
+ *  but inactive once the invisible characters U+200B-U+200D, U+2060, U+FEFF,
+ *  U+00C2 and U+00AD are removed and U+00A0 is read as a space: 'Clo' +
+ *  U+200B + 'sed'. It does not change the definition; resolveTraineeV20_1_
+ *  uses it only to refuse to choose. */
+function statusHidesInactiveV20_8_(status) {
+  var raw = String(status == null ? '' : status);
+  if (INACTIVE_STATUS_RE_V20_8.test(raw)) return false;
+  return INACTIVE_STATUS_RE_V20_8.test(raw.replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' '));
+}
+
+/** The refusal reason for rows whose status hides an inactive word. */
+function hiddenStatusReasonV20_8_(rows) {
+  return 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
+    rows.map(function (x) { return x.row; }).join(', ') + ' holds an invisible character inside a word that ' +
+    'reads closed or cleared, so it cannot be told whether that row is active. Retype that cell, then try again.';
 }
 
 /** Resolves an FTO by display name against the roster. */
@@ -470,8 +529,10 @@ function identityIssuesV20_1_() {
 
   var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (q.ok) {
-    var closedNorms = {};
-    trainees.forEach(function (t) { if (t.closed) closedNorms[t.norm] = t.name; });
+    // v20.8 round 8b (G2): a name is closed only when EVERY master row with it is
+    // inactive (closedTraineeNormsV20_8_); a re-enrolled trainee is not.
+    var allClosed = closedTraineeNormsV20_8_(), closedNorms = {};
+    trainees.forEach(function (t) { if (allClosed[t.norm]) closedNorms[t.norm] = t.name; });
     q.rows.forEach(function (r, k) {
       var tn = normalizeNameV20_1_(r[q.col['TRAINEE']]);
       var st = String(r[q.col['RECORD STATUS']] || '').trim();
