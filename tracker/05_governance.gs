@@ -338,6 +338,12 @@ var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
 /** Its DETAIL's second part when the job's own trigger fired it. Only those
  *  rows count for liveness; a run by hand says so and does not count. */
 var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
+/** v20.8 (round 6 TR37). How that second part starts when the job was run
+ *  without its trigger (scheduledJobDoneV20_8_): only a session of the owner
+ *  gets a job past clockTriggerOnlyV20_8_ that way (editorOnlyGateV20_8_; a
+ *  web visitor is refused before the job runs). Such a row never counts for
+ *  liveness. */
+var SCHEDULED_JOB_BY_HAND_V20_8 = 'run by hand, not by its trigger';
 /** Written once per build (TR13): one start row (rarely two; the earliest
  *  counts), at the first execution of a new Code.gs
  *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
@@ -538,6 +544,18 @@ function livenessWindowsTextV20_8_() {
  *  and this build's window, and every completion in it, still counts. Once
  *  this build's window start is found, any other build's start row ends the
  *  scan, as before.
+ *  v20.8 (round 6 TR37). A "SCHEDULED JOB COMPLETED <job> | run by hand, not
+ *  by its trigger ... | <that build>" row after it makes it an interruption
+ *  too: a job runs without its trigger only in a session of the owner
+ *  (clockTriggerOnlyV20_8_ refuses a web visitor before the job runs), and
+ *  from the script editor or the spreadsheet that runs the saved Code.gs.
+ *  (The owner calling a job's name through a web-app deployment pinned to
+ *  another version would run that version; this build's window then restarts
+ *  early, which can only delay a BLOCKER, never raise one.) This covers
+ *  RELEASE step 6's rollback of a later build whose jobs wrote only such rows. A
+ *  later build whose runs were all refused wrote no completion row: its start
+ *  row still does not interrupt, and this build's count goes on (those jobs
+ *  really did not run).
  *  v20.8 (round 5 TR29). The window starts only at a start row of this build
  *  written after the latest interruption. When the scan ends at an
  *  interruption with no such row (startedAt null), the completions of this
@@ -581,6 +599,11 @@ function livenessScanV20_8_(sh, stamp) {
         if (!out.refusedByJob[head] && String(rows[i][3] || '').indexOf(CLOCK_CALL_REFUSED_TAG_V20_8 + CLOCK_CALL_NO_TRIGGER_V20_8) >= 0) {
           out.refusedByJob[head] = when;
         }
+        continue;
+      }
+      if (String(parts[1] || '').trim().indexOf(SCHEDULED_JOB_BY_HAND_V20_8) === 0 &&
+          String(parts[2] || '').trim() !== stamp) {                               // round 6 TR37
+        otherRan[String(parts[2] || '').trim()] = true;
         continue;
       }
       if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;

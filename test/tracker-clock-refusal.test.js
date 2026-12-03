@@ -591,7 +591,9 @@ const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0]
      'pinned other build, ' + what + ': dailyChecks dead is reported at its window end (not at 29 h, at 31 h; health check and HOME)');
 });
 // The rows themselves: what the other build wrote after its start row decides.
-[['only a run by hand of the other build', 'dailyChecks | run by hand, not by its trigger (not counted for liveness) | build ' + OTHER28, false],
+// Round 6 TR37 (declared change): a run by hand of the other build now interrupts too (it was `false`): only a session
+// of the owner runs a job without its trigger, and from the script editor or the spreadsheet that runs the saved Code.gs.
+[['only a run by hand of the other build', 'dailyChecks | run by hand, not by its trigger (not counted for liveness) | build ' + OTHER28, true],
  ['a completion of the other build by its own trigger', 'dailyChecks | by its trigger | build ' + OTHER28, true]
 ].forEach(([what, row, interrupts]) => {
   world();
@@ -606,6 +608,50 @@ const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0]
      'another build\'s start row followed by ' + what + ': ' + (interrupts
        ? 'an interruption; this build starts a new window, no BLOCKER'
        : 'no interruption; no new start row, and dailyChecks (no completion in this build\'s 40 h window) is reported'));
+});
+SCEMS_BUILD = THIS_BUILD21;
+
+section('TR37 the RELEASE step-6 rollback: a later build that ran its jobs only by hand, or had them all refused');
+// ---------------------------------------------------------------- //
+// Round 6 (RV3BTR5-LIVE-1), probe-r6's shapes. This build is live 30 days; a later build is pasted at 14:00 and every
+// scheduled run under it is either refused ("matches no trigger of this project") or run by the owner's session (the
+// job runs; its row says "run by hand"); RELEASE step 6 rolls it back the next morning. Then 40 days of runs by their
+// triggers, with a health check twice a day (watch21). Before TR37 only a "by its trigger" row of the later build made
+// its start row an interruption, so in the run-by-hand case this build's old count went on and gave a false BLOCKER
+// for jobs that did run. In the refused case the jobs really did not run: the BLOCKER stays, as RELEASE.md says.
+/** This build live `xDays` (ends right after that day's runs, 07:00); the later build pasted 7 h later (14:00, its
+ *  onOpen and a health check); at the next 07:00 its runs fire `how`; rolled back `rbHours` after that 07:00. */
+function step6Rollback37(xDays, how, rbHours) {
+  world(); day21 = 0;
+  onOpen({}); CLOCK.forEach(j => genuine(j)); days21(xDays);
+  advance(7 * HOUR); SCEMS_BUILD = OTHER28; asOwner(); S.UI = true; onOpen({}); asClock(); health();
+  advance(17 * HOUR); day21++;
+  const due = ['dailyChecks'].concat(day21 % 7 === 0 ? CLOCK.slice(1, 5) : []);
+  due.forEach(j => { if (how === 'ownerSession') asOwner(); else asClock(); try { eval(j)({ triggerUid: 'uid-not-found-' + j, authMode: 'FULL' }); } catch (e) {} asClock(); });
+  const yRows = doneRows().filter(r => String(r[3]).indexOf('build ' + OTHER28) >= 0).map(r => String(r[3]).split(' | ').slice(0, 2).join(' | '));
+  advance(rbHours * HOUR); SCEMS_BUILD = THIS_BUILD21; asOwner(); S.UI = true; onOpen({}); asClock();
+  return { due, yRows };
+}
+const BYHAND37 = 'run by hand, not by its trigger (not counted for liveness)';
+[['Tuesday', 30, 2.5], ['Monday', 34, 3.5]].forEach(([day, xDays, rb]) => {
+  let w = step6Rollback37(xDays, 'ownerSession', rb);
+  ok(w.yRows.length === w.due.length && w.yRows.every(r => r.split(' | ')[1] === BYHAND37),
+     'setup (' + day + ', owner session): every run under the later build wrote only "' + BYHAND37 + '" (' + w.due.join(', ') + ')');
+  const t = health();
+  ok(curStarts().length === 2 && /\| first run of this Code\.gs since another build started/.test(newestStart21()) && blockerLines(t).length === 0 && !/^BLOCKER/.test(h3()),
+     day + ' rollback, the later build ran its jobs by hand: it was an interruption; this build starts a new window, no BLOCKER (before TR37: ' +
+     (day === 'Monday' ? 'dailyChecks and the four weekly jobs' : 'dailyChecks') + ' reported though they ran)');
+  const seen = Object.keys(watch21(40));
+  ok(seen.length === 0, day + ' rollback, run by hand: then 40 days of runs by their triggers, no BLOCKER at any check' + (seen.length ? ' (' + seen.join(', ') + ')' : ''));
+
+  w = step6Rollback37(xDays, 'refused', rb);
+  ok(w.yRows.length === 0 && curStarts().length === 1, 'setup (' + day + ', refused): the later build completed no job; this build writes no new start row');
+  const seen2 = watch21(40);
+  const want = (day === 'Monday' ? ['dailyChecks'].concat(CLOCK.slice(1, 5)) : ['dailyChecks']);
+  const keys = Object.keys(seen2).filter(k => !/^HOME:/.test(k)).sort();
+  ok(JSON.stringify(keys) === JSON.stringify(want.slice().sort()) && blockerLines(health()).length === 0 && !/^BLOCKER/.test(h3()),
+     day + ' rollback, every run under the later build refused: the jobs it did not run are reported (' + keys.join(', ') +
+     '), as RELEASE.md says, and none is left once this build\'s triggers have run them again: ' + JSON.stringify(seen2));
 });
 SCEMS_BUILD = THIS_BUILD21;
 
