@@ -1481,7 +1481,10 @@ function traineeEventColsV20_8_(col) {
  *  says whether it counts: `accepted` is true only for VALIDATION RESULT
  *  exactly 'ACCEPTED', the rows computeSkillMatrixV20_8_ counts (T-N7).
  *  Rows that are not accepted are returned too, so a view can list them
- *  with their RESULT instead of hiding them; no view counts them. */
+ *  with their RESULT instead of hiding them; no view counts them.
+ *  A row is the trainee's when the matrix counts it for them (T-N9,
+ *  evidenceRowOwnersV20_8_): its PERSON ID's registry name, else its
+ *  TRAINEE cell, so a row appears in exactly that person's views. */
 function traineeEventsV19_(name) {
   var out = [];
   var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
@@ -1490,8 +1493,9 @@ function traineeEventsV19_(name) {
   if (!t.ok || !t.rows.length) return out;
   var c = traineeEventColsV20_8_(t.col);
   var cell = function (r, i) { return i < 0 || r[i] === null || r[i] === undefined ? '' : r[i]; };
-  t.rows.forEach(function (r) {
-    if (normalizeNameV20_1_(cell(r, c.trainee)) !== key) return;
+  var owners = evidenceRowOwnersV20_8_(t.sheet, t.rows, c.trainee);
+  t.rows.forEach(function (r, i) {
+    if (owners[i] !== key) return;
     var result = String(cell(r, c.result));
     out.push({
       date: cell(r, c.date), phase: String(cell(r, c.phase)), fto: String(cell(r, c.fto)),

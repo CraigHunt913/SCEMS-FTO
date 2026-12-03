@@ -1,4 +1,4 @@
-// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N8.
+// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N9.
 //
 //   T-N1  a "Clinical disagreement : Medical Director review" item closes only
 //         on a filing by the Medical Director on record (rule K2, the release
@@ -18,6 +18,9 @@
 //         the other rows are listed on Recent activity with a RESULT column
 //   T-N8  CALL REF is the call number (production 'Call number'), read by
 //         header; the FTO's narrative never appears in its place
+//   T-N9  a 19 row is in the views of the person whose matrix counts it: the
+//         PERSON ID's registry trainee, else the TRAINEE cell
+//         (evidenceRowOwnersV20_8_, shared with computeSkillMatrixV20_8_)
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -699,5 +702,75 @@ ok(S.SHEETS[TAB.SKILL_EVIDENCE].g[3][iAtt] === 'Accepted?' && S.SHEETS[TAB.SKILL
    ev2.length === 8 && ev2[ev2.length - 1].callRef === 'SYN-CALL-0001' && ev2.every(e => !/SYNTHETIC NARRATIVE/.test(e.callRef)) &&
    ev2.filter(e => e.accepted).length === 3,
    'T-N8 columns are found by header: with "Call number" and "What the FTO wrote" swapped, and "Accepted?" moved, CALL REF and RESULT still read right');
+
+// ---------------------------------------------------------------------------
+section('T-N9  23 TRAINEE SKILLS: a 19 row is in the views of the person whose matrix counts it (PERSON ID owner)');
+// ---------------------------------------------------------------------------
+const T9_SKILL = 'Syn Skill T9', T9_ID = 'SYN-SynSkillT9';
+/** 19 rows: [TRAINEE cell, PERSON ID, call number]. Owners as computeSkillMatrixV20_8_ reads them. */
+const T9_ROWS = [
+  ['Syn Trainee Alpha', 'SYN-PB', 'SYN-CALL-T9-1'],   // a PERSON ID naming another registry trainee: Beta's
+  ['Syn Trainee Alhpa', 'SYN-PA', 'SYN-CALL-T9-2'],   // a misspelt name with a correct PERSON ID: Alpha's
+  ['Syn Trainee Alpha', '', 'SYN-CALL-T9-3'],         // no PERSON ID: the TRAINEE cell, Alpha's
+  ['syn  trainee BETA', '', 'SYN-CALL-T9-4'],         // no PERSON ID, irregular spacing and case: Beta's
+  ['Syn Trainee Alpha', 'SYN-PX', 'SYN-CALL-T9-5'],   // a PERSON ID on no registry row: the cell, Alpha's
+  ['Syn Trainee Alpha', 'SYN-PL', 'SYN-CALL-T9-6']    // a PERSON ID of a LEADER registry row: the cell, Alpha's
+];
+function t9World(withRegistry) {
+  F.reset(); S.UI = false;
+  SpreadsheetApp.BorderStyle = SpreadsheetApp.BorderStyle || { SOLID: 'SOLID' };
+  prodTab(TAB.MASTER, [TA, TB].map(t => ({ 'Trainee': t, 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' })));
+  if (withRegistry) prodTab(TAB.REGISTRY, [
+    { 'PERSON ID': 'SYN-PA', 'TYPE': 'TRAINEE', 'DISPLAY NAME': TA, 'NORMALIZED NAME': 'syn trainee alpha', 'ACTIVE': 'Y' },
+    { 'PERSON ID': 'SYN-PB', 'TYPE': 'TRAINEE', 'DISPLAY NAME': TB, 'NORMALIZED NAME': 'syn trainee beta', 'ACTIVE': 'Y' },
+    { 'PERSON ID': 'SYN-PL', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader', 'NORMALIZED NAME': 'syn trainee beta', 'ACTIVE': 'Y' }]);
+  tab(TAB.CATALOG, F.PROD_HEADERS['15 SKILL CATALOG'], [[T9_ID, 'Synthetic Domain', T9_SKILL, 'Y', 'Y', 'Y', 'Y', '', 1, 0, 1, 1, '', '', '', '', 'APPROVED']]);
+  tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, []);
+  prodTab(TAB.SKILL_SIGNOFF, []);
+  prodTab(TAB.SKILL_EVIDENCE, T9_ROWS.map(([who, pid, call]) =>
+    Object.assign(e19(who, 'Phase 2', T9_SKILL, 'P', 'Successful', 'ACCEPTED', call), { 'PERSON ID': pid })));
+  const v = tab(TAB.TRAINEE_SKILLS, null, [], 1);
+  v.setRowHeight = () => v; v.setColumnWidth = () => v;
+  return v;
+}
+const t9Calls = who => traineeEventsV19_(who).map(e => e.callRef).sort().join(',');
+const t9Matrix = () => { const o = {}; computeSkillMatrixV20_8_().output.forEach(r => { if (r[9] === T9_ID) o[normalizeNameV20_1_(r[0])] = Number(r[10]); }); return o; };
+const t9ViewReps = who => traineeEventsV19_(who).filter(e => e.accepted && e.outcome === 'Successful' && (e.stage === 'P' || e.stage === 'I')).length;
+
+let v9 = t9World(true);
+ok(t9Calls(TA) === 'SYN-CALL-T9-2,SYN-CALL-T9-3,SYN-CALL-T9-5,SYN-CALL-T9-6',
+   'T-N9 Alpha\'s rows: the misspelt name with Alpha\'s PERSON ID, no PERSON ID, an unknown PERSON ID, a LEADER\'s PERSON ID (got ' + t9Calls(TA) + ')');
+ok(t9Calls(TB) === 'SYN-CALL-T9-1,SYN-CALL-T9-4',
+   'T-N9 Beta\'s rows: the row whose PERSON ID names Beta under Alpha\'s name, and Beta\'s own cell (got ' + t9Calls(TB) + ')');
+const owned = traineeEventsV19_(TA).concat(traineeEventsV19_(TB)).map(e => e.callRef);
+ok(owned.length === T9_ROWS.length && new Set(owned).size === T9_ROWS.length,
+   'T-N9 every 19 row is in exactly one trainee\'s views (' + owned.length + ' placements for ' + T9_ROWS.length + ' rows)');
+const mx = t9Matrix();
+ok(mx['syn trainee alpha'] === 4 && mx['syn trainee beta'] === 2 &&
+   t9ViewReps(TA) === mx['syn trainee alpha'] && t9ViewReps(TB) === mx['syn trainee beta'],
+   'T-N9 the views count what the matrix counts: SUCCESSFUL REPS Alpha ' + mx['syn trainee alpha'] + ' / views ' + t9ViewReps(TA) +
+   ', Beta ' + mx['syn trainee beta'] + ' / views ' + t9ViewReps(TB));
+let r9 = render(v9, TA, 'Recent activity');
+const r9Calls = rr => { const h = (rr.find(/^CALL REF$/) || {}); return rr.all.filter(x => x.r > h.r && x.c === h.c).map(x => String(x.v)).sort().join(','); };
+ok(!r9.threw && r9Calls(r9) === 'SYN-CALL-T9-2,SYN-CALL-T9-3,SYN-CALL-T9-5,SYN-CALL-T9-6' &&
+   !!r9.find(/^SKILL EVENTS   4 accepted and counted, 0 not accepted/),
+   'T-N9 Alpha\'s Recent activity lists Alpha\'s four rows and not the row owned by Beta');
+r9 = render(v9, TB, 'Recent activity');
+ok(!r9.threw && r9Calls(r9) === 'SYN-CALL-T9-1,SYN-CALL-T9-4' && !!r9.find(/^SKILL EVENTS   2 accepted and counted, 0 not accepted/),
+   'T-N9 Beta\'s Recent activity lists Beta\'s two rows, including the one written under Alpha\'s name');
+const logged9 = who => { const rr = render(v9, who, 'Overview'); const l = rr.find(/^Skill events logged$/); return l ? String(rr.at(l.r, 4)) : 'none'; };
+const lgA = logged9(TA), lgB = logged9(TB);
+ok(lgA === '4' && lgB === '2', 'T-N9 the Overview counts 4 skill events for Alpha and 2 for Beta (got ' + lgA + ' / ' + lgB + ')');
+r9 = render(v9, TB, 'Skills by phase');
+ok(!!r9.find(/^PHASE 2   1 skill\(s\), 2 event\(s\)$/), 'T-N9 Beta\'s Skills by phase counts 2 events');
+ok(/evidenceRowOwnersV20_8_\(/.test(String(computeSkillMatrixV20_8_)) && /evidenceRowOwnersV20_8_\(/.test(String(traineeEventsV19_)) &&
+   !/normByPid/.test(String(computeSkillMatrixV20_8_)) && !/normByPid/.test(String(traineeEventsV19_)),
+   'T-N9 the matrix and the views share one owner helper (evidenceRowOwnersV20_8_), neither keeps its own copy');
+// Control: with no registry every row belongs to its TRAINEE cell, in the matrix and in the views alike.
+v9 = t9World(false);
+const mx0 = t9Matrix();
+ok(t9Calls(TA) === 'SYN-CALL-T9-1,SYN-CALL-T9-3,SYN-CALL-T9-5,SYN-CALL-T9-6' && t9Calls(TB) === 'SYN-CALL-T9-4' &&
+   t9ViewReps(TA) === mx0['syn trainee alpha'] && t9ViewReps(TB) === mx0['syn trainee beta'],
+   'T-N9 with no 90 PERSON REGISTRY the TRAINEE cell decides, the same in the matrix and the views (the misspelt row is no one\'s)');
 
 F.done();

@@ -60,6 +60,35 @@ function evidenceTraineePersonIdsV20_8_(evidence, count) {
   } catch (e) { return []; }
 }
 
+/** Phase 3b T-N9. Who owns each 19 SKILL EVIDENCE LOG data row: the key the
+ *  skill matrix counts it under. v20.8 (A-R09): a row that carries a PERSON
+ *  ID of a TRAINEE row on 90 PERSON REGISTRY belongs to that person's
+ *  registry name; every other row belongs to its TRAINEE cell, trimmed,
+ *  inner spaces collapsed and case-folded, so "Syn  Trainee" and
+ *  "syn trainee" are one person. Returns one normalised key per row of
+ *  `evRows` (data row i is sheet row 5 + i), '' for a row that is no one's.
+ *  computeSkillMatrixV20_8_ and the 23 TRAINEE SKILLS views
+ *  (traineeEventsV19_) both use it, so a row appears in exactly the views
+ *  of the person whose matrix counts it. `traineeCol` is the TRAINEE
+ *  column in `evRows` (default 3). */
+function evidenceRowOwnersV20_8_(evidence, evRows, traineeCol) {
+  var tc = traineeCol === undefined || traineeCol < 0 ? 3 : traineeCol;
+  var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
+  // Phase 3b T-N5 (as R5): no prototype, so a PERSON ID such as
+  // '__proto__' or 'constructor' is an ordinary key.
+  var normByPid = Object.create(null);
+  try {
+    var reg = loadRegistryV20_1_();
+    if (reg.ok) reg.rows.forEach(function (p) {
+      if (p.type === 'TRAINEE' && p.norm) normByPid[p.personId] = normalizeNameV20_1_(p.norm);
+    });
+  } catch (eReg) {}
+  return evRows.map(function (r, i) {
+    var pid = evPersonIds[i] || '';
+    return (pid && normByPid[pid]) || normalizeNameV20_1_(r[tc]);
+  });
+}
+
 /** v20.8 round 8 (check 6). The rows rebuildSkillMatrixV19_ would write, in
  *  sheet order, computed from 01 TRAINEE MASTER, 15 SKILL CATALOG (ACTIVE),
  *  ACCEPTED rows on 19 SKILL EVIDENCE LOG and 21 SKILL SIGN-OFF LOG. READ-ONLY:
@@ -80,21 +109,11 @@ function computeSkillMatrixV20_8_() {
   // Phase 3b T-N5 (as R5): no prototype, so a name or PERSON ID such as
   // '__proto__' or 'constructor' is an ordinary key.
   var eventsByKey = Object.create(null), decisionsByKey = Object.create(null);
-  // v20.8 (A-R09): join on a key, not on the raw cell. An evidence row that
-  // carries a PERSON ID is attached to that registry person's current name;
-  // everything else joins on the name trimmed, inner spaces collapsed and
-  // case-folded, so "Syn  Trainee" and "syn trainee" are one person.
-  var evPersonIds = evidenceTraineePersonIdsV20_8_(evidence, evRows.length);
-  var normByPid = Object.create(null);
-  try {
-    var reg = loadRegistryV20_1_();
-    if (reg.ok) reg.rows.forEach(function (p) {
-      if (p.type === 'TRAINEE' && p.norm) normByPid[p.personId] = normalizeNameV20_1_(p.norm);
-    });
-  } catch (eReg) {}
+  // v20.8 (A-R09): join on a key, not on the raw cell (evidenceRowOwnersV20_8_:
+  // the PERSON ID's registry name, else the normalised TRAINEE cell).
+  var owners = evidenceRowOwnersV20_8_(evidence, evRows, 3);
   evRows.forEach(function (r, i) {
-    var pid = evPersonIds[i] || '';
-    var who = (pid && normByPid[pid]) || normalizeNameV20_1_(r[3]);
+    var who = owners[i];
     if (!who) return;                     // G5: evidence with no trainee name is no one's
     var key = who + '||' + String(r[7]).trim();
     (eventsByKey[key] = eventsByKey[key] || []).push(r);
