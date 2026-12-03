@@ -435,5 +435,110 @@ section('Division can add an FTO from Field Training');
     'an FTO cannot add another FTO from the web');
 }
 
+section('PJ12 (tracker review RV3BTR3-DEC-1): an open clinical-disagreement item keeps a closed trainee on the Training Decision Record');
+{
+  // Synthetic people only. The state the tracker's CLOSE TRAINEE leaves
+  // (closeTraineeV20_1 with TR18): the full row archived to 17 TRAINEE
+  // ARCHIVE and the master row cleared; the Advancement review closed
+  // ('Closed : trainee released'); the clinical-disagreement item left open
+  // for the Medical Director on record; and the Decision Record's Trainee
+  // list still offering the name (refreshDropdownsV20_8_).
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  const QH = ['Raised', 'TRAINEE', 'What it is', 'OWNER', 'DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS'];
+  const CLIN = 'Clinical disagreement : Medical Director review';
+  const raised = new Date('2026-08-20T13:00:00Z'), due = new Date('2026-08-23T13:00:00Z');
+  const openQ = (who, item) => [raised, who, item, 'Medical Director', due, '', '', '', 'OPEN'];
+  function closedWorld() {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    const m = SHEETS['01 TRAINEE MASTER'].g;
+    // Syn Trainee Alpha: archived and cleared by the tracker close (a blank row).
+    m.push(['', '', '', '', '', '', '', '', '', '', '']);
+    // Syn Trainee Charlie: closed, still on the master (SET STATUS Closed).
+    m.push(['Syn Trainee Charlie', 'STG-07', 'EMT', 'A', 'Dana Whitlock', '', 'Phase 2', 'Closed',
+      'syn.charlie@example.org', '', 'A']);
+    const ag = pad();
+    ag.push(['DATE ARCHIVED', 'TRAINEE', 'LEVEL', 'FINAL STATUS', 'PHASE AT EXIT', 'NOTES']);
+    ag.push([new Date('2026-08-21T12:00:00Z'), 'Syn Trainee Alpha', 'EMT', 'Closed / Released', 'Phase 2', '']);
+    ag.push([new Date('2026-08-21T12:00:00Z'), 'Syn Trainee Delta', 'EMT', 'Closed / Released', 'Phase 1', '']);
+    ag.push([new Date('2026-08-21T12:00:00Z'), 'EXAMPLE TRAINEE', 'EMT', 'Closed / Released', 'Phase 1', '']);
+    ag.push([new Date('2026-08-21T12:00:00Z'), 'ZZ TEST Synthetic', 'EMT', 'Closed / Released', 'Phase 1', '']);
+    SHEETS['17 TRAINEE ARCHIVE'] = new FakeSheet('17 TRAINEE ARCHIVE', ag);
+    const qg = pad();
+    qg.push(QH);
+    qg.push(openQ('Syn Trainee Alpha', CLIN));                                    // row 5: left open by the close
+    qg.push([raised, 'Syn Trainee Alpha', 'Advancement review', 'Division Chief of Training', due,
+      'Closed : trainee released', 'System', new Date('2026-08-21T12:00:00Z'), 'CLOSED']);
+    qg.push(openQ('syn trainee alpha', CLIN));                                    // the same person, another case
+    qg.push(openQ('Syn Trainee Charlie', CLIN));
+    qg.push(openQ('JAMIE RIVERS', CLIN));                                         // an active trainee covers it
+    qg.push(openQ('Syn Trainee Delta', 'Advancement review'));                     // open, but not clinical
+    qg.push(openQ('EXAMPLE TRAINEE', CLIN));
+    qg.push(openQ('ZZ TEST Synthetic', CLIN));
+    qg.push(openQ('Syn Never Enrolled', CLIN));                                   // on no master or archive row
+    SHEETS['12 DECISION QUEUE'] = new FakeSheet('12 DECISION QUEUE', qg);
+    const dec = FORMS[formByKeyV1_('DECISION_RECORD').id];
+    dec.items.find(i => i.title === 'Trainee').choices = ['Jamie Rivers', 'Syn Trainee Alpha', 'Syn Trainee Charlie'];
+    return qg;
+  }
+  const choicesOf = (key, title) => (FORMS[formByKeyV1_(key).id].items.find(i => i.title === title) || {}).choices || [];
+  const KEPT = ['Syn Trainee Alpha', 'Syn Trainee Charlie'];
+
+  // 1-2. The clinical row is open; a LIVE portal roster write (Add) runs the sync.
+  const qg = closedWorld();
+  const queueBefore = JSON.stringify(qg);
+  ok(decisionQueueOpenV1_().items.some(it => it.trainee === 'Syn Trainee Alpha' && /Clinical/.test(it.item)),
+     'PJ12: after the tracker-style close the clinical-disagreement row is still open');
+  PROPS[PORTAL_ADD_TRAINEE_PROPERTY] = 'Casey Holt, casey.holt@example.org, EMT, Phase 1, Dana Whitlock, A';
+  const msg = String(addTrainee());
+  ok(/Casey Holt/.test(msg) && LAST_FORM_SYNC_V1 && LAST_FORM_SYNC_V1.ok && !LAST_FORM_SYNC_V1.skipped,
+     'PJ12: the LIVE add ran the form sync');
+
+  // 3. The Decision Record still offers them.
+  const dr = choicesOf('DECISION_RECORD', 'Trainee');
+  ok(dr.indexOf('Syn Trainee Alpha') >= 0,
+     'PJ12: an archived trainee with an open clinical-disagreement item stays on the Decision Record');
+  ok(dr.indexOf('Syn Trainee Charlie') >= 0,
+     'PJ12: so does a closed trainee still on the master');
+  ok(dr.filter(n => normNameV1_(n) === 'syn trainee alpha').length === 1,
+     'PJ12: once, whatever case the queue rows use');
+  ok(dr.indexOf('Casey Holt') >= 0 && dr.filter(n => normNameV1_(n) === 'jamie rivers').length === 1 &&
+     dr.indexOf('JAMIE RIVERS') < 0,
+     'PJ12: the active trainees are there, and an active trainee is not offered twice');
+  ok(dr.indexOf('Syn Trainee Delta') < 0, 'PJ12: an open item that is not clinical keeps no one');
+  ok(!dr.some(n => /^(EXAMPLE|ZZ TEST)/i.test(n)), 'PJ12: no EXAMPLE or ZZ TEST name is added');
+  ok(dr.indexOf('Syn Never Enrolled') < 0, 'PJ12: a name on no master or archive row is not added');
+  ok(JSON.stringify(dr) === JSON.stringify(dr.slice().sort()), 'PJ12: the list stays sorted');
+
+  // 4. No other form's list gains them.
+  let leaked = [];
+  PORTAL_FORMS.filter(f => !f.retired).forEach(f => FORMS[f.id].items.forEach(it => {
+    if (f.key === 'DECISION_RECORD' && it.title === 'Trainee') return;
+    KEPT.forEach(n => { if (it.choices.indexOf(n) >= 0) leaked.push(f.key + '/' + it.title + ': ' + n); });
+  }));
+  ok(!leaked.length, 'PJ12: no other form or list offers them (' + (leaked.join('; ') || 'none') + ')');
+  ok(choicesOf('FTO_EVAL', 'Trainee').indexOf('Casey Holt') >= 0,
+     'PJ12: the other forms still get the active trainees');
+  ok(JSON.stringify(qg) === queueBefore, 'PJ12: 12 DECISION QUEUE is only read');
+  ok(LAST_FORM_SYNC_V1.notes.some(n => /2 closed trainee name\(s\) kept for an open clinical-disagreement item/.test(n)) &&
+     !LAST_FORM_SYNC_V1.notes.some(n => /Syn Trainee|Jamie/.test(n)),
+     'PJ12: the sync note gives the count, not the names');
+
+  // Control: once the row is decided, the name drops off.
+  qg[4][5] = 'Clinical decision recorded';                                  // DECISION filled (row 5)
+  qg[6][5] = 'Clinical decision recorded';                                  // and the case-variant row
+  forgetTabsV1_();
+  syncRegisteredFormChoicesV1_();
+  const dr2 = choicesOf('DECISION_RECORD', 'Trainee');
+  ok(dr2.indexOf('Syn Trainee Alpha') < 0, 'PJ12 control: decided, the archived name drops off');
+  ok(dr2.indexOf('Syn Trainee Charlie') >= 0, 'PJ12 control: an item still open keeps its name');
+  qg[7][8] = 'CLOSED';                                                      // Charlie's row: STATUS CLOSED
+  forgetTabsV1_();
+  syncRegisteredFormChoicesV1_();
+  ok(choicesOf('DECISION_RECORD', 'Trainee').indexOf('Syn Trainee Charlie') < 0,
+     'PJ12 control: STATUS CLOSED drops the name too');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
