@@ -10,19 +10,86 @@
 var PORTAL_OVERRIDE_MARKER = '[THRESHOLD OVERRIDE]';
 var PORTAL_CATALOG_TAB = '15 SKILL CATALOG';
 
-/** Approve — permanent. expect: the desk row the page showed (Interface D,
- *  shared rule V): { trainee, skill, requestId, requested }. */
-function approveSignoffV1(row, reason, requestId, expect) {
+/* Every write here and in 30_WebApp.gs runs under the portal lock, and the
+ * sheet changes it made are flushed BEFORE the lock is released: the next
+ * execution re-reads the tabs under the lock (rule W's content checks, rule
+ * V's live row) and must see this one's rows, not a pending batch. Flushed on
+ * a refusal or a failure too, since a write can fail after an earlier append. */
+function withPortalWriteLockV1_(fn) {
   return withPortalLockV1_(function () {
+    var out;
+    try {
+      out = fn();
+    } catch (e) {
+      try { flushPortalWritesV1_(); } catch (eF) {}   // the write's own error is the one reported
+      throw e;
+    }
+    flushPortalWritesV1_();
+    return out;
+  });
+}
+function flushPortalWritesV1_() {
+  if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp && typeof SpreadsheetApp.flush === 'function') {
+    SpreadsheetApp.flush();
+  }
+}
+
+/** Approve — permanent. expect: the desk row the page showed (Interface D,
+ *  shared rule V): { trainee, skill, skillId, requestId, requested }. */
+function approveSignoffV1(row, reason, requestId, expect) {
+  return withPortalWriteLockV1_(function () {
     return recordSignoffDecisionV1_(row, reason, requestId, 'Approve sign-off', expect);
   });
 }
 
 /** Return — permanent (RETURNED on the queue, row on the sign-off log). */
 function returnSignoffV1(row, reason, requestId, expect) {
-  return withPortalLockV1_(function () {
+  return withPortalWriteLockV1_(function () {
     return recordSignoffDecisionV1_(row, reason, requestId, 'Return for more evidence', expect);
   });
+}
+
+/* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
+ * decider's own words). The minimum is counted on the person's own words
+ * only: the [THRESHOLD OVERRIDE] marker, invisible characters (U+200B-U+200D,
+ * U+2060, U+FEFF, U+00C2, the soft hyphen U+00AD) and all whitespace are
+ * removed before counting, and what is left must have a letter or a digit in
+ * it. The minimum itself is unchanged (8). The page checks the same way, but
+ * this is the check that decides. */
+var PORTAL_REASON_MIN_V1 = 8;
+var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+/* A letter or a digit (Latin, Greek, Cyrillic, kana, CJK, Hangul). Written as
+ * ranges, not \p{L}, so the parser of any Apps Script runtime accepts it. */
+var PORTAL_REASON_WORD_V1 = /[0-9A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+/** The reason with the marker, invisible characters and whitespace removed. */
+function reasonOwnWordsV1_(why) {
+  return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .split(PORTAL_OVERRIDE_MARKER).join('').replace(/\s+/g, '');
+}
+/** '' when the reason is the decider's own words, at least the minimum long;
+ *  otherwise the refusal. typeWhy is the action's own 'Type why ...' line. */
+function signoffReasonProblemV1_(why, typeWhy) {
+  var raw = String(why == null ? '' : why);
+  var visible = raw.replace(PORTAL_REASON_INVISIBLE_V1, '');
+  var own = reasonOwnWordsV1_(raw);
+  if (!own && visible.indexOf(PORTAL_OVERRIDE_MARKER) >= 0) {
+    return 'Your reason is only the ' + PORTAL_OVERRIDE_MARKER + ' marker. Type why, in your own ' +
+      'words, next to it. It goes on the permanent record in your name. Nothing was written.';
+  }
+  if (!own) {
+    if (visible === raw) return typeWhy;                // blank, or spaces only
+    return 'Your reason has no words in it, only spaces or invisible characters. Type why, in your ' +
+      'own words. It goes on the permanent record in your name. Nothing was written.';
+  }
+  if (!PORTAL_REASON_WORD_V1.test(own)) {
+    return 'Your reason has no words in it, only punctuation or invisible characters. Type why, in ' +
+      'your own words. It goes on the permanent record in your name. Nothing was written.';
+  }
+  if (own.length < PORTAL_REASON_MIN_V1) {
+    return typeWhy + ' At least ' + PORTAL_REASON_MIN_V1 + ' characters of your own words: the ' +
+      PORTAL_OVERRIDE_MARKER + ' marker, spaces and invisible characters do not count. Nothing was written.';
+  }
+  return '';
 }
 
 /* Shared rule V (Interface D, Phase 3 D2). A row number is only where a
@@ -83,7 +150,7 @@ function signoffExpectMismatchV1_(t, live, expect, pageRequestId) {
 function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // Read-check-write: only ever under the portal lock (B-07).
   if (PORTAL_LOCK_DEPTH_V1 < 1) {
-    return withPortalLockV1_(function () {
+    return withPortalWriteLockV1_(function () {
       return recordSignoffDecisionV1_(row, reason, requestId, decision, expect);
     });
   }
@@ -93,9 +160,9 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     throw new Error('Only the Training Division may decide a sign-off.');
   }
   var why = String(reason || '').trim();
-  if (why.length < 8) {
-    throw new Error('Type why you are deciding this. It goes on the permanent record in your name.');
-  }
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are deciding this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
   // Rule V: a call that does not say which request it means (an older page)
   // is refused before anything is read.
   if (!signoffExpectGivenV1_(expect)) {
@@ -250,7 +317,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
  */
 /** acceptSkillV1, under the portal lock (B-07). */
 function acceptSkillV1(traineeName, skillId, skillName, reason) {
-  return withPortalLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
+  return withPortalWriteLockV1_(function () { return acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason); });
 }
 
 function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
@@ -265,18 +332,14 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   var why = String(reason || '').trim();
   if (!trainee) throw new Error('Missing trainee.');
   if (!skill && !sid) throw new Error('Missing skill.');
-  if (why.length < 8) {
-    throw new Error('Type why you are accepting this. It goes on the permanent record in your name.');
-  }
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are accepting this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
-  var hit = null;
-  skills.forEach(function (s) {
-    if (hit) return;
-    if (sid && s.skillId && String(s.skillId) === sid) hit = s;
-    else if (skill && normNameV1_(s.skill) === normNameV1_(skill)) hit = s;
-  });
+  // The row the gate reads (an exact SKILL ID first).
+  var hit = portalGateSkillRowV1_(skills, skill, sid);
   if (hit && hit.signed) {
     throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
   }
@@ -380,13 +443,7 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
   if (String(rationale).indexOf(PORTAL_OVERRIDE_MARKER) >= 0) return '';
-  var skills = skillsForV1_(normNameV1_(trainee));
-  var hit = null;
-  skills.forEach(function (s) {
-    if (hit) return;
-    if (skillId && s.skillId && String(s.skillId) === String(skillId)) hit = s;
-    else if (normNameV1_(s.skill) === normNameV1_(skill)) hit = s;
-  });
+  var hit = portalGateSkillRowV1_(skillsForV1_(normNameV1_(trainee)), skill, skillId);
   if (!hit) {
     // No matrix row is not a pass, and the evidence log does not stand in for
     // one: nothing calls the skill READY FOR VALIDATION.
@@ -395,7 +452,15 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
       PORTAL_OVERRIDE_MARKER + ' in your reason if you are overruling it. Nothing was written.';
   }
   var readiness = String(hit.readiness || '').trim();
-  if (portalReadinessReadyV1_(readiness)) return '';
+  if (portalReadinessReadyV1_(readiness)) {
+    if (!portalSignoffCellSignedV1_(hit)) return '';
+    // READY, but the SIGN-OFF cell already reads SIGNED OFF: approving is a
+    // second permanent sign-off, treated as plain SIGNED OFF is (override).
+    return 'The matrix already shows this skill SIGNED OFF (its SIGN-OFF column reads "' +
+      String(hit.signoff || 'SIGNED OFF').trim() + '"), so approving it again would be a ' +
+      'second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER + ' in your reason if you are ' +
+      'overruling it. Nothing was written.';
+  }
   if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
       'counts do not clear. Resolve it in the tracker first, or type ' + PORTAL_OVERRIDE_MARKER +
@@ -411,6 +476,64 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
  *  the approval gate without an override. */
 function portalReadinessReadyV1_(readiness) {
   return signoffMatchNormV1_(readiness) === 'ready for validation';
+}
+
+/** The 05 SKILLS PROGRESS row the approval gate reads for a skill: the row
+ *  with exactly this SKILL ID first; otherwise the first row of the same name
+ *  whose SKILL ID does not contradict it (two different SKILL IDs are two
+ *  skills, as in rule V). null when there is none. skills: skillsForV1_ rows. */
+function portalGateSkillRowV1_(skills, skill, skillId) {
+  var list = skills || [];
+  var sid = String(skillId == null ? '' : skillId).trim();
+  var i;
+  if (sid) {
+    for (i = 0; i < list.length; i++) {
+      if (String(list[i].skillId == null ? '' : list[i].skillId).trim() === sid) return list[i];
+    }
+  }
+  var sk = normNameV1_(skill);
+  if (!sk) return null;
+  for (i = 0; i < list.length; i++) {
+    var own = String(list[i].skillId == null ? '' : list[i].skillId).trim();
+    if (sid && own && own !== sid) continue;
+    if (normNameV1_(list[i].skill) === sk) return list[i];
+  }
+  return null;
+}
+
+/** The SIGN-OFF cell of a matrix row already reads SIGNED OFF (normalised). */
+function portalSignoffCellSignedV1_(row) {
+  if (!row) return false;
+  if (row.signoff !== undefined) return signoffMatchNormV1_(row.signoff) === 'signed off';
+  return !!row.signed;
+}
+
+/** Whether the approval gate opens for this matrix row with no override:
+ *  READINESS reads READY FOR VALIDATION and the SIGN-OFF cell does not already
+ *  read SIGNED OFF. The page offers Accept / 'Ready to accept' / a plain
+ *  Approve only when this is true, so it never offers what the server refuses. */
+function portalSkillGateReadyV1_(row) {
+  return !!row && portalReadinessReadyV1_(row.readiness) && !portalSignoffCellSignedV1_(row);
+}
+
+/** The gate's view of one desk card's skill, for the page: the matrix row it
+ *  reads (READINESS, SIGN-OFF) and whether it opens without an override.
+ *  memo keeps each trainee's matrix rows for one desk read. A matrix that
+ *  cannot be read is not READY: the card says so and Approve stays an override. */
+function portalGateStateV1_(trainee, skill, skillId, memo) {
+  var norm = normNameV1_(trainee);
+  var rows = memo && Object.prototype.hasOwnProperty.call(memo, norm) ? memo[norm] : undefined;
+  if (rows === undefined) {
+    try { rows = skillsForV1_(norm); } catch (e) { rows = null; }
+    if (memo) memo[norm] = rows;
+  }
+  var hit = rows ? portalGateSkillRowV1_(rows, skill, skillId) : null;
+  return {
+    matrixRow: !!hit,
+    readiness: hit ? String(hit.readiness == null ? '' : hit.readiness).trim() : '',
+    signoff: hit ? String(hit.signoff == null ? '' : hit.signoff).trim() : '',
+    gateReady: portalSkillGateReadyV1_(hit)
+  };
 }
 
 /** Matrix READINESS values that are progress, not a tracker hold. Short of
@@ -688,7 +811,7 @@ function ensureCoachingLogV1_() {
  * Trainee ack path (ackCoachingV1) already exists.
  */
 function createCoachingV1(traineeName, note, writeId) {
-  return withPortalLockV1_(function () { return createCoachingUnlockedV1_(traineeName, note, writeId); });
+  return withPortalWriteLockV1_(function () { return createCoachingUnlockedV1_(traineeName, note, writeId); });
 }
 
 function createCoachingUnlockedV1_(traineeName, note, writeId) {
@@ -752,29 +875,22 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
 }
 
 /** (b) for a coaching note: this account filed the same note for the same
- *  trainee in the last 15 minutes. PORTAL COACHING keeps the day only, so the
- *  time and the account come from this write's PORTAL AUDIT row (COACHING
- *  FILED, its WHO, WHEN and detail), and the whole note from a PORTAL COACHING
- *  row of the same trainee, FROM and words dated today or yesterday. */
+ *  trainee in the last 15 minutes. PORTAL COACHING itself is read first: a row
+ *  of the same trainee, FROM and words, dated today or yesterday. That tab
+ *  keeps the day only, so the time comes from the write's PORTAL AUDIT row
+ *  (COACHING FILED, its WHO, WHEN and detail): one within 15 minutes is a
+ *  repeat. When such a coaching row dated today has no audit row of its own
+ *  (the audit write failed, or the audit cannot be read), its time is unknown,
+ *  and the identical note is not written a second time that day. */
 function coachingRepeatedV1_(t, email, from, trainee, text, auditDetail) {
   var c = t.col;
   if (c['TRAINEE'] === undefined || c['NOTE'] === undefined) return false;
-  var au = readTabV1_(PORTAL.TAB.AUDIT);
-  if (!au.ok || au.col['WHEN'] === undefined || au.col['WHAT'] === undefined ||
-      au.col['WHO'] === undefined || au.col['DETAIL'] === undefined) return false;
-  var me = String(email || '').trim().toLowerCase();
-  var detail = repeatTextV1_(auditDetail);
-  var audited = false;
-  for (var i = au.rows.length - 1; i >= 0 && !audited; i--) {
-    var a = au.rows[i];
-    if (String(a[au.col['WHAT']] || '').trim() !== 'COACHING FILED') continue;
-    if (String(a[au.col['WHO']] == null ? '' : a[au.col['WHO']]).trim().toLowerCase() !== me) continue;
-    if (repeatTextV1_(a[au.col['DETAIL']]) !== detail) continue;
-    if (withinRepeatWindowV1_(a[au.col['WHEN']])) audited = true;
-  }
-  if (!audited) return false;
   var tn = normNameV1_(trainee), fromN = normNameV1_(from), words = repeatTextV1_(text);
-  var since = new Date().getTime() - 2 * 24 * 60 * 60 * 1000;
+  var now = new Date();
+  var since = now.getTime() - 2 * 24 * 60 * 60 * 1000;
+  var dayStart = new Date(now.getTime());
+  dayStart.setHours(0, 0, 0, 0);
+  var recent = 0, today = 0;
   for (var j = t.rows.length - 1; j >= 0; j--) {
     var r = t.rows[j];
     if (normNameV1_(r[c['TRAINEE']]) !== tn) continue;
@@ -782,9 +898,26 @@ function coachingRepeatedV1_(t, email, from, trainee, text, auditDetail) {
     if (c['FROM'] !== undefined && normNameV1_(r[c['FROM']]) !== fromN) continue;
     var d = c['DATE'] !== undefined ? asDateV1_(r[c['DATE']]) : null;
     if (c['DATE'] !== undefined && (!d || d.getTime() < since)) continue;
-    return true;
+    recent++;
+    if (d && d.getTime() >= dayStart.getTime()) today++;
   }
-  return false;
+  if (!recent) return false;
+  var au = readTabV1_(PORTAL.TAB.AUDIT);
+  if (!au.ok || au.col['WHEN'] === undefined || au.col['WHAT'] === undefined ||
+      au.col['WHO'] === undefined || au.col['DETAIL'] === undefined) return today > 0;
+  var me = String(email || '').trim().toLowerCase();
+  var detail = repeatTextV1_(auditDetail);
+  var auditedToday = 0;
+  for (var i = au.rows.length - 1; i >= 0; i--) {
+    var a = au.rows[i];
+    if (String(a[au.col['WHAT']] || '').trim() !== 'COACHING FILED') continue;
+    if (String(a[au.col['WHO']] == null ? '' : a[au.col['WHO']]).trim().toLowerCase() !== me) continue;
+    if (repeatTextV1_(a[au.col['DETAIL']]) !== detail) continue;
+    if (withinRepeatWindowV1_(a[au.col['WHEN']])) return true;
+    var w = asDateV1_(a[au.col['WHEN']]);
+    if (w && w.getTime() >= dayStart.getTime()) auditedToday++;
+  }
+  return today > auditedToday;
 }
 
 /* ---------------- assign FTO from Division ---------------- */
@@ -795,7 +928,7 @@ function coachingRepeatedV1_(t, email, from, trainee, text, auditDetail) {
  */
 /** assignFtoV1, under the portal lock (B-07). */
 function assignFtoV1(traineeName, ftoName) {
-  return withPortalLockV1_(function () { return assignFtoUnlockedV1_(traineeName, ftoName); });
+  return withPortalWriteLockV1_(function () { return assignFtoUnlockedV1_(traineeName, ftoName); });
 }
 
 function assignFtoUnlockedV1_(traineeName, ftoName) {
@@ -969,7 +1102,7 @@ function skillAppliesToLevelV1_(c, lvl) {
  */
 /** refreshValidationQueueV1, under the portal lock (B-07). */
 function refreshValidationQueueV1() {
-  return withPortalLockV1_(function () { return refreshValidationQueueUnlockedV1_(); });
+  return withPortalWriteLockV1_(function () { return refreshValidationQueueUnlockedV1_(); });
 }
 
 function refreshValidationQueueUnlockedV1_() {
@@ -1081,7 +1214,7 @@ function refreshValidationQueueUnlockedV1_() {
  */
 /** syncMatrixFromEvidenceV1, under the portal lock (B-07). */
 function syncMatrixFromEvidenceV1() {
-  return withPortalLockV1_(function () { return syncMatrixFromEvidenceUnlockedV1_(); });
+  return withPortalWriteLockV1_(function () { return syncMatrixFromEvidenceUnlockedV1_(); });
 }
 
 function syncMatrixFromEvidenceUnlockedV1_() {

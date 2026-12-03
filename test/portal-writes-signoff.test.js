@@ -261,8 +261,10 @@ ok(hdr(d.rt, '21 SKILL SIGN-OFF LOG').join('|') === PROD21.join('|') && d.last.l
    'no column is added to 21 or 20');
 const audit = dataRows(d.rt, 'PORTAL AUDIT').filter(a => a[1] === 'SIGN-OFF RECORDED').pop();
 ok(audit && audit[2] === DIV && /identity ACTIVE/.test(audit[3]), 'the audit row names the account and its identity tier, ACTIVE');
-d = decide();
-ok(d.r.ok && d.pid === DIV, 'no 90 PERSON REGISTRY: the verified email, as the tracker writes');
+// The tab is removed here, whatever the staging seed holds (a seed may add a
+// 90 PERSON REGISTRY with this account on it).
+d = decide(rt => { book(rt).sheets = book(rt).sheets.filter(s => s.name !== '90 PERSON REGISTRY'); });
+ok(!sheet(d.rt, '90 PERSON REGISTRY') && d.r.ok && d.pid === DIV, 'no 90 PERSON REGISTRY: the verified email, as the tracker writes');
 d = decide(rt => setTab(rt, '90 PERSON REGISTRY', REG, [
   ['P-SYN-0001', 'LEADER', 'Staging Division Chief', '', '', DIV, '', '', '', '', '', 'Division Chief of Training', 'Y', '', '', ''],
   ['P-SYN-0003', 'FTO', 'Staging Division Chief', '', '', DIV, '', 'A', '', '', '', '', 'Y', '', '', '']]));

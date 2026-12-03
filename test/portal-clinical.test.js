@@ -524,8 +524,9 @@ holdWorld('SIGNED OFF');
 ok(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text ' + PORTAL_OVERRIDE_MARKER) === '',
    'plain SIGNED OFF in READINESS alone opens with the marker');
 holdWorld('signed  off');
-ok(!/tracker state/.test(portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text')),
-   'plain SIGNED OFF is recognised whatever its case and spacing (not a hold)');
+msg = portalEvidenceGateV1_('Approve sign-off', 'Ben Early', 'Skill B', 'SK-2', 'synthetic reason text');
+ok(!/tracker state/.test(msg) && /READY FOR VALIDATION/.test(msg) && /THRESHOLD OVERRIDE/.test(msg),
+   'plain SIGNED OFF is recognised whatever its case and spacing (not a hold), and the gate stays shut without the marker');
 
 section('10.b  A skill with no matrix row is not a free pass');
 world(PORTAL.MODE_LIVE);

@@ -137,12 +137,15 @@ function divBoot() {
               status: 'Active', dayInPhase: 4, nextPhase: 'Phase 2', canAdvance: true, releaseReady: false,
               phase4: false, clearance: {}, needs: 'no evaluation in 9 days', forms: [], freshness: [],
               detailLoaded: true,
-              skills: [{ skill: 'Intubation', skillId: 'SK-INT', readiness: 'READY FOR VALIDATION', signed: false, bars: [] }] };
+              skills: [{ skill: 'Intubation', skillId: 'SK-INT', readiness: 'READY FOR VALIDATION', signoff: '', gateReady: true,
+                         signed: false, bars: [] }] };
   return { version: 'portal-test', mode: 'LIVE', mayWrite: true,
     viewer: { email: 'chief@example.org', role: 'TRAINING_DIVISION', name: 'Staging Division Chief', ok: true, why: '' },
     data: { mode: 'LIVE', activeCount: 1, closedCount: 0, queueCount: 1,
             queue: [{ row: 5, trainee: 'Jamie Rivers', skill: 'Intubation', evidence: '4 of 4 successful',
-                      since: '2 days ago', requestId: 'QR-1', hoursLeft: 30, clockPct: 40 }],
+                      since: '2 days ago', requestId: 'QR-1', hoursLeft: 30, clockPct: 40,
+                      // What the server's gate read (rule G): READY FOR VALIDATION.
+                      readiness: 'READY FOR VALIDATION', signoff: '', matrixRow: true, gateReady: true }],
             people: [P], incomplete: [], duplicates: [], forms: [], retiredForms: [], formLinks: false,
             inboxLoaded: true,
             formWaiting: { waiting: 1, skillsWaiting: 1,

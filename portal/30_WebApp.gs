@@ -180,7 +180,7 @@ function ackCoachingV1(row) {
  *  header even there, because a practice run that exercises a different shape
  *  from the real one proves nothing. */
 function submitReflectionV1(answers, writeId) {
-  return withPortalLockV1_(function () { return submitReflectionUnlockedV1_(answers, writeId); });
+  return withPortalWriteLockV1_(function () { return submitReflectionUnlockedV1_(answers, writeId); });
 }
 
 function submitReflectionUnlockedV1_(answers, writeId) {
@@ -324,7 +324,7 @@ function headerNameV1_(t, headers) {
  *  acknowledging one cannot silence the other, and when the data moves the
  *  new state surfaces on its own without anybody remembering to look. */
 function acknowledgeFindingV1(trainee, finding, note, days, writeId) {
-  return withPortalLockV1_(function () {
+  return withPortalWriteLockV1_(function () {
     return acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId);
   });
 }
@@ -479,7 +479,7 @@ function clean_(v) {
  */
 /** addTraineeV1, under the portal lock (B-07). */
 function addTraineeV1(payload) {
-  return withPortalLockV1_(function () { return addTraineeUnlockedV1_(payload); });
+  return withPortalWriteLockV1_(function () { return addTraineeUnlockedV1_(payload); });
 }
 
 function addTraineeUnlockedV1_(payload) {
