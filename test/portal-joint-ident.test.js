@@ -26,6 +26,11 @@
 //         nothing changed; pointAtProductionReadOnly refuses it, START and
 //         productionReadinessCheck say so. A header-only master is still
 //         read (an empty list), and so is a header in other case and spacing.
+//   JI6   the Trainee Handover Card's response tab (by header: 'Trainee you
+//         are covering' and 'Reason', no tracker class) is left out of the
+//         waiting count and listed on its own line, each response paired with
+//         a 93 ACCESS LOG HANDOVER CARD row by the tracker's rule (1 minute
+//         before to 15 after, nearest first, one to one).
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -593,6 +598,114 @@ section('JI5  a core tab whose header row cannot be read is not the tracker');
     ok(/not pointed at the tracker/i.test(html) && /column names on row 4/.test(html) && /title and header rows/.test(html) &&
        html.indexOf('22 FTO ROSTER tab cannot be read') >= 0 && !/Division desk|in training|not set up yet/.test(html),
        'the page: the not-the-tracker screen, saying a header row may be the cause, with the server\'s reason');
+  }
+}
+
+/* ================================================================== */
+section('JI6  Trainee Handover Card responses are not waiting; each is looked up on 93 ACCESS LOG');
+/* ================================================================== */
+{
+  const HO = ['Timestamp', 'Email Address', 'Your name', 'Trainee you are covering', 'Reason'];
+  const AH = ['ACCESS ID', 'TIMESTAMP', 'KIND', 'REQUESTED BY', 'VERIFIED EMAIL', 'AUTHORIZED', 'SUBJECT', 'DELIVERED TO', 'REASON', 'DETAIL'];
+  const HAT = (hh, mm, ss) => new GE.RealDate(+GE.zonedToUtc(2026, 8, 16, hh, mm, ss || 0, GE.DEFAULT_TZ));
+  const run6 = (rt, fn, args) => { const r = rt.editorRun(PR.OWNER, fn, args || []); if (r.error) throw new Error(fn + ': ' + (r.error.message || r.error)); return r.result; };
+  const world6 = () => { const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } }); PR.seedStaging(rt, { clock: T0, fixtures: [] }); return rt; };
+  const putTab = (rt, name, grid, frozen) => {
+    const b = book(rt), had = b.sheets.findIndex(x => x.name === name);
+    if (had >= 0) b.sheets.splice(had, 1);
+    b.sheets.push({ sheetId: 9600 + b.sheets.length, name: name, grid: grid, maxRows: 1000, maxCols: 26, frozenRows: frozen,
+      frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} });
+  };
+  const hoRow = (ts, n) => [ts, 'cover.' + n + '@example.invalid', 'Syn Cover ' + n, 'Jamie Rivers', 'STAGING (invented): cover ' + n + '.'];
+  const access = (rt, rows) => putTab(rt, '93 ACCESS LOG', [['STAGING - invented data.'], [], [], AH.slice()].concat(rows.map((r, i) =>
+    AH.map(h => ({ 'ACCESS ID': 'STG-AC-' + (i + 1), 'TIMESTAMP': r[0], 'KIND': r[1], 'REQUESTED BY': 'Syn Cover' }[h] || '')))), 4);
+  const inbox = rt => val(call(rt, DIV, 'divisionInboxV1'), 'inbox').formWaiting;
+  const base = world6(), w0 = inbox(base), r0 = run6(base, 'waitingFormResponsesV1_');
+  const onFile = u => (String(u).split('\n').filter(l => /row\(s\) on file/.test(l))[0] || '');
+
+  // Production's shape: one response, its HANDOVER CARD row written 3 minutes later.
+  {
+    const rt = world6();
+    putTab(rt, 'Form Responses 31', [HO.slice(), hoRow(HAT(9, 0), 1)], 1);
+    putTab(rt, 'Form Responses 21', [HO.slice()], 1);
+    access(rt, [[HAT(8, 0), 'WORK QUEUE'], [HAT(9, 3), 'HANDOVER CARD']]);
+    const w = inbox(rt), r = run6(rt, 'waitingFormResponsesV1_');
+    ok(w.waiting === w0.waiting && w.total === w0.total && w.skillsWaiting === w0.skillsWaiting && !(w.list || []).some(x => /^Form Responses (31|21)$/.test(x.tab)),
+       'the Division Inbox count is unchanged: the handover response is not waiting (' + J([w0.waiting, w0.total]) + ' -> ' + J([w.waiting, w.total]) + ')');
+    ok(r.rows === r0.rows && r.total === r0.total && r.copies === r0.copies, 'nor counted among the responses and rows on file');
+    ok(J(w.handover) === J({ responses: 1, logged: 1, unlogged: 0, accessLog: true }), 'the inbox carries it as a handover card, found on 93 (' + J(w.handover) + ')');
+    const t31 = r.tabs.filter(t => t.name === 'Form Responses 31')[0] || {};
+    ok(t31.kind === 'handover' && t31.waiting === 0 && (t31.responses || []).length === 1 && t31.responses[0].logged === true && t31.responses[0].waiting === false,
+       'its tab is listed as a handover tab, the response logged and not waiting');
+    const u = String(run6(rt, 'unprocessedResponses'));
+    ok(u.indexOf('Form Responses 31  (Trainee Handover Card: not counted below)') >= 0 &&
+       /\n  handover   [^\n]*\(its HANDOVER CARD row is on 93 ACCESS LOG\)/.test(u) &&
+       u.indexOf('Not counted above: 1 Trainee Handover Card response on Form Responses 31.') >= 0 &&
+       u.indexOf('1 of 1 found there') >= 0 && onFile(u).indexOf(r0.rows + ' row(s) on file: ' + r0.total + ' response(s)') === 0,
+       'unprocessedResponses() lists it on its own line, with the 93 row; the totals line counts as without it (' + onFile(u) + ')');
+    const c = String(run6(rt, 'productionReadinessCheck'));
+    ok(/Not counted: 1 Trainee Handover Card response on Form Responses 31\./.test(c), 'productionReadinessCheck says it once, as a count');
+  }
+  // The pairing: the tracker's window and one row per response.
+  {
+    const rt = world6();
+    putTab(rt, 'Form Responses 31', [HO.slice(), hoRow(HAT(9, 0), 1), hoRow(HAT(9, 5), 2), hoRow(HAT(13, 0), 3), hoRow(HAT(15, 0), 4)], 1);
+    // 9:06 is nearer 9:05 than 9:00, so it is 9:05's; 9:00 has no other row in range. 13:00 has one 2 minutes BEFORE it
+    // (outside the window). 15:00 has one 14 minutes after (inside).
+    access(rt, [[HAT(9, 6), 'HANDOVER CARD'], [HAT(12, 58), 'HANDOVER CARD'], [HAT(15, 14), 'HANDOVER CARD'], [HAT(9, 1), 'WORK QUEUE']]);
+    const r = run6(rt, 'waitingFormResponsesV1_');
+    const flags = (r.tabs.filter(t => t.name === 'Form Responses 31')[0] || { responses: [] }).responses.map(x => x.logged);
+    ok(J(flags) === J([false, true, false, true]) && r.handover.logged === 2 && r.handover.unlogged === 2 && r.waiting === r0.waiting,
+       'nearest first, one row per response, 1 minute before to 15 after, other KINDs ignored (' + J(flags) + ')');
+    const u = String(run6(rt, 'unprocessedResponses'));
+    ok(u.indexOf('2 of 4 found there') >= 0 && u.indexOf('2 not: check 93 ACCESS LOG, the card may not have been sent') >= 0 &&
+       (u.match(/no HANDOVER CARD row on 93 ACCESS LOG near its time/g) || []).length === 2,
+       'the line says how many were found, and each row without one says so');
+  }
+  // No 93 ACCESS LOG at all, a copy on a second handover tab, and header spelling.
+  {
+    const rt = world6();
+    putTab(rt, 'Form Responses 31', [HO.slice(), hoRow(HAT(9, 0), 1)], 1);
+    putTab(rt, 'Form Responses 21', [[' Timestamp', 'Email Address', 'Your name', ' trainee  you are COVERING ', 'REASON'], hoRow(HAT(9, 0), 1)], 1);
+    const w = inbox(rt), r = run6(rt, 'waitingFormResponsesV1_');
+    ok(w.waiting === w0.waiting && J(w.handover) === J({ responses: 1, logged: 0, unlogged: 1, accessLog: false }),
+       'a copy on another handover tab (header in other case and spacing) is one response, still not waiting (' + J(w.handover) + ')');
+    ok((r.tabs.filter(t => t.name === 'Form Responses 21')[0] || { responses: [{}] }).responses[0].copyOf === 'Form Responses 31 row 2',
+       'and the copy names the row it copies');
+    ok(String(run6(rt, 'unprocessedResponses')).indexOf('93 ACCESS LOG cannot be read here, so none was looked up.') >= 0,
+       'with no 93 ACCESS LOG the line says none was looked up');
+  }
+  // Controls: tabs that are not the handover card are counted as before.
+  {
+    const cases = [
+      ['no Reason question', ['Timestamp', 'Email Address', 'Your name', 'Trainee you are covering', 'Notes']],
+      ['no covering question', ['Timestamp', 'Email Address', 'Your name', 'Trainee', 'Reason']]
+    ];
+    cases.forEach(function (c) {
+      const rt = world6();
+      putTab(rt, 'Form Responses 35', [c[1].slice(), hoRow(HAT(9, 0), 1)], 1);
+      const w = inbox(rt);
+      ok(w.waiting === w0.waiting + 1 && (w.list || []).some(x => x.tab === 'Form Responses 35') && !(w.handover && w.handover.responses),
+         'control, ' + c[0] + ': an ordinary response tab, its response waiting (' + w0.waiting + ' -> ' + w.waiting + ')');
+    });
+    const rt = world6();
+    putTab(rt, 'Form Responses 36', [['Timestamp', 'FTO name', 'Trainee', 'Shift date', 'Trainee you are covering', 'Reason', 'Skill', 'Attestation'],
+      [HAT(9, 0), 'Dana Whitlock', 'Jamie Rivers', HAT(0, 0), 'Jamie Rivers', 'STAGING (invented).', 'Intubation', 'Yes']], 1);
+    const w = inbox(rt);
+    ok(w.skillsWaiting === w0.skillsWaiting + 1 && !(w.handover && w.handover.responses),
+       'control: a skills tab (Attestation and a skill) that also asks both questions is still a skills response');
+  }
+  // The page: an informational line, never a count on the Inbox tab.
+  {
+    const mk = fw => { const p = bootPage({ version: 'portal-test', mode: 'STAGING', mayWrite: true,
+        viewer: { email: DIV, role: 'DIVISION', name: 'Division', ok: true, why: '' }, data: {} });
+      return p.api.run('paintDivInbox_({ inboxLoaded: true, forms: [] }, ' + J(fw) + ', "")'); };
+    const a = mk({ waiting: 0, list: [], handover: { responses: 1, logged: 1, unlogged: 0, accessLog: true } });
+    const b = mk({ waiting: 0, list: [], handover: { responses: 2, logged: 1, unlogged: 1, accessLog: true } });
+    const c = mk({ waiting: 0, list: [] });
+    ok(/Inbox clear/.test(a) && /1 Trainee Handover Card response is not counted here/.test(a) && /\(1 of 1 found there\)/.test(a) &&
+       /2 Trainee Handover Card responses are not counted here/.test(b) && /check 93 ACCESS LOG for the rest/.test(b) &&
+       !/Handover Card/.test(c), 'the Inbox says it on its own line, and nothing when there is none');
   }
 }
 

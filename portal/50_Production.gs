@@ -450,6 +450,9 @@ function productionReadinessCheck() {
       say('  spreadsheet with nothing matching them in the logs (of ' + fw.total + ' response(s)');
       say('  in ' + fw.rows + ' row(s)). Run unprocessedResponses() to see them.');
     }
+    // JI6: handover card responses are not intake; said once, as a count.
+    var hoLine = handoverLineV1_(fw.handover);
+    if (hoLine) say('  Not counted: ' + hoLine);
   } catch (e) {}
 
   return noteV1_(lines.join('\n'));

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build e34ac806
+ * Build d28842d1
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3313,7 +3313,10 @@ function divisionInboxV1() {
       waiting: w.waiting,
       skillsWaiting: w.skillsWaiting,
       total: w.total,
-      list: (w.waitingList || []).slice(0, 25)
+      list: (w.waitingList || []).slice(0, 25),
+      // JI6: Trainee Handover Card responses, counts only - never waiting.
+      handover: w.handover ? { responses: w.handover.responses, logged: w.handover.logged,
+                               unlogged: w.handover.unlogged, accessLog: w.handover.accessLog } : null
     };
   } catch (eW) {}
   return {
@@ -5675,6 +5678,9 @@ function productionReadinessCheck() {
       say('  spreadsheet with nothing matching them in the logs (of ' + fw.total + ' response(s)');
       say('  in ' + fw.rows + ' row(s)). Run unprocessedResponses() to see them.');
     }
+    // JI6: handover card responses are not intake; said once, as a count.
+    var hoLine = handoverLineV1_(fw.handover);
+    if (hoLine) say('  Not counted: ' + hoLine);
   } catch (e) {}
 
   return noteV1_(lines.join('\n'));
@@ -11728,7 +11734,8 @@ function unprocessedResponses() {
 
   report.tabs.forEach(function (t) {
     lines.push('=======================================================');
-    lines.push(t.name + (t.kind === 'skills' ? '  (skills log)' : ''));
+    lines.push(t.name + (t.kind === 'skills' ? '  (skills log)' :
+      t.kind === 'handover' ? '  (Trainee Handover Card: not counted below)' : ''));
     lines.push('  ' + t.total + ' response' + (t.total === 1 ? '' : 's') +
                ', ' + t.questions + ' questions');
     lines.push('=======================================================');
@@ -11739,6 +11746,8 @@ function unprocessedResponses() {
         (r.trainee || '(no trainee named)') +
         (r.by ? '   by ' + r.by : '') +
         (r.email ? '   ' + r.email : '') +
+        (r.handover && !r.copyOf ? (r.logged ? '   (its HANDOVER CARD row is on 93 ACCESS LOG)'
+                                             : '   (no HANDOVER CARD row on 93 ACCESS LOG near its time)') : '') +
         (r.copyOf ? '   (same response as ' + r.copyOf + '; counted once)' : ''));
     });
     lines.push('');
@@ -11754,6 +11763,8 @@ function unprocessedResponses() {
              ' cleared from the desk.');
   lines.push('  ' + report.waiting + ' waiting: ' + c.nothing + ' with nothing matching them in ' +
              PORTAL.TAB.EVIDENCE + ', ' + c.dayHint + ' with only a day hint.');
+  var hoLine = handoverLineV1_(report.handover);
+  if (hoLine) lines.push('Not counted above: ' + hoLine);
   lines.push('');
   lines.push('These are NOT lost. They are in this spreadsheet, in the tabs above,');
   lines.push('exactly as they were submitted. What has not happened is the step');
@@ -11791,6 +11802,16 @@ function unprocessedResponses() {
  *   waiting   none of those (true on the one row a response is counted on);
  *   copyOf    'tab row N' when this row is a copy of a response listed there.
  * total counts responses, rows counts rows; counts{} adds up to total.
+ *
+ * JI6 (review PR2-HANDOVER). A Trainee Handover Card tab
+ * (handoverResponseTabV1_) is left out of all of those: its answers never go
+ * to the evidence log (the card is e-mailed and its record is a HANDOVER
+ * CARD row on 93 ACCESS LOG), so nothing above could ever mark one
+ * processed. Its responses are listed on their tab (kind 'handover', never
+ * waiting) and counted in handover{}: responses (one submit time once, on
+ * any handover tab), rows, logged (paired with a 93 HANDOVER CARD row by the
+ * tracker's rule, handoverPairsV1_), unlogged, accessLog (93 could be read),
+ * tabs (those with rows).
  */
 function waitingFormResponsesV1_() {
   var tabs = formResponseTabsV1_();
@@ -11814,14 +11835,43 @@ function waitingFormResponsesV1_() {
   var counts = { inLog: 0, evidence: 0, cleared: 0, dayHint: 0, nothing: 0 };
   var waiting = 0, skillsWaiting = 0, responsesTotal = 0;
   var reviewed = reviewedFormKeysV1_();
+  var handover = { responses: 0, rows: 0, logged: 0, unlogged: 0, accessLog: false, tabs: [] };
+  var hoFirst = Object.create(null), hoCounted = [];   // no prototype (P11)
   tabs.forEach(function (t) {
     var iWho  = responseColV1_(t, [/^trainee/i]);
     var iFto  = responseColV1_(t, [/^(fto|your name)/i]);
     var iWhen = responseColV1_(t, [/shift date|^date/i]);
     var iMail = responseColV1_(t, [/^email address/i]);
     var iTs   = responseColV1_(t, [/^timestamp/i]);
-    var kind = skillsResponseTabV1_(t) ? 'skills' : 'other';
     var responses = [];
+    if (handoverResponseTabV1_(t)) {
+      // JI6: listed, never counted as intake. One response is one submit time
+      // (to the second) on any handover tab; a copy on a later tab says so.
+      t.rows.forEach(function (r, i) {
+        handover.rows++;
+        var sheetRow = i + 2;
+        var ts = (iTs >= 0 && r[iTs] !== '' && r[iTs] != null) ? asDateV1_(r[iTs]) : null;
+        var key = ts ? 'T' + Math.floor(ts.getTime() / 1000) : 'R' + t.name + '|' + sheetRow;
+        var first = hoFirst[key] || '';
+        if (!first) hoFirst[key] = t.name + ' row ' + sheetRow;
+        var x = {
+          tab: t.name, row: sheetRow,
+          trainee: iWho >= 0 ? String(r[iWho] || '').trim() : '',
+          by: iFto >= 0 ? String(r[iFto] || '').trim() : '',
+          email: iMail >= 0 ? String(r[iMail] || '').trim() : '',
+          when: ts ? ts.toDateString() : '', stamp: ts ? ts.toDateString() : '',
+          inLog: false, evidence: false, dayHint: false, deskCleared: false, waiting: false,
+          copyOf: first, kind: 'handover', handover: true, logged: false, responseId: ''
+        };
+        responses.push(x);
+        if (!first) { handover.responses++; hoCounted.push({ rec: x, at: ts ? ts.getTime() : null }); }
+      });
+      if (t.rows.length) handover.tabs.push(t.name);
+      outTabs.push({ name: t.name, kind: 'handover', total: t.rows.length,
+                     questions: t.headers.filter(String).length, waiting: 0, responses: responses });
+      return;
+    }
+    var kind = skillsResponseTabV1_(t) ? 'skills' : 'other';
     t.rows.forEach(function (r, i) {
       rowsTotal++;
       var who = iWho >= 0 ? String(r[iWho] || '').trim() : '';
@@ -11884,6 +11934,16 @@ function waitingFormResponsesV1_() {
     });
   });
 
+  // JI6: each handover response with a HANDOVER CARD row on 93 ACCESS LOG,
+  // paired as the tracker pairs them (B-16).
+  if (hoCounted.length) {
+    var acc = handoverAccessTimesV1_();
+    handover.accessLog = acc.ok;
+    var paired = handoverPairsV1_(hoCounted.map(function (h) { return h.at; }), acc.times);
+    hoCounted.forEach(function (h, i) { if (paired[i]) { h.rec.logged = true; handover.logged++; } });
+  }
+  handover.unlogged = handover.responses - handover.logged;
+
   var waitingList = [];
   outTabs.forEach(function (t) {
     t.responses.forEach(function (r) {
@@ -11903,14 +11963,89 @@ function waitingFormResponsesV1_() {
     waiting: waiting,
     skillsWaiting: skillsWaiting,
     counts: counts,
+    handover: handover,
     waitingList: waitingList.slice(0, 40)
   };
 }
 
 /** The tag unprocessedResponses() prints for one row of waitingFormResponsesV1_. */
 function waitingTagV1_(r) {
+  if (r.handover) return 'handover   ';
   return r.inLog ? 'in the log ' : r.evidence ? 'evidence   ' : r.deskCleared ? 'cleared    ' :
     r.dayHint ? 'day hint   ' : 'WAITING    ';
+}
+
+/** JI6 (review PR2-HANDOVER). The Trainee Handover Card's response tab, by
+ *  header: a tab the tracker's router gives no class (responseTabClassV1_
+ *  '') that asks 'Trainee you are covering' and 'Reason', compared trimmed,
+ *  upper case, inner whitespace collapsed. Production's (Form Responses 31,
+ *  and 21 with no rows) reads Timestamp, Email Address, Your name, Trainee
+ *  you are covering, Reason. The tracker knows the form by its title
+ *  (FORM_TITLES.HANDOVER); the card is e-mailed and its record is a
+ *  HANDOVER CARD row on 93 ACCESS LOG, never the evidence log. */
+var PORTAL_ACCESS_LOG_TAB_V1 = '93 ACCESS LOG';
+var PORTAL_HANDOVER_KIND_V1 = 'HANDOVER CARD';
+function handoverResponseTabV1_(tab) {
+  var hs = (tab && tab.headers) || [];
+  if (responseTabClassV1_(hs) !== '') return false;
+  var up = hs.map(function (h) { return String(h == null ? '' : h).trim().replace(/\s+/g, ' ').toUpperCase(); });
+  return up.indexOf('TRAINEE YOU ARE COVERING') >= 0 && up.indexOf('REASON') >= 0;
+}
+
+/** JI6. The TIMESTAMPs (ms) of the HANDOVER CARD rows on 93 ACCESS LOG, read
+ *  as the tracker reads them (handoverAccessTimesV20_8_: header row 4, KIND
+ *  trimmed). ok is false when the tab, or its TIMESTAMP or KIND column, is
+ *  not there. */
+function handoverAccessTimesV1_() {
+  var t = readTabV1_(PORTAL_ACCESS_LOG_TAB_V1);
+  if (!t.ok || t.col['TIMESTAMP'] === undefined || t.col['KIND'] === undefined) return { ok: false, times: [] };
+  var out = [];
+  t.rows.forEach(function (r) {
+    if (String(r[t.col['KIND']] == null ? '' : r[t.col['KIND']]).trim() !== PORTAL_HANDOVER_KIND_V1) return;
+    var v = r[t.col['TIMESTAMP']];
+    var d = (v === '' || v == null) ? null : asDateV1_(v);
+    if (d) out.push(d.getTime());
+  });
+  return { ok: true, times: out };
+}
+
+/** JI6. The tracker's pairing of handover responses with 93 ACCESS LOG
+ *  HANDOVER CARD rows (handoverPairsV20_8_, B-16): a row is a candidate for
+ *  a response when it was written from 1 minute before to 15 minutes after
+ *  the response's Timestamp (the handler writes it in the same execution);
+ *  the closest pairs are taken first, and each response and each row is used
+ *  at most once, so one row never vouches for two responses. `stamps` are ms
+ *  (null: no Timestamp, never paired). Returns { index: true }. */
+function handoverPairsV1_(stamps, times) {
+  var cands = [];
+  (stamps || []).forEach(function (a, i) {
+    if (typeof a !== 'number' || isNaN(a)) return;
+    (times || []).forEach(function (x, j) {
+      if (x >= a - 60000 && x <= a + 15 * 60000) cands.push({ i: i, j: j, d: Math.abs(x - a) });
+    });
+  });
+  cands.sort(function (p, q) { return p.d - q.d || p.i - q.i || p.j - q.j; });
+  var usedR = Object.create(null), usedT = Object.create(null), matched = Object.create(null);
+  cands.forEach(function (c) {
+    if (usedR[c.i] || usedT[c.j]) return;
+    usedR[c.i] = true; usedT[c.j] = true; matched[c.i] = true;
+  });
+  return matched;
+}
+
+/** JI6. The informational line for handover{} of waitingFormResponsesV1_
+ *  ('' when there is no handover response). Counts and tab names only. */
+function handoverLineV1_(h) {
+  if (!h || !h.responses) return '';
+  var n = h.responses;
+  return n + ' Trainee Handover Card response' + (n === 1 ? '' : 's') + ' on ' + h.tabs.join(', ') +
+    '. The card is e-mailed and its record is a ' + PORTAL_HANDOVER_KIND_V1 + ' row on ' +
+    PORTAL_ACCESS_LOG_TAB_V1 + ', not the evidence log, so ' + (n === 1 ? 'it is' : 'they are') +
+    ' not waiting. ' + (h.accessLog
+      ? h.logged + ' of ' + n + ' found there (written from 1 minute before to 15 minutes after the response, ' +
+        'as the tracker pairs them)' + (h.unlogged ? '; ' + h.unlogged + ' not: check ' + PORTAL_ACCESS_LOG_TAB_V1 +
+        ', the card may not have been sent' : '') + '.'
+      : PORTAL_ACCESS_LOG_TAB_V1 + ' cannot be read here, so none was looked up.');
 }
 
 /** Phase 3b PR2. The tracker's join of Skills Quick Log responses to their
@@ -16661,6 +16796,18 @@ var PORTAL_PAGE_HTML = [
   "    h += '<div class=\"note n-ok\"><b>Inbox clear</b>No form responses waiting on the desk.<",
   "/div>';\n",
   "  }\n",
+  "  // JI6: Trainee Handover Card responses are not intake, so never waiting.\n",
+  "  var ho = fw.handover || {};\n",
+  "  if (ho.responses){\n",
+  "    h += '<p class=\"sub\" style=\"margin:9px 0\">'+esc(String(ho.responses))+' Trainee Handov",
+  "er Card response'+\n",
+  "         (ho.responses === 1 ? ' is' : 's are')+' not counted here: the card is e-mailed a",
+  "nd its record is a '+\n",
+  "         'HANDOVER CARD row on 93 ACCESS LOG'+\n",
+  "         (ho.accessLog ? ' ('+esc(String(ho.logged))+' of '+esc(String(ho.responses))+' fo",
+  "und there'+\n",
+  "            (ho.unlogged ? '; check 93 ACCESS LOG for the rest' : '')+').' : '.')+'</p>';\n",
+  "  }\n",
   "  if (house) h += sec('Settle')+house;\n",
   "  if (d.forms && d.forms.length) h += sec('File something')+formCards(d.forms);\n",
   "  return h;\n",
@@ -18992,7 +19139,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'e34ac806';
+var PORTAL_BUILD = 'd28842d1';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

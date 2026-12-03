@@ -1632,6 +1632,15 @@ function paintDivInbox_(d, fw, house){
   } else {
     h += '<div class="note n-ok"><b>Inbox clear</b>No form responses waiting on the desk.</div>';
   }
+  // JI6: Trainee Handover Card responses are not intake, so never waiting.
+  var ho = fw.handover || {};
+  if (ho.responses){
+    h += '<p class="sub" style="margin:9px 0">'+esc(String(ho.responses))+' Trainee Handover Card response'+
+         (ho.responses === 1 ? ' is' : 's are')+' not counted here: the card is e-mailed and its record is a '+
+         'HANDOVER CARD row on 93 ACCESS LOG'+
+         (ho.accessLog ? ' ('+esc(String(ho.logged))+' of '+esc(String(ho.responses))+' found there'+
+            (ho.unlogged ? '; check 93 ACCESS LOG for the rest' : '')+').' : '.')+'</p>';
+  }
   if (house) h += sec('Settle')+house;
   if (d.forms && d.forms.length) h += sec('File something')+formCards(d.forms);
   return h;

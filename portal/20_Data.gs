@@ -1583,7 +1583,10 @@ function divisionInboxV1() {
       waiting: w.waiting,
       skillsWaiting: w.skillsWaiting,
       total: w.total,
-      list: (w.waitingList || []).slice(0, 25)
+      list: (w.waitingList || []).slice(0, 25),
+      // JI6: Trainee Handover Card responses, counts only - never waiting.
+      handover: w.handover ? { responses: w.handover.responses, logged: w.handover.logged,
+                               unlogged: w.handover.unlogged, accessLog: w.handover.accessLog } : null
     };
   } catch (eW) {}
   return {
