@@ -16,6 +16,10 @@
 //        master name and closure are existing behaviour; only a manual
 //        rebuildSkillMatrix() run and the queue padding cleanup are governed;
 //        the queue sort moves recorded rows too (behaviour unchanged)
+//   TR6  CLOSE TRAINEE leaves open only clinical-disagreement items; every
+//        other item (two-key Advancement reviews included) closes as on
+//        54f36cc; a left-open item is still closed by the Medical Director's
+//        own filing after the trainee is archived
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -335,5 +339,76 @@ sortQueueByTraineeV20_(qs);
 rangeProto.sort = hadSort;
 ok(sorted && qs.g[4][1] === 'Syn Amy' && qs.g[5][1] === 'Syn Bob' && qs.g[6][1] === 'Syn Zed' && qs.g[6][11] === 'RECORDED',
    'behaviour pin: the RECORDED row at row 5 moves to row 7 (the sort covers recorded rows; unchanged by TR5)');
+
+// ================================================================= //
+section('TR6  CLOSE TRAINEE leaves open only clinical-disagreement items, and the Medical Director can still close them');
+// ================================================================= //
+const DAY6 = 86400000;
+function closeUi6(name) {
+  const log = { alerts: [] };
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: () => ({ getSelectedButton: () => 'OK', getResponseText: () => name })
+  });
+  return log;
+}
+const Q6 = (item, owner, decision, decidedBy, who) => [new Date(Date.now() - 2 * DAY6), who || 'Syn Trainee Alpha', item, owner,
+  '', decision || '', decidedBy || '', '', '', ''];
+function closeWorld6(queueRows, level, phase) {
+  F.reset(); S.UI = true;
+  S.ACTIVE = S.EFFECTIVE = String(CONFIG.TCO_EMAIL);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': level || 'EMT', 'Current Phase': phase || 'Phase 2', 'Program status': 'Active', 'Phase started': daysAgo(30) },
+                       { 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Medical Director', 'EMAIL': 'syn.md@example.invalid',
+    'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+  prodTab(TAB.ARCHIVE, []); prodTab(TAB.SKILL_VALIDATION, []); prodTab(TAB.DECISIONS, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], queueRows);
+}
+const qRow6 = n => S.SHEETS[TAB.QUEUE].g[n - 1];
+const close6 = name => { const ui6 = closeUi6(name); const o = String(closeTraineeV20_1()); SpreadsheetApp.getUi = realGetUi; return { out: o, ui: ui6 }; };
+const file6 = (by, role, itemType, decision, trainee) => {
+  const row = [new Date(Date.now() - 60000), by, role, trainee || 'Syn Trainee Alpha', itemType, decision, 'Synthetic rationale', new Date()];
+  S.SHEETS[TAB.DECISIONS].g.push(row.concat(['']));
+  decisionAlerts_(row.slice(), '');
+};
+closeWorld6([
+  Q6('Clinical disagreement : Medical Director review', 'Medical Director'),                    // row 5: stays open
+  Q6('Advancement review', 'Division Chief of Training', '', 'AWAITING MEDICAL DIRECTOR'),      // row 6: closes (as on 54f36cc)
+  Q6('Audit flag review', 'Medical Director'),                                                   // row 7: closes
+  Q6('NRT outcome : extend / reassign / release', 'Medical Director'),                           // row 8: closes
+  Q6('Urgent concern follow-up', 'Division Chief of Training'),                                  // row 9: closes
+  Q6('Advancement review', 'Division Chief of Training', 'Approved', 'Division Chief of Training'), // row 10: already closed
+  Q6('Clinical disagreement : Medical Director review', 'Medical Director', '', '', 'Syn Trainee Bravo')  // row 11: another trainee
+]);
+const b10 = JSON.stringify(qRow6(10)), b11 = JSON.stringify(qRow6(11));
+S.SYSLOG = [];
+let c6 = close6('Syn Trainee Alpha');
+ok(qRow6(5)[5] === '' && qRow6(5)[6] === '' && qRow6(5)[7] === '', 'row 5, the clinical-disagreement item: left OPEN, untouched');
+[6, 7, 8, 9].forEach(n => ok(qRow6(n)[5] === 'Closed : trainee released' && qRow6(n)[6] === 'System' && qRow6(n)[7] instanceof Date,
+  'row ' + n + ' (' + qRow6(n)[2] + ', OWNER ' + qRow6(n)[3] + '): closes exactly as on 54f36cc ("Closed : trainee released", System, dated)'));
+ok(JSON.stringify(qRow6(10)) === b10 && JSON.stringify(qRow6(11)) === b11, 'a closed item and another trainee\'s clinical item are untouched');
+ok(/ 4 decision item\(s\) closed, 1 clinical-disagreement item\(s\) left OPEN for the Medical Director on record \(it closes when the Medical Director on record files the Training Decision Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open\): 12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review\./.test(c6.out) &&
+   !/close only on a Medical Director filing/.test(c6.out) && c6.ui.alerts[0] === c6.out,
+   'the close result counts 4 closed and says how the one clinical item is settled, without promising a filing for anything else');
+ok(S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN' && l.lvl === 'WARN').length === 1 &&
+   S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED' && / 4 decision item\(s\) closed \| 1 clinical-disagreement item\(s\) left OPEN/.test(l.detail)).length === 1 &&
+   !S.SYSLOG.some(l => l.kind === 'TRAINEE CLOSED : MEDICAL DIRECTOR ITEMS LEFT OPEN'),
+   '18 SYSTEM LOG: the TRAINEE CLOSED row and one WARN row name it');
+// The master row is archived and cleared. A filing by someone else leaves it open; the Medical Director on record closes it.
+ok(!masterTraineeRowsV20_1_().some(m => m.norm === normalizeNameV20_1_('Syn Trainee Alpha')), 'precondition: the trainee is no longer on 01 TRAINEE MASTER');
+file6('Syn Somebody Else', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
+ok(qRow6(5)[5] === '', 'after the close, a Medical Director-role filing by someone not on record leaves it open (K2)');
+file6('Syn Medical Director', 'Medical Director', 'Clinical disagreement', 'Cleared to continue');
+ok(qRow6(5)[5] === 'Cleared to continue' && qRow6(5)[6] === 'Medical Director' && qRow6(5)[7] instanceof Date && decisionQueueRowClosedV20_8_(qRow6(5)),
+   'after the close and archive, the Medical Director on record\'s filing closes it');
+// The reviewed scenario: a Paramedic Advancement review AWAITING MEDICAL DIRECTOR closes with the trainee, as on 54f36cc.
+closeWorld6([Q6('Advancement review', 'Division Chief of Training')], 'Paramedic', 'Phase 4');
+file6('Syn Division Chief', 'Division Chief of Training', 'Advancement review', 'Approved');
+ok(qRow6(5)[6] === 'AWAITING MEDICAL DIRECTOR' && qRow6(5)[5] === '', 'precondition: after the Division key the Paramedic Advancement review reads AWAITING MEDICAL DIRECTOR');
+c6 = close6('Syn Trainee Alpha');
+ok(qRow6(5)[5] === 'Closed : trainee released' && qRow6(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill request/.test(c6.out) &&
+   !/left OPEN/.test(c6.out),
+   'CLOSE TRAINEE closes it ("Closed : trainee released", System), so it no longer stays open for good');
 
 F.done();

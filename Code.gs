@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build cd81d160
+ * Build 52f63450
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -9621,11 +9621,16 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
  *  FULL master row, clears the FULL row (every live field including
  *  PHASE START DATE), closes open queue items, cancels open skill-queue
  *  requests, and re-scopes the forms.
- *  v20.8 (Phase 3b T-N3): an open item routed to the Medical Director
- *  (queueItemForMedicalDirectorV20_8_, the predicate the reconciliation
- *  preview uses) is left open: it closes only on a Medical Director filing,
- *  never by a System cleanup. Those items are listed in the result and in
- *  18 SYSTEM LOG. Every other open item of the trainee closes as before. */
+ *  v20.8 (Phase 3b T-N3, narrowed by TR6): an open clinical-disagreement
+ *  item (clinicalDisagreementItemV20_8_, Q2) is left open: the Medical
+ *  Director on record settles it by filing, even after the trainee is closed
+ *  and archived (rule K2 in decisionAlerts_), never a System cleanup. Those
+ *  items are listed in the result and in 18 SYSTEM LOG. Every other open item
+ *  of the trainee, two-key Advancement reviews included, closes exactly as
+ *  before T-N3 ("Closed : trainee released", System): T-N3 left open every
+ *  item queueItemForMedicalDirectorV20_8_ selects, and an Advancement review
+ *  AWAITING MEDICAL DIRECTOR could then never close (no filing counts for a
+ *  name no longer on 01 TRAINEE MASTER). */
 function closeTraineeV20_1() {
   if (!gateV20_2_('CLOSE TRAINEE')) return;
   var ui = SpreadsheetApp.getUi();
@@ -9675,12 +9680,11 @@ function closeTraineeV20_1() {
     var q = getSheetOrNullV20_1_(TAB.QUEUE);
     var closedQ = 0, leftForMd = [];
     if (q) {
-      // Phase 3b T-N3: through STATUS (9 columns), so the Medical Director test reads OWNER, DECIDED BY and STATUS
-      var qw = Math.max(Math.min(q.getLastColumn(), 9), 6);
-      var qv = q.getRange(5, 1, Math.max(q.getMaxRows() - 4, 1), qw).getValues();
+      var qv = q.getRange(5, 1, Math.max(q.getMaxRows() - 4, 1), 6).getValues();
       for (var k = 0; k < qv.length; k++) {
         if (cleanNameV20_1_(qv[k][1]) === rec.name && qv[k][1] && !qv[k][5]) {
-          if (queueItemForMedicalDirectorV20_8_(qv[k])) {
+          // Phase 3b T-N3 / TR6: only a clinical-disagreement item stays open for the Medical Director
+          if (clinicalDisagreementItemV20_8_(qv[k])) {
             leftForMd.push(TAB.QUEUE + ' row ' + (5 + k) + ': ' + String(qv[k][DQ_COL_V20_8.ITEM] == null ? '' : qv[k][DQ_COL_V20_8.ITEM]).trim());
             continue;
           }
@@ -9710,12 +9714,12 @@ function closeTraineeV20_1() {
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
     var mdNote = leftForMd.length
-      ? leftForMd.length + ' Medical Director item(s) left OPEN (they close only on a Medical Director filing): ' +
-        leftForMd.join('; ') : '';
+      ? leftForMd.length + ' clinical-disagreement item(s) left OPEN for the Medical Director on record (' +
+        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') : '';
     systemLog_('INFO', 'TRAINEE CLOSED',
       rec.name + ' | full row archived and cleared | ' + closedQ + ' decision item(s) closed | ' +
       (mdNote ? mdNote + ' | ' : '') + cancelled + ' skill request(s) cancelled');
-    if (mdNote) systemLog_('WARN', 'TRAINEE CLOSED : MEDICAL DIRECTOR ITEMS LEFT OPEN', rec.name + ' | ' + mdNote);
+    if (mdNote) systemLog_('WARN', 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN', rec.name + ' | ' + mdNote);
     return 'Closed ' + rec.name + '. Full row archived and cleared (' + width +
       ' columns, phase-start date included). ' + closedQ + ' decision item(s) closed, ' +
       (mdNote ? mdNote + '. ' : '') +
@@ -17215,6 +17219,24 @@ function queueItemForMedicalDirectorV20_8_(r) {
          ].some(mdQueueTextNamesMdV20_8_);
 }
 
+/** v20.8 (Phase 3b TR6). Is this 12 DECISION QUEUE row a clinical-disagreement
+ *  item? A Decision Record filing of Item type 'Clinical disagreement' finds
+ *  its item by ITEM containing 'Clinical' (openQueueRowV19_, key 'Clinical'),
+ *  and rule K2 (decisionAlerts_) then lets only the Medical Director on record
+ *  close it. The canonical text is 'Clinical disagreement : Medical Director
+ *  review' (Q2, raised by evalAlerts). This is the one kind of item CLOSE
+ *  TRAINEE leaves open. It is narrower than queueItemForMedicalDirectorV20_8_,
+ *  which the backfill cleanup and the reconciliation preview use and which
+ *  also selects items by OWNER, DECIDED BY or STATUS. READ-ONLY. */
+function clinicalDisagreementItemV20_8_(r) {
+  return !!r && String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]).indexOf('Clinical') >= 0;
+}
+
+/** v20.8 (Phase 3b TR6). How a clinical-disagreement item left open by CLOSE
+ *  TRAINEE gets settled, in the words of the close result and the log. */
+var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
+  'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
+
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula
  *  (=IF(B="","",IF(F<>"","CLOSED",IF(AND(E<>"",E<NOW()),"BREACHED","OPEN"))))
@@ -19148,4 +19170,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'cd81d160';
+var SCEMS_BUILD = '52f63450';

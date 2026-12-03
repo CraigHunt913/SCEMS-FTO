@@ -640,6 +640,24 @@ function queueItemForMedicalDirectorV20_8_(r) {
          ].some(mdQueueTextNamesMdV20_8_);
 }
 
+/** v20.8 (Phase 3b TR6). Is this 12 DECISION QUEUE row a clinical-disagreement
+ *  item? A Decision Record filing of Item type 'Clinical disagreement' finds
+ *  its item by ITEM containing 'Clinical' (openQueueRowV19_, key 'Clinical'),
+ *  and rule K2 (decisionAlerts_) then lets only the Medical Director on record
+ *  close it. The canonical text is 'Clinical disagreement : Medical Director
+ *  review' (Q2, raised by evalAlerts). This is the one kind of item CLOSE
+ *  TRAINEE leaves open. It is narrower than queueItemForMedicalDirectorV20_8_,
+ *  which the backfill cleanup and the reconciliation preview use and which
+ *  also selects items by OWNER, DECIDED BY or STATUS. READ-ONLY. */
+function clinicalDisagreementItemV20_8_(r) {
+  return !!r && String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]).indexOf('Clinical') >= 0;
+}
+
+/** v20.8 (Phase 3b TR6). How a clinical-disagreement item left open by CLOSE
+ *  TRAINEE gets settled, in the words of the close result and the log. */
+var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
+  'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
+
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula
  *  (=IF(B="","",IF(F<>"","CLOSED",IF(AND(E<>"",E<NOW()),"BREACHED","OPEN"))))

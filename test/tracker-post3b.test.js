@@ -388,7 +388,7 @@ ok(/Form Responses 29 \(decision\) : NOT COMPARED with 16 DECISIONS RAW/.test(re
 FormApp.openByUrl = openByUrl0;
 
 // ================================================================= //
-section('T-N3  CLOSE TRAINEE leaves the trainee\'s Medical Director items open, and lists them');
+section('T-N3  CLOSE TRAINEE leaves the trainee\'s clinical-disagreement items open, and lists them (narrowed by TR6)');
 // ================================================================= //
 const realGetUi = SpreadsheetApp.getUi;
 /** A spreadsheet UI that answers the CLOSE TRAINEE prompt with `name` and records the alerts. */
@@ -412,12 +412,12 @@ function closeWorld(queueRows) {
   tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], queueRows);
 }
 const qRow = n => S.SHEETS[TAB.QUEUE].g[n - 1];
-const leftOpenLog = () => S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED : MEDICAL DIRECTOR ITEMS LEFT OPEN');
+const leftOpenLog = () => S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN');
 const closedLog = () => S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED');
 closeWorld([
-  Q('Clinical disagreement : Medical Director review', 'Medical Director'),                    // row 5: MD (ITEM)
-  Q('Advancement review', 'Division Chief of Training', '', 'AWAITING MEDICAL DIRECTOR'),      // row 6: MD (stage in DECIDED BY)
-  Q('Audit flag review', 'Medical Director'),                                                   // row 7: MD (OWNER)
+  Q('Clinical disagreement : Medical Director review', 'Medical Director'),                    // row 5: clinical: left open
+  Q('Advancement review', 'Division Chief of Training', '', 'AWAITING MEDICAL DIRECTOR'),      // row 6: closes (TR6)
+  Q('Audit flag review', 'Medical Director'),                                                   // row 7: closes (TR6)
   Q('NRT outcome : extend / reassign / release', 'Division Chief of Training'),                // row 8: closes
   Q('Urgent concern follow-up', 'Division Chief of Training'),                                 // row 9: closes
   Q('Advancement review', 'Division Chief of Training', 'Approved', 'Division Chief of Training'), // row 10: already closed
@@ -427,20 +427,19 @@ const before10 = JSON.stringify(qRow(10)), before11 = JSON.stringify(qRow(11));
 let ui = closeUi('Syn Trainee Alpha');
 let out = closeTraineeV20_1();
 SpreadsheetApp.getUi = realGetUi;
-[[5, ''], [6, 'AWAITING MEDICAL DIRECTOR'], [7, '']].forEach(([n, by]) => {
+[[5, '']].forEach(([n, by]) => {
   ok(qRow(n)[5] === '' && qRow(n)[6] === by && qRow(n)[7] === '',
-     'row ' + n + ' (' + qRow(n)[2] + '): routed to the Medical Director, left OPEN (DECISION, DECIDED BY and DATED untouched)');
+     'row ' + n + ' (' + qRow(n)[2] + '): a clinical-disagreement item, left OPEN (DECISION, DECIDED BY and DATED untouched)');
 });
-[8, 9].forEach(n => ok(qRow(n)[5] === 'Closed : trainee released' && qRow(n)[6] === 'System' && qRow(n)[7] instanceof Date,
+[6, 7, 8, 9].forEach(n => ok(qRow(n)[5] === 'Closed : trainee released' && qRow(n)[6] === 'System' && qRow(n)[7] instanceof Date,
   'row ' + n + ' (' + qRow(n)[2] + '): closes as before (Closed : trainee released, System, dated)'));
 ok(JSON.stringify(qRow(10)) === before10 && JSON.stringify(qRow(11)) === before11,
    'a closed item and another trainee\'s item are untouched');
-const listed = ['12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review', '12 DECISION QUEUE row 6: Advancement review',
-  '12 DECISION QUEUE row 7: Audit flag review'];
-ok(/ 2 decision item\(s\) closed, 3 Medical Director item\(s\) left OPEN \(they close only on a Medical Director filing\): /.test(String(out)) &&
+const listed = ['12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review'];
+ok(/ 4 decision item\(s\) closed, 1 clinical-disagreement item\(s\) left OPEN for the Medical Director on record \(/.test(String(out)) &&
    listed.every(x => String(out).indexOf(x) >= 0) && ui.alerts.length === 1 && ui.alerts[0] === out,
-   'the close result (and the alert) counts 2 closed and lists the 3 items left open, by row and item');
-ok(closedLog().length === 1 && /\| 2 decision item\(s\) closed \| 3 Medical Director item\(s\) left OPEN/.test(closedLog()[0].detail) &&
+   'the close result (and the alert) counts 4 closed and lists the 1 item left open, by row and item');
+ok(closedLog().length === 1 && /\| 4 decision item\(s\) closed \| 1 clinical-disagreement item\(s\) left OPEN/.test(closedLog()[0].detail) &&
    listed.every(x => closedLog()[0].detail.indexOf(x) >= 0),
    '18 SYSTEM LOG: the TRAINEE CLOSED row lists them');
 ok(leftOpenLog().length === 1 && leftOpenLog()[0].lvl === 'WARN' && listed.every(x => leftOpenLog()[0].detail.indexOf(x) >= 0),
@@ -455,8 +454,8 @@ ok(qRow(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill reques
 {
   const code = F.code();
   const i = code.indexOf('\nfunction closeTraineeV20_1(');
-  ok(/queueItemForMedicalDirectorV20_8_\(qv\[k\]\)/.test(code.slice(i, code.indexOf('\n}\n', i))),
-     'closeTraineeV20_1 uses queueItemForMedicalDirectorV20_8_ itself (the predicate the reconciliation preview uses)');
+  ok(/clinicalDisagreementItemV20_8_\(qv\[k\]\)/.test(code.slice(i, code.indexOf('\n}\n', i))),
+     'closeTraineeV20_1 uses clinicalDisagreementItemV20_8_ (TR6: only clinical-disagreement items stay open)');
 }
 
 // ================================================================= //
