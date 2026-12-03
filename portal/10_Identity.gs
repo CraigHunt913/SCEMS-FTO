@@ -544,17 +544,16 @@ function readTabAllV1_(tabName) {
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
   // PR6 (review RV3BI-L3): on 19 SKILL EVIDENCE LOG one response is many rows
-  // (one per skill, reps, each with its own EVENT ID), so a row from another
-  // book is already here only when THIS book has a row with the same response
-  // id, item (SKILL ID, else the skill's name) and EVENT ID. It used to be the
-  // response id alone, and the other book's first row of a response then hid
-  // that book's own second and later rows. Only this book's rows count.
+  // (one per skill, reps), so a row from another book is already here only
+  // when THIS book has a row with the same response id and item (SKILL ID,
+  // else the skill's name). It used to be the response id alone, and the other
+  // book's first row of a response then hid that book's own second and later
+  // rows. Only this book's rows count. JI2 (review RV3BI2-S2): EVENT ID is not
+  // part of the key - a second tracker that wrote the same form response
+  // itself gives its rows their own EVENT IDs, and they are the same evidence.
+  // mergePlanV1_ uses the same key (evidenceMergeKeyV1_).
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
-  var evidenceKey = function (rid, get) {
-    var sid = String(get('SKILL ID') == null ? '' : get('SKILL ID')).trim().toLowerCase();
-    return 'EV:' + rid + '|' + (sid || normNameV1_(get('SKILL'))) + '|' +
-      String(get('EVENT ID') == null ? '' : get('EVENT ID')).trim();
-  };
+  var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
@@ -627,6 +626,15 @@ function readTabAllV1_(tabName) {
               combined: true };
   ALL_CACHE_V1[tabName] = out;
   return out;
+}
+
+/** JI2 (review RV3BI2-S2): when a 19 SKILL EVIDENCE LOG row from another book
+ *  is the same evidence as a row here: the same response id and item (its
+ *  SKILL ID, else the skill's name). The record (readTabAllV1_) and the merge
+ *  plan (mergePlanV1_) both use it, so they agree on what is already here. */
+function evidenceMergeKeyV1_(rid, skillId, skill) {
+  var sid = String(skillId == null ? '' : skillId).trim().toLowerCase();
+  return 'EV:' + String(rid) + '|' + (sid || normNameV1_(skill));
 }
 
 /** The row number in THIS spreadsheet, or -1 for a row that came from another

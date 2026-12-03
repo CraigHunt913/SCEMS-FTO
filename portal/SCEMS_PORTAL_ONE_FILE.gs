@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build f87dd03e
+ * Build a147ac4e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1520,17 +1520,16 @@ function readTabAllV1_(tabName) {
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
   // PR6 (review RV3BI-L3): on 19 SKILL EVIDENCE LOG one response is many rows
-  // (one per skill, reps, each with its own EVENT ID), so a row from another
-  // book is already here only when THIS book has a row with the same response
-  // id, item (SKILL ID, else the skill's name) and EVENT ID. It used to be the
-  // response id alone, and the other book's first row of a response then hid
-  // that book's own second and later rows. Only this book's rows count.
+  // (one per skill, reps), so a row from another book is already here only
+  // when THIS book has a row with the same response id and item (SKILL ID,
+  // else the skill's name). It used to be the response id alone, and the other
+  // book's first row of a response then hid that book's own second and later
+  // rows. Only this book's rows count. JI2 (review RV3BI2-S2): EVENT ID is not
+  // part of the key - a second tracker that wrote the same form response
+  // itself gives its rows their own EVENT IDs, and they are the same evidence.
+  // mergePlanV1_ uses the same key (evidenceMergeKeyV1_).
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
-  var evidenceKey = function (rid, get) {
-    var sid = String(get('SKILL ID') == null ? '' : get('SKILL ID')).trim().toLowerCase();
-    return 'EV:' + rid + '|' + (sid || normNameV1_(get('SKILL'))) + '|' +
-      String(get('EVENT ID') == null ? '' : get('EVENT ID')).trim();
-  };
+  var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
@@ -1603,6 +1602,15 @@ function readTabAllV1_(tabName) {
               combined: true };
   ALL_CACHE_V1[tabName] = out;
   return out;
+}
+
+/** JI2 (review RV3BI2-S2): when a 19 SKILL EVIDENCE LOG row from another book
+ *  is the same evidence as a row here: the same response id and item (its
+ *  SKILL ID, else the skill's name). The record (readTabAllV1_) and the merge
+ *  plan (mergePlanV1_) both use it, so they agree on what is already here. */
+function evidenceMergeKeyV1_(rid, skillId, skill) {
+  var sid = String(skillId == null ? '' : skillId).trim().toLowerCase();
+  return 'EV:' + String(rid) + '|' + (sid || normNameV1_(skill));
 }
 
 /** The row number in THIS spreadsheet, or -1 for a row that came from another
@@ -7246,9 +7254,18 @@ function mergePlanV1_(sourceId, tabName) {
   // the columns both books share, and a match on EITHER the id or the content
   // counts as already here. Getting this wrong duplicates the record.
   var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
+  // JI2 (review RV3BI2-S2): on 19 SKILL EVIDENCE LOG a response is many rows,
+  // so a row is already here by response id AND item (evidenceMergeKeyV1_),
+  // as the record reads it (readTabAllV1_). By response id alone, one skill of
+  // a response here hid the other book's other skills from the merge while
+  // the record showed them.
+  var perRow = tabName === PORTAL.TAB.EVIDENCE;
+  var cellOf = function (col, r, H) { return col[H] === undefined ? '' : r[col[H]]; };
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
-    if (v) seen[v] = true;
+    if (v && perRow) {
+      seen[evidenceMergeKeyV1_(v, cellOf(dest.col, r, 'SKILL ID'), cellOf(dest.col, r, 'SKILL'))] = true;
+    } else if (v) seen[v] = true;
     var byHeader = {};
     dest.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     seen[sharedFingerprintV1_(dest.headers, idCol, noteCol, byHeader)] = true;
@@ -7283,7 +7300,9 @@ function mergePlanV1_(sourceId, tabName) {
     var own = srcIdCol ? String(r[src.col[srcIdCol.toUpperCase()]] || '').trim() : '';
     var shared = sharedFingerprintV1_(dest.headers, idCol, noteCol, mapped);
     var key = own || (PORTAL_MERGE_PREFIX + ':' + sourceId.slice(0, 8) + ':' + shared);
-    if (seen[key] || seen[shared]) { plan.present++; return; }
+    var mappedOf = function (H) { return dest.col[H] === undefined ? '' : mapped[dest.headers[dest.col[H]]]; };
+    var here = (own && perRow) ? seen[evidenceMergeKeyV1_(own, mappedOf('SKILL ID'), mappedOf('SKILL'))] : seen[key];
+    if (here || seen[shared]) { plan.present++; return; }
 
     var extra = spare.map(function (a) {
       var v = a.value instanceof Date ? a.value.toDateString() : a.value;
@@ -18858,7 +18877,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'f87dd03e';
+var PORTAL_BUILD = 'a147ac4e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

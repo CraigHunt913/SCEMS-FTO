@@ -5,6 +5,11 @@
 //         marked write cannot be separated from the other (a copy pasted
 //         with the same EVENT IDs and TIMESTAMPs) it is refused with nothing
 //         written; otherwise exactly the marked write's rows are recorded.
+//   JI2   another spreadsheet's 19 SKILL EVIDENCE LOG rows are already here
+//         when this book has a row with the same response id and item (SKILL
+//         ID, else the skill's name) - not EVENT ID: a second tracker's own
+//         write of the same response is shown once, unflagged, off Settle;
+//         rows only the other book has are all shown; the merge plan agrees.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -216,6 +221,94 @@ section('JI1  "This one stands" records exactly the marked write, or is refused'
     ok(st.ok && J(keepRows(rt)) === J([['ID:R-RP|sk-1', String(r2)], ['ID:R-RP|sk-2', String(r3)]]),
        'control: reps of one skill in the marked write - the marked rep stands for its skill, the other skill\'s row of that write for it (' +
        J([keepRows(rt), r1]) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI2  a second tracker\'s write of the same response is shown once; the merge plan agrees');
+/* ================================================================== */
+{
+  function obWorld() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS, other = st.books[otherId];
+    const sd = { sheetId: 7102, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    other.sheets.push(sd);
+    return { rt, other: sd, otherId };
+  }
+  function rowOf(o) {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  }
+  const SKILLS = [['IV access', 'SK-1'], ['Intubation', 'SK-2'], ['Tourniquet', 'SK-6']];
+  /** One write of response `rid`: the three skills, `sec` seconds after 21:00, EVENT IDs prefixed `ev`. */
+  const writeOf = (rid, ev, sec) => SKILLS.map((x, i) => ({ 'EVENT ID': ev + i, 'TIMESTAMP': AT(21, 0, sec, i * 4),
+    'SKILL': x[0], 'SKILL ID': x[1], 'SOURCE RESPONSE ID': rid }));
+  function recordRows(rt, rid) {
+    const rec = val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    return sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+  }
+  function plan(rt, otherId) {
+    const r = rt.editorRun(PR.OWNER, 'mergePlanV1_', [otherId, EV_TAB]);
+    if (r.error) throw new Error('mergePlanV1_: ' + (r.error.message || r.error));
+    return r.result;
+  }
+  const missingSkills = p => p.missing.map(m => m.row[H19.indexOf('SKILL')]).sort();
+  const reportCount = (rt, word) => {
+    const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Alex Bramble']);
+    const html = rep.ok ? String(rep.value.html || rep.value) : '';
+    return html.split(word).length - 1;
+  };
+  {
+    // The twin shape: this book wrote the response; a second tracker wrote the same
+    // response and skills itself, its own EVENT IDs, 2 s later.
+    const { rt, other, otherId } = obWorld();
+    writeOf('STG-TWIN-R', 'STG-SE-PROD-', 0).forEach(o => tab(rt, EV_TAB).grid.push(rowOf(o)));
+    const alone = reportCount(rt, 'Intubation');
+    writeOf('STG-TWIN-R', 'STG-SE-TWIN-', 2).forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-TWIN-R');
+    ok(got.length === 3 && got.every(x => x.row > 0 && !x.book), 'the twin\'s write of the same response is shown once, from this book (' +
+       J(got.map(x => [x.group, x.row > 0 ? 'here' : 'other'])) + ')');
+    ok(got.every(x => !x.possibleDuplicate) && evFlagged(rt, 'STG-TWIN-R').length === 0, 'no row is flagged as a possible duplicate');
+    ok(ofRid(evItems(rt), 'STG-TWIN-R').length === 0, 'and Settle raises nothing for it (' + J(ofRid(evItems(rt), 'STG-TWIN-R').map(d => d.dupKey)) + ')');
+    ok(reportCount(rt, 'Intubation') === alone, 'the printable report names Intubation as often as with no other book (' + alone + ')');
+    const p = plan(rt, otherId);
+    ok(p.total === 3 && p.present === 3 && p.missing.length === 0, 'the merge plan agrees: 3 already here, 0 to add (' +
+       J([p.total, p.present, p.missing.length]) + ')');
+  }
+  {
+    // L3, kept: three rows of one response only in the other book - all shown, and all three would be merged.
+    const { rt, other, otherId } = obWorld();
+    writeOf('STG-OB-CMB', 'STG-SE-OB-', 0).forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-OB-CMB');
+    const p = plan(rt, otherId);
+    ok(got.length === 3 && got.every(x => !!x.book) && p.present === 0 && J(missingSkills(p)) === J(['IV access', 'Intubation', 'Tourniquet']),
+       'a response only in the other book: all three rows shown, and the plan adds the same three (' +
+       J([got.map(x => x.group), missingSkills(p)]) + ')');
+  }
+  {
+    // This book has one skill of the response (its own EVENT ID): the other two come from the other book - in the record and in the plan.
+    const { rt, other, otherId } = obWorld();
+    tab(rt, EV_TAB).grid.push(rowOf(Object.assign(writeOf('STG-OB-ONE', 'STG-SE-HERE-', 0)[0])));
+    writeOf('STG-OB-ONE', 'STG-SE-OB1-', 2).forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-OB-ONE');
+    const fromOther = got.filter(x => !!x.book).map(x => x.group).sort();
+    const p = plan(rt, otherId);
+    ok(got.length === 3 && J(fromOther) === J(['Intubation', 'Tourniquet']) && p.present === 1 && J(missingSkills(p)) === J(fromOther),
+       'this book has one skill of it: the record shows the other two from the other book, and the plan would add exactly those (' +
+       J([got.map(x => [x.group, x.book ? 'other' : 'here']), p.present, missingSkills(p)]) + ')');
+  }
+  {
+    // Reps of one skill only in the other book: both shown, both in the plan.
+    const { rt, other, otherId } = obWorld();
+    [0, 3].forEach((ms, i) => other.grid.push(rowOf({ 'EVENT ID': 'STG-SE-OB-R' + i, 'TIMESTAMP': AT(21, 30, 0, ms),
+      'SKILL': 'IV access', 'SKILL ID': 'SK-1', 'SOURCE RESPONSE ID': 'STG-OB-REPS' })));
+    const p = plan(rt, otherId);
+    ok(recordRows(rt, 'STG-OB-REPS').length === 2 && p.missing.length === 2, 'two reps of one skill in the other book: both shown, both in the plan');
   }
 }
 
