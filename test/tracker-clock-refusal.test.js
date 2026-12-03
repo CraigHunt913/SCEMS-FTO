@@ -773,6 +773,50 @@ function homehide38(call) {
 }
 SCEMS_BUILD = THIS_BUILD21;
 
+section('TR39 the restart and the refusal de-dup act only on a row that reached 18 SYSTEM LOG');
+// ---------------------------------------------------------------- //
+// Round 6 (RV3BTR5-LIVE-3, LIVE-4). systemLog_ returns false when the row went to Logger instead (TR33). The restart
+// ignored it: it said the row was written, set the property and rewrote HOME. The clock-refusal de-dup set its
+// 10-minute key and returned true (so HOME was refreshed) though no row was written, and the next row that did reach
+// 18 then counted calls "within 10 minutes of the previous row", a row that does not exist.
+/** 18 SYSTEM LOG's row writes (5 columns) throw while `on()` is true. */
+const failingLog39 = on => {
+  const sh = S.SHEETS[TAB.LOG], gr = sh.getRange.bind(sh);
+  sh.getRange = function (r, c, nr, nc) { const a = gr(r, c, nr, nc); if (nc === 5 && on()) a.setValues = () => { throw new Error('synthetic write failure'); }; return a; };
+};
+{
+  sameBuildRepaste21();
+  onOpen({});
+  const before = h3();
+  let failing = true; failingLog39(() => failing);
+  const log0 = LOG().length, prop0 = S.PROPS.SCEMS_LIVENESS_STARTED_BUILD;
+  S.PROPS.SCEMS_LIVENESS_STARTED_BUILD = 'build 0000aaaa';            // as a rollback leaves it: another build's stamp
+  asOwner(); const msg = String(restartLivenessAfterRollbackV20_8()); asClock();
+  ok(msg === 'LIVENESS NOT RESTARTED : the row could not be written to ' + TAB.LOG + '. Nothing was changed.' &&
+     LOG().length === log0 && S.PROPS.SCEMS_LIVENESS_STARTED_BUILD === 'build 0000aaaa' && h3() === before && /^BLOCKER/.test(before),
+     'the restart row cannot be written: it says so, sets no property and leaves the HOME BLOCKER (before TR39: "One INFO ... row was written", property set, HOME rewritten)');
+  failing = false; S.PROPS.SCEMS_LIVENESS_STARTED_BUILD = prop0;
+  asOwner(); const msg2 = String(restartLivenessAfterRollbackV20_8()); asClock();
+  ok(/^LIVENESS RESTARTED : /.test(msg2) && LOG().length === log0 + 1 && !/^BLOCKER/.test(h3()),
+     'control: once 18 SYSTEM LOG takes the row again, the restart writes it and clears HOME');
+}
+{
+  world();
+  let failing = true; failingLog39(() => failing);
+  setH3('MARK39   |   LAST FORM RECEIVED : 12/01 9:00 AM');
+  asVisitor(); dailyChecks({ triggerUid: 'f1' });                    // the row cannot be written
+  ok(refusalRows().length === 0 && h3() === 'MARK39   |   LAST FORM RECEIVED : 12/01 9:00 AM' &&
+     !('SCEMS_CLOCK_CALL_REFUSED_dailyChecks' in CACHE) && logClockCallRefusedV20_8_('weeklyRollup', 'synthetic') === false,
+     'a refused call whose row cannot be written: no 10-minute key, HOME not refreshed, and it returns false (before TR39: keyed, true)');
+  failing = false;                                                  // moments later (the cache is not cleared)
+  asVisitor(); dailyChecks({ triggerUid: 'f2' });
+  const rows = refusalRows();
+  ok(rows.length === 1 && /further refused calls to dailyChecks in the next 10 minutes are counted on the next row/.test(String(rows[0][3])) &&
+     !/came within 10 minutes of the previous row/.test(String(rows[0][3])) && 'SCEMS_CLOCK_CALL_REFUSED_dailyChecks' in CACHE,
+     'the next refused call, moments later with 18 writable again: its row is written, as a first row, and keyed (before TR39 it was only counted, after a row that does not exist)');
+  asClock();
+}
+
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');
 // ---------------------------------------------------------------- //

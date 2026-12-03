@@ -331,7 +331,13 @@ function clockCallRefusalReasonV20_8_(handler, e) {
  *  row was written and how many refusals came after it. Those are counted,
  *  not written, and the next row gives the count. 93 ACCESS LOG still has one
  *  row per call. With no cache available it writes every time. Returns true
- *  when it wrote a row. Never throws. */
+ *  when it wrote a row. Never throws.
+ *  v20.8 (round 6 TR39). A row counts as written only when systemLog_ says
+ *  so (it returns false when the row went to Logger: no 18 SYSTEM LOG, or the
+ *  write failed). Only then is the 10-minute key set and true returned, as
+ *  logPortalPageProblemV20_8_ does since TR33; otherwise the next refused
+ *  call tries to write its row again, and clockTriggerOnlyV20_8_ does not
+ *  refresh HOME. */
 function logClockCallRefusedV20_8_(job, detail) {
   var cache = null, st = null, key = 'SCEMS_CLOCK_CALL_REFUSED_' + job, now = new Date().getTime();
   try {
@@ -345,15 +351,16 @@ function logClockCallRefusedV20_8_(job, detail) {
     return false;
   }
   var held = st ? Number(st.n) || 0 : 0;
+  var wrote = false;
   try {
-    systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
+    wrote = systemLog_('WARN', CLOCK_CALL_REFUSED_V20_8, detail + ' | ' +
       (held ? held + ' more refused call(s) to ' + job + ' came within 10 minutes of the previous row and were counted here, not written'
             : 'further refused calls to ' + job + ' in the next 10 minutes are counted on the next row, not written') +
       '; 93 ACCESS LOG has one row per call. The job did not run for this call. Whether its scheduled runs ' +
-      'complete is shown by the liveness check (HOME status line, health check).');
-  } catch (e3) {}
-  try { if (cache) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}
-  return true;
+      'complete is shown by the liveness check (HOME status line, health check).') === true;
+  } catch (e3) { wrote = false; }
+  try { if (cache && wrote) cache.put(key, JSON.stringify({ since: now, n: 0 }), 21600); } catch (e4) {}   // round 6 TR39
+  return wrote;
 }
 
 /* ---------------------------------------------------------------- *
@@ -520,19 +527,25 @@ function armLivenessStartV20_8_(source, recheck) {
  *  rewrites the HOME status line (homeStatusLineV20_8_: H3:J3 only, from the
  *  log as it now is), so a BLOCKER that line showed before the restart goes. A rollback from a later v20.8
  *  build to this one needs no such step: once the later build has completed a
- *  scheduled job by its own trigger, its start row marks it (TR28); before
- *  that, this build's window goes on, and a job that has not completed in it
- *  is still reported. */
+ *  scheduled job by its own trigger (TR28) or by hand (round 6 TR37), its
+ *  start row marks it; before that, this build's window goes on, and a job
+ *  that has not completed in it is still reported.
+ *  v20.8 (round 6 TR39): when the start row cannot be written (systemLog_
+ *  returns false: the write to 18 SYSTEM LOG failed), it says so ('LIVENESS
+ *  NOT RESTARTED : the row could not be written to 18 SYSTEM LOG. Nothing was
+ *  changed.'), and neither sets the property nor rewrites HOME. */
 function restartLivenessAfterRollbackV20_8() {
   var deny8 = editorOnlyV20_8_('restartLivenessAfterRollbackV20_8'); if (deny8) return deny8;
   var stamp = livenessBuildStampV20_8_(), msg;
   var sh = getSheetOrNullV20_1_(TAB.LOG);
   if (!sh) {
     msg = 'LIVENESS NOT RESTARTED : ' + TAB.LOG + ' was not found. Nothing was written.';
-  } else {
-    systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
+  } else if (systemLog_('INFO', SCHEDULED_JOB_LIVENESS_STARTED_V20_8, stamp + ' | ' + LIVENESS_RESTART_V20_8 +
       ' (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. ' +
-      livenessWindowsTextV20_8_());
+      livenessWindowsTextV20_8_()) !== true) {
+    // v20.8 (round 6 TR39): the row went to Logger (the write to 18 failed): no property, no HOME rewrite.
+    msg = 'LIVENESS NOT RESTARTED : the row could not be written to ' + TAB.LOG + '. Nothing was changed.';
+  } else {
     try { PropertiesService.getScriptProperties().setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (eP) {}
     // v20.8 (round 5 TR30): an onOpen or a form submission of the re-pasted
     // code may already have put a BLOCKER on the HOME status line (H3:J3).

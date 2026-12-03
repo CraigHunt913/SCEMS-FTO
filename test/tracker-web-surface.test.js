@@ -56,6 +56,9 @@ global.HtmlService = { createHtmlOutput: () => ({ setTitle() { return this; }, a
 
 eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (l, k, d) { SYSLOG.push({ l, k, d: String(d) }); };
+// Round 6 TR39 (declared, setup only): the stub stands for a row that reached 18 SYSTEM LOG, so it returns true as
+// systemLog_ then does (TR33); the clock-refusal de-dup and its HOME refresh now act only on a written row.
+systemLog_ = (logged39 => function (l, k, d) { logged39(l, k, d); return true; })(systemLog_);
 appendRowsHeaderMappedV20_1_ = function () { return { firstRow: 5, count: 1 }; };   // 93 ACCESS LOG write
 // The owner holds every role. If anything resolves to the owner, the gate opens.
 resolveAuthorizedActorV20_1_ = function (e) {
