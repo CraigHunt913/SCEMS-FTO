@@ -724,6 +724,33 @@ ok(rows16().length === 1 && email16(rows16()[0]) === '' && open11(), 'backfill o
      open11() && email16(rows16()[0]) === '(no column)',
      'TR20, ' + what + ': the WARN names the reason ("' + why + '"), the address is not used' + (threw20 ? ' (threw ' + threw20.slice(0, 50) + ')' : ''));
 });
+// Round 4 TR25 (RV3BTR3-DEC-7): one read of the project triggers gives both "live" and the reason. With two reads, a
+// first that failed and a second that found onHubFormSubmit's own trigger wrote "its triggerUid is the trigger of
+// onHubFormSubmit, not of onHubFormSubmit".
+{
+  resp11 = world11();
+  resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+  S.UI = true; S.ACTIVE = 'owner@example.invalid';
+  const real25 = ScriptApp.getProjectTriggers;
+  let calls25 = 0, threw25 = '';
+  ScriptApp.getProjectTriggers = () => {
+    calls25++;
+    if (calls25 === 1) throw new Error('synthetic: transient');
+    return [{ getHandlerFunction: () => 'onHubFormSubmit', getUniqueId: () => HUB11 }];
+  };
+  const ev25 = { range: resp11.getRange(2, 1, 1, RESP11_H.length), values: resp11.getRange(2, 1, 1, RESP11_H.length).getDisplayValues()[0], triggerUid: HUB11 };
+  try { onHubFormSubmit(ev25); } catch (e) { threw25 = String(e.message || e); } finally { ScriptApp.getProjectTriggers = real25; }
+  const w25 = warn11();
+  ok(!threw25 && calls25 === 1 && w25.length === 1 &&
+     w25[0].detail.indexOf('this is not the live form submission: its triggerUid could not be checked (the project triggers could not be read).') >= 0 &&
+     w25[0].detail.indexOf('not of onHubFormSubmit') < 0 && open11() && email16(rows16()[0]) === '(no column)',
+     'TR25: the first read of the triggers fails, a second would succeed: one read, the WARN says the triggers could not be read ' +
+     '(no self-contradiction), the address is not used (calls ' + calls25 + (threw25 ? ', threw ' + threw25.slice(0, 50) : '') + ')');
+  const v25 = (() => { let n = 0; ScriptApp.getProjectTriggers = () => { n++; if (n === 1) throw new Error('synthetic'); return [{ getHandlerFunction: () => 'dailyChecks', getUniqueId: () => 'SYN-D' }]; };
+    try { return [onHubFormSubmitIsLiveV20_8_({ triggerUid: 'SYN-D' }), triggerEventVerdictV20_8_('dailyChecks', { triggerUid: 'SYN-D' }), n]; } finally { ScriptApp.getProjectTriggers = real25; } })();
+  ok(v25[0].live === false && /could not be checked/.test(v25[0].why) && v25[1].genuine === true && v25[1].why === '' && v25[2] === 2,
+     'TR25: triggerEventVerdictV20_8_ makes one read per call; a genuine event has no reason');
+}
 // Control: on the live submit a RESPONDER_INPUT form still gets the WARN naming the collection type.
 resp11 = world11(); coll11 = 'RESPONDER_INPUT';
 resp11.g.push(filing11(MDE11, 'Syn Not The MD'));

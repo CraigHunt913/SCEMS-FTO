@@ -191,17 +191,33 @@ function editorOnlyGateV20_8_(fnName) {
  *  google.script.run caller can send a plain object carrying any triggerUid
  *  it likes, but it cannot make that id belong to a trigger here. */
 function triggerEventIsGenuineV20_8_(handler, e) {
-  if (!e || typeof e !== 'object') return false;
-  var uid = e.triggerUid;
-  if (uid === undefined || uid === null || String(uid) === '') return false;
+  return triggerEventVerdictV20_8_(handler, e).genuine;
+}
+
+/** v20.8 (round 4 TR25). triggerEventIsGenuineV20_8_'s decision and, when it
+ *  is not genuine, why (clockCallRefusalReasonV20_8_'s words), both from ONE
+ *  read of the project triggers, so the reason cannot contradict the
+ *  decision (two reads could differ: the first failing, the second finding
+ *  the handler's own trigger). { genuine, why }: why is '' when genuine,
+ *  else 'no triggerUid', 'its triggerUid could not be checked (the project
+ *  triggers could not be read)', 'its triggerUid is the trigger of <other>,
+ *  not of <handler>' or CLOCK_CALL_NO_TRIGGER_V20_8. Never throws. */
+function triggerEventVerdictV20_8_(handler, e) {
+  var uid = e && typeof e === 'object' ? e.triggerUid : undefined;
+  if (uid === undefined || uid === null || String(uid) === '') return { genuine: false, why: 'no triggerUid' };
   var ts = [];
-  try { ts = ScriptApp.getProjectTriggers() || []; } catch (err) { return false; }
+  try { ts = ScriptApp.getProjectTriggers() || []; }
+  catch (err) { return { genuine: false, why: 'its triggerUid could not be checked (the project triggers could not be read)' }; }
+  var other = '';
   for (var i = 0; i < ts.length; i++) {
     try {
-      if (String(ts[i].getUniqueId()) === String(uid) && ts[i].getHandlerFunction() === handler) return true;
+      if (String(ts[i].getUniqueId()) !== String(uid)) continue;
+      var h = ts[i].getHandlerFunction();
+      if (h === handler) return { genuine: true, why: '' };
+      if (!other) other = String(h);
     } catch (e2) {}
   }
-  return false;
+  return { genuine: false, why: other ? 'its triggerUid is the trigger of ' + other + ', not of ' + handler : CLOCK_CALL_NO_TRIGGER_V20_8 };
 }
 
 /** v20.8 (TRK-SEC). First statement of every time-driven job (dailyChecks,
@@ -231,13 +247,15 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  at most once per job every 10 minutes. */
 function clockTriggerOnlyV20_8_(handler, e) {
   armLivenessStartV20_8_('a call to ' + handler);
-  if (triggerEventIsGenuineV20_8_(handler, e)) return '';
+  // Round 4 TR25: one read of the triggers decides and gives the reason.
+  var verdict = triggerEventVerdictV20_8_(handler, e);
+  if (verdict.genuine) return '';
   var g = editorOnlyGateV20_8_(handler);
   if (g.allowed) {
     editorOnlyGrantV20_8_(handler, g);
     return '';
   }
-  var why = g.why + ' | ' + CLOCK_CALL_REFUSED_TAG_V20_8 + clockCallRefusalReasonV20_8_(handler, e);
+  var why = g.why + ' | ' + CLOCK_CALL_REFUSED_TAG_V20_8 + verdict.why;
   var wrote = logClockCallRefusedV20_8_(handler, why);
   accessLogRowV20_8_('EDITOR-ONLY ACTION', g.active, false, why);
   // TR13 (d): the line is computed from 18 SYSTEM LOG alone (liveness, the
@@ -260,21 +278,12 @@ var CLOCK_CALL_REFUSED_WINDOW_MS_V20_8 = 10 * 60000;
 
 /** v20.8 (Phase 3b TR1). Why a call to scheduled job `handler` was not its
  *  trigger: no triggerUid, a triggerUid of another job's trigger, or one that
- *  matches no trigger of this project. */
+ *  matches no trigger of this project.
+ *  v20.8 (round 4 TR25). The words of triggerEventVerdictV20_8_ ('' for a
+ *  genuine event). A caller that also needs the decision takes both from the
+ *  verdict, one read, as clockTriggerOnlyV20_8_ and the submit gate do. */
 function clockCallRefusalReasonV20_8_(handler, e) {
-  var uid = e && typeof e === 'object' ? e.triggerUid : undefined;
-  if (uid === undefined || uid === null || String(uid) === '') return 'no triggerUid';
-  var ts = [];
-  try { ts = ScriptApp.getProjectTriggers() || []; }
-  catch (err) { return 'its triggerUid could not be checked (the project triggers could not be read)'; }
-  for (var i = 0; i < ts.length; i++) {
-    try {
-      if (String(ts[i].getUniqueId()) === String(uid)) {
-        return 'its triggerUid is the trigger of ' + ts[i].getHandlerFunction() + ', not of ' + handler;
-      }
-    } catch (e2) {}
-  }
-  return CLOCK_CALL_NO_TRIGGER_V20_8;
+  return triggerEventVerdictV20_8_(handler, e).why;
 }
 
 /** v20.8 (Phase 3b TR1). Writes a refused clock call to 18 SYSTEM LOG at most
