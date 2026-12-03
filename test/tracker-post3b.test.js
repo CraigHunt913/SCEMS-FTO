@@ -7,6 +7,8 @@
 //   T-N2  a Decision Record form that collects verified emails (Google puts
 //         'Email Address' at column B) is read by question title, written to
 //         16 DECISIONS RAW by header, and its verified address reaches rule K2
+//   T-N3  CLOSE TRAINEE leaves open the items routed to the Medical Director
+//         (queueItemForMedicalDirectorV20_8_) and lists them
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -372,5 +374,77 @@ ok(/Form Responses 29 \(decision\) : NOT COMPARED with 16 DECISIONS RAW/.test(re
      layout + ': dailyChecks finds the approved advancement still at Phase 2 on the master');
 });
 FormApp.openByUrl = openByUrl0;
+
+// ================================================================= //
+section('T-N3  CLOSE TRAINEE leaves the trainee\'s Medical Director items open, and lists them');
+// ================================================================= //
+const realGetUi = SpreadsheetApp.getUi;
+/** A spreadsheet UI that answers the CLOSE TRAINEE prompt with `name` and records the alerts. */
+function closeUi(name) {
+  const log = { alerts: [] };
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: () => ({ getSelectedButton: () => 'OK', getResponseText: () => name })
+  });
+  return log;
+}
+const Q = (item, owner, decision, decidedBy, who) => [new Date(Date.now() - 2 * DAY), who || 'Syn Trainee Alpha', item, owner,
+  '', decision || '', decidedBy || '', '', '', ''];
+function closeWorld(queueRows) {
+  F.reset(); S.UI = true;
+  S.ACTIVE = S.EFFECTIVE = String(CONFIG.TCO_EMAIL);                      // the Division Chief of Training (by reference)
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' },
+                       { 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  prodTab(TAB.ARCHIVE, []); prodTab(TAB.SKILL_VALIDATION, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], queueRows);
+}
+const qRow = n => S.SHEETS[TAB.QUEUE].g[n - 1];
+const leftOpenLog = () => S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED : MEDICAL DIRECTOR ITEMS LEFT OPEN');
+const closedLog = () => S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSED');
+closeWorld([
+  Q('Clinical disagreement : Medical Director review', 'Medical Director'),                    // row 5: MD (ITEM)
+  Q('Advancement review', 'Division Chief of Training', '', 'AWAITING MEDICAL DIRECTOR'),      // row 6: MD (stage in DECIDED BY)
+  Q('Audit flag review', 'Medical Director'),                                                   // row 7: MD (OWNER)
+  Q('NRT outcome : extend / reassign / release', 'Division Chief of Training'),                // row 8: closes
+  Q('Urgent concern follow-up', 'Division Chief of Training'),                                 // row 9: closes
+  Q('Advancement review', 'Division Chief of Training', 'Approved', 'Division Chief of Training'), // row 10: already closed
+  Q('NRT outcome : extend / reassign / release', 'Division Chief of Training', '', '', 'Syn Trainee Bravo')  // row 11: another trainee
+]);
+const before10 = JSON.stringify(qRow(10)), before11 = JSON.stringify(qRow(11));
+let ui = closeUi('Syn Trainee Alpha');
+let out = closeTraineeV20_1();
+SpreadsheetApp.getUi = realGetUi;
+[[5, ''], [6, 'AWAITING MEDICAL DIRECTOR'], [7, '']].forEach(([n, by]) => {
+  ok(qRow(n)[5] === '' && qRow(n)[6] === by && qRow(n)[7] === '',
+     'row ' + n + ' (' + qRow(n)[2] + '): routed to the Medical Director, left OPEN (DECISION, DECIDED BY and DATED untouched)');
+});
+[8, 9].forEach(n => ok(qRow(n)[5] === 'Closed : trainee released' && qRow(n)[6] === 'System' && qRow(n)[7] instanceof Date,
+  'row ' + n + ' (' + qRow(n)[2] + '): closes as before (Closed : trainee released, System, dated)'));
+ok(JSON.stringify(qRow(10)) === before10 && JSON.stringify(qRow(11)) === before11,
+   'a closed item and another trainee\'s item are untouched');
+const listed = ['12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review', '12 DECISION QUEUE row 6: Advancement review',
+  '12 DECISION QUEUE row 7: Audit flag review'];
+ok(/ 2 decision item\(s\) closed, 3 Medical Director item\(s\) left OPEN \(they close only on a Medical Director filing\): /.test(String(out)) &&
+   listed.every(x => String(out).indexOf(x) >= 0) && ui.alerts.length === 1 && ui.alerts[0] === out,
+   'the close result (and the alert) counts 2 closed and lists the 3 items left open, by row and item');
+ok(closedLog().length === 1 && /\| 2 decision item\(s\) closed \| 3 Medical Director item\(s\) left OPEN/.test(closedLog()[0].detail) &&
+   listed.every(x => closedLog()[0].detail.indexOf(x) >= 0),
+   '18 SYSTEM LOG: the TRAINEE CLOSED row lists them');
+ok(leftOpenLog().length === 1 && leftOpenLog()[0].lvl === 'WARN' && listed.every(x => leftOpenLog()[0].detail.indexOf(x) >= 0),
+   '18 SYSTEM LOG: and one WARN row names them');
+// control: no Medical Director item, nothing extra said
+closeWorld([Q('NRT outcome : extend / reassign / release', 'Division Chief of Training')]);
+ui = closeUi('Syn Trainee Alpha');
+out = closeTraineeV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(qRow(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill request/.test(String(out)) && !/Medical Director/.test(String(out)) &&
+   leftOpenLog().length === 0, 'control: with no Medical Director item the close result reads as before');
+{
+  const code = F.code();
+  const i = code.indexOf('\nfunction closeTraineeV20_1(');
+  ok(/queueItemForMedicalDirectorV20_8_\(qv\[k\]\)/.test(code.slice(i, code.indexOf('\n}\n', i))),
+     'closeTraineeV20_1 uses queueItemForMedicalDirectorV20_8_ itself (the predicate the reconciliation preview uses)');
+}
 
 F.done();

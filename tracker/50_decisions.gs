@@ -990,7 +990,12 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
 /** Menu action: closes or releases a trainee ATOMICALLY. Archives the
  *  FULL master row, clears the FULL row (every live field including
  *  PHASE START DATE), closes open queue items, cancels open skill-queue
- *  requests, and re-scopes the forms. */
+ *  requests, and re-scopes the forms.
+ *  v20.8 (Phase 3b T-N3): an open item routed to the Medical Director
+ *  (queueItemForMedicalDirectorV20_8_, the predicate the reconciliation
+ *  preview uses) is left open: it closes only on a Medical Director filing,
+ *  never by a System cleanup. Those items are listed in the result and in
+ *  18 SYSTEM LOG. Every other open item of the trainee closes as before. */
 function closeTraineeV20_1() {
   if (!gateV20_2_('CLOSE TRAINEE')) return;
   var ui = SpreadsheetApp.getUi();
@@ -1038,11 +1043,17 @@ function closeTraineeV20_1() {
     sh.getRange(rec.row, 1, 1, width).clearContent(); // ENTIRE row: no date/state survives for the next trainee
 
     var q = getSheetOrNullV20_1_(TAB.QUEUE);
-    var closedQ = 0;
+    var closedQ = 0, leftForMd = [];
     if (q) {
-      var qv = q.getRange(5, 1, Math.max(q.getMaxRows() - 4, 1), 6).getValues();
+      // Phase 3b T-N3: through STATUS (9 columns), so the Medical Director test reads OWNER, DECIDED BY and STATUS
+      var qw = Math.max(Math.min(q.getLastColumn(), 9), 6);
+      var qv = q.getRange(5, 1, Math.max(q.getMaxRows() - 4, 1), qw).getValues();
       for (var k = 0; k < qv.length; k++) {
         if (cleanNameV20_1_(qv[k][1]) === rec.name && qv[k][1] && !qv[k][5]) {
+          if (queueItemForMedicalDirectorV20_8_(qv[k])) {
+            leftForMd.push(TAB.QUEUE + ' row ' + (5 + k) + ': ' + String(qv[k][DQ_COL_V20_8.ITEM] == null ? '' : qv[k][DQ_COL_V20_8.ITEM]).trim());
+            continue;
+          }
           q.getRange(5 + k, 6).setValue('Closed : trainee released');
           q.getRange(5 + k, 7).setValue('System');
           q.getRange(5 + k, 8).setValue(new Date());
@@ -1068,11 +1079,16 @@ function closeTraineeV20_1() {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
+    var mdNote = leftForMd.length
+      ? leftForMd.length + ' Medical Director item(s) left OPEN (they close only on a Medical Director filing): ' +
+        leftForMd.join('; ') : '';
     systemLog_('INFO', 'TRAINEE CLOSED',
       rec.name + ' | full row archived and cleared | ' + closedQ + ' decision item(s) closed | ' +
-      cancelled + ' skill request(s) cancelled');
+      (mdNote ? mdNote + ' | ' : '') + cancelled + ' skill request(s) cancelled');
+    if (mdNote) systemLog_('WARN', 'TRAINEE CLOSED : MEDICAL DIRECTOR ITEMS LEFT OPEN', rec.name + ' | ' + mdNote);
     return 'Closed ' + rec.name + '. Full row archived and cleared (' + width +
       ' columns, phase-start date included). ' + closedQ + ' decision item(s) closed, ' +
+      (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
   ui.alert(out);
