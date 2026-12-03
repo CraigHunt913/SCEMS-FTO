@@ -1,6 +1,329 @@
 {
  "about": "Joint review PJ18. Synthetic worlds (01 TRAINEE MASTER, 17 TRAINEE ARCHIVE and 12 DECISION QUEUE, each grid from its header row, which sits on row 4) and, for each, what the tracker returns in its own LIVE and TEST delivery modes: kept is decisionRecordKeptNamesV20_8_(active), active being activeTraineesV20_1_ names; decisionRecord is the Training Decision Record Trainee list that refreshDropdownsV20_8_ writes. Recorded by test/tracker-decision-record-kept.js from the tracker at fix8/post3b b5b4f20 (round 4 TR23; the same functions at integrate/p3b-final d68c021). syncComparable: the world has no active EXAMPLE or ZZ TEST row, so the portal sync's whole list can be compared too. Synthetic names only.",
+ "aboutPJ25": "Joint review PJ25. The first three worlds (status-blank-set-status-beside-program-status, status-header-two-spaces, status-header-no-break-space) were recorded by test/tracker-decision-record-kept.js from the tracker at integrate/p3b-final 75b1a7a (Code.gs build 64a576f4). In them this portal and the tracker read a master's status differently, so their active lists differ in general and syncComparable is false. syncShows names a closed trainee with an open clinical item that the sync must still offer, once; syncLeavesOff a name it must not offer. Synthetic names only.",
  "worlds": [
+  {
+   "id": "status-blank-set-status-beside-program-status",
+   "syncComparable": false,
+   "what": "a master with a SET STATUS column left blank and a Program status column reading Cleared / Independent: the tracker reads SET STATUS only, so the row is active to it; this portal's own list takes the first status given, so the row is cleared there. That trainee has an open clinical item (joint review PJ25)",
+   "syncShows": [
+    "Syn Both Cols"
+   ],
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT",
+      "Program status"
+     ],
+     [
+      "Syn Plain Active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A",
+      ""
+     ],
+     [
+      "Syn Both Cols",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "",
+      "",
+      "",
+      "A",
+      "Cleared / Independent"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Both Cols",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn Both Cols",
+      "Syn Plain Active"
+     ]
+    },
+    "TEST": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn Both Cols",
+      "Syn Plain Active"
+     ]
+    }
+   }
+  },
+  {
+   "id": "status-header-two-spaces",
+   "syncComparable": false,
+   "what": "the master's status header spelled SET STATUS with two spaces: the tracker finds no SET STATUS column, so every row is active to it; this portal collapses the spaces, so the cleared row is cleared there. That trainee has an open clinical item (joint review PJ25)",
+   "syncShows": [
+    "Syn DS Cleared"
+   ],
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET  STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Plain Active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn DS Cleared",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Cleared / Independent",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn DS Cleared",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn DS Cleared",
+      "Syn Plain Active"
+     ]
+    },
+    "TEST": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn DS Cleared",
+      "Syn Plain Active"
+     ]
+    }
+   }
+  },
+  {
+   "id": "status-header-no-break-space",
+   "syncComparable": false,
+   "what": "the master's TRAINEE and SET STATUS headers with a no-break space, and a 17 whose NOTES header ends in one: the tracker finds no SET STATUS column, this portal does. One trainee cleared with an open clinical item, one archived VOID with an open item (joint review PJ25)",
+   "syncShows": [
+    "Syn NB Cleared"
+   ],
+   "syncLeavesOff": [
+    "Syn NB Void"
+   ],
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE\u00a0",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET\u00a0STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Plain Active",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn NB Cleared",
+      "",
+      "EMT",
+      "",
+      "Syn FTO One",
+      "",
+      "Phase 2",
+      "Cleared / Independent",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "NOTES\u00a0"
+     ],
+     [
+      "",
+      "Syn NB Void",
+      "VOID"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn NB Cleared",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn NB Void",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn NB Cleared",
+      "Syn Plain Active"
+     ]
+    },
+    "TEST": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn NB Cleared",
+      "Syn Plain Active"
+     ]
+    }
+   }
+  },
   {
    "id": "void-case-spelling",
    "syncComparable": true,

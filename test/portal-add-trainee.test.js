@@ -748,5 +748,58 @@ section('PJ20: when the kept names cannot be worked out, the Decision Record\'s 
      JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
 }
 
+section('PJ25: the sync keeps a closed trainee with an open clinical item whenever it does not offer them itself');
+{
+  // Joint review PJ25 (review of PJ18, F1). PJ18 judged "covered" by the tracker's rule (SET STATUS read
+  // as the tracker reads headers) and then dropped the kept names this sync's own list offers. Where the two
+  // read a master's status differently, a trainee active to the tracker and cleared on this sync's list was
+  // on neither list. The sync now passes its own list as the covered set; the kept list alone is still the
+  // tracker's (PJ18 above, for every world, these three included). Synthetic people only.
+  const V = JSON.parse(fs.readFileSync(ROOT + '/test/fixtures/decision-record-kept-vectors.json', 'utf8'));
+  const TABS = ['01 TRAINEE MASTER', '17 TRAINEE ARCHIVE', '12 DECISION QUEUE'];
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  function load(w) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    TABS.forEach(n => {
+      if (w.tabs[n]) SHEETS[n] = new FakeSheet(n, pad().concat(w.tabs[n].map(r => r.slice())));
+      else delete SHEETS[n];
+    });
+    forgetTabsV1_();
+  }
+  function syncedBy(w) {
+    load(w);
+    try { syncRegisteredFormChoicesV1_(); } catch (e) { return 'threw: ' + String(e.message || e); }
+    return (FORMS[formByKeyV1_('DECISION_RECORD').id].items.find(i => i.title === 'Trainee') || {}).choices || [];
+  }
+  const F1 = V.worlds.filter(w => w.syncShows);
+  ok(F1.length === 3 && F1.every(w => w.syncComparable === false && w.tracker.LIVE.decisionRecord.length > 0),
+     'PJ25: the fixture holds the three worlds, each marked not comparable for the sync (' + F1.map(w => w.id).join(', ') + ')');
+  F1.forEach(w => {
+    const got = syncedBy(w), hit = n => (Array.isArray(got) ? got : []).filter(x => normNameV1_(x) === normNameV1_(n));
+    ok(Array.isArray(got) && w.syncShows.every(n => hit(n).length === 1 && got.indexOf(n) >= 0) &&
+       (w.syncLeavesOff || []).every(n => hit(n).length === 0),
+       'PJ25 ' + w.id + ': the Decision Record offers ' + JSON.stringify(w.syncShows) + ', once' +
+       (w.syncLeavesOff ? ', and not ' + JSON.stringify(w.syncLeavesOff) : '') + ' (' + JSON.stringify(got) + ')');
+  });
+  // The covered set, as an argument. World 1: the tracker's rule counts Syn Both Cols active (blank SET STATUS).
+  const w1 = V.worlds.find(w => w.id === 'status-blank-set-status-beside-program-status');
+  load(w1);
+  const cov = Object.create(null); cov[normNameV1_('Syn Plain Active')] = true;
+  const before = JSON.stringify(Object.keys(cov));
+  const k1 = decisionRecordKeptTraineesV1_(false, cov).names;
+  ok(JSON.stringify(k1) === JSON.stringify(['Syn Both Cols']) && JSON.stringify(Object.keys(cov)) === before,
+     'PJ25: given a covered set, a name outside it with an open clinical item is kept, whatever the tracker\'s rule ' +
+     'reads; the set given is not changed (' + JSON.stringify(k1) + ')');
+  cov[normNameV1_('Syn Both Cols')] = true;
+  const k2 = decisionRecordKeptTraineesV1_(false, cov).names;
+  ok(JSON.stringify(k2) === '[]', 'PJ25 control: a name in the covered set given is not kept (' + JSON.stringify(k2) + ')');
+  const k3 = decisionRecordKeptTraineesV1_(false).names;
+  ok(JSON.stringify(k3) === JSON.stringify(w1.tracker.LIVE.kept),
+     'PJ25 control: with no covered set given, the kept list is the tracker\'s (' + JSON.stringify(k3) + ' vs ' +
+     JSON.stringify(w1.tracker.LIVE.kept) + ')');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);

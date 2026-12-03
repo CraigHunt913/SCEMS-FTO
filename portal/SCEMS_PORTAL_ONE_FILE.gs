@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 9a7bc616
+ * Build 657beff9
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -5110,6 +5110,15 @@ var LAST_FORM_SYNC_V1 = null;
  *  testOk: the tracker's own delivery mode is TEST. The tracker keeps that in
  *  its own script properties, which this portal cannot read, so the sync
  *  passes false (LIVE). READ-ONLY.
+ *  coveredNorms (joint review PJ25), optional: the normalised names already
+ *  offered beside the kept ones, used as the covered set in place of the
+ *  master rows the tracker counts as active; the tracker's own rule takes
+ *  its active list the same way (decisionRecordKeptNamesV20_8_(active)).
+ *  Left out, the list is the tracker's. The sync passes its own active list:
+ *  where this portal and the tracker read a master's status differently (a
+ *  blank SET STATUS beside a Program status, a status header spelled with
+ *  two spaces or a no-break space), a closed trainee with an open
+ *  clinical-disagreement item would otherwise be on neither list.
  *  { names, note }: note says why nothing could be kept, when the queue
  *  is not there. */
 var TRACKER_TEST_PREFIX_V1 = 'ZZ TEST';   // the tracker's TEST_PREFIX
@@ -5140,12 +5149,14 @@ function trackerHeaderColsV1_(headers, aliases) {
   return col;
 }
 
-function decisionRecordKeptTraineesV1_(testOk) {
+function decisionRecordKeptTraineesV1_(testOk, coveredNorms) {
   var out = { names: [], note: '' };
   var excluded = function (n) {
     return n.indexOf('EXAMPLE') === 0 || (n.indexOf(TRACKER_TEST_PREFIX_V1) === 0 && !testOk);
   };
   var covered = Object.create(null), known = Object.create(null);   // no prototype (P11)
+  var given = !!coveredNorms;   // PJ25: the caller's covered set (copied; never changed)
+  if (given) Object.keys(coveredNorms).forEach(function (k) { if (k && coveredNorms[k]) covered[k] = true; });
   var master = readTabV1_(PORTAL.TAB.MASTER);
   if (master.ok) {
     var mc = trackerHeaderColsV1_(master.headers, HEADER_ALIASES_BY_TAB_V1[PORTAL.TAB.MASTER]);
@@ -5154,7 +5165,7 @@ function decisionRecordKeptTraineesV1_(testOk) {
       if (!name) return;
       var k = normNameV1_(name);
       if (!known[k]) known[k] = name;
-      if (!masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
+      if (!given && !masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
     });
   }
   var arch = readTabV1_(PORTAL_ARCHIVE_TAB_V1);
@@ -5221,19 +5232,20 @@ function syncRegisteredFormChoicesV1_() {
   // 12 DECISION QUEUE is not unknown: with no queue there is no open clinical
   // item, so nothing is kept, as the tracker's own sync keeps nothing then
   // (openClinicalItemTraineesV20_8_ reads no row).
+  // Joint review PJ25: covered means offered by this sync, so a name is kept
+  // exactly when this sync does not already offer it (PJ18's rule beside the
+  // tracker-active set, then a filter by this list, left a closed trainee with
+  // an open item off both where the two read a master's status differently).
+  // A name is still offered once.
+  var activeNorm = Object.create(null);   // no prototype (P11)
+  active.forEach(function (t) { activeNorm[normNameV1_(t.name)] = true; });
   var kept = { names: [], note: '', unknown: false };
-  try { kept = decisionRecordKeptTraineesV1_(false); }
+  try { kept = decisionRecordKeptTraineesV1_(false, activeNorm); }
   catch (eKept) {
     kept = { names: [], unknown: true, note: 'Training decision record: the open clinical-disagreement items ' +
       'could not be read (' + String(eKept.message || eKept) + '), so its Trainee list was left as it was.' };
   }
   if (kept.note) out.notes.push(kept.note);
-  // PJ18: a name is offered once. This sync's own active list (every listed
-  // book, EXAMPLE and ZZ TEST rows included) can hold a name the tracker does
-  // not count as active, and so keeps; it is not added a second time.
-  var activeNorm = Object.create(null);   // no prototype (P11)
-  active.forEach(function (t) { activeNorm[normNameV1_(t.name)] = true; });
-  kept.names = kept.names.filter(function (n) { return !activeNorm[normNameV1_(n)]; });
   var allNames = active.map(function (t) { return t.name; }).sort();
   var byLevel = { emt: [], aemt: [], pmd: [] };
   active.forEach(function (t) {
@@ -19389,7 +19401,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '9a7bc616';
+var PORTAL_BUILD = '657beff9';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
