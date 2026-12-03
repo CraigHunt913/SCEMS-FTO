@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build c57c1b06
+ * Build 470cdf3f
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -2678,10 +2678,14 @@ function openUrgentConcernsV1_(keepUnnamed) {
   var iRes  = headerIndexV1_(t, URGENT_RESOLUTION_HEADERS_V1);
 
   var warnings = [];
-  // JI18: the same words go back as whoMissing, for a reader that lists by name.
-  var whoMissing = iWho >= 0 ? '' : PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
-    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.';
-  if (whoMissing) warnings.push(whoMissing);
+  // JI18: whoMissing goes back for a reader that lists by name. JI21 (review
+  // JI18-WHO-MISSING-WORDING): that reader is the Division desk, where other
+  // items are attributed to people, so it gets its own sentence; the Medical
+  // Director's screen keeps its warning as it was.
+  var whoMissing = iWho >= 0 ? '' : PORTAL.TAB.URGENT + ' has no column naming the trainee, so it is not ' +
+    'known whether an open urgent concern names someone on no trainee master.';
+  if (whoMissing) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
+    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
   if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
     'of what happened, so these cases are shown without one.');
   if (iRes < 0) warnings.push(PORTAL.TAB.URGENT + ' has no RESOLUTION (TCO) column, so no concern ' +
@@ -2738,7 +2742,9 @@ function urgentOnNoMasterV1_(masterRows, archiveList, archiveNote) {
   (masterRows || []).forEach(function (m) { if (m && m.norm) known[m.norm] = true; });
   (archiveList || []).forEach(function (a) { var n = normNameV1_(a && a.name); if (n) known[n] = true; });
   var open = openUrgentConcernsV1_(false);
-  if (!open.ok) return { read: false, list: [], total: 0, why: open.warnings.join(' ') };
+  // JI21: the Division desk's own words when 04 is missing (the Medical
+  // Director's screen keeps "so nothing can be shown here").
+  if (!open.ok) return { read: false, list: [], total: 0, why: PORTAL.TAB.URGENT + ' is not in this spreadsheet, so it could not be read.' };
   if (open.whoMissing) return { read: false, list: [], total: 0, why: open.whoMissing };
   var list = open.cases.filter(function (c) { return c.named && c.norm && !known[c.norm]; }).map(function (c) {
     return { trainee: c.trainee, when: c.when,
@@ -7656,7 +7662,12 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  column at all (gap.statusLike false) there is nothing to rename: the
  *  owner adds one, filled in for every row. When the stray status column is
  *  empty (gap.strayEmpty, the R5 case), the owner removes or renames that
- *  column, so the book has one status column. */
+ *  column, so the book has one status column.
+ *  JI20 (review JI17-FALSE-LEFT-OUT): a stray that only JI17's rule calls a
+ *  status (gap.strayKnown false) and that holds values sits beside a status
+ *  column that lines up, so the owner is never told to give it this book's
+ *  status label: rename it to a label that is not a status if it is not that
+ *  book's programme status, or stop listing the book. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
@@ -7667,6 +7678,9 @@ function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
     : (stray && gap.strayEmpty)
       ? 'The owner removes that book\'s empty column "' + stray + '" from row 4, or renames it to a label that is ' +
         'not a status, so the book has one status column' + out
+      : (stray && gap.strayKnown === false)
+      ? 'If "' + stray + '" is not that book\'s programme status, the owner renames it in row 4 to a label that is ' +
+        'not a status; if it is, the owner takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
       : (!stray && gap && gap.statusLike === false)
         ? 'The owner adds a status column headed "' + statusH + '" to row 4 of that book\'s ' + tabName +
           ', filled in for every row' + out
@@ -7700,12 +7714,20 @@ function masterStatusLabelV1_(h) {
  *  letters and digits, after NFKC (so a fullwidth 'Ｐrogram status' folds),
  *  are STATUS, or hold PROGRAMSTATUS or SETSTATUS ('Status', 'Program Status
  *  (current)'). otherMasterStatusGapV1_ asks this only of a label that lines
- *  up with no column here, so a status kept under it would be dropped. */
+ *  up with no column here, so a status kept under it would be dropped.
+ *  JI20: exactly STATUS, PROGRAMSTATUS or SETSTATUS once trailing
+ *  punctuation and one trailing bracketed qualifier are dropped; holding
+ *  them is not enough. */
 function masterStatusLikeLabelV1_(h) {
   var s = String(h == null ? '' : h);
   try { if (typeof s.normalize === 'function') s = s.normalize('NFKC'); } catch (e) {}
+  // JI20 (review JI17-FALSE-LEFT-OUT): a status and nothing more. Trailing
+  // punctuation and one trailing bracketed qualifier are dropped ('Status:',
+  // 'Program Status (current)'); the rest must be exactly a status, so
+  // 'Program status date', 'Set Status By' and 'Reset status' are not.
+  s = s.replace(/[^A-Za-z0-9)\]]+$/, '').replace(/\s*[(\[][^()\[\]]*[)\]]$/, '');
   var b = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return b === 'STATUS' || b.indexOf('PROGRAMSTATUS') >= 0 || b.indexOf('SETSTATUS') >= 0;
+  return b === 'STATUS' || b === 'PROGRAMSTATUS' || b === 'SETSTATUS';
 }
 
 /** JI10, JI12: can this book read the status of another book's 01 TRAINEE
@@ -7719,16 +7741,20 @@ function masterStatusLikeLabelV1_(h) {
  *  lines up with nothing here and reads as a status (masterStatusLikeLabelV1_).
  *  JI19, for the owner's remedy only (never to keep a master): statusLike
  *  says whether any of that book's labels reads as a status; with srcRows,
- *  strayEmpty says whether the stray column holds nothing in any row. */
+ *  strayEmpty says whether the stray column holds nothing in any row.
+ *  JI20: strayKnown says whether the stray's label is one the portal knows
+ *  (masterStatusLabelV1_), not only JI17's rule. */
 function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
-  var lined = false, stray = '', strayAt = -1, statusLike = false;
+  var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
   (srcHeaders || []).forEach(function (h, ci) {
     if (!h) return;
     var target = '';
     try { target = matchHeaderV1_(h, hereHeaders); } catch (e) { target = ''; }
     if (masterStatusLabelV1_(h) || masterStatusLikeLabelV1_(h)) statusLike = true;
     if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
-    else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) { stray = String(h).trim(); strayAt = ci; }
+    else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) {
+      stray = String(h).trim(); strayAt = ci; strayKnown = masterStatusLabelV1_(h);
+    }
   });
   if (!lined) return { stray: '', statusLike: statusLike };
   if (!stray) return null;
@@ -7736,7 +7762,7 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
     var v = r ? r[strayAt] : '';
     return String(v == null ? '' : v).trim() === '';
   });
-  return { stray: stray, strayEmpty: strayEmpty };
+  return { stray: stray, strayEmpty: strayEmpty, strayKnown: strayKnown };
 }
 
 /** Every problem and caution about the listed books, for every role's screen. */
@@ -20044,7 +20070,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'c57c1b06';
+var PORTAL_BUILD = '470cdf3f';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
