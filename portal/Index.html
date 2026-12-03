@@ -3018,11 +3018,17 @@ function mdDecisionCard(x, desk){
            (e.summary ? '<div class="v">'+esc(e.summary)+'</div>' : '')+'</div>';
     });
   }
+  // Joint review UI-PR3-2: on the desk, a link the home load did not make
+  // (not cached) is fetched when asked for (decisionLinkHtml_).
+  var asked = (desk && x.linkOnRequest && S.decisionLinks) ? S.decisionLinks[x.trainee] : null;
+  var url = x.decisionFormUrl || (asked && asked.url) || '';
   if (theirs){
     h += '<div class="m" style="margin-top:12px">Read only here: the Medical Director records this decision on the '+
          'Training Decision Record form. It closes when the tracker processes it.</div>';
-  } else if (x.decisionFormUrl){
-    h += '<a class="btn" href="'+esc(x.decisionFormUrl)+'" target="_blank" rel="noopener">'+
+  } else if (!url && desk && x.linkOnRequest){
+    h += decisionLinkHtml_(x.trainee, asked);
+  } else if (url){
+    h += '<a class="btn" href="'+esc(url)+'" target="_blank" rel="noopener">'+
          (desk ? 'Record the decision' : 'Record your decision')+'</a>'+
          '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
   } else {
@@ -3031,6 +3037,38 @@ function mdDecisionCard(x, desk){
          (desk ? '.' : ', or ask the Training Division for it.')+'</div>';
   }
   return h + '</div>';
+}
+
+/* Joint review UI-PR3-2: the Division's home load makes the Training Decision
+   Record link only from the cache, so the server never opens a form while the
+   desk loads. When it is not cached, the card offers it: one call for that
+   trainee (decisionRecordLinkV1), "Preparing" while it runs, the link once it
+   is back, and the server's words with Try again if it fails. */
+function decisionLinkHtml_(trainee, asked){
+  if (asked && asked.busy)
+    return '<div class="m" style="margin-top:12px" role="status">Preparing the Training Decision Record link\u2026</div>';
+  return (asked && asked.error ? '<div class="note n-warn" style="margin-top:12px"><b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
+    '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+')">'+
+    (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+
+    '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
+}
+function getDecisionLink_(trainee){
+  S.decisionLinks = S.decisionLinks || {};
+  var cur = S.decisionLinks[trainee];
+  if (cur && (cur.busy || cur.url)) return;
+  S.decisionLinks[trainee] = { busy: true };
+  render();
+  google.script.run
+    .withSuccessHandler(function(r){
+      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }
+        : { error: 'The server answered without a link. Try again.' };
+      if (S.screen === 'main') render();
+    })
+    .withFailureHandler(function(e){
+      S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };
+      if (S.screen === 'main') render();
+    })
+    .decisionRecordLinkV1(trainee);
 }
 
 /* A column this screen depends on is missing. Doctrine: that is a defect to

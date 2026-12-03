@@ -2223,14 +2223,75 @@ function divisionDecisionsV1_() {
   var q = decisionQueueRoutedV1_();
   var entry = formByKeyV1_('DECISION_RECORD');
   var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  // Joint review UI-PR3-2: the home load stays sheet-only. The link is made
+  // only from the cached form URL and field ids (no FormApp, no write); when
+  // they are not cached, the card offers it on request (decisionRecordLinkV1).
+  var cached = null;
+  if (links && entry) { try { cached = cachedFormEntryV1_(entry, ['trainee']); } catch (eC) { cached = null; } }
   var list = q.items.map(function (it) {
     // FILED BY is not prefilled: nobody on the Division is guessed at.
-    var card = decisionCardV1_(it, it.medical ? '' : decisionRecordUrlV1_(entry, links, it.trainee, ''));
+    var own = !it.medical;
+    var card = decisionCardV1_(it, own && cached ? decisionRecordUrlV1_(cached, links, it.trainee, '') : '');
     card.waitingOn = it.medical ? 'MEDICAL_DIRECTOR' : '';
+    card.linkOnRequest = own && links && !!entry && !cached;
     return card;
   });
   return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
            total: list.length + (q.unnamed || 0), warnings: q.warnings };
+}
+
+/** Joint review UI-PR3-2: the form entry narrowed to the given prefill
+ *  fields, when the form's published URL and those fields' ids are already
+ *  cached in script properties; null when they are not. With it,
+ *  prefilledUrlV1_ answers from the cache alone (formUrlV1_ and formFieldsV1_
+ *  return their hits for these fields): no FormApp, no write. Only reads
+ *  properties. */
+function cachedFormEntryV1_(entry, fields) {
+  if (!entry) return null;
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PORTAL_FORM_URL_' + entry.key)) return null;
+  var raw = props.getProperty('PORTAL_FORM_FIELDS_' + entry.key), ids = null;
+  try { ids = raw ? JSON.parse(raw) : null; } catch (e) { ids = null; }
+  if (!ids || typeof ids !== 'object') return null;
+  var prefill = {};
+  for (var i = 0; i < fields.length; i++) {
+    if (!entry.prefill || !entry.prefill[fields[i]]) continue;
+    if (!Object.prototype.hasOwnProperty.call(ids, fields[i])) return null;
+    prefill[fields[i]] = entry.prefill[fields[i]];
+  }
+  return { key: entry.key, id: entry.id, title: entry.title, prefill: prefill };
+}
+
+/** Joint review UI-PR3-2: the prefilled Training Decision Record for one of
+ *  the Division's own open 12 DECISION QUEUE items, made when the Division
+ *  asks for it (the home load does not open FormApp). TRAINEE only; FILED BY
+ *  is never prefilled. Refused for anyone but the Training Division, for a
+ *  name with no open item of the Division's (an item waiting on the Medical
+ *  Director included), and while form links are off. Writes no sheet; the
+ *  form lookups cache what they read, as on the Medical Director's screen.
+ *  { trainee, url } */
+function decisionRecordLinkV1(trainee) {
+  var viewer = resolveViewerV1_(whoIsVisitingV1_());
+  if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
+    throw new Error(viewer.why || 'Only the Training Division may open the Training Decision Record from here.');
+  }
+  var entry = formByKeyV1_('DECISION_RECORD');
+  if (!entry || !safeBoolV1_(function () { return formLinksLiveV1_(); })) {
+    throw new Error('Form links are switched off in this mode, so this page cannot open the Training Decision ' +
+      'Record. Nothing was looked up.');
+  }
+  var norm = normNameV1_(trainee);
+  var it = null;
+  if (norm) {
+    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+  }
+  if (!it) {
+    throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
+      'to decide, so no link was made.');
+  }
+  var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
+  if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
+  return { trainee: it.trainee, url: url };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release

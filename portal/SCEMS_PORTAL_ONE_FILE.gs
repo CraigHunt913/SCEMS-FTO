@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 706d8e05
+ * Build 92739c0a
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3870,14 +3870,75 @@ function divisionDecisionsV1_() {
   var q = decisionQueueRoutedV1_();
   var entry = formByKeyV1_('DECISION_RECORD');
   var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  // Joint review UI-PR3-2: the home load stays sheet-only. The link is made
+  // only from the cached form URL and field ids (no FormApp, no write); when
+  // they are not cached, the card offers it on request (decisionRecordLinkV1).
+  var cached = null;
+  if (links && entry) { try { cached = cachedFormEntryV1_(entry, ['trainee']); } catch (eC) { cached = null; } }
   var list = q.items.map(function (it) {
     // FILED BY is not prefilled: nobody on the Division is guessed at.
-    var card = decisionCardV1_(it, it.medical ? '' : decisionRecordUrlV1_(entry, links, it.trainee, ''));
+    var own = !it.medical;
+    var card = decisionCardV1_(it, own && cached ? decisionRecordUrlV1_(cached, links, it.trainee, '') : '');
     card.waitingOn = it.medical ? 'MEDICAL_DIRECTOR' : '';
+    card.linkOnRequest = own && links && !!entry && !cached;
     return card;
   });
   return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
            total: list.length + (q.unnamed || 0), warnings: q.warnings };
+}
+
+/** Joint review UI-PR3-2: the form entry narrowed to the given prefill
+ *  fields, when the form's published URL and those fields' ids are already
+ *  cached in script properties; null when they are not. With it,
+ *  prefilledUrlV1_ answers from the cache alone (formUrlV1_ and formFieldsV1_
+ *  return their hits for these fields): no FormApp, no write. Only reads
+ *  properties. */
+function cachedFormEntryV1_(entry, fields) {
+  if (!entry) return null;
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PORTAL_FORM_URL_' + entry.key)) return null;
+  var raw = props.getProperty('PORTAL_FORM_FIELDS_' + entry.key), ids = null;
+  try { ids = raw ? JSON.parse(raw) : null; } catch (e) { ids = null; }
+  if (!ids || typeof ids !== 'object') return null;
+  var prefill = {};
+  for (var i = 0; i < fields.length; i++) {
+    if (!entry.prefill || !entry.prefill[fields[i]]) continue;
+    if (!Object.prototype.hasOwnProperty.call(ids, fields[i])) return null;
+    prefill[fields[i]] = entry.prefill[fields[i]];
+  }
+  return { key: entry.key, id: entry.id, title: entry.title, prefill: prefill };
+}
+
+/** Joint review UI-PR3-2: the prefilled Training Decision Record for one of
+ *  the Division's own open 12 DECISION QUEUE items, made when the Division
+ *  asks for it (the home load does not open FormApp). TRAINEE only; FILED BY
+ *  is never prefilled. Refused for anyone but the Training Division, for a
+ *  name with no open item of the Division's (an item waiting on the Medical
+ *  Director included), and while form links are off. Writes no sheet; the
+ *  form lookups cache what they read, as on the Medical Director's screen.
+ *  { trainee, url } */
+function decisionRecordLinkV1(trainee) {
+  var viewer = resolveViewerV1_(whoIsVisitingV1_());
+  if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
+    throw new Error(viewer.why || 'Only the Training Division may open the Training Decision Record from here.');
+  }
+  var entry = formByKeyV1_('DECISION_RECORD');
+  if (!entry || !safeBoolV1_(function () { return formLinksLiveV1_(); })) {
+    throw new Error('Form links are switched off in this mode, so this page cannot open the Training Decision ' +
+      'Record. Nothing was looked up.');
+  }
+  var norm = normNameV1_(trainee);
+  var it = null;
+  if (norm) {
+    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+  }
+  if (!it) {
+    throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
+      'to decide, so no link was made.');
+  }
+  var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
+  if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
+  return { trainee: it.trainee, url: url };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release
@@ -18115,13 +18176,19 @@ var PORTAL_PAGE_HTML = [
   "           (e.summary ? '<div class=\"v\">'+esc(e.summary)+'</div>' : '')+'</div>';\n",
   "    });\n",
   "  }\n",
+  "  // Joint review UI-PR3-2: on the desk, a link the home load did not make\n",
+  "  // (not cached) is fetched when asked for (decisionLinkHtml_).\n",
+  "  var asked = (desk && x.linkOnRequest && S.decisionLinks) ? S.decisionLinks[x.trainee] : ",
+  "null;\n",
+  "  var url = x.decisionFormUrl || (asked && asked.url) || '';\n",
   "  if (theirs){\n",
   "    h += '<div class=\"m\" style=\"margin-top:12px\">Read only here: the Medical Director reco",
   "rds this decision on the '+\n",
   "         'Training Decision Record form. It closes when the tracker processes it.</div>';\n",
-  "  } else if (x.decisionFormUrl){\n",
-  "    h += '<a class=\"btn\" href=\"'+esc(x.decisionFormUrl)+'\" target=\"_blank\" rel=\"noopener\">",
-  "'+\n",
+  "  } else if (!url && desk && x.linkOnRequest){\n",
+  "    h += decisionLinkHtml_(x.trainee, asked);\n",
+  "  } else if (url){\n",
+  "    h += '<a class=\"btn\" href=\"'+esc(url)+'\" target=\"_blank\" rel=\"noopener\">'+\n",
   "         (desk ? 'Record the decision' : 'Record your decision')+'</a>'+\n",
   "         '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form in",
   " a new tab.</div>';\n",
@@ -18133,6 +18200,42 @@ var PORTAL_PAGE_HTML = [
   "         (desk ? '.' : ', or ask the Training Division for it.')+'</div>';\n",
   "  }\n",
   "  return h + '</div>';\n",
+  "}\n",
+  "\n",
+  "/* Joint review UI-PR3-2: the Division's home load makes the Training Decision\n",
+  "   Record link only from the cache, so the server never opens a form while the\n",
+  "   desk loads. When it is not cached, the card offers it: one call for that\n",
+  "   trainee (decisionRecordLinkV1), \"Preparing\" while it runs, the link once it\n",
+  "   is back, and the server's words with Try again if it fails. */\n",
+  "function decisionLinkHtml_(trainee, asked){\n",
+  "  if (asked && asked.busy)\n",
+  "    return '<div class=\"m\" style=\"margin-top:12px\" role=\"status\">Preparing the Training De",
+  "cision Record link\\u2026</div>';\n",
+  "  return (asked && asked.error ? '<div class=\"note n-warn\" style=\"margin-top:12px\"><b>No l",
+  "ink yet</b>'+esc(asked.error)+'</div>' : '')+\n",
+  "    '<button type=\"button\" class=\"btn ghost\" style=\"margin-top:12px\" onclick=\"getDecisionL",
+  "ink_('+jsStr(trainee)+')\">'+\n",
+  "    (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+\n",
+  "    '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form, with t",
+  "he trainee filled in, once it is ready.</div>';\n",
+  "}\n",
+  "function getDecisionLink_(trainee){\n",
+  "  S.decisionLinks = S.decisionLinks || {};\n",
+  "  var cur = S.decisionLinks[trainee];\n",
+  "  if (cur && (cur.busy || cur.url)) return;\n",
+  "  S.decisionLinks[trainee] = { busy: true };\n",
+  "  render();\n",
+  "  google.script.run\n",
+  "    .withSuccessHandler(function(r){\n",
+  "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }\n",
+  "        : { error: 'The server answered without a link. Try again.' };\n",
+  "      if (S.screen === 'main') render();\n",
+  "    })\n",
+  "    .withFailureHandler(function(e){\n",
+  "      S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };\n",
+  "      if (S.screen === 'main') render();\n",
+  "    })\n",
+  "    .decisionRecordLinkV1(trainee);\n",
   "}\n",
   "\n",
   "/* A column this screen depends on is missing. Doctrine: that is a defect to\n",
@@ -18884,7 +18987,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '706d8e05';
+var PORTAL_BUILD = '92739c0a';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

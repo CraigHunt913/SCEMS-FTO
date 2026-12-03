@@ -40,6 +40,13 @@
 //       not "Nothing waiting", and the badge counts it as the section does;
 //       "Nothing waiting" only when nothing is open, or only items waiting on
 //       the Medical Director.
+//   D9  The Division's home load stays sheet-only (joint review UI-PR3-2):
+//       with form links live and the Decision Record's link not cached,
+//       refreshV1 and doGet open no FormApp (a recording FormApp counts every
+//       call; it does not throw) and write no script property; the card offers
+//       to fetch the link (decisionRecordLinkV1, the Division's own items only),
+//       and the page shows it once fetched. A cached link is used as before.
+//       A failed lookup never caches {trainee:null, filedBy:null}.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -506,6 +513,136 @@ const headOf = h => { const m = h.match(/<div class="tabs"[\s\S]*?<div class="pa
   ok(/^Nothing waiting/.test(unhtml(headOf(h))) && badgeOf(h) === 0 && /Decisions due<span class="n">3<\/span>/.test(part(h, 'Decisions due')),
      'D: only items waiting on the Medical Director: nothing is the Division\'s, so "Nothing waiting" and no badge; the three are listed');
 }
+
+/* ================================================================== */
+section('D9  The Division\'s home load opens no FormApp and writes no script property');
+/* ================================================================== */
+// A recording FormApp: every openById is counted. 'read' answers like a readable
+// Decision Record (one TEXT item, Trainee); 'fail' cannot open it. '' leaves the
+// emulator's own FormApp in place (the rest of this file).
+const GE = require(path.join(ROOT, 'staging/core/gas-emulator.js'));
+let FORM_MODE = '';
+const FORM_CALLS = [];
+const realCreateServices = GE.createServices;
+GE.createServices = function (o) {
+  const built = realCreateServices.apply(this, arguments);
+  if (!FORM_MODE) return built;
+  const label = (o && o.label) || '';
+  const open = function (id) {
+    FORM_CALLS.push({ exec: label, id: String(id) });
+    if (FORM_MODE === 'fail') throw new Error('FormApp cannot open the form (test)');
+    const item = { getTitle: () => 'Trainee', getType: () => 'TEXT', asTextItem: () => ({ createResponse: v => ({ v: v }) }) };
+    return {
+      getId: () => String(id), getTitle: () => 'Training decision record (test)',
+      getPublishedUrl: () => 'https://docs.google.com/forms/d/e/TESTDR/viewform',
+      getItems: () => [item],
+      createResponse: () => ({ withItemResponse() { return this; },
+        toPrefilledUrl: () => 'https://docs.google.com/forms/d/e/TESTDR/viewform?usp=pp_url&entry.777=SCEMSPREFILLPROBE' })
+    };
+  };
+  built.services.FormApp = Object.assign({}, built.services.FormApp, { openById: open, openByUrl: open });
+  return built;
+};
+const propsOf = rt => JSON.stringify(rt.state().scriptProperties);
+function pageRec(rt, email) {
+  const calls = [], nodes = {}, view = mk('view');
+  let viewHtml = '';
+  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; }, set(h) { viewHtml = String(h); } });
+  nodes.view = view;
+  const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)) };
+  const win = { scrollTo() {}, open() { return null; } };
+  function runner() {
+    const st = { ok: function () {}, fail: function () {} };
+    const p = new Proxy({}, { get(_, prop) {
+      prop = String(prop);
+      if (prop === 'withSuccessHandler') return f => { st.ok = f; return p; };
+      if (prop === 'withFailureHandler') return f => { st.fail = f; return p; };
+      if (/^with/.test(prop)) return () => p;
+      return function () { calls.push({ fn: prop, args: [].slice.call(arguments), ok: st.ok, fail: st.fail }); };
+    } });
+    return p;
+  }
+  const google = { script: { get run() { return runner(); } } };
+  const r = rt.rpc(email, 'refreshV1', []);
+  const bootObj = Object.assign({ version: 'portal-test', deferred: false, errorCode: '' }, r.value);
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };');
+  const api = fn(doc, win, () => {}, () => true, google);
+  return { api, calls, html: () => viewHtml, last: n => calls.filter(c => c.fn === n).slice(-1)[0] || null };
+}
+{
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read'; FORM_CALLS.length = 0;
+  const before = propsOf(rt);
+  const d = divData(rt);
+  const g = rt.doGet(DIV);
+  ok(FORM_CALLS.length === 0, 'cold cache, form links ON: refreshV1 and doGet as the Division open FormApp 0 times (' +
+     show(FORM_CALLS.map(c => c.exec)) + ')');
+  ok(propsOf(rt) === before, 'and write no script property (' + show(Object.keys(rt.state().scriptProperties).filter(k => /^PORTAL_FORM_/.test(k))) + ')');
+  ok(g.ok, 'doGet still serves the desk');
+  const sam = find(d, 'Sam Ledger');
+  ok(!!sam && sam.decisionFormUrl === '' && sam.linkOnRequest === true,
+     'the Division\'s own item: no link yet, offered on request (' + show(sam && { url: sam.decisionFormUrl, onRequest: sam.linkOnRequest }) + ')');
+  ok(listed(d).filter(x => x.waitingOn === 'MEDICAL_DIRECTOR').every(x => x.decisionFormUrl === '' && !x.linkOnRequest),
+     'items waiting on the Medical Director: no link and none on request');
+
+  const p = pageRec(rt, DIV);
+  let card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger');
+  ok(/<button[^>]*onclick="getDecisionLink_\([^"]*\)"[^>]*>Get the Decision Record link<\/button>/.test(card) &&
+     !/switched off/.test(card) && !/<a /.test(card),
+     'the page: Sam Ledger\'s card offers "Get the Decision Record link", and does not say links are switched off');
+  try { p.api.run('getDecisionLink_(' + JSON.stringify('Sam Ledger') + ')'); } catch (e) { /* counted below */ }
+  const call = p.last('decisionRecordLinkV1');
+  card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger');
+  ok(!!call && call.args[0] === 'Sam Ledger' && /Preparing the Training Decision Record link/.test(card) && !/<button[^>]*getDecisionLink_/.test(card),
+     'pressed: one call for that trainee, and the card says the link is being prepared');
+  const before2 = FORM_CALLS.length;
+  const got = rt.rpc(DIV, 'decisionRecordLinkV1', ['Sam Ledger']);
+  ok(got.ok && /^https:\/\/docs\.google\.com\/forms\/d\/e\/TESTDR\/viewform\?usp=pp_url&entry\.777=Sam%20Ledger$/.test(got.value.url) &&
+     FORM_CALLS.length > before2 && FORM_CALLS.every(c => /decisionRecordLinkV1/.test(c.exec)),
+     'decisionRecordLinkV1 resolves the prefilled link (TRAINEE only) in its own call (' + show(got.ok ? got.value.url : got.error.message) + ')');
+  if (call) call.ok(got.ok ? got.value : {});
+  card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger');
+  ok(/<a class="btn" href="https:\/\/docs\.google\.com\/forms\/d\/e\/TESTDR\/viewform\?usp=pp_url&amp;entry\.777=Sam%20Ledger"[^>]*target="_blank"[^>]*>Record the decision<\/a>/.test(card),
+     'and the card then opens it: "Record the decision"');
+  const cachedFields = JSON.parse(rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD || 'null');
+  ok(!!cachedFields && cachedFields.trainee && cachedFields.trainee.id === 'entry.777', 'that call cached what it read');
+  FORM_CALLS.length = 0;
+  const d2 = divData(rt), sam2 = find(d2, 'Sam Ledger');
+  ok(FORM_CALLS.length === 0 && sam2 && /entry\.777=Sam%20Ledger$/.test(sam2.decisionFormUrl) && !sam2.linkOnRequest,
+     'the next home load builds the link from the cache, with FormApp opened 0 times');
+
+  // Refusals: not the Division, an item that is the Medical Director's, no open item, links off.
+  const props3 = propsOf(rt);
+  FORM_CALLS.length = 0;
+  const refusals = [[MED, 'Sam Ledger'], [PR.identityByKey('trainee').email, 'Sam Ledger'], [PR.identityByKey('fto').email, 'Sam Ledger'],
+                    [DIV, 'Jamie Rivers'], [DIV, 'Nobody Here'], [DIV, '']].map(c => rt.rpc(c[0], 'decisionRecordLinkV1', [c[1]]));
+  ok(refusals.every(r => !r.ok) && FORM_CALLS.length === 0 && propsOf(rt) === props3,
+     'refused for the Medical Director, a trainee and an FTO, for an item waiting on the Medical Director and for no open item; ' +
+     'no FormApp, nothing written (' + show(refusals.map(r => r.ok ? 'ANSWERED' : r.error.message.slice(0, 50))) + ')');
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'OFF');
+  const off = rt.rpc(DIV, 'decisionRecordLinkV1', ['Sam Ledger']);
+  ok(!off.ok && /switched off/i.test(off.error.message), 'form links OFF: refused, and says why');
+}
+{
+  // FormApp cannot open the form: the link is the plain one, and no field ids are cached as null.
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'fail'; FORM_CALLS.length = 0;
+  divData(rt);
+  ok(FORM_CALLS.length === 0, 'FormApp failing: the home load still opens it 0 times');
+  const got = rt.rpc(DIV, 'decisionRecordLinkV1', ['Sam Ledger']);
+  const sp = rt.state().scriptProperties;
+  ok(got.ok && /\/viewform$/.test(got.value.url) && !('PORTAL_FORM_FIELDS_DECISION_RECORD' in sp) && !('PORTAL_FORM_URL_DECISION_RECORD' in sp),
+     'the call answers with the plain form link and caches nothing ({trainee:null, filedBy:null} is never written) (' +
+     show(got.ok ? got.value.url.replace(/[?].*$/, '') : got.error.message) + ')');
+}
+FORM_MODE = '';
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
