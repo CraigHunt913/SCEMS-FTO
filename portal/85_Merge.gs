@@ -160,15 +160,27 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  a tab that could not be read.
  *  JI14: the line ends with what the owner does about it (no file id, no
  *  personnel value): rename that book's own status column to this book's
- *  label - not add one, which is what JI12 closes - or stop listing it. */
+ *  label - not add one, which is what JI12 closes - or stop listing it.
+ *  JI19 (review JI14-REMEDY-WORDING-EDGE): when that book has no status
+ *  column at all (gap.statusLike false) there is nothing to rename: the
+ *  owner adds one, filled in for every row. When the stray status column is
+ *  empty (gap.strayEmpty, the R5 case), the owner removes or renames that
+ *  column, so the book has one status column. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
-  var remedy = statusH
-    ? 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
-      'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
-    : 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
-      'of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
+  var out = ', or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
+  var remedy = !statusH
+    ? 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
+      'of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
+    : (stray && gap.strayEmpty)
+      ? 'The owner removes that book\'s empty column "' + stray + '" from row 4, or renames it to a label that is ' +
+        'not a status, so the book has one status column' + out
+      : (!stray && gap && gap.statusLike === false)
+        ? 'The owner adds a status column headed "' + statusH + '" to row 4 of that book\'s ' + tabName +
+          ', filled in for every row' + out
+        : 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
+          'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
   var line = stray
     ? st.label + ' opened, but its tab ' + tabName + ' has a status column "' + stray + '" that lines up with ' +
       'no status column here (this spreadsheet\'s is "' + statusH + '"), so whether its trainees are still in ' +
@@ -213,18 +225,27 @@ function masterStatusLikeLabelV1_(h) {
  *  with none: its values would be dropped while the one that lines up, which
  *  may be empty, is read (JI12). Labels only, not cells: a stray status
  *  column that is empty leaves the master out too. JI17: so does a label that
- *  lines up with nothing here and reads as a status (masterStatusLikeLabelV1_). */
-function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols) {
-  var lined = false, stray = '';
-  (srcHeaders || []).forEach(function (h) {
+ *  lines up with nothing here and reads as a status (masterStatusLikeLabelV1_).
+ *  JI19, for the owner's remedy only (never to keep a master): statusLike
+ *  says whether any of that book's labels reads as a status; with srcRows,
+ *  strayEmpty says whether the stray column holds nothing in any row. */
+function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
+  var lined = false, stray = '', strayAt = -1, statusLike = false;
+  (srcHeaders || []).forEach(function (h, ci) {
     if (!h) return;
     var target = '';
     try { target = matchHeaderV1_(h, hereHeaders); } catch (e) { target = ''; }
+    if (masterStatusLabelV1_(h) || masterStatusLikeLabelV1_(h)) statusLike = true;
     if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
-    else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) stray = String(h).trim();
+    else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) { stray = String(h).trim(); strayAt = ci; }
   });
-  if (!lined) return { stray: '' };
-  return stray ? { stray: stray } : null;
+  if (!lined) return { stray: '', statusLike: statusLike };
+  if (!stray) return null;
+  var strayEmpty = !!srcRows && (srcRows || []).every(function (r) {
+    var v = r ? r[strayAt] : '';
+    return String(v == null ? '' : v).trim() === '';
+  });
+  return { stray: stray, strayEmpty: strayEmpty };
 }
 
 /** Every problem and caution about the listed books, for every role's screen. */

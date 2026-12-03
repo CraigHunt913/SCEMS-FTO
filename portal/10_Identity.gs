@@ -611,7 +611,7 @@ function readTabAllV1_(tabName) {
     catch (e) { otherBookReadFailedV1_(bookId, tabName, e); return; }
     if (!src || !src.ok) return;   // that book has no such tab: nothing of it to merge
     if (tabName === PORTAL.TAB.MASTER) {
-      var gap = otherMasterStatusGapV1_(src.headers, here.headers, statusCols);
+      var gap = otherMasterStatusGapV1_(src.headers, here.headers, statusCols, src.rows);
       if (gap) { otherBookMasterStatusUnreadV1_(bookId, tabName, statusH, gap); return; }
     }
     var srcIdCol = '';

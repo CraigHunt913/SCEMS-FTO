@@ -86,6 +86,10 @@
 //         ARCHIVE not read (listed anyway, and the page says so instead of
 //         "not the archive"); no trainee column on 04 ("Not listed here",
 //         with openUrgentConcernsV1_'s own warning).
+//   JI19  the remedy fits the book: no status column there - add one,
+//         filled in for every row; an empty stray status column - remove or
+//         rename it, so the book has one status column; still no file id or
+//         value.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1536,6 +1540,37 @@ section('JI18  the urgent list says when the archive, or the 04 trainee column, 
     ok((md.warnings || []).some(w => w.indexOf(why) === 0) && md.total >= 3 && v.unchanged,
        'the Medical Director still sees every open row, with the same warning; nothing written (' + J({ mdTotal: md.total }) + ')');
   }
+}
+
+/* ================================================================== */
+section('JI19  the owner\'s remedy fits the book: add a status column when it has none; remove or rename an empty stray one');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, twin = h => TWIN_M[h] || h;
+  const OUT = ', or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  const RENAME = 'The owner renames that book\'s existing status column in row 4 to "Program status" (do not add a new column)' + OUT;
+  const lineOf = o => { const { rt, otherId } = masterWorld(o); const w = lookM(rt).warn; return { w, otherId }; };
+  // (a) The other book has no status column at all (its status cells sit under a blank row-4 cell): add one, filled in.
+  {
+    const { w, otherId } = lineOf({ here: 'pretty', other: h => h === 'SET STATUS' ? '' : pretty(h) });
+    const ADD = 'The owner adds a status column headed "Program status" to row 4 of that book\'s 01 TRAINEE MASTER, filled in for every row' + OUT;
+    ok(w.length === 1 && w[0].endsWith(ADD) && w[0].indexOf('renames') < 0 && w[0].indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w[0]),
+       'no status column in that book: the owner adds one, filled in for every row, or stops listing it; no file id or value (' + J(w.map(x => x.slice(-110))) + ')');
+  }
+  // (b) The R5 case: the values in a 'Program status' that lines up, plus an empty stray 'Set Status': remove or rename the stray.
+  {
+    const { w, otherId } = lineOf({ here: 'pretty', other: pretty, extra: [['Set Status']] });
+    const RM = 'The owner removes that book\'s empty column "Set Status" from row 4, or renames it to a label that is not a status, so the book has one status column' + OUT;
+    ok(w.length === 1 && w[0].endsWith(RM) && w[0].indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w[0]),
+       'an empty stray status column: the owner removes or renames it, so the book has one status column (' + J(w.map(x => x.slice(-150))) + ')');
+  }
+  // Unchanged: a status column under a label that does not line up ('Set Status'; JI17's 'Status') is renamed; the JI12
+  // shape, where the stray column holds the values, keeps the rename remedy (JI14 asserts it word for word).
+  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }], ['a lone \'Status\'', { here: 'pretty', other: h => h === 'SET STATUS' ? 'Status' : pretty(h) }],
+   ['\'Set Status\' holding the values beside an empty \'Program status\'', { here: 'pretty', other: twin, extra: [['Program status']] }]].forEach(([label, o]) => {
+    const { w } = lineOf(o);
+    ok(w.length === 1 && w[0].endsWith(RENAME), 'unchanged, ' + label + ': rename that book\'s status column (' + J(w.map(x => x.slice(-60))) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
