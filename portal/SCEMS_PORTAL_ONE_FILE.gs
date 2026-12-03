@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 7556e24a
+ * Build f87dd03e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7811,11 +7811,33 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
     }
     var w = -1;
     idx.forEach(function (x) { if (x.s === marked) w = x.write; });
+    // JI1 (review RV3BI2-S1): a write pasted by hand keeps its EVENT IDs and
+    // TIMESTAMPs, so it falls in the marked row's time cluster with the write
+    // it was copied from. One EVENT ID twice in that cluster - or a skill with
+    // more than one row there and no EVENT ID to tell them apart - means the
+    // marked write cannot be separated from the other: refuse rather than
+    // record the other write's rows.
+    var seenEv = Object.create(null), perKey = Object.create(null), mixed = false;   // no prototype (P11)
+    idx.forEach(function (x) {
+      if (x.write !== w) return;
+      var e = fieldValueOfV1_(x.s, /^event\s+id$/i);
+      var k = x.s.dupKey;
+      perKey[k] = perKey[k] || { n: 0, blank: false };
+      perKey[k].n++;
+      if (!e) { perKey[k].blank = true; return; }
+      if (seenEv[e]) mixed = true;
+      seenEv[e] = true;
+    });
+    Object.keys(perKey).forEach(function (k) { if (perKey[k].n > 1 && perKey[k].blank) mixed = true; });
+    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict.');
     var missing = [];
     g.openKeys.forEach(function (k) {
       var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })
         .map(function (x) { return Number(x.s.row); }).sort(function (a, b) { return a - b; });
-      if (rowsOf.length) keepFor[k] = String(rowsOf[0]);
+      // The marked row's own skill records the marked row; every other skill
+      // its first row on this book in the same write.
+      if (k === marked.dupKey) keepFor[k] = String(marked.row);
+      else if (rowsOf.length) keepFor[k] = String(rowsOf[0]);
       else missing.push(k);
     });
     if (missing.length) {
@@ -18836,7 +18858,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '7556e24a';
+var PORTAL_BUILD = 'f87dd03e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
