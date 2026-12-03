@@ -1441,7 +1441,7 @@ function paintDivision(d){
   h += warningsHtml_(d.warnings);
 
   h += '<div class="tabs" role="tablist">'+
-    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUnnamedDecisions_(d))+
+    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUnnamedDecisions_(d) + divUrgentNoMasterCount_(d))+
     tabBtn('moves','Moves', flagged.length + seen.length)+
     tabBtn('people','People', (d.people||[]).length)+
     tabBtn('inbox','Inbox', inboxN)+
@@ -1508,7 +1508,7 @@ function retryInbox(){
 function paintDivWaiting_(d, q, ready, showReady){
   var h = '';
   if (!q.length){
-    h += divWaitingHeadline_(d);
+    h += (d.decisionsRead === false ? '' : divUrgentNoMasterHeadline_(d)) || divWaitingHeadline_(d);
   } else {
     var lead = q[0];
     h += decisionLeadHtml(lead);
@@ -1598,10 +1598,14 @@ function divUrgentNoMasterHtml_(d){
   var list = u.list || [];
   var total = (u.total === undefined) ? list.length : u.total;
   if (!total) return '';
+  // JI18: 17 TRAINEE ARCHIVE could not be read (archiveNote): a name only on
+  // the archive is listed too, and the text says so instead of "not the archive".
   var h = sec(title, total)+
     '<p class="sub" style="margin-bottom:9px">Open on 04 URGENT CONCERNS RAW (no resolution recorded), for a name '+
-    'that is on no trainee master: not this spreadsheet&rsquo;s, not the archive, not a listed spreadsheet that was '+
-    'read. No person card shows it. Read only: nothing here changes the row.</p>';
+    'that is on no trainee master: not this spreadsheet&rsquo;s, '+(u.archiveNote ? '' : 'not the archive, ')+
+    'not a listed spreadsheet that was read. No person card shows it. Read only: nothing here changes the row.</p>'+
+    (u.archiveNote ? '<div class="note n-warn"><b>The archive was not read</b>'+esc(u.archiveNote)+' A name that is '+
+      'only on 17 TRAINEE ARCHIVE is listed here too.</div>' : '');
   list.forEach(function(c){
     h += '<div class="card"'+spine('due')+' data-urgent-nomaster="1"><span class="bd">'+
       '<span class="hd"><span class="h">'+esc(c.trainee)+'</span></span>'+
@@ -1611,6 +1615,28 @@ function divUrgentNoMasterHtml_(d){
   });
   if (total > list.length) h += '<p class="sub">Showing '+list.length+' of '+total+'.</p>';
   return h;
+}
+/* JI16: the JI15 list on the Decide tab's count and headline. Each concern
+   listed is the Division's to correct, like an open 12 row naming no trainee
+   (UI-PR3-1), so it is counted; nothing is counted when 04 could not be read. */
+function divUrgentNoMasterCount_(d){
+  var u = d.urgentNoMaster;
+  if (!u || u.read === false) return 0;
+  return Number(u.total === undefined ? (u.list || []).length : u.total) || 0;
+}
+/* JI16: the headline when no sign-off waits, where the JI15 list decides it:
+   "Not known" when 04 could not be read (as UI-PR3-1 case A says for 12), "No
+   sign-off waiting" while a concern is listed below. '' otherwise, and the
+   desk's own headline stands. */
+function divUrgentNoMasterHeadline_(d){
+  var u = d.urgentNoMaster;
+  if (!u) return '';
+  if (u.read === false)
+    return '<div class="note n-warn"><b>Not known</b>No sign-off is waiting, and it is not known whether an urgent '+
+           'concern for a name on no trainee master is open: '+esc(u.why || '04 URGENT CONCERNS RAW could not be read.')+'</div>';
+  if (!divUrgentNoMasterCount_(d)) return '';
+  return '<div class="note n-ok"><b>No sign-off waiting</b>When a skill needs your call, it shows here first. '+
+         'What is due is below.</div>';
 }
 /* The Division's own open decisions: the ones not waiting on the Medical
    Director. Over every open item when the server sends the total (UI-PR3-3:
