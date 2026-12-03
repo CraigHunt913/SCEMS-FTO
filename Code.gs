@@ -1,5 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
+ * Build 4361f84b
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -176,7 +177,7 @@ function whichModeV19() {
 function versionReportV20_1() {
   var deny8 = editorOnlyV20_8_('versionReportV20_1'); if (deny8) return deny8;
   var msg = [
-    'SCEMS source version : ' + SCEMS_VERSION,
+    'SCEMS source version : ' + buildLabelV20_8_(),
     'Writer version stamp : ' + SCEMS_WRITER_VERSION,
     'Effective mode       : ' + (isLiveMode_() ? 'LIVE' : 'TEST'),
     'Spreadsheet          : ' + ss().getId(),
@@ -1744,7 +1745,7 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only'];
+  var L = ['SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only'];
   // v20.8 (A-R10): the delivery mode is the first thing on the page, every
   // time, whatever else is listed. Reporting only: this check never changes it.
   L.push(deliveryModeBannerV20_8_());
@@ -10723,12 +10724,21 @@ function reconcileDecisionsReadOnlyV20_1_() {
   return '  skill queue: ' + open + ' open (' + stranded + ' stranded), ' + recorded + ' decided';
 }
 
+/** v20.8 (D16, shared rule B). 'v20.8.0 build <hash>': the version and the
+ *  SCEMS_BUILD stamp tools/build-tracker.js writes at the end of Code.gs, so a
+ *  paste can be tied to the commit that was tested. A paste cut short, or
+ *  sources pasted without the build, has no stamp, and this says so. */
+function buildLabelV20_8_() {
+  var b = (typeof SCEMS_BUILD === 'string' && SCEMS_BUILD) ? SCEMS_BUILD : '';
+  return SCEMS_VERSION + ' build ' + (b || '(none: Code.gs was not built by tools/build-tracker.js, or the paste was cut short)');
+}
+
 /** Runtime health check: mode, forms, triggers, identity, access,
  *  source/mirror reconciliation, formula hygiene, queues, backup health.
  *  READ-ONLY. */
 function runtimeHealthCheckV20_1() {
   var deny8 = editorOnlyV20_8_('runtimeHealthCheckV20_1'); if (deny8) return deny8;
-  var L = ['RUNTIME HEALTH CHECK ' + SCEMS_VERSION + ' — READ ONLY', ''];
+  var L = ['RUNTIME HEALTH CHECK ' + buildLabelV20_8_() + ' — READ ONLY', ''];
   L.push('mode: ' + (isLiveMode_() ? 'LIVE' : 'TEST'));
   var expectedHandlers = MANAGED_TRIGGER_HANDLERS.slice();
   var have = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
@@ -16530,3 +16540,8 @@ var CONTROL_DIALS = Object.freeze({
   FLAG_LOOKBACK: 'Flag lookback (days)'
 });
 
+
+/* ====================================================================== */
+/** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
+ *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
+var SCEMS_BUILD = '4361f84b';

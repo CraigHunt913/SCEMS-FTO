@@ -1034,7 +1034,7 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only'];
+  var L = ['SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only'];
   // v20.8 (A-R10): the delivery mode is the first thing on the page, every
   // time, whatever else is listed. Reporting only: this check never changes it.
   L.push(deliveryModeBannerV20_8_());

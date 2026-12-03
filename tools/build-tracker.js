@@ -20,6 +20,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { parse } = require('./split-tracker.js');
 const { FILES, fileFor, KEEP } = require('./tracker-plan.js');
 const KEEP_SECTION = KEEP;
@@ -109,6 +110,16 @@ function splitOut(codePath) {
   return buckets;
 }
 
+/** v20.8 (D16, shared rule B). Which build this is: the first 8 hex of the
+ *  sha256 of tracker/*.gs joined in build order, the same method as the
+ *  portal's PORTAL_BUILD. Computed from the sources, before the stamp line
+ *  exists, so it never covers itself. Deterministic: an unchanged tree gives
+ *  the same stamp, and any change to any source gives a different one. */
+function buildHash() {
+  const stampSource = FILES.map(([name]) => fs.readFileSync(path.join(SRC, name + '.gs'), 'utf8')).join('\n');
+  return crypto.createHash('sha256').update(stampSource).digest('hex').slice(0, 8);
+}
+
 function build() {
   // Each file's own header comes through. It names the file and says what
   // belongs in it, which is the navigation the single file otherwise has
@@ -117,8 +128,21 @@ function build() {
   const parts = FILES.map(([name]) =>
     '/* ' + '='.repeat(70) + ' */\n' +
     fs.readFileSync(path.join(SRC, name + '.gs'), 'utf8'));
-  return HEAD + parts.join('\n\n') + '\n';
+  const hash = buildHash();
+  return HEAD.replace(' * SCEMS FIELD TRAINING TRACKER\n', ' * SCEMS FIELD TRAINING TRACKER\n * Build ' + hash + '\n') +
+    parts.join('\n\n') + '\n' + STAMP(hash);
 }
+
+/** The last thing in Code.gs. versionReportV20_1 and the health checks print
+ *  it; a paste that was cut short has no stamp, and they say so. */
+const STAMP = hash => [
+  '',
+  '/* ' + '='.repeat(70) + ' */',
+  '/** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first',
+  ' *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */',
+  'var SCEMS_BUILD = \'' + hash + '\';',
+  ''
+].join('\n');
 
 const HEAD = [
   '/**',
@@ -207,7 +231,7 @@ function verify(originalPath, built) {
            count: before.length };
 }
 
-module.exports = { splitOut, build, verify, everyLineSurvived, OBSOLETE, SRC };
+module.exports = { splitOut, build, buildHash, verify, everyLineSurvived, OBSOLETE, SRC };
 
 if (require.main === module) {
   const CODE = path.join(ROOT, 'Code.gs');

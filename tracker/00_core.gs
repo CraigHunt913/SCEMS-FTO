@@ -163,7 +163,7 @@ function whichModeV19() {
 function versionReportV20_1() {
   var deny8 = editorOnlyV20_8_('versionReportV20_1'); if (deny8) return deny8;
   var msg = [
-    'SCEMS source version : ' + SCEMS_VERSION,
+    'SCEMS source version : ' + buildLabelV20_8_(),
     'Writer version stamp : ' + SCEMS_WRITER_VERSION,
     'Effective mode       : ' + (isLiveMode_() ? 'LIVE' : 'TEST'),
     'Spreadsheet          : ' + ss().getId(),
