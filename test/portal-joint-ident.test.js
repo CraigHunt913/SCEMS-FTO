@@ -10,6 +10,11 @@
 //         ID, else the skill's name) - not EVENT ID: a second tracker's own
 //         write of the same response is shown once, unflagged, off Settle;
 //         rows only the other book has are all shown; the merge plan agrees.
+//   JI3   a grouped settlement covers only the skills the page showed: the
+//         page sends them; a skill doubled since is refused ("This item has
+//         changed since you opened it"), one settled since is skipped; an
+//         older page that sends none is told to reload. Nothing is written
+//         on a refusal.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -135,8 +140,11 @@ function settlements(rt) {
     .map(r => { const o = {}; h.forEach((k, i) => { o[k] = r[i]; }); return o; });
 }
 const keepRows = rt => settlements(rt).map(r => [r['DUP KEY'], String(r['KEEP ROW'])]).sort();
-const settle = (rt, key, dec, keep, extra) => call(rt, DIV, 'settleDuplicateV1',
-  ['Alex Bramble', EV_TAB, key, dec, REASON, keep == null ? '' : String(keep), 'Skill logged'].concat(extra || []));
+// The page sends the skill keys it showed (JI3): by default the item's keys as Settle lists it now ([] once it is gone).
+const shownKeys = (rt, key) => ((evItems(rt).filter(d => d.dupKey === key)[0] || {}).keys || []);
+const settle = (rt, key, dec, keep, keys) => call(rt, DIV, 'settleDuplicateV1',
+  ['Alex Bramble', EV_TAB, key, dec, REASON, keep == null ? '' : String(keep), 'Skill logged',
+   keys === undefined ? shownKeys(rt, key) : keys].filter((x, i) => i < 7 || x !== null));
 
 /* ================================================================== */
 section('JI1  "This one stands" records exactly the marked write, or is refused');
@@ -309,6 +317,97 @@ section('JI2  a second tracker\'s write of the same response is shown once; the 
       'SKILL': 'IV access', 'SKILL ID': 'SK-1', 'SOURCE RESPONSE ID': 'STG-OB-REPS' })));
     const p = plan(rt, otherId);
     ok(recordRows(rt, 'STG-OB-REPS').length === 2 && p.missing.length === 2, 'two reps of one skill in the other book: both shown, both in the plan');
+  }
+}
+
+/* ================================================================== */
+section('JI3  a grouped settlement covers the skills the page showed, no more');
+/* ================================================================== */
+{
+  const CHANGED = 'This item has changed since you opened it. Nothing was written.';
+  const RELOAD = 'Reload the page and try again.';
+  /** R-ST: IV access and Intubation written twice (21:00, 22:00), Tourniquet once. */
+  function rst(rt) {
+    [21, 22].forEach(h => {
+      write19(rt, { 'TIMESTAMP': AT(h, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-ST' });
+      write19(rt, { 'TIMESTAMP': AT(h, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-ST' });
+    });
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 8), 'SKILL ID': 'SK-6', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-ST' });
+  }
+  const again6 = rt => write19(rt, { 'TIMESTAMP': AT(22, 0, 0, 8), 'SKILL ID': 'SK-6', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-ST' });
+  {
+    const rt = evWorld();
+    rst(rt);
+    const shown = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    ok(shown.length === 2 && shown.indexOf('ID:R-ST|sk-6') < 0, 'the page is shown two skills (' + J(shown) + ')');
+    again6(rt);                                   // Tourniquet written again after the page opened
+    ['BOTH_STAND', 'NOT_A_CONFLICT', 'KEEP_ROW'].forEach(dec => {
+      const b0 = bookSnap(rt);
+      const r = settle(rt, 'RESP:R-ST', dec, dec === 'KEEP_ROW' ? 10 : '', shown);
+      ok(!r.ok && r.error.message === CHANGED && bookSnap(rt) === b0, dec + ' with the two shown, a third now open: refused, nothing written (' + errOf(r) + ')');
+    });
+    const now = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    const st = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', now);
+    ok(now.length === 3 && st.ok && settlements(rt).length === 3 && /3 skills/.test(st.value.message),
+       'reopened, the page shows three; settling them is recorded for three (' + (st.ok ? st.value.message : errOf(st)) + ')');
+  }
+  {
+    // Another Division tab settled one shown skill meanwhile: it is skipped, the other is recorded.
+    const rt = evWorld();
+    rst(rt);
+    const shown = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    const other = settle(rt, 'ID:R-ST|sk-1', 'NOT_A_CONFLICT');
+    const st = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', shown);
+    ok(other.ok && st.ok && J(settlements(rt).map(r => [r['DUP KEY'], r['DECISION']]).sort()) ===
+       J([['ID:R-ST|sk-1', 'NOT_A_CONFLICT'], ['ID:R-ST|sk-2', 'BOTH_STAND']]) && /for 1 skill of/.test(st.value.message),
+       'a shown skill settled meanwhile is skipped; the other is recorded (' + (st.ok ? st.value.message : errOf(st)) + ')');
+  }
+  {
+    // Both shown skills settled by another tab, then Tourniquet doubled: the first tab's press covers nothing it showed.
+    const rt = evWorld();
+    rst(rt);
+    const shown = (ofRid(evItems(rt), 'R-ST')[0] || {}).keys || [];
+    settle(rt, 'ID:R-ST|sk-1', 'BOTH_STAND'); settle(rt, 'ID:R-ST|sk-2', 'BOTH_STAND');
+    again6(rt);
+    const b0 = bookSnap(rt);
+    const r = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', shown);
+    ok(!r.ok && r.error.message === CHANGED && bookSnap(rt) === b0 && ofRid(evItems(rt), 'R-ST').length === 1,
+       'both shown skills settled elsewhere, then another doubled: refused, nothing written, it stays on Settle (' + errOf(r) + ')');
+  }
+  {
+    // An older page sends no keys.
+    const rt = evWorld();
+    rst(rt);
+    const b0 = bookSnap(rt);
+    const r = settle(rt, 'RESP:R-ST', 'BOTH_STAND', '', null);
+    ok(!r.ok && r.error.message === RELOAD && bookSnap(rt) === b0, 'a page that sends no keys: "Reload the page and try again.", nothing written (' + errOf(r) + ')');
+    const one = write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-9', 'SKILL': 'Splinting', 'SOURCE RESPONSE ID': 'R-SOLO' });
+    write19(rt, { 'TIMESTAMP': AT(23, 30, 0), 'SKILL ID': 'SK-9', 'SKILL': 'Splinting', 'SOURCE RESPONSE ID': 'R-SOLO' });
+    const solo = settle(rt, 'ID:R-SOLO|sk-9', 'KEEP_ROW', one, null);
+    ok(solo.ok && J(keepRows(rt).filter(x => /R-SOLO/.test(x[0]))) === J([['ID:R-SOLO|sk-9', String(one)]]), 'control: a one-skill item settles without keys, as before (' +
+       (solo.ok ? solo.value.message : errOf(solo)) + ')');
+  }
+  {
+    // The page sends the keys its pair screen showed.
+    const rt = evWorld();
+    rst(rt);
+    const subs = val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || [];
+    const i = subs.findIndex(d => d.dupKey === 'RESP:R-ST');
+    const p = bootPage(val(call(rt, DIV, 'refreshV1'), 'desk'));
+    p.api.run('BOOT.data.duplicateSubs = ' + J(subs) + '; BOOT.data.inboxLoaded = true; S.divTab = "inbox"; render();');
+    let sent = null;
+    if (i >= 0) {
+      p.api.run('openSettle(' + i + ')');
+      const det = answer(p, rt, DIV, 'duplicatePairDetailV1');
+      p.nodes.settleWhy = Object.assign(p.nodes.settleWhy || {}, { value: REASON });
+      p.api.run('syncSettleBtns(); doSettle("BOTH_STAND")');
+      const c = p.last('settleDuplicateV1');
+      sent = c ? c.args[7] : null;
+      ok(det.ok && Array.isArray(sent) && J(sent.slice().sort()) === J(det.value.keys.slice().sort()) && sent.length === 2,
+         'the page sends the two keys its screen showed (' + J(sent) + ')');
+      const r = c ? answer(p, rt, DIV, 'settleDuplicateV1') : { ok: false, error: { message: 'not sent' } };
+      ok(r.ok && settlements(rt).length === 2, 'and the server settles exactly those (' + (r.ok ? r.value.message : errOf(r)) + ')');
+    } else ok(false, 'no grouped item to open');
   }
 }
 

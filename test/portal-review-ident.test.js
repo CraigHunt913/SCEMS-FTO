@@ -617,7 +617,10 @@ section('N1  a whole response written twice: one Settle item listing its skills,
       .map(r => { const o = {}; h.forEach((k, i) => { o[k] = r[i]; }); return o; });
   }
   const audits = rt => book(rt).sheets.reduce((n, sh) => n + sh.grid.filter(r => r && r[1] === 'DUPLICATE SETTLED').length, 0);
-  const settle = (rt, key, dec, keep) => call(rt, DIV, 'settleDuplicateV1', ['Alex Bramble', EV_TAB, key, dec, REASON, keep == null ? '' : String(keep), 'Skill logged']);
+  // JI3: the page sends the skill keys it showed (the item's keys as Settle lists it now; [] once it is gone).
+  const shownKeys = (rt, key) => ((evItems(rt).filter(d => d.dupKey === key)[0] || {}).keys || []);
+  const settle = (rt, key, dec, keep) => call(rt, DIV, 'settleDuplicateV1', ['Alex Bramble', EV_TAB, key, dec, REASON, keep == null ? '' : String(keep), 'Skill logged',
+    shownKeys(rt, key)]);
 
   // The item and its pair detail.
   {

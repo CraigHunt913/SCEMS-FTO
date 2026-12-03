@@ -3362,7 +3362,9 @@ function doSettle(decision){
       alert(e.message || e);
     })
     .settleDuplicateV1(p.trainee, p.tab, p.dupKey, decision, why,
-                       c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) || '');
+                       c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) || '',
+                       // JI3: the skills this screen showed; the server refuses if more are open now.
+                       (p.keys || []).slice());
 }
 
 /* The record is its own screen with its own context. The screen it was opened

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build a147ac4e
+ * Build 4b45a14d
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7667,17 +7667,18 @@ function settledDuplicateKeysV1_() {
  * Division settles a flagged pair. Does not delete or edit source rows.
  * @param {string} decision BOTH_STAND | KEEP_ROW | NOT_A_CONFLICT
  * @param {number=} keepRow required when KEEP_ROW
+ * @param {Array<string>=} shownKeys for a whole response (RESP:), the skill keys the page showed (JI3)
  */
-function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+function settleDuplicateV1(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle, shownKeys) {
   // Phase 3b I4: under the portal lock, like every other write, so the
   // "already settled?" check and the append are one step: a second Division
   // tab cannot pass the check while the first is still writing.
   return withPortalWriteLockV1_(function () {
-    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle);
+    return settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle, shownKeys);
   });
 }
 
-function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle) {
+function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reason, keepRow, sourceTitle, shownKeys) {
   requireWritableV1_('settle a duplicate submission');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -7702,7 +7703,7 @@ function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reas
 
   // PR6 (review RV3BI-N1): a whole response written twice, settled once.
   if (key.indexOf('RESP:') === 0) {
-    return settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle);
+    return settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle, shownKeys);
   }
 
   var id = settlementIdV1_(trainee, tab, key);
@@ -7809,10 +7810,20 @@ function responseWriteIndexV1_(rows) {
  *  written in one step under the lock. "This one stands" (KEEP_ROW) keeps
  *  the write the marked row belongs to: each skill's row is its first row in
  *  that write; refused when the writes cannot be told apart. */
-function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle) {
+function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle, shownKeys) {
+  // JI3 (review RV3BI2-S3): the judgment covers the skills the page showed.
+  // A page that sends none predates this and cannot say what it showed.
+  if (!Array.isArray(shownKeys)) throw new Error('Reload the page and try again.');
+  var shown = Object.create(null);   // no prototype (P11)
+  shownKeys.forEach(function (k) { shown[String(k == null ? '' : k).trim()] = true; });
   var g = responseGroupRowsV1_(trainee, tab, key);
   if (g.flagged.length && !g.openKeys.length) {
     return { ok: true, message: 'Already settled. Reload if it still shows on Settle.' };
+  }
+  // A skill of this response doubled since the page was opened is one nobody
+  // looked at: refuse. A shown skill settled in the meantime is skipped.
+  if (g.openKeys.some(function (k) { return !shown[k]; })) {
+    throw new Error('This item has changed since you opened it. Nothing was written.');
   }
   if (g.open.length < 2) throw new Error('That pair is no longer flagged. Reload Settle.');
   trainee = g.person.name;
@@ -7899,7 +7910,7 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
     dec + ' | ' + trainee + ' | ' + tab + ' | one response, ' + lines.length + ' skills | ' + why.slice(0, 100),
     'The settlement for ' + trainee + ' was recorded.');
 
-  var n = lines.length + ' skills of this response';
+  var n = lines.length + (lines.length === 1 ? ' skill' : ' skills') + ' of this response';
   var msg = 'Settled for ' + n + '. Both submissions stay on file.';
   if (dec === 'BOTH_STAND') msg = 'Both stand, for ' + n + '. Recorded — Settle will stop raising it.';
   else if (dec === 'KEEP_ROW') msg = 'The write with row ' + String(keepRow).trim() + ' stands, for ' + n + '. Every row stays on file.';
@@ -18523,7 +18534,10 @@ var PORTAL_PAGE_HTML = [
   "    })\n",
   "    .settleDuplicateV1(p.trainee, p.tab, p.dupKey, decision, why,\n",
   "                       c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) ",
-  "|| '');\n",
+  "|| '',\n",
+  "                       // JI3: the skills this screen showed; the server refuses if more a",
+  "re open now.\n",
+  "                       (p.keys || []).slice());\n",
   "}\n",
   "\n",
   "/* The record is its own screen with its own context. The screen it was opened\n",
@@ -18877,7 +18891,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'a147ac4e';
+var PORTAL_BUILD = '4b45a14d';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
