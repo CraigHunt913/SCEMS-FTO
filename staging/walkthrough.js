@@ -213,15 +213,41 @@ async function main() {
       const v = d.getElementById('view');
       if (!v) return false;
       const txt = v.innerText || '';
+      const h = d.documentElement;
       return !/Opening…|Loading Field Training|Starting…/.test(txt) &&
-             document.documentElement.getAttribute('data-stg-inflight') === '0';
+             document.documentElement.getAttribute('data-stg-inflight') === '0' &&
+             (h.getAttribute('data-stg-sent') || '0') === (h.getAttribute('data-stg-answered') || '0');
     }, null, { timeout: timeout || 20000 });
     await page.waitForTimeout(250);
     return Date.now() - t0;
   }
+  /* Review PJ11: no call in flight is not enough on its own. The shell counts
+     a call only when the page's message reaches it, and clears the count
+     before the answer reaches the page, so straight after a click (or on a
+     busy machine) it can read 0 before the call is counted or before the
+     page has shown the answer. The page's own marker (gsr-shim.js) says how
+     many calls it has sent and how many have been answered with their
+     handler run; idle waits until those agree as well. */
   async function idle(page) {
-    await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-inflight') === '0', null, { timeout: 20000 });
+    await page.waitForFunction(() => {
+      if (document.documentElement.getAttribute('data-stg-inflight') !== '0') return false;
+      const fr = document.getElementById('stg-app');
+      const h = fr && fr.contentDocument && fr.contentDocument.documentElement;
+      return !h || (h.getAttribute('data-stg-sent') || '0') === (h.getAttribute('data-stg-answered') || '0');
+    }, null, { timeout: 20000 });
     await page.waitForTimeout(250);
+  }
+  /* Wait for the thing a check reads - a dialog, a line of text - for up to
+     ms, then let the check read it as before. Never throws: if it does not
+     come, the check fails as it always did. */
+  async function waitFor(page, cond, ms) {
+    const t0 = Date.now();
+    for (;;) {
+      let ok = false;
+      try { ok = await cond(); } catch (e) {}
+      if (ok || Date.now() - t0 >= (ms || 20000)) return ok;
+      await page.waitForTimeout(100);
+    }
   }
   /* U3 (v5): the Back control on every screen a screenshot is taken of, by
      device, so each device can check it is a 44 px target on all of them. */
@@ -656,9 +682,13 @@ async function main() {
       await stale.frameLocator('#stg-app').locator('#why').fill('Stale tab: approving a row someone already decided.');
       const nd = report.dialogs.length;
       await stale.frameLocator('#stg-app').locator('#ap').click();
+      // Review PJ11: wait for the server's refusal itself, then for the desk
+      // the page reads again after it, before either is checked.
+      await waitFor(stale, () => report.dialogs.length > nd);
       await idle(stale);
       const d = report.dialogs.slice(nd).map(x => x.message);
       check('stale-approve-refused-by-server', d.some(m => /not OPEN|already|moved/.test(m)), JSON.stringify(d).slice(0, 200));
+      await waitFor(stale, async () => /1 sign-off waiting/.test(await stale.frameLocator('#stg-app').locator('#view').innerText()));
       await shot(stale, 'stale-tab-after-refusal');
       const after = await stale.frameLocator('#stg-app').locator('#view').innerText();
       check('stale-tab-refreshes-after-refusal', /1 sign-off waiting/.test(after),
