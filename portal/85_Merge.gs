@@ -302,7 +302,10 @@ function masterStatusLikeLabelV1_(h) {
  *  that book's columns that line up with the same status column here and
  *  both hold values give { stray: '', dup: [label, label], dupTarget }:
  *  readTabAllV1_ would take, row by row, the later one that holds a value,
- *  and say nothing. This book's own master is read as before. */
+ *  and say nothing. This book's own master is read as before. JI27b: a
+ *  column holds values there when readTabAllV1_ would take one of its cells
+ *  (anything but '', null or undefined): a cell of spaces or of a character
+ *  that cannot be seen replaces the real status too. */
 function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
   var like = '', likeAt = -1, likeKnown = false;
@@ -312,6 +315,9 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
       var v = r ? r[ci] : '';
       return String(v == null ? '' : v).trim() === '';
     });
+  }
+  function takenAt(ci) {   // JI27b: readTabAllV1_ takes every cell but '', null and undefined
+    return !srcRows || srcRows.some(function (r) { var v = r ? r[ci] : ''; return v !== '' && v !== null && v !== undefined; });
   }
   (srcHeaders || []).forEach(function (h, ci) {
     if (!h) return;
@@ -337,7 +343,7 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   if (!stray) {
     var dup = null;
     (statusCols || []).some(function (t) {
-      var held = (linedAt[t] || []).filter(function (ci) { return !emptyAt(ci); });
+      var held = (linedAt[t] || []).filter(takenAt);
       if (held.length > 1) dup = { stray: '', dup: [String(srcHeaders[held[0]]).trim(), String(srcHeaders[held[1]]).trim()], dupTarget: t };
       return !!dup;
     });

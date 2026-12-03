@@ -127,6 +127,10 @@
 //         known status label that holds values, wherever it stands; an
 //         empty 'Status' before 'Set Status' no longer turns "renames" into
 //         "adds".
+//   JI27b a second lined-up status column whose cells hold only spaces or
+//         characters that cannot be seen still replaces the real status
+//         when the rows are read, so it counts as holding values: the master
+//         is left out.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -2003,6 +2007,24 @@ section('JI28  with nothing lined up, a known status column that holds values is
     ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(RENAME) && w.indexOf('adds a status column') < 0 &&
        w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w),
        what + ': left out, and "renames ... (do not add a new column)" (' + J(w.slice(-120)) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI27b  a second lined-up status column holding only spaces or invisible characters still counts: left out');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  // Each of these cells is taken when the rows are read and replaces the real status, so the cleared trainee would read as active.
+  [['spaces', [' ', ' ']], ['NBSP', ['\u00A0', '\u00A0']], ['U+FEFF', ['\uFEFF', '\uFEFF']], ['a space in the cleared trainee\'s row only', [' ', '']],
+   ['U+200B (left out before too)', ['\u200B', '\u200B']]].forEach(([what, vals]) => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: pretty }, { 'PROGRAM STATUS': vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has two columns, "Program status" and "PROGRAM STATUS"') >= 0 &&
+       /left out\./.test(w) && w.indexOf(otherId) < 0 && sup.indexOf('Morgan Tally') < 0,
+       'the real \'Program status\', then \'PROGRAM STATUS\' holding ' + what + ': left out, both named; the cleared trainee is on no desk (' +
+       J({ people: v.people.map(p => p.replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16))), warn: v.warn.length }) + ')');
   });
 }
 
