@@ -96,6 +96,18 @@ function overrideMarkerSpansV1_(s) {
 function overrideMarkedV1_(why) {
   return overrideMarkerSpansV1_(why).length > 0;
 }
+/** For the I6 refusal only (review S3): does a plain approval's reason carry
+ *  the bracketed marker, read as typed OR with every format character
+ *  (\p{Cf}), every non-spacing mark (\p{Mn}) and the reason normaliser's set
+ *  removed? A marker with U+2063, U+200E, U+034F or U+180E inside it shows
+ *  on the log as the marker, but the override recogniser above does not see
+ *  it, so a plain approval would store it as typed. The recogniser and the
+ *  stored canonical text (overrideCanonicalV1_) are unchanged. */
+function plainReasonMarkedV1_(why) {
+  var s = String(why == null ? '' : why);
+  return overrideMarkedV1_(s) ||
+    overrideMarkedV1_(s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, ''));
+}
 /** The reason with every override marker taken out, with the spaces or tabs
  *  that directly follow each one; nothing else is touched. Repeated until no
  *  marker is left (a marker typed around another one is a marker too). */
@@ -168,6 +180,15 @@ function signoffReasonProblemV1_(why, typeWhy) {
  * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
 var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+/* Verifier v4 I6: a plain approval (expect.gate 'ready', the gate open) whose
+ * reason carries the bracketed marker would be stored as typed and read on
+ * the log like an override that never happened. It is refused instead (and
+ * the marker is also looked for with format characters and non-spacing marks
+ * removed: review S3, plainReasonMarkedV1_). The page sends the reason and
+ * shows this answer, or the rule V refusal if the skill is no longer READY
+ * (review I6R1-a). Bare words stay ordinary text. */
+var PORTAL_PLAIN_MARKED_V1 = 'This skill is ready for validation, so this is not an override. Remove ' +
+  PORTAL_OVERRIDE_MARKER + ' from the reason and try again. Nothing was written.';
 
 /* Review F1 (explicit intent). The page says which kind of approval it is
  * sending, in expect.gate: 'ready' for a plain Approve / Accept, which it
@@ -178,12 +199,65 @@ var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was writt
  * request has changed since the page read it (the rule V refusal, so the page
  * reads the desk again). With 'override', it is an override and the marker is
  * stored in canonical form. A call without expect.gate (an older page) is an
- * override exactly when its reason carries the bracketed marker. */
+ * override exactly when its reason carries the bracketed marker.
+ * Re-review R3: the gate is exactly the string 'ready' or 'override', or
+ * absent (undefined or null). Another case, padding, '', an array, an object,
+ * a number or a boolean is no approval this page sends: the unknown-gate
+ * refusal, whatever the reason says. */
 function signoffGateIntentV1_(expect) {
-  if (!expect || typeof expect !== 'object' || expect.gate == null || expect.gate === '') return '';
-  var g = String(expect.gate).trim().toLowerCase();
-  if (g === 'ready' || g === 'override') return g;
+  if (!expect || typeof expect !== 'object' || expect.gate === undefined || expect.gate === null) return '';
+  if (expect.gate === 'ready' || expect.gate === 'override') return expect.gate;
   throw new Error('This screen sent an approval of a kind the portal does not know. ' + PORTAL_SIGNOFF_RELOAD_V1);
+}
+/** Re-review R1: for a plain approval (expect.gate 'ready'), the rule V
+ *  refusal when the gate no longer opens for the request the page showed,
+ *  read BEFORE the reason is checked, so it is the answer whatever the reason
+ *  says. The same for a row that now holds another request (review S4: the
+ *  full path's own words) or was decided since (the R1 follow-up). '' while
+ *  the gate opens, and '' where the queue or the row cannot be read here: the
+ *  full path refuses those in its own words. */
+function signoffReadyGateStaleV1_(row, requestId, expect) {
+  var t = readTabV1_(PORTAL.TAB.QUEUE);
+  if (!t.ok || t.col['TRAINEE'] === undefined || t.col['SKILL'] === undefined) return '';
+  var r;
+  try { r = requireLocalRowV1_(t, row, 'decide that sign-off'); } catch (e) { return ''; }
+  var live = t.rows[r - t.firstDataRow] || [];
+  var want = String(expect.requestId == null || expect.requestId === '' ?
+    (requestId == null ? '' : requestId) : expect.requestId).trim();
+  // Review S4: the row now holds another request. The full rule V refusal,
+  // in the full path's own words, ahead of the reason (as R1 is).
+  var changed = signoffExpectMismatchV1_(t, live, expect, want);
+  if (changed) {
+    return PORTAL_SIGNOFF_CHANGED_V1 + ' Row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' now holds ' + changed + '.';
+  }
+  // R1 follow-up: a row decided since the page read it (a second tab) is
+  // refused in the full path's own words, which say exactly that, ahead of
+  // the gate, whose reading of the matrix would only imply it.
+  var decided = signoffRowDecidedV1_(t, live);
+  if (decided) return decided;
+  var trainee = String(live[t.col['TRAINEE']] || '').trim();
+  if (!normNameV1_(trainee)) return '';
+  var skill = String(live[t.col['SKILL']] || '').trim();
+  var skillId = t.col['SKILL ID'] !== undefined ? String(live[t.col['SKILL ID']] || '').trim() : '';
+  return portalEvidenceGateV1_('Approve sign-off', trainee, skill, skillId, '', 'ready');
+}
+/** The refusal for a queue row decided since the page read it (another tab,
+ *  or the tracker): its RECORD STATUS is not OPEN, or a DECISION is already
+ *  on it. '' when neither, or when the column is not there to read (the full
+ *  path refuses a missing header in its own words). */
+function signoffRowDecidedV1_(t, live) {
+  if (t.col['RECORD STATUS'] !== undefined) {
+    var status = String(live[t.col['RECORD STATUS']] || '').trim();
+    if (status !== 'OPEN') return 'That row is ' + (status || 'blank') + ', not OPEN. Nothing was written.';
+  }
+  if (t.col['DECISION'] !== undefined) {
+    var already = String(live[t.col['DECISION']] || '').trim();
+    if (already) {
+      return 'A decision is already on that row (' + already +
+        '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.';
+    }
+  }
+  return '';
 }
 /** Whether an approval with this intent ('ready', 'override' or '') and
  *  reason is an override. */
@@ -250,6 +324,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     throw new Error('Only the Training Division may decide a sign-off.');
   }
   var why = String(reason || '').trim();
+  // Review F1: what kind of approval the page sent (expect.gate), and so
+  // whether this is an override. Read before the reason (re-review R1, R3):
+  // a gate of no known kind is refused, and a plain approval whose gate no
+  // longer opens is the rule V refusal, whatever the reason says.
+  var intent = decision === 'Approve sign-off' && signoffExpectGivenV1_(expect) ?
+    signoffGateIntentV1_(expect) : '';
+  if (intent === 'ready') {
+    var stale = signoffReadyGateStaleV1_(row, requestId, expect);
+    if (stale) throw new Error(stale);
+  }
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are deciding this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
@@ -258,10 +342,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   if (!signoffExpectGivenV1_(expect)) {
     throw new Error('This screen did not say which request it was showing. ' + PORTAL_SIGNOFF_RELOAD_V1);
   }
-  // Review F1: what kind of approval the page sent (expect.gate), and so
-  // whether this is an override. An override is stored with one canonical
-  // marker in front (P6a); a plain approval is stored as typed.
-  var intent = decision === 'Approve sign-off' ? signoffGateIntentV1_(expect) : '';
+  // An override is stored with one canonical marker in front (P6a); a plain
+  // approval is stored as typed.
   if (decision === 'Approve sign-off' && signoffIsOverrideV1_(intent, why)) why = overrideCanonicalV1_(why);
 
   var t = readTabV1_(PORTAL.TAB.QUEUE);
@@ -289,15 +371,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
       ' now holds ' + changed + '.');
   }
 
-  var status = String(live[t.col['RECORD STATUS']] || '').trim();
-  if (status !== 'OPEN') {
-    throw new Error('That row is ' + (status || 'blank') + ', not OPEN. Nothing was written.');
-  }
-  var already = String(live[t.col['DECISION']] || '').trim();
-  if (already) {
-    throw new Error('A decision is already on that row (' + already +
-      '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
-  }
+  var decided = signoffRowDecidedV1_(t, live);
+  if (decided) throw new Error(decided);
 
   // One request, one permanent sign-off from the portal. Any row already on
   // the log for this REQUEST ID, whatever its decision, refuses the write.
@@ -327,6 +402,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
 
   var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && plainReasonMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6, S3
 
   if (!ensureSignoffLogV1_()) {
     throw new Error('Could not open or create ' + PORTAL.TAB.SIGNOFF +
@@ -433,23 +509,36 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
   // trainee: it would match every nameless row (P1).
   if (!normNameV1_(trainee)) throw new Error('Missing trainee.');
   if (!normNameV1_(skill) && !sid) throw new Error('Missing skill.');
-  var reasonProblem = signoffReasonProblemV1_(why,
-    'Type why you are accepting this. It goes on the permanent record in your name.');
-  if (reasonProblem) throw new Error(reasonProblem);
+  // The kind of approval, read before the reason (re-review R3): exactly
+  // 'ready' or 'override', or none (an older page).
   var intent = signoffGateIntentV1_(expect);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
   // The row the gate reads (an exact SKILL ID first).
   var hit = portalGateSkillRowV1_(skills, skill, sid);
+  // Review S2: a skill already SIGNED OFF on the matrix (Accept repeated from
+  // a second tab, or after the desk approved it) is refused in its own words
+  // first, ahead of the gate below, whose reading would only imply it.
   if (hit && hit.signed) {
     throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
   }
+  // Re-review R1: Accept on tracker ('ready') on a skill the gate no longer
+  // opens is the rule V refusal, whatever the reason says.
+  if (intent === 'ready') {
+    var stale = portalEvidenceGateV1_('Approve sign-off', trainee, skill || (hit ? hit.skill : ''),
+      sid || (hit ? hit.skillId || '' : ''), '', 'ready');
+    if (stale) throw new Error(stale);
+  }
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are accepting this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
   if (!skill && hit) skill = hit.skill;
   if (!sid && hit) sid = hit.skillId || '';
 
   var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && plainReasonMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6, S3
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
@@ -694,7 +783,7 @@ function portalSkillGateReadyV1_(row, rows) {
  *  cannot be read is not READY: the card says so and Approve stays an override. */
 function portalGateStateV1_(trainee, skill, skillId, memo) {
   var norm = normNameV1_(trainee);
-  var rows = memo && Object.prototype.hasOwnProperty.call(memo, norm) ? memo[norm] : undefined;
+  var rows = memo && (norm in memo) ? memo[norm] : undefined;   // memo has no prototype (P11)
   if (rows === undefined) {
     try { rows = skillsForV1_(norm); } catch (e) { rows = null; }
     if (memo) memo[norm] = rows;
@@ -840,7 +929,7 @@ function evidenceLatestV1_(rows, ev, h) {
  *  builds it for the rebuild (TYPE exactly 'TRAINEE'; NORMALIZED NAME, else
  *  DISPLAY NAME). {} when the registry cannot be read. */
 function evidenceTraineeByPersonIdV1_() {
-  var out = {};
+  var out = Object.create(null);   // no prototype (P11): a PERSON ID such as '__proto__' is an ordinary key
   try {
     var t = readTabV1_(PERSON_REGISTRY_TAB_V1);
     if (!t.ok || t.col['PERSON ID'] === undefined) return out;
@@ -870,7 +959,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   // No name counts nobody's evidence, not the nameless rows (P1); no SKILL ID
   // is no key the tracker would count under.
   if (!want || !sid) return null;
-  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : {};
+  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : Object.create(null);
   var accepted = [], legacy = [];
   ev.rows.forEach(function (r) {
     var pid = ev.col['PERSON ID'] !== undefined ? String(r[ev.col['PERSON ID']] || '').trim() : '';
@@ -889,7 +978,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
     legacy.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
   }
   var last = evidenceLatestV1_(accepted.length ? accepted : legacy, ev, 'SHIFT DATE');
-  var days = {}, ftos = {};
+  var days = Object.create(null), ftos = Object.create(null);   // no prototype (P11): an FTO named '__proto__' is one more FTO
   successful.forEach(function (r) {
     var k = evidenceDayKeyV1_(evidenceCellV1_(r, ev, 'SHIFT DATE'));
     if (k) days[k] = true;
@@ -1002,11 +1091,17 @@ function registryPersonIdForEmailV1_(email) {
 }
 
 /** A 90 PERSON REGISTRY ACTIVE cell, read as the tracker's
- *  loadRegistryV20_1_ reads it: 'N' or 'No' is inactive, anything else
- *  (a blank cell included) is active. */
+ *  loadRegistryV20_1_ reads it: 'N' or 'No' (any case, exactly) is inactive,
+ *  anything else (a blank cell included) is active. Fail closed (review S1):
+ *  the row is inactive when EITHER reading is exactly N / No. Reading one is
+ *  the 54f36cc reading (the reason normaliser's set removed, U+00A0 read as a
+ *  space, trimmed); reading two is the ACTIVE cell rule (activeCellTextV1_:
+ *  NFKC, then every \p{Cf} and \p{Mn} character and the reason normaliser's
+ *  set removed, then trimmed), so 'N' + U+2063 or a fullwidth 'N' is 'N'. */
 function registryRowActiveV1_(v) {
-  return !/^(n|no)$/i.test(String(v == null ? '' : v).replace(PORTAL_REASON_INVISIBLE_V1, '')
-    .replace(/\u00A0/g, ' ').trim());
+  var raw = String(v == null ? '' : v);
+  return !/^(n|no)$/i.test(raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim()) &&
+    !/^(n|no)$/i.test(activeCellTextV1_(v));
 }
 
 /**
@@ -1409,11 +1504,12 @@ function refreshValidationQueueUnlockedV1_() {
   });
 
   // Exact readiness only — /READY FOR VALIDATION/ would also match NOT READY.
-  var QUALIFY = {
+  // No prototype (P11): a READINESS such as 'constructor' qualifies nothing.
+  var QUALIFY = Object.assign(Object.create(null), {
     'READY FOR VALIDATION': true,
     'SIGNED OFF - REVIEW REQUIRED': true,
     'LEGACY SIGN-OFF REVIEW REQUIRED': true
-  };
+  });
   var added = 0;
   matrix.rows.forEach(function (r) {
     var readiness = String(r[matrix.col['READINESS']] || '').trim();

@@ -282,6 +282,23 @@ var ROSTER_NAME_HEADERS_V1   = ['FTO NAME', 'FTO', 'NAME', 'TRAINING OFFICER'];
 var ROSTER_EMAIL_HEADERS_V1  = ['EMAIL', 'FTO EMAIL', 'WORK EMAIL'];
 var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
 
+/** The text of an ACTIVE cell, as every ACTIVE reader that treats 'N' / 'No'
+ *  as inactive compares it (post3b, the rule the tracker is switching to):
+ *  Unicode NFKC first, so a fullwidth 'N' (U+FF2E) is 'N' and U+00A0 or
+ *  U+3000 is a space; then every format character (\p{Cf}: U+200B-U+200F,
+ *  U+2060-U+2064, U+180E, U+FEFF, U+00AD and the rest) and every non-spacing
+ *  mark (\p{Mn}: U+034F and the rest) is removed, and so is the reason
+ *  normaliser's set (PORTAL_REASON_INVISIBLE_V1, which adds U+00C2); then the
+ *  ends are trimmed. 'N' + U+2063, U+2063 + 'N', 'N' + U+034F and the
+ *  fullwidth 'N' all read 'N' (CONTRACT "Registry ACTIVE for roles": fail
+ *  closed). Callers compare the result; case is theirs to fold. */
+function activeCellTextV1_(v) {
+  return String(v == null ? '' : v).normalize('NFKC')
+    .replace(/[\p{Cf}\p{Mn}]/gu, '')
+    .replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .trim();
+}
+
 /** Is this roster row a person who still works here?
  *
  *  Blank means yes. It has to: the column is optional, and a roster that
@@ -291,14 +308,26 @@ var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  // Invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
-  // removed first and U+00A0 reads as a space, so 'N' + U+200B, or U+200B +
-  // 'N', is 'N' and the row is inactive (CONTRACT "Registry ACTIVE for roles":
-  // fail closed).
-  var s = String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
-    .replace(/\u00A0/g, ' ').trim().toLowerCase();
-  if (!s) return true;
-  return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
+  // Fail closed (review S1): the row is inactive when EITHER reading of the
+  // cell says no. Reading one is the 54f36cc reading: the invisible set
+  // (PORTAL_REASON_INVISIBLE_V1) removed, U+00A0 read as a space, trimmed.
+  // Reading two is the ACTIVE cell rule (activeCellTextV1_). Neither alone is
+  // enough: reading one keeps a fullwidth 'N' (U+FF2E) or 'N' + U+2063 as it
+  // is, and NFKC in reading two turns 'Retired' + U+00B9 into 'Retired1' and
+  // composes 'N' + U+0303 into one letter, where the word test below (ASCII
+  // \b) finds no boundary. A blank cell (on both readings) is active.
+  var raw = String(v == null ? '' : v);
+  var readings = [
+    raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim().toLowerCase(),
+    activeCellTextV1_(v).toLowerCase()
+  ];
+  for (var i = 0; i < readings.length; i++) {
+    if (readings[i] &&
+        /^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(readings[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Everybody on the roster, with the ACTIVE column already read.
@@ -340,7 +369,7 @@ function rosterActivePeopleV1_(includeOtherBooks) {
  *  A stale copy still calling somebody by a name they no longer use must not
  *  put that name back into circulation. */
 function rosterOneEachV1_(list) {
-  var here = {}, out = [];
+  var here = Object.create(null), out = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   list.forEach(function (p) { if (!p.from) here[p.norm] = true; });
   list.forEach(function (p) {
     if (p.from && here[p.norm]) return;
@@ -419,7 +448,10 @@ function rosterHasRetiredV1_(name) {
 var PEOPLE_CACHE_V1 = null;
 function portalPeopleV1_() {
   if (PEOPLE_CACHE_V1) return PEOPLE_CACHE_V1;
-  var out = { division: [], medical: [], supervisors: {}, ftos: {}, trainees: {}, names: {} };
+  // The role lookups are keyed by email, the roster's and the master's as
+  // written: maps with no prototype (P11), so no key answers with one of
+  // Object's own members.
+  var out = { division: [], medical: [], supervisors: Object.create(null), ftos: Object.create(null), trainees: Object.create(null), names: Object.create(null) };
 
   var props = PropertiesService.getScriptProperties();
   function list(key) {
@@ -511,7 +543,7 @@ function readTabAllV1_(tabName) {
   var idCol = '', noteCol = '';
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
-  var seen = {}, rows = [], froms = [];
+  var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');

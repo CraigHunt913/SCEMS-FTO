@@ -27,9 +27,21 @@
  * refused as changed when the matrix stops calling the skill READY (nothing
  * written, the desk read again); an override's words kept verbatim after the
  * one marker; and a READY skill whose SIGN-OFF reads EXPIRED offered and
- * recorded as a plain approval (a revalidation). Checks that depend on the server side
- * of CONTRACT.md fail against a server that predates it; the report says
- * what the screen showed.
+ * recorded as a plain approval (a revalidation). P11+ round 2 (I6R1-a): a
+ * plain approval whose reason carries the [THRESHOLD OVERRIDE] marker is sent
+ * and the server's answer shown: I6 while the skill is READY (the screen and
+ * the reason kept), the rule V refusal once the matrix stops calling it READY
+ * under the page (the desk read again). PR3 (check 7): with md-decisions the
+ * Division's Decide tab lists every open 12 DECISION QUEUE item under
+ * "Decisions due" (the server's count, the tracker's), with raised, due and
+ * the deadline (due / overdue / breached), the items routed to the Medical
+ * Director read only and labelled so, and no link while form links are off.
+ * PR4: every *-no-sideways-scroll check measures each element's right edge
+ * against .app's and the screen's (the page scrollWidth alone could not see
+ * past 700 px, where .app clips); the check is shown to catch a 1600 px
+ * block on every device, and the top bar stays on screen while a long page
+ * scrolls. Checks that depend on the server side of CONTRACT.md fail against
+ * a server that predates it; the report says what the screen showed.
  *
  * Starts its own server on a free port with a throwaway state directory,
  * resets the sandbox before each device pass, and writes:
@@ -151,7 +163,12 @@ async function main() {
         await pop.waitForTimeout(400);
         const file = name('popup-' + (CUR.step || 'report'));
         await pop.screenshot({ path: file, fullPage: true });
-        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file });
+        // U3-a: the report's own controls (Print / Save as PDF), measured.
+        const controls = await pop.locator('.noprint button').evaluateAll(bs => bs.map(b => {
+          const r = b.getBoundingClientRect();
+          return { t: b.innerText.trim(), h: Math.round(r.height * 10) / 10, w: Math.round(r.width) };
+        })).catch(() => []);
+        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file, controls });
         report.screenshots.push(file);
         await pop.close();
       } catch (e) { note('popup error ' + e.message); }
@@ -186,8 +203,21 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-inflight') === '0', null, { timeout: 20000 });
     await page.waitForTimeout(250);
   }
+  /* U3 (v5): the Back control on every screen a screenshot is taken of, by
+     device, so each device can check it is a 44 px target on all of them. */
+  const BACKS = {};
+  async function measureBacks(page) {
+    const fr = appFrame(page);
+    if (!fr) return;
+    const got = await fr.evaluate(() => [...document.querySelectorAll('.back')]
+      .filter(b => b.offsetParent !== null)
+      .map(b => { const r = b.getBoundingClientRect(); return { t: b.innerText.replace(/\s+/g, ' ').trim(), w: Math.round(r.width), h: Math.round(r.height * 10) / 10 }; }))
+      .catch(() => []);
+    got.forEach(b => (BACKS[CUR.device] = BACKS[CUR.device] || []).push(Object.assign({ role: CUR.role, step: CUR.step }, b)));
+  }
   async function shot(page, slug, full) {
     const file = name(slug);
+    try { await measureBacks(page); } catch (e) {}
     if (full) {
       const h = await page.evaluate(() => {
         const d = document.getElementById('stg-app').contentDocument;
@@ -209,8 +239,45 @@ async function main() {
   }
   async function viewText(page) { return F(page).locator('#view').innerText(); }
   /** Nothing on the app page is wider than the screen (no sideways scroll). */
+  /* No sideways scroll, and nothing cut off at the side (PR4). The page's
+     scrollWidth alone could not see past 700 px wide, where .app clips its
+     own overflow: content wider than the screen was cut off, not scrolled,
+     and the check still passed. Now every rendered element inside .app must
+     end at or before .app's right edge and the screen's. A box that clips or
+     scrolls its own content (overflow-x not visible: a card, the tab strip)
+     is measured itself, not what it holds; a fixed box against the screen.
+     The first offender goes in the notes. */
   async function noSideways(page) {
-    return appFrame(page).evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    const bad = await sidewaysOffender(page);
+    if (bad) note('sideways: ' + bad);
+    return !bad;
+  }
+  async function sidewaysOffender(page) {
+    return appFrame(page).evaluate(() => {
+      const vw = window.innerWidth, sw = document.documentElement.scrollWidth;
+      if (sw > vw + 1) return 'the page scrolls sideways (scrollWidth ' + sw + ' > ' + vw + ')';
+      const app = document.querySelector('.app');
+      if (!app) return '';
+      const ar = app.getBoundingClientRect();
+      if (ar.right > vw + 1) return '.app ends at ' + Math.round(ar.right) + ', past the screen (' + vw + ')';
+      const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+        (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+      const walk = (el, limit) => {
+        for (const c of el.children) {
+          const cs = getComputedStyle(c);
+          if (cs.display === 'none') continue;
+          const lim = cs.position === 'fixed' ? vw + 1 : limit;
+          const r = c.getBoundingClientRect();
+          if ((r.width > 0 || r.height > 0) && cs.visibility !== 'hidden' && r.right > lim)
+            return name(c) + ' ends at ' + Math.round(r.right) + ', past ' + Math.round(lim - 1);
+          if (cs.overflowX !== 'visible') continue;
+          const bad = walk(c, lim);
+          if (bad) return bad;
+        }
+        return '';
+      };
+      return walk(app, Math.min(vw, ar.right) + 1);
+    });
   }
   async function openPersonByName(page, who) {
     await F(page).getByRole('tab', { name: /People/ }).click();
@@ -574,6 +641,20 @@ async function main() {
       check('division-tabs-all-visible-without-sideways-scroll', !hidden.length, hidden.length ? 'off-screen: ' + hidden.join(', ') : '');
       const clipped = m.filter(x => !x.fits).map(x => x.t);
       check('division-tab-labels-not-clipped', !clipped.length, clipped.length ? 'clipped: ' + clipped.join(', ') : '');
+      // U3 (v5, P3-O5): each tab is a 44 px target on a phone and a tablet;
+      // on the desktop the strip stays one row of equal tabs.
+      const hs = await F(page).locator('.tabs button').evaluateAll(bs => bs.map(b => {
+        const r = b.getBoundingClientRect();
+        return { t: b.innerText.replace(/\n/g, ' '), h: Math.round(r.height * 10) / 10, w: Math.round(r.width), top: Math.round(r.top) };
+      }));
+      const minH = Math.min.apply(null, hs.map(x => x.h));
+      const sizes = hs.map(x => x.w + 'x' + x.h).join(' ');
+      if (dev === 'desktop') {
+        check('division-tabs-desktop-one-row', hs.length === 5 && new Set(hs.map(x => x.top)).size === 1 &&
+          new Set(hs.map(x => x.h)).size === 1 && minH >= 36, sizes);
+      } else {
+        check('division-tab-targets-at-least-44px', hs.length === 5 && minH >= 44, sizes);
+      }
       await shot(page, 'tabs');
     });
     await step('moves-ack', async () => {
@@ -786,6 +867,9 @@ async function main() {
       await idle(page);
       await page.waitForTimeout(1200);
       check('report-opens-popup', report.popups.length > np, '');
+      const pc = (report.popups[report.popups.length - 1] || {}).controls || [];
+      check('report-print-button-at-least-44px', report.popups.length > np && pc.length === 1 && pc[0].h >= 44,
+            JSON.stringify(pc));
       // Owner decision D-2: Priya is an Advanced EMT in Phase 4, released on
       // the Training Division key alone - the release is offered, with no
       // two-key panel. (Walked to the end in 'aemt-one-key-release'.)
@@ -816,6 +900,13 @@ async function main() {
       await shot(page, 'home-full', true);
       const r = await rpcIn(page, 'recordV1', ['Jamie Rivers']);
       check('supervisor-cannot-open-training-record', !r.ok, JSON.stringify(r).slice(0, 120));
+      // U4 (v5): nothing on the strip or the cards opens (rule R3), so the
+      // screen does not tell the supervisor to tap a name.
+      const opens = await F(page).locator('#view [onclick]').evaluateAll(els => els
+        .filter(e => !/^(setDivTab|retry|reload)/.test(e.getAttribute('onclick') || '')).map(e => e.getAttribute('onclick')));
+      const said = /\b(tap|click|press|pick)\b[^.]*\bname/i.test(t);
+      check('supervisor-screen-promises-no-tap', !said, said ? (t.match(/[^.\n]*\b(tap|click|press|pick)\b[^.\n]*/i) || [''])[0].slice(0, 100) : '');
+      check('supervisor-strip-opens-nothing', !opens.filter(o => /open/i.test(o)).length, opens.slice(0, 3).join(' | '));
     });
 
     /* --------------------------- medical director ------------------------ */
@@ -1028,6 +1119,42 @@ async function main() {
       const heldCard = await F(page).locator('button.card.act', { hasText: 'Theo Marsh' }).first().innerText().catch(() => '');
       check('ready-card-shows-missing-key', /Medical Director authorisation not on file/.test(heldCard), heldCard.replace(/\n/g, ' ').slice(0, 160));
       await shot(page, 'ready-for-truck-cautions');
+
+      // PR3 (check 7): the 72-hour items in the Division's own queue view. (Chips are upper case on
+      // screen, and innerText reads them so.)
+      const dv = await rpcIn(page, 'refreshV1', []);
+      const serverTotal = dv.ok ? dv.v.data.decisionsTotal : null;
+      const ddHead = await appFrame(page).evaluate(() => {
+        const h = [...document.querySelectorAll('#view h2')].find(x => /^Decisions due/.test(x.textContent || ''));
+        return h ? { n: (h.querySelector('.n') || {}).textContent || '' } : null;
+      });
+      const ddPart = parts['decisions due'] || '';
+      check('division-decisions-due-section', !!ddHead && ddHead.n === '4' && serverTotal === 4,
+            'shown ' + (ddHead ? ddHead.n : 'no section') + ', server ' + serverTotal + ' (md-decisions: the tracker counts 4 open)');
+      const dcard = (who, what) => F(page).locator('div.card', { hasText: who }).filter({ hasText: 'What raised it' })
+        .filter({ hasText: what }).first().innerText().catch(() => '');
+      const dSam = await dcard('Sam Ledger', 'NRT outcome'), dJamie = await dcard('Jamie Rivers', 'Clinical disagreement');
+      const dAlex = await dcard('Alex Bramble', 'Clinical disagreement'), dTheo = await dcard('Theo Marsh', 'Advancement review');
+      check('division-decisions-own-nrt-item', /NRT outcome : extend \/ reassign \/ release/.test(dSam) &&
+            /Raised Tue Aug 18 2026/.test(dSam) && /due Fri Aug 21 2026/.test(dSam) && /Due \S \d+ h left/i.test(dSam) &&
+            !/Waiting on the Medical Director/i.test(dSam), dSam.slice(0, 160).replace(/\n/g, ' '));
+      check('division-decisions-deadline-breached', /Breached \S \d+ h past due/i.test(dJamie) && /missed window/i.test(dJamie),
+            dJamie.slice(0, 120).replace(/\n/g, ' '));
+      check('division-decisions-md-items-read-only', [dJamie, dAlex, dTheo].every(c => /Waiting on the Medical Director/i.test(c) &&
+            /Read only here/i.test(c)) &&
+            (await F(page).locator('div.card', { hasText: 'Waiting on the Medical Director' }).locator('a').count()) === 0,
+            [dJamie, dAlex, dTheo].map(c => (c ? 'shown' : 'missing')).join(', '));
+      check('division-decisions-evidence', /Shift evaluation by Dana Whitlock/.test(dJamie) && /Clinical disagreement marked Yes/.test(dJamie), '');
+      check('division-decisions-closed-item-absent', !!ddPart && !/Mon Aug 03 2026/.test(ddPart), '');
+      const dLinks = await F(page).locator('a.btn', { hasText: 'Record the decision' }).count();
+      check('division-decisions-no-link-while-form-links-off', dLinks === 0 && /form links are switched off/i.test(dSam),
+            dLinks + ' "Record the decision" link(s) with form links OFF');
+      const decideTab = await F(page).getByRole('tab', { name: /Decide/ }).first().innerText().catch(() => '');
+      const qLen = dv.ok ? (dv.v.data.queue || []).length : -1;
+      check('division-decide-tab-counts-own-decision', Number((decideTab.match(/\d+/) || ['0'])[0]) === qLen + 1,
+            decideTab.replace(/\n/g, ' ') + ' (sign-offs ' + qLen + ' + 1 decision)');
+      check('division-decisions-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'division-decisions-due', true);
       if (await openPersonByName(page, 'Theo Marsh')) {
         const sh = await viewText(page);
         check('person-sheet-shows-two-keys', /Division Chief of Training\s*On file/i.test(sh) && /Medical Director\s*Not on file/i.test(sh),
@@ -1036,6 +1163,38 @@ async function main() {
         check('person-sheet-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'person-theo-two-keys', true);
       } else check('people-picker-has-theo', false, desk.slice(0, 80));
+    });
+
+    /* ---- PR4: the sideways check itself, and the top bar on a long screen ---- */
+    CUR.role = 'division';
+    await step('layout-sideways-and-sticky-bar', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions'] });
+      await as(ctx, page, 'division');
+      check('no-sideways-check-passes-the-desk', await noSideways(page), '');
+      // Content wider than the screen, put into the view: the check must see it on every device.
+      await appFrame(page).evaluate(() => {
+        const d = document.createElement('div');
+        d.id = 'stg-wide-probe'; d.style.cssText = 'width:1600px;height:12px';
+        document.getElementById('view').appendChild(d);
+      });
+      const caught = await sidewaysOffender(page);
+      await appFrame(page).evaluate(() => { const d = document.getElementById('stg-wide-probe'); if (d) d.remove(); });
+      check('no-sideways-check-catches-content-wider-than-the-screen', !!caught, caught || 'not seen');
+      check('no-sideways-check-passes-once-the-probe-is-gone', !(await sidewaysOffender(page)), '');
+      // The top bar (brand and the STAGING / LIVE mode) stays on screen while a long page scrolls.
+      const st = await appFrame(page).evaluate(() => {
+        const bar = document.querySelector('.bar');
+        const before = Math.round(bar.getBoundingClientRect().top);
+        window.scrollTo(0, 600);
+        const y = Math.round(window.scrollY), after = Math.round(bar.getBoundingClientRect().top);
+        const mode = document.querySelector('.bar .mode');
+        const modeTop = mode ? Math.round(mode.getBoundingClientRect().top) : null;
+        window.scrollTo(0, 0);
+        return { before, scrolledBy: y, after, modeTop, appOverflow: getComputedStyle(document.querySelector('.app')).overflowX };
+      });
+      check('top-bar-stays-on-screen-when-scrolled', st.scrolledBy >= 300 && st.after >= -1 && st.after <= 1 &&
+            st.modeTop !== null && st.modeTop >= 0, JSON.stringify(st));
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 
     /* ---- a two-key release, both authorisations on file ---- */
@@ -1673,6 +1832,51 @@ async function main() {
         check('gate-phrase-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'gate-phrase-refused', true);
       });
+      /* Review I6R1-a (P11+ round 2): the page no longer answers a marked
+         reason itself. It sends it; while the skill is READY the server's I6
+         refusal is shown on the same screen with the reason kept, and once
+         the matrix stops calling it READY under the open page the server's
+         rule V refusal is shown and the desk read again. No alert says the
+         skill is ready for validation when it is not. */
+      await step('gate-marker-server-decides', async () => {
+        const I6 = 'This skill is ready for validation, so this is not an override. Remove ' + MARK +
+          ' from the reason and try again. Nothing was written.';
+        const why = MARK + ' Staging test: observed on two separate shifts.';
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: 'Intubation' }).first().click();
+        await page.waitForTimeout(250);
+        const ap = await F(page).locator('#ap').innerText();
+        await F(page).locator('#why').fill(why);
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        let nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d1 = said(nd);
+        const kept = (await F(page).locator('#why').count()) ? await F(page).locator('#why').inputValue() : '';
+        check('gate-marker-ready-server-i6', ap === 'Approve sign-off' && d1.length === 1 && d1[0] === I6,
+              ap + ' | ' + JSON.stringify(d1).slice(0, 200));
+        check('gate-marker-ready-screen-and-reason-kept', kept === why && (await F(page).locator('#ap').count()) === 1,
+              JSON.stringify(kept).slice(0, 80));
+        check('gate-marker-ready-wrote-nothing', (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length === n0, '');
+        await shot(page, 'gate-marker-i6');
+        // The matrix stops calling Intubation READY under the open page.
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override', 'gate-not-ready-now'] });
+        const n1 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d2 = said(nd);
+        check('gate-marker-not-ready-server-rule-v', d2.length === 1 && d2[0].indexOf(CHANGED) === 0 && /IN PROGRESS/.test(d2[0]),
+              JSON.stringify(d2).slice(0, 200));
+        check('gate-marker-never-claims-ready', !d2.some(m => /ready for validation, so this is not an override/.test(m)),
+              JSON.stringify(d2).slice(0, 200));
+        check('gate-marker-not-ready-wrote-nothing', (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length === n1, '');
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-marker-desk-read-again', (await F(page).locator('#ap').count()) === 0 &&
+              /Not marked ready for validation/.test(tIn) && /approval only as an override/.test(tIn), tIn.slice(0, 140));
+        await shot(page, 'gate-marker-rule-v', true);
+      });
       /* Review F1: an override keeps the person's words; the marker goes in front once. */
       await step('gate-override-words-kept', async () => {
         await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
@@ -1766,6 +1970,17 @@ async function main() {
           'PORTAL ACKNOWLEDGEMENTS', 'acknowledgement', null);
       });
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    }
+
+    {
+      // U3 (v5): the Back control, on every screen of this device that was photographed.
+      CUR.role = 'all'; CUR.step = 'back-targets';
+      const all = BACKS[dev] || [];
+      const short = all.filter(b => b.h < 44);
+      const kinds = [...new Set(all.map(b => b.t))];
+      check('back-button-at-least-44px-on-every-screen', all.length >= 10 && !short.length,
+        all.length + ' measured (' + kinds.join(', ') + '), min ' + (all.length ? Math.min.apply(null, all.map(b => b.h)) : '-') +
+        (short.length ? '; under 44: ' + short.slice(0, 3).map(b => b.role + '/' + b.step + ' ' + b.w + 'x' + b.h).join(', ') : ''));
     }
 
     await ctx.close();

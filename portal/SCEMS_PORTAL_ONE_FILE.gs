@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 4fb98e47
+ * Build 4eac591c
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -491,7 +491,7 @@ function START() {
       // holds nothing for the people left, say so and name them.
       var haveHint = false;
       try {
-        var sub = {};
+        var sub = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
         formResponseTabsV1_().forEach(function (ft) {
           var fi = responseColV1_(ft, [/^(fto|your name)/i]);
           if (fi < 0) return;
@@ -528,12 +528,12 @@ function START() {
   // that drifted, or somebody's name changed in one place and not the others.
   try {
     var roster2 = rosterPeopleV1_(true);
-    var onRosterAt = {}, retiredAt = {};
+    var onRosterAt = Object.create(null), retiredAt = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
     roster2.forEach(function (p) {
       onRosterAt[p.norm] = p.name;
       if (!p.active) retiredAt[p.norm] = p.name;
     });
-    var assigned = {}, asWritten = {}, orphanFto = [], leftBehind = [];
+    var assigned = Object.create(null), asWritten = Object.create(null), orphanFto = [], leftBehind = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
     traineesV1_().forEach(function (t) {
       if (t.closed || !normNameV1_(t.fto)) return;
       var k = normNameV1_(t.fto);
@@ -1206,6 +1206,23 @@ var ROSTER_NAME_HEADERS_V1   = ['FTO NAME', 'FTO', 'NAME', 'TRAINING OFFICER'];
 var ROSTER_EMAIL_HEADERS_V1  = ['EMAIL', 'FTO EMAIL', 'WORK EMAIL'];
 var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
 
+/** The text of an ACTIVE cell, as every ACTIVE reader that treats 'N' / 'No'
+ *  as inactive compares it (post3b, the rule the tracker is switching to):
+ *  Unicode NFKC first, so a fullwidth 'N' (U+FF2E) is 'N' and U+00A0 or
+ *  U+3000 is a space; then every format character (\p{Cf}: U+200B-U+200F,
+ *  U+2060-U+2064, U+180E, U+FEFF, U+00AD and the rest) and every non-spacing
+ *  mark (\p{Mn}: U+034F and the rest) is removed, and so is the reason
+ *  normaliser's set (PORTAL_REASON_INVISIBLE_V1, which adds U+00C2); then the
+ *  ends are trimmed. 'N' + U+2063, U+2063 + 'N', 'N' + U+034F and the
+ *  fullwidth 'N' all read 'N' (CONTRACT "Registry ACTIVE for roles": fail
+ *  closed). Callers compare the result; case is theirs to fold. */
+function activeCellTextV1_(v) {
+  return String(v == null ? '' : v).normalize('NFKC')
+    .replace(/[\p{Cf}\p{Mn}]/gu, '')
+    .replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .trim();
+}
+
 /** Is this roster row a person who still works here?
  *
  *  Blank means yes. It has to: the column is optional, and a roster that
@@ -1215,14 +1232,26 @@ var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  // Invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
-  // removed first and U+00A0 reads as a space, so 'N' + U+200B, or U+200B +
-  // 'N', is 'N' and the row is inactive (CONTRACT "Registry ACTIVE for roles":
-  // fail closed).
-  var s = String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
-    .replace(/\u00A0/g, ' ').trim().toLowerCase();
-  if (!s) return true;
-  return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
+  // Fail closed (review S1): the row is inactive when EITHER reading of the
+  // cell says no. Reading one is the 54f36cc reading: the invisible set
+  // (PORTAL_REASON_INVISIBLE_V1) removed, U+00A0 read as a space, trimmed.
+  // Reading two is the ACTIVE cell rule (activeCellTextV1_). Neither alone is
+  // enough: reading one keeps a fullwidth 'N' (U+FF2E) or 'N' + U+2063 as it
+  // is, and NFKC in reading two turns 'Retired' + U+00B9 into 'Retired1' and
+  // composes 'N' + U+0303 into one letter, where the word test below (ASCII
+  // \b) finds no boundary. A blank cell (on both readings) is active.
+  var raw = String(v == null ? '' : v);
+  var readings = [
+    raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim().toLowerCase(),
+    activeCellTextV1_(v).toLowerCase()
+  ];
+  for (var i = 0; i < readings.length; i++) {
+    if (readings[i] &&
+        /^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(readings[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Everybody on the roster, with the ACTIVE column already read.
@@ -1264,7 +1293,7 @@ function rosterActivePeopleV1_(includeOtherBooks) {
  *  A stale copy still calling somebody by a name they no longer use must not
  *  put that name back into circulation. */
 function rosterOneEachV1_(list) {
-  var here = {}, out = [];
+  var here = Object.create(null), out = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   list.forEach(function (p) { if (!p.from) here[p.norm] = true; });
   list.forEach(function (p) {
     if (p.from && here[p.norm]) return;
@@ -1343,7 +1372,10 @@ function rosterHasRetiredV1_(name) {
 var PEOPLE_CACHE_V1 = null;
 function portalPeopleV1_() {
   if (PEOPLE_CACHE_V1) return PEOPLE_CACHE_V1;
-  var out = { division: [], medical: [], supervisors: {}, ftos: {}, trainees: {}, names: {} };
+  // The role lookups are keyed by email, the roster's and the master's as
+  // written: maps with no prototype (P11), so no key answers with one of
+  // Object's own members.
+  var out = { division: [], medical: [], supervisors: Object.create(null), ftos: Object.create(null), trainees: Object.create(null), names: Object.create(null) };
 
   var props = PropertiesService.getScriptProperties();
   function list(key) {
@@ -1435,7 +1467,7 @@ function readTabAllV1_(tabName) {
   var idCol = '', noteCol = '';
   try { idCol = responseIdColumnV1_(here); noteCol = notesColumnV1_(here); } catch (e) {}
 
-  var seen = {}, rows = [], froms = [];
+  var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   here.rows.forEach(function (r) {
     rows.push(r);
     froms.push('');
@@ -1612,7 +1644,7 @@ function traineesV1_() {
  *  So: rows from this book win, by name, every time. A row only survives
  *  from elsewhere if nobody of that name is here at all. */
 function onePersonOneRecordV1_(list) {
-  var here = {}, out = [];
+  var here = Object.create(null), out = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   list.forEach(function (t) { if (!t.from) here[t.norm] = true; });
   list.forEach(function (t) {
     if (t.from && here[t.norm]) return;      // this book already has them
@@ -1700,7 +1732,7 @@ function numOrNullV1_(v) {
 /** { ok, byId: { 'SK-1': { Successful, Independent, Dates, FTOs } } } from
  *  15 SKILL CATALOG; each value a number or null. */
 function catalogMinimumsV1_() {
-  var out = { ok: false, byId: {} };
+  var out = { ok: false, byId: Object.create(null) };   // no prototype (P11): keyed by SKILL ID
   var t = readTabV1_(PORTAL_CATALOG_TAB);
   if (!t.ok) return out;
   var iId = headerIndexV1_(t, ['SKILL ID']);
@@ -1742,7 +1774,13 @@ function skillsForV1_(norm) {
     });
     var readiness = String(r[t.col['READINESS']] || '').trim();
     var signoff = String(r[t.col['SIGN-OFF']] || '').trim();
-    var signed = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
+    // U1-b (P11+ round 2): signed off in any case or spacing ('Signed off',
+    // 'Signed Off', a no-break space), read as the gate reads it
+    // (signoffMatchNormV1_), so a screen or report counts and marks every row
+    // it shows as signed off. signedExact is the tracker's own reading
+    // (exactly SIGNED OFF), which the release gate keeps.
+    var signed = signoffMatchNormV1_(signoff) === 'signed off' || signoffMatchNormV1_(readiness) === 'signed off';
+    var signedExact = signoff === 'SIGNED OFF' || readiness === 'SIGNED OFF';
     var known = BAR_LABELS_V1.every(function (k) { return need[k] !== null; });
     var row = {
       skill: String(r[t.col['SKILL']] || '').trim(),
@@ -1753,6 +1791,7 @@ function skillsForV1_(norm) {
       signoff: signoff,
       gateReady: false,
       signed: signed,
+      signedExact: signedExact,
       successful: successful,
       independent: independent,
       distinctDates: dates,
@@ -2473,15 +2512,20 @@ function clearanceAssessmentV1_(trainee) {
   var skills = [];
   try { skills = skillsForV1_(trainee.norm); } catch (e) { skills = []; }
   out.total = skills.length;
-  out.signed = skills.filter(function (s) { return s.signed; }).length;
+  // The release gate counts what the tracker counts: exactly SIGNED OFF
+  // (signedExact). A row that reads 'Signed off' in another case is shown as
+  // signed off elsewhere (U1-b) but does not clear a trainee for the truck.
+  out.signed = skills.filter(function (s) { return s.signedExact; }).length;
 
   if (!skills.length) {
     out.gaps.push('No skills on the matrix yet. Log skills and rebuild before clearing.');
   } else {
-    var openSkills = skills.filter(function (s) { return !s.signed; });
+    var openSkills = skills.filter(function (s) { return !s.signedExact; });
     openSkills.slice(0, 6).forEach(function (s) {
-      out.gaps.push(s.skill +
-        (s.readiness ? ' — ' + s.readiness : ' — not signed off'));
+      out.gaps.push(s.skill + (s.signed
+        ? ' — reads "' + (signoffMatchNormV1_(s.readiness) === 'signed off' ? s.readiness : s.signoff) +
+          '", not SIGNED OFF as the tracker writes it'
+        : (s.readiness ? ' — ' + s.readiness : ' — not signed off')));
     });
     if (openSkills.length > 6) {
       out.gaps.push('…and ' + (openSkills.length - 6) + ' more skills still open');
@@ -2737,7 +2781,10 @@ function ftoPayloadV1_(viewer) {
     }),
     forms: safeFormsV1_(function () {
       return generalFormsForV1_(PORTAL.ROLE.FTO, { fto: viewer.name });
-    })
+    }),
+    // U4-d: whether form links are live, so the "File tonight" card promises
+    // pre-filled forms only when they are (otherwise it opens their sheet).
+    formLinks: safeBoolV1_(function () { return formLinksLiveV1_(); })
   };
 }
 
@@ -2791,7 +2838,7 @@ function divisionPayloadV1_() {
   // A trainee whose officer does not resolve is not "set up", whatever else
   // is filled in. Counting them as complete is how they went missing.
   var stranded = safeFormsV1_(function () { return strandedTraineesV1_(); }) || [];
-  var strandedBy = {};
+  var strandedBy = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   stranded.forEach(function (s) { strandedBy[normNameV1_(s.name)] = true; });
   var incomplete = active.filter(function (t) {
     return !t.setupComplete || strandedBy[t.norm]; });
@@ -2799,7 +2846,7 @@ function divisionPayloadV1_() {
   // Read the acknowledgment log once, not once per person.
   var acks = safeFormsV1_(function () { return ackRowsV1_(); }) || [];
 
-  var seen = {}, dupes = [];
+  var seen = Object.create(null), dupes = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   active.forEach(function (t) {
     if (seen[t.norm]) dupes.push(t.name); else seen[t.norm] = true;
   });
@@ -2807,6 +2854,16 @@ function divisionPayloadV1_() {
   // Rule S: the shift each person is on, and who has none recorded.
   var rosterShift = rosterShiftByNameV1_();
   var archive = archivedTraineesV1_(all);
+
+  // PR3 (check 7): the open 12 DECISION QUEUE items. A failure to list them
+  // is said on the desk, not allowed to take the desk down with it.
+  var dd;
+  try { dd = divisionDecisionsV1_(); }
+  catch (eDq) {
+    dd = { read: false, decisions: [], unnamed: 0, total: 0,
+           warnings: ['The open items on ' + PORTAL.TAB.DECISION_QUEUE + ' could not be listed: ' +
+                      ((eDq && eDq.message) || String(eDq))] };
+  }
 
   // Home load stays sheet-only. FormApp, form-response scans, freshness, and
   // per-trainee skills used to run here for every active person — that is why
@@ -2871,14 +2928,18 @@ function divisionPayloadV1_() {
         gateSigned: gate.gateSigned, gateSignedWhy: gate.gateSignedWhy,
         requestId: q.requestId, row: q.row, from: q.from
       };
-    }); })({}),
+    }); })(Object.create(null)),
     queueCount: open.length,
     staged: staged.map(function (q) {
       return { trainee: q.trainee, skill: q.skill, decision: q.decision,
                by: q.decidedBy, since: daysAgoTextV1_(q.since) };
     }),
     canAssignFto: mayWriteV1_(),
-    warnings: [evalHeaderProblemV1_()].filter(function (w) { return !!w; }),
+    warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
+    decisions: dd.decisions.slice(0, 25),
+    decisionsTotal: dd.total,
+    decisionsUnnamed: dd.unnamed,
+    decisionsRead: dd.read,
     incomplete: incomplete.map(function (t) {
       var missing = [];
       if (!t.level) missing.push('level');
@@ -2950,9 +3011,9 @@ function archivedTraineesV1_(masterRows) {
   var iLevel = headerIndexV1_(t, ['LEVEL', 'CERT LEVEL']);
   var iFinal = headerIndexV1_(t, ['FINAL STATUS', 'STATUS']);
   var iPhase = headerIndexV1_(t, ['PHASE AT EXIT', 'PHASE']);
-  var onMaster = {};
+  var onMaster = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   (masterRows || []).forEach(function (m) { onMaster[m.norm] = true; });
-  var by = {}, order = [];
+  var by = Object.create(null), order = [];
   t.rows.forEach(function (r) {
     var name = atV1_(r, iName);
     var norm = normNameV1_(name);
@@ -3066,14 +3127,14 @@ function personDetailV1(traineeName) {
 /** The roster SHIFT of each officer, by normalised name. An officer whose
  *  roster rows disagree, or give no shift, maps to '' (unknown): not guessed. */
 function rosterShiftByNameV1_() {
-  var seen = {};
+  var seen = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   rosterPeopleV1_(true).forEach(function (p) {
     if (!p.norm) return;
-    var e = seen[p.norm] || (seen[p.norm] = {});
+    var e = seen[p.norm] || (seen[p.norm] = Object.create(null));
     var sh = String(p.shift || '').trim();
     if (normNameV1_(sh)) e[normNameV1_(sh)] = sh;   // invisible characters only: no shift
   });
-  var out = {};
+  var out = Object.create(null);
   Object.keys(seen).forEach(function (n) {
     var ks = Object.keys(seen[n]);
     out[n] = ks.length === 1 ? seen[n][ks[0]] : '';
@@ -3309,11 +3370,14 @@ function decisionQueueRowOpenV1_(r) {
 /** Open 12 DECISION QUEUE items: { ok, items, warnings }. Open is the
  *  tracker's own rule: a trainee, no DECISION, and STATUS not CLOSED. */
 function decisionQueueOpenV1_() {
-  var out = { ok: false, items: [], warnings: [] };
+  // unnamed (PR3): open rows whose TRAINEE cell holds something that is blank
+  // once trimmed. The tracker counts them as open work (openWorkTotalsV20_1_
+  // tests the cell, not its trimmed text); they are counted here, never listed.
+  var out = { ok: false, items: [], warnings: [], unnamed: 0 };
   var t = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
   if (!t.ok) {
-    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, so items ' +
-      'routed to the Medical Director for review cannot be shown.');
+    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, so its open items ' +
+      '(the 72-hour decisions) cannot be shown.');
     return out;
   }
   if (!decisionQueueLayoutOkV1_(t)) {
@@ -3326,7 +3390,10 @@ function decisionQueueOpenV1_() {
   var now = new Date();
   t.rows.forEach(function (r, i) {
     var trainee = String(r[DQ_POS_V1.trainee] == null ? '' : r[DQ_POS_V1.trainee]).trim();
-    if (!trainee) return;
+    if (!trainee) {
+      if (r[DQ_POS_V1.trainee] && decisionQueueRowOpenV1_(r)) out.unnamed++;
+      return;
+    }
     if (!decisionQueueRowOpenV1_(r)) return;
     var status = String(r[DQ_POS_V1.status] == null ? '' : r[DQ_POS_V1.status]).trim();
     var raised = r[DQ_POS_V1.raised] instanceof Date && !isNaN(r[DQ_POS_V1.raised].getTime())
@@ -3369,41 +3436,53 @@ function routedToMedicalDirectorV1_(item, byNorm) {
   return k.unresolved || k.levelInDoubt || dualReleaseLevelV1_(k.rec.level);
 }
 
-/** The open items routed to the Medical Director, oldest deadline first. */
-function medicalRoutedItemsV1_() {
+/** Every open 12 DECISION QUEUE item, oldest deadline first, each marked
+ *  `medical` when it is routed to the Medical Director (PR3: the Division's
+ *  "Decisions due" and the Medical Director's list read the same items). */
+function decisionQueueRoutedV1_() {
   var q = decisionQueueOpenV1_();
-  var byNorm = {};
+  var byNorm = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   traineesV1_().forEach(function (t) { if (!byNorm[t.norm]) byNorm[t.norm] = t; });
-  var items = q.items.filter(function (it) { return routedToMedicalDirectorV1_(it, byNorm); });
-  items.sort(function (a, b) {
+  q.items.forEach(function (it) { it.medical = routedToMedicalDirectorV1_(it, byNorm); });
+  q.items.sort(function (a, b) {
     var da = a.dueAt ? a.dueAt.getTime() : Infinity, db = b.dueAt ? b.dueAt.getTime() : Infinity;
     return da - db;
   });
-  return { items: items, warnings: q.warnings };
+  return q;
+}
+
+/** The open items routed to the Medical Director, oldest deadline first. */
+function medicalRoutedItemsV1_() {
+  var q = decisionQueueRoutedV1_();
+  return { items: q.items.filter(function (it) { return it.medical; }), warnings: q.warnings };
 }
 
 /** Trainees with an open item routed to the Medical Director, by name. */
 function medicalOpenItemTraineesV1_() {
-  var out = {};
+  var out = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   medicalRoutedItemsV1_().items.forEach(function (it) { if (it.norm) out[it.norm] = true; });
   return out;
 }
 
 var EVAL_FLAG_HEADERS_V1 = {
   clinical: ['CLINICAL DISAGREEMENT'],
-  advancement: ['ADVANCEMENT REVIEW']
+  advancement: ['ADVANCEMENT REVIEW'],
+  nrt: ['NRT']                       // PR3: the NRT outcome item (the tracker's EV.NRT)
 };
+var EVAL_FLAG_WORDS_V1 = { clinical: 'Clinical disagreement', advancement: 'Advancement review',
+                           nrt: 'NRT designation' };
 
-/** The record(s) that raised an item. For a clinical disagreement or an
- *  advancement request: the shift evaluation that ticked that box, at or
- *  before the item was raised. For an advancement awaiting the Medical
+/** The record(s) that raised an item. For a clinical disagreement, an
+ *  advancement request or an NRT outcome: the shift evaluation that ticked
+ *  that box, at or before the item was raised. For an advancement awaiting the Medical
  *  Director: the Division Chief's decision record filed since. Nothing is
  *  guessed at: when no row fits, the list is empty. */
 function decisionEvidenceV1_(item) {
   var out = [];
   if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
-           : (/advancement/i.test(item.item) ? 'advancement' : '');
+           : (/advancement/i.test(item.item) ? 'advancement'
+           : (/^NRT outcome/i.test(item.item) ? 'nrt' : ''));
   var limit = item.raisedAt ? item.raisedAt.getTime() + 24 * 3600000 : Infinity;
 
   if (kind) {
@@ -3428,7 +3507,7 @@ function decisionEvidenceV1_(item) {
         hits.sort(function (a, b) { return (b.ts ? b.ts.getTime() : 0) - (a.ts ? a.ts.getTime() : 0); });
         hits.slice(0, 1).forEach(function (h) {
           var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
-          var parts = [(kind === 'clinical' ? 'Clinical disagreement' : 'Advancement review') + ' marked Yes.'];
+          var parts = [EVAL_FLAG_WORDS_V1[kind] + ' marked Yes.'];
           if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
           if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
           out.push({
@@ -3495,25 +3574,67 @@ function medicalDecisionsV1_(viewer) {
     } catch (eReg) { filedBy = ''; }
   }
   var decisions = routed.items.map(function (it) {
-    var url = '';
-    if (links && entry) {
-      try { url = prefilledUrlV1_(entry, { trainee: it.trainee, filedBy: filedBy }) || ''; } catch (e) { url = ''; }
-    }
-    var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
-    return {
-      trainee: it.trainee,
-      item: it.item,
-      raised: it.raisedAt ? it.raisedAt.toDateString() : '',
-      due: it.dueAt ? it.dueAt.toDateString() : '',
-      hoursLeft: it.hoursLeft,
-      overdue: !!it.overdue,
-      status: awaiting || it.status || 'OPEN',
-      owner: it.owner,
-      evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
-      decisionFormUrl: url
-    };
+    return decisionCardV1_(it, decisionRecordUrlV1_(entry, links, it.trainee, filedBy));
   });
   return { decisions: decisions, warnings: routed.warnings };
+}
+
+/** The prefilled Training Decision Record for one trainee, or '' (form links
+ *  off, no form, or no link could be made). FILED BY only when given. */
+function decisionRecordUrlV1_(entry, links, trainee, filedBy) {
+  if (!links || !entry) return '';
+  try { return prefilledUrlV1_(entry, { trainee: trainee, filedBy: filedBy || '' }) || ''; } catch (e) { return ''; }
+}
+
+/** One open 12 item as a decider's screen shows it, display strings only: the
+ *  Medical Director's list and the Division's "Decisions due" (PR3) both. */
+function decisionCardV1_(it, url) {
+  var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+  return {
+    trainee: it.trainee,
+    item: it.item,
+    raised: it.raisedAt ? it.raisedAt.toDateString() : '',
+    due: it.dueAt ? it.dueAt.toDateString() : '',
+    hoursLeft: it.hoursLeft,
+    overdue: !!it.overdue,
+    deadline: decisionDeadlineV1_(it),
+    status: awaiting || it.status || 'OPEN',
+    owner: it.owner,
+    evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
+    decisionFormUrl: url || ''
+  };
+}
+
+/** PR3: 'due' inside the 72-hour window; 'overdue' once the due time has
+ *  passed (the tracker's STATUS formula and HOME's DUE list read BREACHED from
+ *  then); 'breached' when it was due before today, the rule of the tracker's
+ *  daily check (dailyChecks), which mails it as a missed 72-hour window;
+ *  'none' when the row has no date to count from. */
+function decisionDeadlineV1_(it) {
+  if (!it.dueAt) return 'none';
+  if (!it.overdue) return 'due';
+  var today = new Date(); today.setHours(0, 0, 0, 0);
+  return it.dueAt.getTime() < today.getTime() ? 'breached' : 'overdue';
+}
+
+/** PR3 (check 7): the Training Division's "Decisions due". Every open 12
+ *  DECISION QUEUE item, by the tracker's one closure rule, so the count is
+ *  the tracker's open decisions (openWorkTotalsV20_1_, HOME H7). An item
+ *  routed to the Medical Director is for the Medical Director to decide: it
+ *  is listed with waitingOn and no link. A row that names nobody is counted,
+ *  not listed. Read only: the decision is the Training Decision Record form. */
+function divisionDecisionsV1_() {
+  var q = decisionQueueRoutedV1_();
+  var entry = formByKeyV1_('DECISION_RECORD');
+  var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  var list = q.items.map(function (it) {
+    // FILED BY is not prefilled: nobody on the Division is guessed at.
+    var card = decisionCardV1_(it, it.medical ? '' : decisionRecordUrlV1_(entry, links, it.trainee, ''));
+    card.waitingOn = it.medical ? 'MEDICAL_DIRECTOR' : '';
+    return card;
+  });
+  return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
+           total: list.length + (q.unnamed || 0), warnings: q.warnings };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release
@@ -6601,7 +6722,7 @@ function mergePlanV1_(sourceId, tabName) {
   // arrived by another path entirely. So the target is fingerprinted too, over
   // the columns both books share, and a match on EITHER the id or the content
   // counts as already here. Getting this wrong duplicates the record.
-  var seen = {};
+  var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
     if (v) seen[v] = true;
@@ -7175,8 +7296,26 @@ function traineeReportHtmlV1(traineeName) {
   var otherLines = otherBookReportLinesV1_();
   var leftOut = otherLines.leftOut;
   var skills = [];
-  try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
-  var clear = clearanceAssessmentV1_(person);
+  var matrixUnread = '';
+  try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; matrixUnread = 'could not be read'; }
+  // U1-a (P11+ round 2): no rows from 05 SKILLS PROGRESS is not an empty
+  // matrix when the tab, or its TRAINEE column, was never read. The header
+  // then says 'Not read' and a 'Not in this report:' line says why. The read
+  // is the one skillsForV1_ just made (cached).
+  if (!matrixUnread) {
+    var matrixTab = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!matrixTab.ok) matrixUnread = 'could not be read';
+    else if (matrixTab.col['TRAINEE'] === undefined) matrixUnread = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  }
+  if (matrixUnread) {
+    leftOut = leftOut.concat(['Skills: ' + PORTAL.TAB.SKILLS + ' ' + matrixUnread +
+      '. No skill is counted or listed here; this is not a finding that none are signed off.']);
+  }
+  // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
+  // The book opened and its rows are in this report, so it is a note, in the
+  // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.
+  var trackerNote = trashUnconfirmedWarningV1_();
+  var notes = (trackerNote ? [trackerNote] : []).concat(otherLines.notes);
 
   var esc = function (s) {
     return String(s == null ? '' : s)
@@ -7194,8 +7333,13 @@ function traineeReportHtmlV1(traineeName) {
   var pulled = Utilities.formatDate(new Date(), Session.getScriptTimeZone(),
     "EEEE d MMMM yyyy 'at' h:mm a");
   var statusLabel = person.status || (person.closed ? 'Closed' : 'Active');
-  var signed = Number(clear.signed || 0);
-  var total = Number(clear.total || 0);
+  // U1 (v5, P3-O4): the header counts the rows the Skills matrix table below
+  // shows - this trainee's rows on the matrix, which the tracker builds for
+  // the trainee's level - signed off / all, in every phase and status. It
+  // came from clearanceAssessmentV1_, which counts nothing before Phase 4 or
+  // for a closed trainee, so it read 0 / 0 above a table of signed skills.
+  var total = skills.length;
+  var signed = skills.filter(function (s) { return !!s.signed; }).length;
   var skillPct = total > 0 ? Math.round((signed / total) * 100) : 0;
 
   var bits = [];
@@ -7219,7 +7363,7 @@ function traineeReportHtmlV1(traineeName) {
     'display:flex;gap:12px;align-items:center;flex-wrap:wrap}');
   bits.push('.noprint button{appearance:none;border:0;background:var(--navy);color:#fff;' +
     'font:700 .85rem/1 "Oswald",sans-serif;letter-spacing:.12em;text-transform:uppercase;' +
-    'padding:12px 18px;cursor:pointer}');
+    'padding:12px 18px;min-height:44px;cursor:pointer}');   // U3-a: a 44 px target whatever font loads
   bits.push('.noprint button:hover{background:var(--navy-2)}');
   bits.push('.noprint .hint{color:var(--muted);font-size:.9rem}');
   bits.push('.mast{background:var(--navy);color:#fff;padding:18px 28px 16px;' +
@@ -7306,7 +7450,7 @@ function traineeReportHtmlV1(traineeName) {
   leftOut.forEach(function (w) {
     bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
   });
-  otherLines.notes.forEach(function (w) {
+  notes.forEach(function (w) {
     bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
   bits.push('</div>');
@@ -7316,8 +7460,10 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<div class="cell"><span class="k">Level</span><span class="v">' + dash(person.level) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Phase</span><span class="v">' + dash(person.phase) + '</span></div>');
   bits.push('<div class="cell"><span class="k">Skills signed</span><span class="v">' +
-    esc(String(signed)) + ' / ' + esc(String(total)) +
-    (total ? ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>' : '') +
+    (matrixUnread ? 'Not read' : total
+      ? esc(String(signed)) + ' / ' + esc(String(total)) +
+        ' <span style="color:var(--muted);font-weight:500">(' + esc(String(skillPct)) + '%)</span>'
+      : 'None on the matrix') +
     '</span></div>');
   bits.push('</div>');
 
@@ -7857,6 +8003,18 @@ function overrideMarkerSpansV1_(s) {
 function overrideMarkedV1_(why) {
   return overrideMarkerSpansV1_(why).length > 0;
 }
+/** For the I6 refusal only (review S3): does a plain approval's reason carry
+ *  the bracketed marker, read as typed OR with every format character
+ *  (\p{Cf}), every non-spacing mark (\p{Mn}) and the reason normaliser's set
+ *  removed? A marker with U+2063, U+200E, U+034F or U+180E inside it shows
+ *  on the log as the marker, but the override recogniser above does not see
+ *  it, so a plain approval would store it as typed. The recogniser and the
+ *  stored canonical text (overrideCanonicalV1_) are unchanged. */
+function plainReasonMarkedV1_(why) {
+  var s = String(why == null ? '' : why);
+  return overrideMarkedV1_(s) ||
+    overrideMarkedV1_(s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, ''));
+}
 /** The reason with every override marker taken out, with the spaces or tabs
  *  that directly follow each one; nothing else is touched. Repeated until no
  *  marker is left (a marker typed around another one is a marker too). */
@@ -7929,6 +8087,15 @@ function signoffReasonProblemV1_(why, typeWhy) {
  * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
 var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+/* Verifier v4 I6: a plain approval (expect.gate 'ready', the gate open) whose
+ * reason carries the bracketed marker would be stored as typed and read on
+ * the log like an override that never happened. It is refused instead (and
+ * the marker is also looked for with format characters and non-spacing marks
+ * removed: review S3, plainReasonMarkedV1_). The page sends the reason and
+ * shows this answer, or the rule V refusal if the skill is no longer READY
+ * (review I6R1-a). Bare words stay ordinary text. */
+var PORTAL_PLAIN_MARKED_V1 = 'This skill is ready for validation, so this is not an override. Remove ' +
+  PORTAL_OVERRIDE_MARKER + ' from the reason and try again. Nothing was written.';
 
 /* Review F1 (explicit intent). The page says which kind of approval it is
  * sending, in expect.gate: 'ready' for a plain Approve / Accept, which it
@@ -7939,12 +8106,65 @@ var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was writt
  * request has changed since the page read it (the rule V refusal, so the page
  * reads the desk again). With 'override', it is an override and the marker is
  * stored in canonical form. A call without expect.gate (an older page) is an
- * override exactly when its reason carries the bracketed marker. */
+ * override exactly when its reason carries the bracketed marker.
+ * Re-review R3: the gate is exactly the string 'ready' or 'override', or
+ * absent (undefined or null). Another case, padding, '', an array, an object,
+ * a number or a boolean is no approval this page sends: the unknown-gate
+ * refusal, whatever the reason says. */
 function signoffGateIntentV1_(expect) {
-  if (!expect || typeof expect !== 'object' || expect.gate == null || expect.gate === '') return '';
-  var g = String(expect.gate).trim().toLowerCase();
-  if (g === 'ready' || g === 'override') return g;
+  if (!expect || typeof expect !== 'object' || expect.gate === undefined || expect.gate === null) return '';
+  if (expect.gate === 'ready' || expect.gate === 'override') return expect.gate;
   throw new Error('This screen sent an approval of a kind the portal does not know. ' + PORTAL_SIGNOFF_RELOAD_V1);
+}
+/** Re-review R1: for a plain approval (expect.gate 'ready'), the rule V
+ *  refusal when the gate no longer opens for the request the page showed,
+ *  read BEFORE the reason is checked, so it is the answer whatever the reason
+ *  says. The same for a row that now holds another request (review S4: the
+ *  full path's own words) or was decided since (the R1 follow-up). '' while
+ *  the gate opens, and '' where the queue or the row cannot be read here: the
+ *  full path refuses those in its own words. */
+function signoffReadyGateStaleV1_(row, requestId, expect) {
+  var t = readTabV1_(PORTAL.TAB.QUEUE);
+  if (!t.ok || t.col['TRAINEE'] === undefined || t.col['SKILL'] === undefined) return '';
+  var r;
+  try { r = requireLocalRowV1_(t, row, 'decide that sign-off'); } catch (e) { return ''; }
+  var live = t.rows[r - t.firstDataRow] || [];
+  var want = String(expect.requestId == null || expect.requestId === '' ?
+    (requestId == null ? '' : requestId) : expect.requestId).trim();
+  // Review S4: the row now holds another request. The full rule V refusal,
+  // in the full path's own words, ahead of the reason (as R1 is).
+  var changed = signoffExpectMismatchV1_(t, live, expect, want);
+  if (changed) {
+    return PORTAL_SIGNOFF_CHANGED_V1 + ' Row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' now holds ' + changed + '.';
+  }
+  // R1 follow-up: a row decided since the page read it (a second tab) is
+  // refused in the full path's own words, which say exactly that, ahead of
+  // the gate, whose reading of the matrix would only imply it.
+  var decided = signoffRowDecidedV1_(t, live);
+  if (decided) return decided;
+  var trainee = String(live[t.col['TRAINEE']] || '').trim();
+  if (!normNameV1_(trainee)) return '';
+  var skill = String(live[t.col['SKILL']] || '').trim();
+  var skillId = t.col['SKILL ID'] !== undefined ? String(live[t.col['SKILL ID']] || '').trim() : '';
+  return portalEvidenceGateV1_('Approve sign-off', trainee, skill, skillId, '', 'ready');
+}
+/** The refusal for a queue row decided since the page read it (another tab,
+ *  or the tracker): its RECORD STATUS is not OPEN, or a DECISION is already
+ *  on it. '' when neither, or when the column is not there to read (the full
+ *  path refuses a missing header in its own words). */
+function signoffRowDecidedV1_(t, live) {
+  if (t.col['RECORD STATUS'] !== undefined) {
+    var status = String(live[t.col['RECORD STATUS']] || '').trim();
+    if (status !== 'OPEN') return 'That row is ' + (status || 'blank') + ', not OPEN. Nothing was written.';
+  }
+  if (t.col['DECISION'] !== undefined) {
+    var already = String(live[t.col['DECISION']] || '').trim();
+    if (already) {
+      return 'A decision is already on that row (' + already +
+        '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.';
+    }
+  }
+  return '';
 }
 /** Whether an approval with this intent ('ready', 'override' or '') and
  *  reason is an override. */
@@ -8011,6 +8231,16 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     throw new Error('Only the Training Division may decide a sign-off.');
   }
   var why = String(reason || '').trim();
+  // Review F1: what kind of approval the page sent (expect.gate), and so
+  // whether this is an override. Read before the reason (re-review R1, R3):
+  // a gate of no known kind is refused, and a plain approval whose gate no
+  // longer opens is the rule V refusal, whatever the reason says.
+  var intent = decision === 'Approve sign-off' && signoffExpectGivenV1_(expect) ?
+    signoffGateIntentV1_(expect) : '';
+  if (intent === 'ready') {
+    var stale = signoffReadyGateStaleV1_(row, requestId, expect);
+    if (stale) throw new Error(stale);
+  }
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are deciding this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
@@ -8019,10 +8249,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   if (!signoffExpectGivenV1_(expect)) {
     throw new Error('This screen did not say which request it was showing. ' + PORTAL_SIGNOFF_RELOAD_V1);
   }
-  // Review F1: what kind of approval the page sent (expect.gate), and so
-  // whether this is an override. An override is stored with one canonical
-  // marker in front (P6a); a plain approval is stored as typed.
-  var intent = decision === 'Approve sign-off' ? signoffGateIntentV1_(expect) : '';
+  // An override is stored with one canonical marker in front (P6a); a plain
+  // approval is stored as typed.
   if (decision === 'Approve sign-off' && signoffIsOverrideV1_(intent, why)) why = overrideCanonicalV1_(why);
 
   var t = readTabV1_(PORTAL.TAB.QUEUE);
@@ -8050,15 +8278,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
       ' now holds ' + changed + '.');
   }
 
-  var status = String(live[t.col['RECORD STATUS']] || '').trim();
-  if (status !== 'OPEN') {
-    throw new Error('That row is ' + (status || 'blank') + ', not OPEN. Nothing was written.');
-  }
-  var already = String(live[t.col['DECISION']] || '').trim();
-  if (already) {
-    throw new Error('A decision is already on that row (' + already +
-      '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
-  }
+  var decided = signoffRowDecidedV1_(t, live);
+  if (decided) throw new Error(decided);
 
   // One request, one permanent sign-off from the portal. Any row already on
   // the log for this REQUEST ID, whatever its decision, refuses the write.
@@ -8088,6 +8309,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
 
   var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && plainReasonMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6, S3
 
   if (!ensureSignoffLogV1_()) {
     throw new Error('Could not open or create ' + PORTAL.TAB.SIGNOFF +
@@ -8194,23 +8416,36 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
   // trainee: it would match every nameless row (P1).
   if (!normNameV1_(trainee)) throw new Error('Missing trainee.');
   if (!normNameV1_(skill) && !sid) throw new Error('Missing skill.');
-  var reasonProblem = signoffReasonProblemV1_(why,
-    'Type why you are accepting this. It goes on the permanent record in your name.');
-  if (reasonProblem) throw new Error(reasonProblem);
+  // The kind of approval, read before the reason (re-review R3): exactly
+  // 'ready' or 'override', or none (an older page).
   var intent = signoffGateIntentV1_(expect);
 
   var skills = [];
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
   // The row the gate reads (an exact SKILL ID first).
   var hit = portalGateSkillRowV1_(skills, skill, sid);
+  // Review S2: a skill already SIGNED OFF on the matrix (Accept repeated from
+  // a second tab, or after the desk approved it) is refused in its own words
+  // first, ahead of the gate below, whose reading would only imply it.
   if (hit && hit.signed) {
     throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
   }
+  // Re-review R1: Accept on tracker ('ready') on a skill the gate no longer
+  // opens is the rule V refusal, whatever the reason says.
+  if (intent === 'ready') {
+    var stale = portalEvidenceGateV1_('Approve sign-off', trainee, skill || (hit ? hit.skill : ''),
+      sid || (hit ? hit.skillId || '' : ''), '', 'ready');
+    if (stale) throw new Error(stale);
+  }
+  var reasonProblem = signoffReasonProblemV1_(why,
+    'Type why you are accepting this. It goes on the permanent record in your name.');
+  if (reasonProblem) throw new Error(reasonProblem);
   if (!skill && hit) skill = hit.skill;
   if (!sid && hit) sid = hit.skillId || '';
 
   var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && plainReasonMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6, S3
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
@@ -8455,7 +8690,7 @@ function portalSkillGateReadyV1_(row, rows) {
  *  cannot be read is not READY: the card says so and Approve stays an override. */
 function portalGateStateV1_(trainee, skill, skillId, memo) {
   var norm = normNameV1_(trainee);
-  var rows = memo && Object.prototype.hasOwnProperty.call(memo, norm) ? memo[norm] : undefined;
+  var rows = memo && (norm in memo) ? memo[norm] : undefined;   // memo has no prototype (P11)
   if (rows === undefined) {
     try { rows = skillsForV1_(norm); } catch (e) { rows = null; }
     if (memo) memo[norm] = rows;
@@ -8601,7 +8836,7 @@ function evidenceLatestV1_(rows, ev, h) {
  *  builds it for the rebuild (TYPE exactly 'TRAINEE'; NORMALIZED NAME, else
  *  DISPLAY NAME). {} when the registry cannot be read. */
 function evidenceTraineeByPersonIdV1_() {
-  var out = {};
+  var out = Object.create(null);   // no prototype (P11): a PERSON ID such as '__proto__' is an ordinary key
   try {
     var t = readTabV1_(PERSON_REGISTRY_TAB_V1);
     if (!t.ok || t.col['PERSON ID'] === undefined) return out;
@@ -8631,7 +8866,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   // No name counts nobody's evidence, not the nameless rows (P1); no SKILL ID
   // is no key the tracker would count under.
   if (!want || !sid) return null;
-  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : {};
+  var byPid = ev.col['PERSON ID'] !== undefined ? evidenceTraineeByPersonIdV1_() : Object.create(null);
   var accepted = [], legacy = [];
   ev.rows.forEach(function (r) {
     var pid = ev.col['PERSON ID'] !== undefined ? String(r[ev.col['PERSON ID']] || '').trim() : '';
@@ -8650,7 +8885,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
     legacy.forEach(function (r) { if (evidenceStageRankV1_(stageOf(r)) > evidenceStageRankV1_(stage)) stage = stageOf(r); });
   }
   var last = evidenceLatestV1_(accepted.length ? accepted : legacy, ev, 'SHIFT DATE');
-  var days = {}, ftos = {};
+  var days = Object.create(null), ftos = Object.create(null);   // no prototype (P11): an FTO named '__proto__' is one more FTO
   successful.forEach(function (r) {
     var k = evidenceDayKeyV1_(evidenceCellV1_(r, ev, 'SHIFT DATE'));
     if (k) days[k] = true;
@@ -8763,11 +8998,17 @@ function registryPersonIdForEmailV1_(email) {
 }
 
 /** A 90 PERSON REGISTRY ACTIVE cell, read as the tracker's
- *  loadRegistryV20_1_ reads it: 'N' or 'No' is inactive, anything else
- *  (a blank cell included) is active. */
+ *  loadRegistryV20_1_ reads it: 'N' or 'No' (any case, exactly) is inactive,
+ *  anything else (a blank cell included) is active. Fail closed (review S1):
+ *  the row is inactive when EITHER reading is exactly N / No. Reading one is
+ *  the 54f36cc reading (the reason normaliser's set removed, U+00A0 read as a
+ *  space, trimmed); reading two is the ACTIVE cell rule (activeCellTextV1_:
+ *  NFKC, then every \p{Cf} and \p{Mn} character and the reason normaliser's
+ *  set removed, then trimmed), so 'N' + U+2063 or a fullwidth 'N' is 'N'. */
 function registryRowActiveV1_(v) {
-  return !/^(n|no)$/i.test(String(v == null ? '' : v).replace(PORTAL_REASON_INVISIBLE_V1, '')
-    .replace(/\u00A0/g, ' ').trim());
+  var raw = String(v == null ? '' : v);
+  return !/^(n|no)$/i.test(raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\u00A0/g, ' ').trim()) &&
+    !/^(n|no)$/i.test(activeCellTextV1_(v));
 }
 
 /**
@@ -9170,11 +9411,12 @@ function refreshValidationQueueUnlockedV1_() {
   });
 
   // Exact readiness only — /READY FOR VALIDATION/ would also match NOT READY.
-  var QUALIFY = {
+  // No prototype (P11): a READINESS such as 'constructor' qualifies nothing.
+  var QUALIFY = Object.assign(Object.create(null), {
     'READY FOR VALIDATION': true,
     'SIGNED OFF - REVIEW REQUIRED': true,
     'LEGACY SIGN-OFF REVIEW REQUIRED': true
-  };
+  });
   var added = 0;
   matrix.rows.forEach(function (r) {
     var readiness = String(r[matrix.col['READINESS']] || '').trim();
@@ -10626,7 +10868,7 @@ function unprocessedResponses() {
  */
 function waitingFormResponsesV1_() {
   var tabs = formResponseTabsV1_();
-  var knownDate = {}, knownId = {};
+  var knownDate = Object.create(null), knownId = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
   if (ev.ok) {
     ev.rows.forEach(function (r) {
@@ -11005,11 +11247,11 @@ function nameShapeScoreV1_(name, address) {
  *  Read only. It suggests; it does not write to the roster. */
 function suggestFtoEmails() {
   requireOwnerRunV1_('suggestFtoEmails');
-  var pairs = {};                       // normalised name -> { name, emails{} }
+  var pairs = Object.create(null);      // normalised name -> { name, emails{} }; no prototype (P11)
   function note(name, email) {
     var n = normNameV1_(name), e = String(email || '').trim().toLowerCase();
     if (!n || e.indexOf('@') < 1) return;
-    if (!pairs[n]) pairs[n] = { name: String(name).trim(), emails: {} };
+    if (!pairs[n]) pairs[n] = { name: String(name).trim(), emails: Object.create(null) };
     pairs[n].emails[e] = (pairs[n].emails[e] || 0) + 1;
   }
 
@@ -11277,7 +11519,7 @@ function rosterEmailPlanV1_() {
   }
 
   // two lines naming the same person is a question, not a merge
-  var seenName = {};
+  var seenName = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   lines.forEach(function (l) {
     var k = normNameV1_(l.name);
     (seenName[k] = seenName[k] || []).push(l);
@@ -12898,13 +13140,14 @@ function UNDO_SOMEBODY_JOINING() { requireOwnerRunV1_('UNDO_SOMEBODY_JOINING'); 
 var PORTAL_ADD_TRAINEE_PROPERTY = 'PORTAL_ADD_TRAINEE';
 var PORTAL_ADD_TRAINEE_LOG = 'PORTAL TRAINEE ADDITIONS';
 
-var ADD_TRAINEE_LEVELS_V1 = {
+// No prototype (P11): a typed level such as 'constructor' is no level.
+var ADD_TRAINEE_LEVELS_V1 = Object.assign(Object.create(null), {
   emt: 'EMT',
   aemt: 'Advanced EMT',
   'advanced emt': 'Advanced EMT',
   paramedic: 'Paramedic',
   pmd: 'Paramedic'
-};
+});
 
 /** Normalize a typed level to the spelling the master and forms expect. */
 function canonicalTraineeLevelV1_(raw) {
@@ -13022,7 +13265,7 @@ function addTraineePlanV1_(explicit) {
   plan.headers = t.col;
 
   var onMaster = traineesV1_();
-  var officers = {};
+  var officers = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   try {
     rosterActivePeopleV1_().forEach(function (p) {
       officers[p.norm] = p.name;
@@ -13453,7 +13696,10 @@ var PORTAL_PAGE_HTML = [
   "  body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100",
   "%);\n",
   "    background-attachment:fixed;padding:28px 24px 48px;}\n",
-  "  .app{max-width:920px;border-radius:2px;overflow:hidden;min-height:calc(100vh - 76px);\n",
+  "  /* PR4: clip, not a scroll container, so the sticky .bar sticks to the screen;\n",
+  "     hidden first, for a browser without clip. */\n",
+  "  .app{max-width:920px;border-radius:2px;overflow:hidden;overflow:clip;min-height:calc(100",
+  "vh - 76px);\n",
   "    box-shadow:0 0 0 1px rgba(196,160,53,.35), 0 28px 60px -30px rgba(0,0,0,.85);}\n",
   "  .bar{padding:16px 28px;}\n",
   "  .bar img{width:56px;height:61px;}\n",
@@ -13651,6 +13897,11 @@ var PORTAL_PAGE_HTML = [
   ":.7rem;white-space:nowrap;}\n",
   "  .tabs button .ct{margin-left:3px;min-width:0;}\n",
   "}\n",
+  "/* U3 (v5, P3-O5): on a phone or a tablet (up to 1024 px wide, or any touch\n",
+  "   screen) every tab is at least a 44 px target. The desktop strip is as it was. */\n",
+  "@media (max-width:1024px),(pointer:coarse){\n",
+  "  .tabs button{min-height:44px;}\n",
+  "}\n",
   ".pane{animation:paneIn .22s ease;}\n",
   "@keyframes paneIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}",
   "\n",
@@ -13670,7 +13921,9 @@ var PORTAL_PAGE_HTML = [
   ".back{background:none;border:none;color:var(--ink-3);font-family:\"Oswald\",sans-serif;\n",
   "  font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;cursor:poi",
   "nter;\n",
-  "  padding:8px 0;margin:4px 0 6px;}\n",
+  "  padding:8px 0;margin:4px 0 6px;\n",
+  "  /* U3 (v5): a 44 px target whatever font loads (31 px on the fallback font). */\n",
+  "  min-height:44px;}\n",
   ".back:hover{color:var(--ink);}\n",
   "\n",
   "/* --- the next-step rail --- */\n",
@@ -14374,7 +14627,9 @@ var PORTAL_PAGE_HTML = [
   "      var cls = m.urgency==='due'?'due':(m.urgency==='ok'?'ok':'');\n",
   "      h += '<div class=\"move '+cls+'\"><div class=\"bd\"><div class=\"h\">'+esc(m.title)+'</div",
   ">'+\n",
-  "           '<div class=\"m\">'+esc(m.blurb||'')+'</div></div>';\n",
+  "           '<div class=\"m\">'+esc(m.blurb||'')+'</div>'+\n",
+  "           (m.action==='ack' && !canWrite() ? '<div class=\"m\">'+esc(readOnlyWhy_('acknowle",
+  "dge it here'))+'</div>' : '')+'</div>';\n",
   "      if (m.action==='ack' && canWrite() && m.row){\n",
   "        ackOffered[String(m.row)] = true;\n",
   "        h += '<button class=\"go-btn\" onclick=\"ack('+Number(m.row)+',this)\">Got it</button>",
@@ -14629,8 +14884,10 @@ var PORTAL_PAGE_HTML = [
   "         '<span class=\"m\">'+esc(lead.phase||'')+\n",
   "         (lead.daysSinceEval<0?' · never evaluated':' · '+lead.daysSinceEval+'d since last",
   " eval')+\n",
-  "         '</span><span class=\"m\">Opens eval and skills with both names filled.</span></spa",
-  "n>'+\n",
+  "         '</span><span class=\"m\">'+(d.formLinks === true ? 'Opens eval and skills with bot",
+  "h names filled.'\n",
+  "                                                       : 'Opens their sheet.')+'</span></s",
+  "pan>'+\n",
   "         '<span class=\"go\">&rsaquo;</span></button>';\n",
   "    list = list.slice(1);\n",
   "    if (list.length) h += sec('Also on your line', list.length);\n",
@@ -14909,7 +15166,8 @@ var PORTAL_PAGE_HTML = [
   "/* Decide first. Tabs hold the rest so the phone is not one long scroll. */\n",
   "function paintDivision(d){\n",
   "  var q = d.queue || [];\n",
-  "  var missingBy = {};\n",
+  "  var missingBy = Object.create(null);   // no prototype (P11): a trainee named 'toString'",
+  " is an ordinary key\n",
   "  (d.incomplete||[]).forEach(function(t){ missingBy[t.name] = t.missing; });\n",
   "\n",
   "  var flagged = [], seen = [], quiet = [];\n",
@@ -14961,7 +15219,7 @@ var PORTAL_PAGE_HTML = [
   "  h += warningsHtml_(d.warnings);\n",
   "\n",
   "  h += '<div class=\"tabs\" role=\"tablist\">'+\n",
-  "    tabBtn('waiting','Decide', q.length)+\n",
+  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+\n",
   "    tabBtn('moves','Moves', flagged.length + seen.length)+\n",
   "    tabBtn('people','People', (d.people||[]).length)+\n",
   "    tabBtn('inbox','Inbox', inboxN)+\n",
@@ -15029,8 +15287,9 @@ var PORTAL_PAGE_HTML = [
   "function paintDivWaiting_(d, q, ready, showReady){\n",
   "  var h = '';\n",
   "  if (!q.length){\n",
-  "    h += '<div class=\"note n-ok\"><b>Nothing waiting</b>When a skill needs your call, it sh",
-  "ows here first.</div>';\n",
+  "    h += '<div class=\"note n-ok\"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Noth",
+  "ing waiting')+\n",
+  "         '</b>When a skill needs your call, it shows here first.</div>';\n",
   "  } else {\n",
   "    var lead = q[0];\n",
   "    h += decisionLeadHtml(lead);\n",
@@ -15041,6 +15300,7 @@ var PORTAL_PAGE_HTML = [
   "    if (d.queueCount > q.length)\n",
   "      h += '<p class=\"sub\">Showing the oldest '+q.length+' of '+d.queueCount+'.</p>';\n",
   "  }\n",
+  "  h += divDecisionsHtml_(d);\n",
   "  if (showReady){\n",
   "    var now = [], held = [];\n",
   "    ready.forEach(function(r){ (keysMissing(releaseDual_(d, r)).length ? held : now).push(",
@@ -15062,6 +15322,45 @@ var PORTAL_PAGE_HTML = [
   "    }\n",
   "  }\n",
   "  return h;\n",
+  "}\n",
+  "/* PR3 (check 7): the open 12 DECISION QUEUE items on the Decide tab, on the\n",
+  "   Medical Director's card (mdDecisionCard). The count is the tracker's open\n",
+  "   decisions (HOME); an item routed to the Medical Director is listed, read\n",
+  "   only, never hidden. Nothing is painted when nothing is open. */\n",
+  "function divDecisionsHtml_(d){\n",
+  "  if (!Array.isArray(d.decisions)) return '';\n",
+  "  var list = d.decisions;\n",
+  "  var total = (d.decisionsTotal === undefined) ? list.length : d.decisionsTotal;\n",
+  "  if (d.decisionsRead === false)\n",
+  "    return sec('Decisions due')+'<div class=\"note n-warn\"><b>Not listed here</b>12 DECISIO",
+  "N QUEUE could not be read '+\n",
+  "           '(see above), so it is not known whether a decision is due.</div>';\n",
+  "  if (!total) return '';\n",
+  "  var md = list.length - divOwnDecisions_(d), unnamed = d.decisionsUnnamed || 0;\n",
+  "  var h = sec('Decisions due', total)+\n",
+  "    '<p class=\"sub\" style=\"margin-bottom:9px\">Open on 12 DECISION QUEUE, each with its 72-",
+  "hour clock: '+\n",
+  "    (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director",
+  " (read only here)' : '')+\n",
+  "    '. A decision is recorded on the Training Decision Record form, not on this page; the ",
+  "item closes when '+\n",
+  "    'the tracker processes it.</p>';\n",
+  "  list.forEach(function(x){ h += mdDecisionCard(x || {}, true); });\n",
+  "  if (total - unnamed > list.length) h += '<p class=\"sub\">Showing '+list.length+' of '+(to",
+  "tal - unnamed)+'.</p>';\n",
+  "  if (unnamed)\n",
+  "    h += '<p class=\"sub\">'+unnamed+(unnamed === 1 ? ' open row on 12 DECISION QUEUE names ",
+  "no trainee, so it is'\n",
+  "                                                : ' open rows on 12 DECISION QUEUE name no",
+  " trainee, so they are')+\n",
+  "         ' counted here but cannot be listed. Open the tab to see '+(unnamed === 1 ? 'it' ",
+  ": 'them')+'.</p>';\n",
+  "  return h;\n",
+  "}\n",
+  "/* The Division's own open decisions: the ones not waiting on the Medical Director. */\n",
+  "function divOwnDecisions_(d){\n",
+  "  return (d.decisions || []).filter(function(x){ return x && x.waitingOn !== 'MEDICAL_DIRE",
+  "CTOR'; }).length;\n",
   "}\n",
   "/* The two-key status for one releaseReady entry: the entry's own, else the\n",
   "   person's clearance. */\n",
@@ -15099,8 +15398,10 @@ var PORTAL_PAGE_HTML = [
   "  }\n",
   "  if (flagged.length){\n",
   "    h += sec('Next moves', flagged.length);\n",
-  "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">Open each one — assign an FTO, fix the ",
-  "record, or hold it with your words.</p>';\n",
+  "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+(canWrite()\n",
+  "      ? 'Open each one — assign an FTO, fix the record, or hold it with your words.'\n",
+  "      : 'Open each one to read it. '+esc(readOnlyWhy_('assign an FTO or hold a move here')",
+  "))+'</p>';\n",
   "    flagged.forEach(function(p){ h += personCard(p.t, p.i, missingBy[p.t.name]); });\n",
   "  }\n",
   "  if (seen.length){\n",
@@ -15112,6 +15413,11 @@ var PORTAL_PAGE_HTML = [
   "\n",
   "function paintDivPeople_(d, quiet){\n",
   "  var h = sec('Anyone in training', (d.people||[]).length);\n",
+  "  // U4 (v5): no \"Pick a name\" over an empty list.\n",
+  "  if (!(d.people||[]).length){\n",
+  "    return h + '<div class=\"note n-info\"><b>Nobody in training</b>No active trainee is on ",
+  "the master.</div>';\n",
+  "  }\n",
   "  h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+quiet.length+' of '+(d.people||[]).leng",
   "th+\n",
   "       ' have nothing outstanding. Pick a name to open their record.</p>';\n",
@@ -15156,7 +15462,10 @@ var PORTAL_PAGE_HTML = [
   "    h += sec('Skills log & forms waiting', fw.waiting);\n",
   "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+\n",
   "         (fw.skillsWaiting ? fw.skillsWaiting+' look like skills logs · ' : '')+\n",
-  "         'Open → clear from this desk (with a reason) or leave for tracker ingest.</p>';\n",
+  "         (canWrite()\n",
+  "           ? 'Open → clear from this desk (with a reason) or leave for tracker ingest.'\n",
+  "           : 'Open one to read it. '+readOnlyWhy_('clear it from this desk')+' The tracker",
+  " ingests it.')+'</p>';\n",
   "    h += picker('pick-formwait', fw.waiting+' waiting\\u2026', (fw.list||[]).map(function(x",
   ",i){\n",
   "      return { value: String(i),\n",
@@ -15395,7 +15704,9 @@ var PORTAL_PAGE_HTML = [
   "  if (subs.length){\n",
   "    h += '<p class=\"sub\" style=\"margin-bottom:9px\">'+subs.length+' same-day '+\n",
   "         (subs.length===1?'submission pair':'submission pairs')+\n",
-  "         ' to settle — both stay on file; open a pair and say how it stands.</p>';\n",
+  "         ' to settle — both stay on file; '+(canWrite()\n",
+  "           ? 'open a pair and say how it stands.'\n",
+  "           : 'open a pair to read it. '+readOnlyWhy_('settle it here'))+'</p>';\n",
   "    h += picker('pick-sameday', subs.length+' to settle\\u2026', subs.map(function(x,i){\n",
   "      return { value: String(i),\n",
   "               label: x.trainee + ' \\u2014 ' + x.source + (x.group ? ' \\u00b7 ' + x.group ",
@@ -16044,6 +16355,7 @@ var PORTAL_PAGE_HTML = [
   "  var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();\n",
   "  if (!reasonOwnOk_(why)) { alert('Type why you are accepting this, in your own words.'); ",
   "return; }\n",
+  "  // A marked reason is sent as typed; the server decides (review I6R1-a).\n",
   "  if (c.acceptOverride) why = withOverride_(why);\n",
   "  var w = beginWrite_();\n",
   "  var b = el('acceptGo');\n",
@@ -16471,6 +16783,10 @@ var PORTAL_PAGE_HTML = [
   "  // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).\n",
   "  // Either way the server is told which (expect.gate, review F1).\n",
   "  var gate = gateReady_(S.ctx) ? 'ready' : 'override';\n",
+  "  // A reason that carries the bracketed marker is sent as typed: the server\n",
+  "  // decides (review I6R1-a) and its answer is shown - its I6 refusal while\n",
+  "  // the skill is still READY, the rule V refusal (the desk read again) once\n",
+  "  // it is not. The page cannot know which, so it says neither itself.\n",
   "  if (gate === 'override') why = withOverride_(why);\n",
   "  var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';\n",
   "  if (el('ret')) el('ret').disabled = true;\n",
@@ -16539,8 +16855,8 @@ var PORTAL_PAGE_HTML = [
   "    else h += '<div class=\"note n-info\"><b>Nobody listed on this shift</b>No active traine",
   "e with a recorded shift is on this one.</div>';\n",
   "  } else {\n",
-  "    h += '<p class=\"sub\">Swipe the strip. Red wants a look tonight. Tap a name for the nex",
-  "t move.</p>';\n",
+  "    h += '<p class=\"sub\">Swipe the strip. Red wants a look tonight. Each name carries its ",
+  "next move.</p>';\n",
   "    h += '<div class=\"strip\">';\n",
   "    d.trainees.forEach(function(t){\n",
   "      h += '<div class=\"tile '+(t.urgency||'')+'\">'+\n",
@@ -16663,28 +16979,38 @@ var PORTAL_PAGE_HTML = [
   "  paint(h);\n",
   "}\n",
   "\n",
-  "/* A decision-queue item routed to the Medical Director, as a card. */\n",
-  "function mdDecisionCard(x){\n",
-  "  var over = !!x.overdue;\n",
+  "/* A decision-queue item as a card: on the Medical Director's list, and\n",
+  "   (desk, PR3) on the Division's \"Decisions due\", where an item routed to\n",
+  "   the Medical Director is shown read only. The deadline is the server's\n",
+  "   (due / overdue / breached); an older server sends only overdue. */\n",
+  "function mdDecisionCard(x, desk){\n",
   "  var hrs = (x.hoursLeft === null || x.hoursLeft === undefined || x.hoursLeft === '') ? nu",
   "ll : Number(x.hoursLeft);\n",
   "  if (hrs !== null && isNaN(hrs)) hrs = null;\n",
+  "  var dl = x.deadline || (x.overdue ? 'overdue' : (hrs !== null ? 'due' : 'none'));\n",
+  "  var over = dl === 'overdue' || dl === 'breached';\n",
   "  var soon = !over && hrs !== null && hrs <= 24;\n",
+  "  var theirs = !!desk && x.waitingOn === 'MEDICAL_DIRECTOR';\n",
   "  var clock = over\n",
-  "    ? '<span class=\"chip c-stop\">Overdue'+(hrs !== null ? ' &middot; '+Math.abs(hrs)+' h p",
-  "ast due' : '')+'</span>'\n",
-  "    : (hrs !== null ? '<span class=\"chip '+(soon ? 'c-warn' : 'c-mute')+'\">'+hrs+' h left<",
-  "/span>'\n",
-  "                    : '<span class=\"chip c-mute\">No due date</span>');\n",
+  "    ? '<span class=\"chip c-stop\">'+(dl === 'breached' ? 'Breached' : 'Overdue')+\n",
+  "      (hrs !== null ? ' &middot; '+Math.abs(hrs)+' h past due' : '')+'</span>'\n",
+  "    : (dl === 'due' && hrs !== null ? '<span class=\"chip '+(soon ? 'c-warn' : 'c-mute')+'\"",
+  ">Due &middot; '+hrs+' h left</span>'\n",
+  "                                    : '<span class=\"chip c-mute\">No due date</span>');\n",
   "  // Red only when the window has passed, amber inside its last day.\n",
   "  var h = '<div class=\"card\"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+\n",
   "    '<div class=\"hd\"><span class=\"h\">'+esc(x.trainee)+'</span>'+clock+'</div>'+\n",
+  "    (theirs ? '<div class=\"m\"><span class=\"chip c-mute\">Waiting on the Medical Director</s",
+  "pan></div>' : '')+\n",
   "    '<div class=\"m\" style=\"color:var(--ink);font-weight:600;margin-top:5px\">'+esc(x.item)+",
   "'</div>'+\n",
   "    '<div class=\"m\">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no ",
   "date')+'</div>';\n",
   "  if (over) h += '<div class=\"flag\" style=\"--accent:var(--stop)\">OVERDUE: the 72-hour wind",
-  "ow has passed.</div>';\n",
+  "ow has passed.'+\n",
+  "    (dl === 'breached' ? ' It was due before today, so the tracker\\u2019s daily check repo",
+  "rts it as a missed window.' : '')+\n",
+  "    '</div>';\n",
   "  h += '<div style=\"margin-top:10px\">'+kv('Status', esc(x.status || 'OPEN'))+\n",
   "       kv('Owner on the queue', esc(x.owner || 'not set'))+'</div>';\n",
   "\n",
@@ -16700,17 +17026,22 @@ var PORTAL_PAGE_HTML = [
   "           (e.summary ? '<div class=\"v\">'+esc(e.summary)+'</div>' : '')+'</div>';\n",
   "    });\n",
   "  }\n",
-  "  if (x.decisionFormUrl){\n",
+  "  if (theirs){\n",
+  "    h += '<div class=\"m\" style=\"margin-top:12px\">Read only here: the Medical Director reco",
+  "rds this decision on the '+\n",
+  "         'Training Decision Record form. It closes when the tracker processes it.</div>';\n",
+  "  } else if (x.decisionFormUrl){\n",
   "    h += '<a class=\"btn\" href=\"'+esc(x.decisionFormUrl)+'\" target=\"_blank\" rel=\"noopener\">",
-  "Record your decision</a>'+\n",
+  "'+\n",
+  "         (desk ? 'Record the decision' : 'Record your decision')+'</a>'+\n",
   "         '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form in",
   " a new tab.</div>';\n",
   "  } else {\n",
   "    h += '<div class=\"m\" style=\"margin-top:12px\">No button here: form links are switched o",
   "ff in this mode, so this '+\n",
   "         'page cannot open the Training Decision Record for you. Use the form link you alr",
-  "eady have, or ask the '+\n",
-  "         'Training Division for it.</div>';\n",
+  "eady have'+\n",
+  "         (desk ? '.' : ', or ask the Training Division for it.')+'</div>';\n",
   "  }\n",
   "  return h + '</div>';\n",
   "}\n",
@@ -16860,18 +17191,25 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero(p.kind === 'skills' ? 'Skills log response' : 'Form response',\n",
   "    p.trainee || 'Unnamed trainee',\n",
   "    (p.when || p.stamp || 'no date')+(p.by ? ' · '+esc(p.by) : ''))+back;\n",
+  "  // U4-a: read only, nothing here can be cleared and Sync is not offered\n",
+  "  // (it is on the Menu tab, for a portal that writes).\n",
+  "  var roWhy = canWrite() ? '' : esc(readOnlyWhy_('clear it from this desk'));\n",
   "  if (p.inLog){\n",
   "    h += '<div class=\"note n-ok\"><b>Matched in the evidence log</b>This response id is alr",
-  "eady on file. You can still clear it from the desk.</div>';\n",
+  "eady on file. '+\n",
+  "         (roWhy || 'You can still clear it from the desk.')+'</div>';\n",
   "  } else if (p.dayHint){\n",
   "    h += '<div class=\"note n-warn\"><b>Same day has evidence</b>Something for this trainee ",
-  "is on the log that day, but this response id is not linked. Clear from the desk, or Sync m",
-  "atrix from evidence on Home if skills are stuck.</div>';\n",
+  "is on the log that day, but this response id is not linked. '+\n",
+  "         (roWhy || 'Clear from the desk, or Sync matrix from evidence on the Menu tab if s",
+  "kills are stuck.')+'</div>';\n",
   "  } else {\n",
   "    h += '<div class=\"note n-warn\"><b>Waiting on ingest</b>Still only on the form-response",
   " tab. '+\n",
-  "         'Clear it here, or run <b>catchUpUnprocessed</b> in the tracker if ingest never f",
-  "ired.</div>';\n",
+  "         (roWhy ? roWhy+' In the tracker, run <b>catchUpUnprocessed</b> if ingest never fi",
+  "red.'\n",
+  "                : 'Clear it here, or run <b>catchUpUnprocessed</b> in the tracker if inges",
+  "t never fired.')+'</div>';\n",
   "  }\n",
   "  h += '<div class=\"panel\"><div class=\"lab\">Tab</div><div style=\"font-size:.93rem\">'+esc(p",
   ".tab)+\n",
@@ -17428,7 +17766,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '4fb98e47';
+var PORTAL_BUILD = '4eac591c';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

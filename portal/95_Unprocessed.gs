@@ -132,7 +132,7 @@ function unprocessedResponses() {
  */
 function waitingFormResponsesV1_() {
   var tabs = formResponseTabsV1_();
-  var knownDate = {}, knownId = {};
+  var knownDate = Object.create(null), knownId = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
   if (ev.ok) {
     ev.rows.forEach(function (r) {
@@ -511,11 +511,11 @@ function nameShapeScoreV1_(name, address) {
  *  Read only. It suggests; it does not write to the roster. */
 function suggestFtoEmails() {
   requireOwnerRunV1_('suggestFtoEmails');
-  var pairs = {};                       // normalised name -> { name, emails{} }
+  var pairs = Object.create(null);      // normalised name -> { name, emails{} }; no prototype (P11)
   function note(name, email) {
     var n = normNameV1_(name), e = String(email || '').trim().toLowerCase();
     if (!n || e.indexOf('@') < 1) return;
-    if (!pairs[n]) pairs[n] = { name: String(name).trim(), emails: {} };
+    if (!pairs[n]) pairs[n] = { name: String(name).trim(), emails: Object.create(null) };
     pairs[n].emails[e] = (pairs[n].emails[e] || 0) + 1;
   }
 

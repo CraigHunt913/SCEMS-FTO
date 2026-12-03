@@ -127,7 +127,7 @@ function START() {
       // holds nothing for the people left, say so and name them.
       var haveHint = false;
       try {
-        var sub = {};
+        var sub = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
         formResponseTabsV1_().forEach(function (ft) {
           var fi = responseColV1_(ft, [/^(fto|your name)/i]);
           if (fi < 0) return;
@@ -164,12 +164,12 @@ function START() {
   // that drifted, or somebody's name changed in one place and not the others.
   try {
     var roster2 = rosterPeopleV1_(true);
-    var onRosterAt = {}, retiredAt = {};
+    var onRosterAt = Object.create(null), retiredAt = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
     roster2.forEach(function (p) {
       onRosterAt[p.norm] = p.name;
       if (!p.active) retiredAt[p.norm] = p.name;
     });
-    var assigned = {}, asWritten = {}, orphanFto = [], leftBehind = [];
+    var assigned = Object.create(null), asWritten = Object.create(null), orphanFto = [], leftBehind = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
     traineesV1_().forEach(function (t) {
       if (t.closed || !normNameV1_(t.fto)) return;
       var k = normNameV1_(t.fto);

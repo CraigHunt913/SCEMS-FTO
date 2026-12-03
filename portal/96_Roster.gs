@@ -97,7 +97,7 @@ function rosterEmailPlanV1_() {
   }
 
   // two lines naming the same person is a question, not a merge
-  var seenName = {};
+  var seenName = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   lines.forEach(function (l) {
     var k = normNameV1_(l.name);
     (seenName[k] = seenName[k] || []).push(l);
