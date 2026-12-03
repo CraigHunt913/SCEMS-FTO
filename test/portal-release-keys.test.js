@@ -191,6 +191,13 @@ V.vectors.forEach(v => {
     .map(t => ({ t: t, label: v.masterRows ? ' [master row ' + t.row + ']' : '' }));
   const found = findTraineeOnMasterV1_(v.trainee);
   if (v.masterRows && found) ways.push({ t: found, label: ' [findTraineeOnMasterV1_]' });
+  // Integration (round 8b, portal-views H1): a name that cleans to '' is no name, so such a master row is not a
+  // trainee anywhere in the portal: there must be no way in at all, and the rule is checked on the bare record.
+  if (!want) {
+    ok(!ways.length && found === null, v.id + ': a name that cleans to \'\' is listed nowhere and the release path finds nobody');
+    ways.push({ t: { name: v.trainee, norm: '', level: v.level, phase: v.phase, row: 0, phaseStart: local(v.phaseStart) },
+      label: ' [bare record]' });
+  }
   if (!ways.length) { ok(false, v.id + ' ' + v.title + ': the trainee is on the master'); return; }
   ways.forEach(w => {
     const t = w.t;
@@ -974,7 +981,10 @@ BLANKS.forEach(b => {
      d.required && !d.division && !d.medical && !d.complete && d.keyRow === 0 && /trainee name is blank/.test(d.why),
      'F8: the name ' + show(b) + ' matches no master row and no filing (blank TRAINEE cells included): two keys, nothing counts');
 });
-ok(!/raised/.test(dualReleaseWindowV1_(zw, '').text), 'F8: the window for \'\' matches no 12 DECISION QUEUE row (not even a blank-named one)');
+// Integration (round 8b, portal-views H1): the zero-width row is not listed as a trainee at all.
+ok(!zw, 'F8: a master row whose name is only a zero-width character is not listed as a trainee');
+const zwRec = zw || { name: '\u200B', norm: '', level: 'Paramedic', phase: 'Phase 4', row: 0, phaseStart: local('2026-10-01') };
+ok(!/raised/.test(dualReleaseWindowV1_(zwRec, '').text), 'F8: the window for \'\' matches no 12 DECISION QUEUE row (not even a blank-named one)');
 const g8 = masterGrid();
 BLANKS.forEach(b => {
   const m8 = threw(() => releaseTraineeV1(b, REASON));
