@@ -1309,4 +1309,122 @@ const ans32 = () => { const a = []; for (let i = 0; i < 12; i++) a.push('R', 'Sy
      'workMyQueueV20_1, the draft write cannot get the lock: Failed : 1, "Its draft decision was not written", and the row is untouched');
 }
 
+// ================================================================= //
+section('TR34 a sort of tab 20 cannot put a guided draft on another row, and the single writer records only the session\'s own draft');
+// ================================================================= //
+// Round 6 (RV3BTR5-DEC-1). The menu "Rebuild the skill matrix" (and seedTraineeSkills, organizeSkills, the runner steps)
+// sorted 20 SKILL VALIDATION QUEUE without the script lock. Landing between the draft lock's queue read and its four
+// cell writes (writeQueueDecisionV20_1_ read the queue again), such a sort put session A's draft on another request,
+// or on a RECORDED row; and the single writer, comparing only DECISION, could record another decider's draft under A.
+// X1, X1b and X1c are the reviewer's shapes (an unlocked rebuild run at the second queue read inside the draft lock).
+// After TR34 the draft lock reads the queue once, so that point no longer exists; the V shapes run the same unlocked
+// sort right after the locked lookup instead, which the row re-check must catch. Synthetic people only; session A is
+// the configured Training Division address, never printed. The other deciders are synthetic @example.invalid accounts.
+const UB34 = 'syn.bee@example.invalid';
+function reg34() {
+  prodTab(TAB.REGISTRY, [
+    { 'PERSON ID': 'P-SYN-A', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Ay', 'EMAIL': String(CONFIG.TCO_EMAIL), 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' },
+    { 'PERSON ID': 'P-SYN-B', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Bee', 'EMAIL': UB34, 'ROLE': 'Division Chief of Training', 'ACTIVE': 'Y' }]);
+}
+const RZ34 = [['Syn Amy', 'SYN-A', 'REQ-AMY'], ['Syn Zed', 'SYN-A', 'REQ-ZED'], ['Syn Bob', 'SYN-A', 'REQ-BOB']];
+const recordedZed34 = () => {
+  const z = find27('REQ-ZED'); z.r[c27('RECORD STATUS')] = 'RECORDED'; z.r[c27('DECISION')] = 'Approve sign-off';
+  z.r[c27('DECIDED BY')] = 'Syn Earlier Decider'; z.r[c27('DECISION DATE')] = daysAgo(20); z.r[c27('Reason for the decision')] = 'Synthetic: the earlier recorded reason';
+  S.SHEETS[TAB.SKILLS].g.forEach(r => { if (r && r[0] === 'Syn Zed') r[6] = 'SIGNED OFF'; });
+};
+const zedKept34 = () => { const z = find27('REQ-ZED'); return !!z && z.r[c27('RECORD STATUS')] === 'RECORDED' && z.r[c27('DECIDED BY')] === 'Syn Earlier Decider' &&
+  z.r[c27('Reason for the decision')] === 'Synthetic: the earlier recorded reason' && z.r[c27('DECISION')] === 'Approve sign-off'; };
+const r21of34 = () => dataRows(TAB.SKILL_SIGNOFF).map(r => [r[s27('REQUEST ID')], r[s27('TRAINEE')], r[s27('SKILL ID')], r[s27('DECISION')],
+  r[s27('Reason given')], r[s27('DECIDED BY PERSON ID')]].join('|'));
+// One guided session of A. o.inject(where) runs the "unlocked rebuild": where 'read2' = at the second queue read inside the
+// draft lock (the reviewer's point), 'lookup' = right after the locked lookup. o.before[label] runs once, just before the
+// lock of that label is asked for (the other writer gets it first).
+function session34(o) {
+  world27(o.rows); reg34(); o.prep && o.prep();
+  const unsort = sortOn27(), realRebuild = rebuildSkillMatrixV19_, realQT = queueTableV20_1_, realRow = queueRequestRowV20_8_, realW = withScriptLockV20_1_;
+  let reads = 0, fired = false;
+  rebuildSkillMatrixV19_ = () => finishRebuild27();
+  queueTableV20_1_ = function () {
+    if (o.where === 'read2' && !fired && LOCK_HELD_V20_1_.held && LOCK_HELD_V20_1_.label === 'queueDecisionDraft' && ++reads === 2) { fired = true; o.inject(); }
+    return realQT();
+  };
+  queueRequestRowV20_8_ = function (t, expect) {
+    const hit = realRow(t, expect);
+    if (o.where === 'lookup' && !fired && LOCK_HELD_V20_1_.held && LOCK_HELD_V20_1_.label === 'queueDecisionDraft') { fired = true; o.inject(); }
+    return hit;
+  };
+  const before = Object.assign({}, o.before || {});
+  withScriptLockV20_1_ = function (label, ms, fn) { const b = before[label]; if (b) { delete before[label]; b(); } return realW(label, ms, fn); };
+  let u;
+  try { u = fakeUi(o.answers); workMyQueueV20_1(); }
+  finally {
+    SpreadsheetApp.getUi = realGetUi; rebuildSkillMatrixV19_ = realRebuild; queueTableV20_1_ = realQT; queueRequestRowV20_8_ = realRow;
+    withScriptLockV20_1_ = realW; unsort(); asLeader();
+  }
+  return { sum: u.alerts[u.alerts.length - 1] || '', fired };
+}
+const unlockedRebuild34 = () => { S.SHEETS[TAB.SKILLS].g.push(AARON27.slice()); refreshSkillValidationQueueV19_(); ensureQueueRequestIdsV20_1_(); };
+const BOB34 = 'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob|P-SYN-A';
+const noDraftBut34 = id => dataRows(Q27).every(r => r[c27('REQUEST ID')] === id || r[c27('RECORD STATUS')] !== 'OPEN' || !String(r[c27('DECISION')] || '').trim());
+{ // X1
+  const w = session34({ rows: ROWS27, where: 'read2', inject: unlockedRebuild34, answers: BOB_A });
+  ok(untouched27({ find: find27 }, ['REQ-AMY']) && noDraftBut34('REQ-BOB'),
+     'X1 (reviewer): an unlocked rebuild at the second queue read inside the draft lock: REQ-AMY, which A skipped, gets no draft (before TR34 it got A\'s draft for Bob)');
+  ok(JSON.stringify(r21of34()) === JSON.stringify([BOB34]) && /Approved : 1\nReturned : 0\nSkipped : 1/.test(w.sum),
+     'X1: 21 holds A\'s decision on REQ-BOB, the request A answered (before TR34 nothing was recorded)');
+}
+{ // X1b
+  let bSays = '';
+  const w = session34({ rows: ROWS27, where: 'read2', inject: unlockedRebuild34, answers: ['S', 'A', 'Synthetic: A approval rationale for Bob'],
+    before: { recordDecision: () => {
+      S.ACTIVE = UB34; S.EFFECTIVE = UB34;
+      bSays = writeQueueDecisionIfOpenV20_8_({ requestId: 'REQ-BOB', trainee: 'Syn Bob', skillId: 'SYN-A', skill: 'Synthetic SYN-A' },
+        'Approve sign-off', UB34, new Date(), 'Synthetic: B approval rationale for Bob');
+      asLeader();
+    } } });
+  const r21 = r21of34();
+  ok(r21.length === 1 && r21[0] === 'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: A approval rationale for Bob|P-SYN-A' &&
+     !r21.some(r => /B approval rationale/.test(r)),
+     'X1b (reviewer): B answers Bob while A waits for the single writer: 21 holds only A\'s own draft under A (before TR34: B\'s rationale under A\'s identity)');
+  ok(bSays === QUEUE_DECIDED_ELSEWHERE_V20_8 && /Approved : 1/.test(w.sum),
+     'X1b: B\'s draft write finds A\'s draft on REQ-BOB and writes nothing');
+}
+{ // X1c
+  const w = session34({ rows: RZ34, prep: recordedZed34, where: 'read2', inject: () => refreshSkillValidationQueueV19_(),
+    answers: ['S', 'A', 'Synthetic: A approval rationale for Bob'] });
+  ok(zedKept34(), 'X1c (reviewer): queue unsorted, an unlocked sort inside the draft lock: the RECORDED row REQ-ZED keeps its DECIDED BY and reason (before TR34 A\'s draft overwrote them)');
+  ok(JSON.stringify(r21of34()) === JSON.stringify(['REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: A approval rationale for Bob|P-SYN-A']) && /Approved : 1/.test(w.sum),
+     'X1c: A\'s decision is recorded on REQ-BOB');
+}
+const MOVED34 = 'Syn Bob — Synthetic SYN-A SKIPPED: ' + QUEUE_REQUEST_MOVED_V20_8;
+{ // V1: the same unlocked rebuild, right after the locked lookup
+  const w = session34({ rows: ROWS27, where: 'lookup', inject: unlockedRebuild34, answers: BOB_A });
+  ok(w.fired && dataRows(Q27).some(r => r[1] === 'Syn Aaron'), 'V1: setup, the unlocked rebuild ran inside the draft lock, after the lookup, and Syn Aaron sorts first');
+  ok(dataRows(Q27).every(r => !String(r[c27('DECISION')] || '').trim()) && r21of34().length === 0 &&
+     w.sum.indexOf(MOVED34) >= 0 && /Approved : 0\nReturned : 0\nSkipped : 2/.test(w.sum),
+     'V1: the row read again before the writes no longer holds REQ-BOB: nothing is written anywhere, and Bob is skipped as moved (before TR34 REQ-AMY got A\'s draft)');
+}
+{ // V2: the same, on an unsorted queue with a RECORDED row
+  const w = session34({ rows: RZ34, prep: recordedZed34, where: 'lookup', inject: () => refreshSkillValidationQueueV19_(),
+    answers: ['S', 'A', 'Synthetic: A approval rationale for Bob'] });
+  ok(w.fired && zedKept34() && noDraftBut34('none') && r21of34().length === 0 && w.sum.indexOf(MOVED34) >= 0,
+     'V2: an unsorted queue sorted right after the lookup: the RECORDED row REQ-ZED is not touched, nothing is written, Bob is skipped as moved');
+}
+{ // (c): the draft on REQ-BOB is no longer A's when the single writer runs
+  const typedOver = (by, why) => () => { const b = find27('REQ-BOB'); if (by) b.r[c27('DECIDED BY')] = by; b.r[c27('Reason for the decision')] = why; };
+  const w1 = session34({ rows: ROWS27, answers: BOB_A, before: { recordDecision: typedOver(UB34, 'Synthetic: B approval rationale for Bob') } });
+  ok(r21of34().length === 0 && /Not recorded : 1/.test(w1.sum) &&
+     w1.sum.indexOf('Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: its DECIDED BY or reason on ' + Q27 + ' is no longer your draft.') >= 0 &&
+     S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && /^REQ-BOB \| Request REQ-BOB .*no longer your draft\.$/.test(l.detail)),
+     'another decider\'s draft (same DECISION) on REQ-BOB when A\'s single writer runs: nothing on 21, counted Not recorded, logged (before TR34 it was recorded under A)');
+  const w2 = session34({ rows: ROWS27, answers: BOB_A, before: { recordDecision: typedOver('', 'Synthetic: a reason typed over by hand') } });
+  ok(r21of34().length === 0 && w2.sum.indexOf('NOT recorded: its DECIDED BY or reason on ' + Q27 + ' is no longer your draft.') >= 0,
+     'only the reason typed over between the two locks: nothing on 21');
+  // Control: a reason that starts with "-" is stored behind an apostrophe (sanitizeCellV20_1_), which Sheets does not keep.
+  const w3 = session34({ rows: ROWS27, answers: ['S', 'A', '-Synthetic: a dash-led reason for Bob'], before: { recordDecision: () => {
+    const b = find27('REQ-BOB'); b.r[c27('Reason for the decision')] = String(b.r[c27('Reason for the decision')]).replace(/^'/, ''); } } });
+  ok(r21of34().length === 1 && /^REQ-BOB\|Syn Bob\|SYN-A\|Approve sign-off\|/.test(r21of34()[0]) && /Approved : 1/.test(w3.sum),
+     'control: A\'s own draft with a "-" reason, read back as Sheets keeps it (no apostrophe), is recorded');
+}
+
 F.done();

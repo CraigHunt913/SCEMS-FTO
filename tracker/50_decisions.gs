@@ -307,6 +307,19 @@ function ensureQueueRequestIdsV20_1_() {
   return added;
 }
 
+/** v20.8 (round 6 TR34). ensureQueueRequestIdsV20_1_ under the script lock,
+ *  for callers that do not hold it: it writes to the rows of the queue it
+ *  reads, so no re-sort may run in between. The lock is taken only when a row
+ *  with a trainee has no REQUEST ID; otherwise nothing is written. */
+function ensureQueueRequestIdsLockedV20_8_() {
+  var t = queueTableV20_1_();
+  if (!t.ok || t.col['REQUEST ID'] === undefined) return 0;
+  var blank = t.rows.some(function (r) {
+    return String(r[t.col['TRAINEE']] || '').trim() && !String(r[t.col['REQUEST ID']] || '').trim();
+  });
+  return blank ? withScriptLockV20_1_('queueRequestIds', 30000, ensureQueueRequestIdsV20_1_) : 0;
+}
+
 /** Re-resolves a queue row from its REQUEST ID. Row numbers are NOT stable
  *  across a call to recordDecisionForRowV20_1_: that rebuilds the matrix,
  *  which calls refreshSkillValidationQueueV19_, which re-sorts the queue by
@@ -328,9 +341,11 @@ function queueRowByRequestIdV20_1_(requestId) {
  *  header name rather than by fixed column number, so a column insert refuses
  *  instead of silently writing into the wrong cells. Rationale is sanitized:
  *  it is free text that recordDecisionForRowV20_1_ later reads back into the
- *  permanent sign-off record. */
-function writeQueueDecisionV20_1_(row, decision, decider, decisionDate, rationale) {
-  var t = queueTableV20_1_();
+ *  permanent sign-off record. v20.8 (round 6 TR34): `table` is optional, the
+ *  queue table the caller has just read under the script lock; without it the
+ *  queue is read here, as before. */
+function writeQueueDecisionV20_1_(row, decision, decider, decisionDate, rationale, table) {
+  var t = table || queueTableV20_1_();
   if (!t.ok) throw new Error('Queue not found; nothing written to row ' + row + '.');
   var need = ['DECISION', 'DECIDED BY', 'DECISION DATE', 'RATIONALE'];
   var idx = need.map(function (h) { return t.col[h]; });
@@ -378,29 +393,39 @@ function queueRequestRowV20_8_(t, expect) {
   return { row: t.firstDataRow + hits[0], r: r };
 }
 
-/** v20.8 (round 4 TR24, round 5 TR27). The guided queue loops
+/** v20.8 (round 4 TR24, round 5 TR27, round 6 TR34). The guided queue loops
  *  (workMyQueueV20_1, approveTraineeOnViewV20_1) write a decision only to the
  *  request the decider answered, and only while it still waits for one. Under
- *  the script lock, so no other writer (the single writer
- *  recordDecisionForRowV20_1_, a matrix rebuild) can change or re-sort the
- *  queue in between, it reads the queue, finds the request's row by REQUEST ID
- *  (queueRequestRowV20_8_), and writes the four decision cells
- *  (writeQueueDecisionV20_1_) there only when RECORD STATUS is OPEN and
- *  DECISION is blank. Returns '' when it wrote them; else the reason, and then
- *  nothing was written: QUEUE_REQUEST_MOVED_V20_8 when the request is not
- *  found, or no longer names the same trainee and skill;
- *  QUEUE_DECIDED_ELSEWHERE_V20_8 when it is no longer OPEN or already has a
- *  decision. */
+ *  the script lock it reads the queue once, finds the request's row by REQUEST
+ *  ID (queueRequestRowV20_8_), and writes the four decision cells there
+ *  (writeQueueDecisionV20_1_, from that same read) only when RECORD STATUS is
+ *  OPEN and DECISION is blank. Every writer that sorts or rewrites the queue's
+ *  rows holds this lock too (round 6 TR34: the matrix rebuild from the menu,
+ *  the editor and the runners included), so none can run in between. As a
+ *  last check, the row is read again just before the cells are written: if it
+ *  no longer holds this REQUEST ID, trainee and skill, or is no longer OPEN
+ *  with a blank DECISION, nothing is written. Returns '' when it wrote them;
+ *  else the reason, and then nothing was written: QUEUE_REQUEST_MOVED_V20_8
+ *  when the request is not found, or no longer names the same trainee and
+ *  skill; QUEUE_DECIDED_ELSEWHERE_V20_8 when it is no longer OPEN or already
+ *  has a decision. */
 function writeQueueDecisionIfOpenV20_8_(expect, decision, decider, decisionDate, rationale) {
   return withScriptLockV20_1_('queueDecisionDraft', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) throw new Error('Queue not found; nothing written for request ' + (expect && expect.requestId) + '.');
     var hit = queueRequestRowV20_8_(t, expect);
     if (!hit) return QUEUE_REQUEST_MOVED_V20_8;
-    var status = t.col['RECORD STATUS'] !== undefined ? String(hit.r[t.col['RECORD STATUS']] || '').trim() : '';
-    var drafted = t.col['DECISION'] !== undefined ? String(hit.r[t.col['DECISION']] || '').trim() : '';
-    if (status !== 'OPEN' || drafted) return QUEUE_DECIDED_ELSEWHERE_V20_8;
-    writeQueueDecisionV20_1_(hit.row, decision, decider, decisionDate, rationale);
+    var open = function (r) {
+      var status = t.col['RECORD STATUS'] !== undefined ? String(r[t.col['RECORD STATUS']] || '').trim() : '';
+      var drafted = t.col['DECISION'] !== undefined ? String(r[t.col['DECISION']] || '').trim() : '';
+      return status === 'OPEN' && !drafted;
+    };
+    if (!open(hit.r)) return QUEUE_DECIDED_ELSEWHERE_V20_8;
+    // round 6 TR34: the row once more, just before the writes
+    var now = t.sheet.getRange(hit.row, 1, 1, Math.max(t.headers.length, 1)).getValues()[0];
+    if (!queueRequestRowV20_8_({ ok: true, col: t.col, rows: [now], firstDataRow: hit.row }, expect)) return QUEUE_REQUEST_MOVED_V20_8;
+    if (!open(now)) return QUEUE_DECIDED_ELSEWHERE_V20_8;
+    writeQueueDecisionV20_1_(hit.row, decision, decider, decisionDate, rationale, t);
     return '';
   });
 }
@@ -719,7 +744,13 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  same trainee and skill, or its DECISION is not the one the decider chose,
  *  nothing is recorded and the reason is returned (and logged as SKILL
  *  DECISION BLOCKED). Callers without `expect` (the RECORD checkbox,
- *  recordPending, the stranded migration, a witnessed skill) are unchanged. */
+ *  recordPending, the stranded migration, a witnessed skill) are unchanged.
+ *
+ *  v20.8 (round 6 TR34): the guided loops also pass `decidedBy` and
+ *  `rationale`, the DECIDED BY and reason their draft wrote. When given, the
+ *  row's DECIDED BY and reason must still be exactly those, so the single
+ *  writer records only this session's own draft, never a draft another
+ *  decider (or a hand edit) put on the row in between. */
 function recordDecisionForRowV20_1_(row, expect) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
@@ -728,7 +759,9 @@ function recordDecisionForRowV20_1_(row, expect) {
       var hit = queueRequestRowV20_8_(t, expect);
       var why = !hit ? QUEUE_REQUEST_MOVED_V20_8.replace(/ Nothing was written for this row\.$/, '')
         : (t.col['DECISION'] === undefined || String(hit.r[t.col['DECISION']] || '').trim() !== String(expect.decision || ''))
-          ? 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose' : '';
+          ? 'its DECISION on ' + TAB.SKILL_VALIDATION + ' is no longer the one you chose'
+          : !queueDraftIsTheSessionsV20_8_(t, hit.r, expect)
+            ? 'its DECIDED BY or reason on ' + TAB.SKILL_VALIDATION + ' is no longer your draft' : '';
       if (why) {
         var gone = 'Request ' + (String(expect.requestId || '').trim() || '(no REQUEST ID)') + ' (' +
           expect.trainee + ' / ' + expect.skill + ') NOT recorded: ' + why + '.';
@@ -857,6 +890,19 @@ function recordDecisionForRowV20_1_(row, expect) {
     }
     return 'Recorded ' + decisionId + ' : ' + trainee + ' / ' + skill + ' / ' + decision + '.';
   });
+}
+
+/** v20.8 (round 6 TR34). True unless `expect` names the DECIDED BY or the
+ *  reason a guided session's draft wrote (expect.decidedBy, expect.rationale)
+ *  and the queue row `r` (of table `t`) no longer holds exactly that. The
+ *  apostrophe sanitizeCellV20_1_ puts before a leading = + - @ is not part of
+ *  the value Sheets keeps, so it is ignored on both sides. */
+function queueDraftIsTheSessionsV20_8_(t, r, expect) {
+  var text = function (v) { return String(v == null ? '' : v).replace(/^'(?=[=+\-@\t\r])/, '').trim(); };
+  var cell = function (h) { return t.col[h] === undefined ? '' : text(r[t.col[h]]); };
+  if (expect.decidedBy !== undefined && cell('DECIDED BY') !== text(expect.decidedBy)) return false;
+  if (expect.rationale !== undefined && cell('RATIONALE') !== text(expect.rationale)) return false;
+  return true;
 }
 
 function statusForDecisionV20_1_(decision) {
@@ -1043,7 +1089,9 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     return 'Not run. Call applyStrandedDecisionsV20_1("RECORD STRANDED") after reviewing the preview.';
   }
   var includeClosed = includeClosedToken === 'INCLUDE CLOSED';
-  ensureQueueRequestIdsV20_1_();
+  // v20.8 (round 6 TR34): every write to the queue's rows here holds the script
+  // lock (the single writer takes its own for each row it records).
+  ensureQueueRequestIdsLockedV20_8_();
   var t = queueTableV20_1_();
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
   var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
@@ -1075,9 +1123,19 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     }
     var sh = t.sheet;
     var rat = t.col['RATIONALE'] + 1;
-    var current = String(sh.getRange(row, rat).getValue() || '');
-    if (current.indexOf('[migrated v20.1]') < 0) {
-      sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
+    var rid = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '';
+    var tagged = withScriptLockV20_1_('strandedTag', 30000, function () {
+      // round 6 TR34: the row still holds the request read above, or it is left alone
+      if (rid && String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() !== rid) return false;
+      var current = String(sh.getRange(row, rat).getValue() || '');
+      if (current.indexOf('[migrated v20.1]') < 0) {
+        sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
+      }
+      return true;
+    });
+    if (!tagged) {
+      skipped.push('row ' + row + ' ' + trainee + ' (request ' + rid + ' is no longer on that row; nothing written. Run this again)');
+      return;
     }
     try { done.push(recordDecisionForRowV20_1_(row)); }
     catch (e2) { done.push('row ' + row + ' FAILED: ' + e2); }
@@ -1458,7 +1516,7 @@ function advanceTraineeNow() {
 function workMyQueueV20_1() {
   if (!gateV20_2_('WORK QUEUE')) return;
   var ui = SpreadsheetApp.getUi();
-  ensureQueueRequestIdsV20_1_(); // every item needs a stable ID to re-find its row
+  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
@@ -1569,7 +1627,9 @@ function workMyQueueV20_1() {
       // again by REQUEST ID under the lock, and check it is still this trainee
       // and skill; liveRow is never written to.
       var want = { requestId: it.requestId, trainee: it.trainee, skillId: it.skillId, skill: it.skill,
-                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence' };
+                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence',
+                   // round 6 TR34: the single writer records only this session's own draft
+                   decidedBy: decider, rationale: sanitizeCellV20_1_(String(rationale || '')) };
       var drafted = false;
       var elsewhere = writeQueueDecisionIfOpenV20_8_(want, want.decision, decider, new Date(), rationale);
       if (elsewhere) {
@@ -1654,7 +1714,7 @@ function approveTraineeOnViewV20_1() {
   var hold8 = masterStatusWriteHoldV20_8_(rec.name);
   if (hold8) { ui.alert(rec.name + ' : nothing offered. ' + hold8.reason); return; }
 
-  ensureQueueRequestIdsV20_1_(); // every item needs a stable ID to re-find its row
+  ensureQueueRequestIdsLockedV20_8_(); // every item needs a stable ID to re-find its row
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
   var items = [], drafts = [];
@@ -1742,7 +1802,9 @@ function approveTraineeOnViewV20_1() {
       // v20.8 (round 4 TR24, round 5 TR27): as in workMyQueueV20_1; the row is
       // found again by REQUEST ID under the lock, never written by liveRow.
       var want = { requestId: it.requestId, trainee: it.trainee, skillId: it.skillId, skill: it.skill,
-                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence' };
+                   decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence',
+                   // round 6 TR34: the single writer records only this session's own draft
+                   decidedBy: decider, rationale: sanitizeCellV20_1_(String(rationale || '')) };
       var drafted = false;
       var elsewhere = writeQueueDecisionIfOpenV20_8_(want, want.decision, decider, new Date(), rationale);
       if (elsewhere) {

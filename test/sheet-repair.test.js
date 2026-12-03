@@ -76,6 +76,8 @@ global.Logger = { log: () => {} };
 global.PropertiesService = { getScriptProperties: () => ({ getProperty: () => '', setProperty: () => {}, deleteProperty: () => {} }) };
 global.MailApp = { sendEmail: () => {}, getRemainingDailyQuota: () => 100 };
 global.ScriptApp = { getProjectTriggers: () => [] };
+// round 6 TR34: the cancelled-row repair now holds the script lock (setup only, no assertion changed)
+global.LockService = { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) };
 
 eval(fs.readFileSync(SCEMS_REPO_ROOT_ + '/Code.gs', 'utf8'));
 systemLog_ = function (l, k, d) { SYSLOG.push({ l, k, d }); };

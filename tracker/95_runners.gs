@@ -191,7 +191,8 @@ function ELITE_ESTATE_FINISH() {
     return replayMissingSinceV20_1_('');
   });
   step(2, 'Skill matrix rebuild', function () {
-    rebuildSkillMatrixV19_();
+    // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
+    withScriptLockV20_1_('ELITE_ESTATE_FINISH rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
     return 'matrix rebuilt';
   });
   step(3, 'Engine health (confirm key column)', engineHealthCheck);
@@ -303,7 +304,9 @@ function FIX_MY_SHEETS() {
   }
 
   step(1, 'Rebuild the skills matrix', function () {
-    rebuildSkillMatrixV19_(); return 'readiness recalculated from the evidence log';
+    // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
+    withScriptLockV20_1_('FIX_MY_SHEETS rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    return 'readiness recalculated from the evidence log';
   });
   step(2, 'Re-open wrongly cancelled requests', function () {
     return repairCancelledQueueRowsV20_2();
@@ -413,7 +416,11 @@ function goLiveChecklistV20_2(operatorEmail) {
   step(2, 'Form IDs', function () { return rebuildFormIdsNow(); });
   step(3, 'Triggers', function () { return repairAllTriggersNow(); });
   step(4, 'Migration top-up', function () { return applyMigrationV20_1('APPLY V20_1'); });
-  step(5, 'Skill matrix rebuild', function () { rebuildSkillMatrixV19_(); return 'matrix rebuilt'; });
+  step(5, 'Skill matrix rebuild', function () {
+    // v20.8 (round 6 TR34): under the script lock, as every writer of 20 SKILL VALIDATION QUEUE rows.
+    withScriptLockV20_1_('goLiveChecklist rebuild', 30000, function () { rebuildSkillMatrixV19_(); });
+    return 'matrix rebuilt';
+  });
   step(6, 'Record tab protection', function () { return protectRecordTabsV20_2(); });
 
   L.push('');
