@@ -29,6 +29,12 @@
 //       normaliser's set removed: a marker with U+2063, U+200E, U+034F or
 //       U+180E inside displays as the marker and is refused. The override
 //       recogniser and the stored canonical text are unchanged.
+//   PJ6 (joint review S3-LOOKALIKE-MARKER) for the same I6 refusal only, the
+//       blank-looking letters U+3164, U+115F, U+1160, U+FFA0 and U+2800 are
+//       read as nothing, and the Cyrillic and Greek capitals that look like
+//       Latin letters as those letters: "[THR<Cyrillic E>SHOLD OVERRIDE]"
+//       displays as the marker and is refused. A reason that is not refused
+//       is stored exactly as typed; the override recogniser is unchanged.
 //   S4  a plain approval on a queue row that now holds another request is the
 //       full rule V refusal ("... Row N on 20 SKILL VALIDATION QUEUE now holds
 //       a different ..."), before the reason, as R1 is.
@@ -310,6 +316,60 @@ guard(function () {
   const r = approve(rt, c, why, 'override', true);
   const l = logRows(rt).pop() || {};
   ok(r.ok && l.why === MARK + ' ' + why, 'S3 control, gate override: one canonical marker, then the words as typed, as before (' + show(l.why).slice(0, 90) + ')');
+});
+
+/* ================================================================ */
+section('PJ6  I6 also reads blank-looking letters as nothing and look-alike capitals as Latin');
+const LOOKALIKE_MARKED = [
+  ['U+3164 between the words', '[THRESHOLD' + U(0x3164) + 'OVERRIDE] observed on two separate shifts'],
+  ['U+2800 between the words', '[THRESHOLD' + U(0x2800) + 'OVERRIDE] observed on two separate shifts'],
+  ['U+115F after THRESHOLD', '[THRESHOLD' + U(0x115F) + ' OVERRIDE] observed on two separate shifts'],
+  ['U+1160 between the words', '[THRESHOLD' + U(0x1160) + 'OVERRIDE] observed on two separate shifts'],
+  ['U+FFA0 between the words', '[THRESHOLD' + U(0xFFA0) + 'OVERRIDE] observed on two separate shifts'],
+  ['Cyrillic E in THRESHOLD', '[THR' + U(0x0415) + 'SHOLD OVERRIDE] observed on two separate shifts'],
+  ['Cyrillic O in THRESHOLD', '[THRESH' + U(0x041E) + 'LD OVERRIDE] observed on two separate shifts'],
+  ['Greek E and O', '[THR' + U(0x0395) + 'SHOLD ' + U(0x039F) + 'VERRIDE] observed on two separate shifts'],
+  ['Cyrillic T, H, E and O, Greek I', '[' + U(0x0422) + U(0x041D) + 'R' + U(0x0415) + 'S' + U(0x041D) + U(0x041E) + 'LD OVERR' +
+                                         U(0x0399) + 'DE] observed on two separate shifts'],
+  ['Greek T, H, E, O and I, lower case after', 'Observed on two separate shifts [' + U(0x03A4) + U(0x0397) + 'r' + U(0x0395) +
+                                         'shold ' + U(0x039F) + 'verr' + U(0x0399) + 'de]']
+];
+LOOKALIKE_MARKED.forEach(function ([label, why]) {
+  guard(function () {
+    const rt = fresh();
+    const c = card(rt, 'Intubation');
+    const before = snapshot(rt);
+    const r = approve(rt, c, why, 'ready', true);
+    ok(!r.ok && r.error.message === PLAIN_MARKED && snapshot(rt) === before,
+       'PJ6 desk, ' + label + ': the I6 refusal, nothing written (' + msg(r).slice(0, 80) + ')');
+  });
+  guard(function () {
+    const rt = fresh();
+    const before = snapshot(rt);
+    const r = rt.rpc(DIV, 'acceptSkillV1', ['Jamie Rivers', 'SK-2', 'Intubation', why, { gate: 'ready' }]);
+    ok(!r.ok && r.error.message === PLAIN_MARKED && snapshot(rt) === before,
+       'PJ6 person screen, ' + label + ': the I6 refusal, no queue row, nothing written (' + msg(r).slice(0, 80) + ')');
+  });
+});
+[['Greek capitals in brackets that spell no marker', '[' + U(0x03A4) + U(0x0395) + 'ST] observed on two separate shifts'],
+ ['a blank-looking letter outside any marker', 'Observed on two' + U(0x3164) + 'separate shifts, calm throughout'],
+ ['Cyrillic capitals in bare words', 'THR' + U(0x0415) + 'SHOLD OVERRIDE not needed; observed on two separate shifts']].forEach(function ([label, why]) {
+  guard(function () {
+    const rt = fresh();
+    const c = card(rt, 'Intubation');
+    const r = approve(rt, c, why, 'ready', true);
+    const l = logRows(rt).pop() || {};
+    ok(r.ok && l.why === why, 'PJ6 control, ' + label + ' with gate ready: stored exactly as typed (' + show(l.why).slice(0, 80) + ')');
+  });
+});
+guard(function () {
+  const rt = fresh();
+  const c = card(rt, 'Intubation');
+  const why = LOOKALIKE_MARKED[5][1];
+  const r = approve(rt, c, why, 'override', true);
+  const l = logRows(rt).pop() || {};
+  ok(r.ok && l.why === MARK + ' ' + why, 'PJ6 control, gate override: one canonical marker, then the words as typed, as before (' +
+     show(l.why).slice(0, 90) + ')');
 });
 
 /* ================================================================ */
