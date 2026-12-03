@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build ada2fc37
+ * Build c75e5b72
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -8645,9 +8645,21 @@ function setUpStaging(forceNew) {
     return sh;
   }
 
-  // Noon local on the day written. new Date('2026-08-17') is UTC midnight,
-  // which is the evening before in the script's zone (C's D12).
-  var d = function (s) { var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); };
+  // Noon in America/New_York, the portal's own zone, on the day written.
+  // new Date('2026-08-17') is UTC midnight, which is the evening before there
+  // (C's D12). Joint review PJ36 (RVW-1-TZ-CHIPS): the same instant wherever
+  // this runs. In Apps Script, whose script zone is America/New_York, that is
+  // what new Date(y, m, d, 12) gave; the single-file demo runs this in the
+  // browser, whose zone may be any, so the zone's offset for that day
+  // (-0400 in summer, -0500 in winter) is read, not the browser's. When no
+  // offset can be read, it is noon in the zone this runs in, as before.
+  var d = function (s) {
+    var p = String(s).split('-'), noonUtc = Date.UTC(+p[0], +p[1] - 1, +p[2], 12);
+    var z = String(Utilities.formatDate(new Date(noonUtc), 'America/New_York', 'Z'));
+    if (!/^[+-]\d{4}$/.test(z)) return new Date(+p[0], +p[1] - 1, +p[2], 12);
+    var behind = (z.charAt(0) === '-' ? 1 : -1) * (Number(z.slice(1, 3)) * 60 + Number(z.slice(3, 5)));
+    return new Date(noonUtc + behind * 60000);
+  };
 
   tab(PORTAL.TAB.MASTER,
     ['TRAINEE','EMPLOYEE ID','LEVEL','ENTRY PROFILE','ASSIGNED FTO','START DATE',
@@ -19682,7 +19694,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'ada2fc37';
+var PORTAL_BUILD = 'c75e5b72';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

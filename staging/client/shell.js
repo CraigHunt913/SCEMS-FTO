@@ -31,7 +31,10 @@
 
   var SANDBOX = 'allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox ' +
                 'allow-same-origin allow-scripts allow-top-navigation-by-user-activation';
-  var SANDBOX_CLOCK = '2026-08-19T10:00:00-04:00';
+  // Joint review PJ36 (RVW-1-TZ-CHIPS): 14:00 Eastern on the sandbox date, a fixed instant. The seed dates each
+  // item at noon Eastern, so the Medical Director sees Theo Marsh's review overdue and Jamie Rivers' item due,
+  // in every time zone. The clock runs on from the moment it is set; Reset sandbox sets it again.
+  var SANDBOX_CLOCK = '2026-08-19T14:00:00-04:00';
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
