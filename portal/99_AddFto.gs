@@ -316,6 +316,7 @@ function applyAddFtoPlanV1_(p, L) {
       L.push('EXISTING FORMS UPDATED');
       L.push('  FTO name dropdowns on ' + sync.forms + ' registered form(s) now include');
       L.push('  the new officer. Same forms already in service — nothing new created.');
+      if (sync.decisionRecordLeft) L.push('  ' + formSyncDecisionRecordLeftV1_(sync).trim());   // PJ20
       L.push('');
     } else {
       refreshDropdownsNoteV1_(L);

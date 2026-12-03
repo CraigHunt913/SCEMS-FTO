@@ -514,7 +514,7 @@ function decisionRecordKeptTraineesV1_(testOk) {
 }
 
 function syncRegisteredFormChoicesV1_() {
-  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
+  var out = { ok: false, forms: 0, notes: [], why: '', skipped: false, decisionRecordLeft: false };
   LAST_FORM_SYNC_V1 = out;
   // The registered forms are the PRODUCTION forms. Only LIVE, pointed at
   // something other than the practice sandbox, may rewrite their dropdowns:
@@ -539,11 +539,19 @@ function syncRegisteredFormChoicesV1_() {
   // with an open clinical-disagreement item (decisionRecordKeptTraineesV1_),
   // by the tracker's rule (PJ18). The tracker's delivery mode cannot be read
   // from here, so its LIVE rule is used: ZZ TEST names are not kept.
-  var kept = { names: [], note: '' };
+  // Joint review PJ20 (PJ12-QUEUE-UNREADABLE-STILL-REWRITES): when the kept
+  // names cannot be worked out (the read threw, or answered unknown), that
+  // form's Trainee lists are left as they were: rewritten from the active
+  // trainees alone, they would drop a closed trainee the Medical Director
+  // still has to file for. Its other lists are refreshed as before. A missing
+  // 12 DECISION QUEUE is not unknown: with no queue there is no open clinical
+  // item, so nothing is kept, as the tracker's own sync keeps nothing then
+  // (openClinicalItemTraineesV20_8_ reads no row).
+  var kept = { names: [], note: '', unknown: false };
   try { kept = decisionRecordKeptTraineesV1_(false); }
   catch (eKept) {
-    kept = { names: [], note: 'Training decision record: the open clinical-disagreement items could not be ' +
-      'read (' + String(eKept.message || eKept) + '), so no closed trainee name was kept for one.' };
+    kept = { names: [], unknown: true, note: 'Training decision record: the open clinical-disagreement items ' +
+      'could not be read (' + String(eKept.message || eKept) + '), so its Trainee list was left as it was.' };
   }
   if (kept.note) out.notes.push(kept.note);
   // PJ18: a name is offered once. This sync's own active list (every listed
@@ -587,6 +595,8 @@ function syncRegisteredFormChoicesV1_() {
       : allNames.slice();
     var keepsClosed = entry.key === 'DECISION_RECORD' && kept.names.length > 0;
     if (keepsClosed) traineeList = traineeList.concat(kept.names).sort();
+    var leaveTrainee = entry.key === 'DECISION_RECORD' && !!kept.unknown;   // PJ20
+    var left = false;
     var items;
     try {
       items = FormApp.ItemType && FormApp.ItemType.LIST
@@ -607,6 +617,7 @@ function syncRegisteredFormChoicesV1_() {
       if (!li || !li.setChoiceValues) return;
 
       if (title === 'Trainee' || title === 'Trainee involved') {
+        if (leaveTrainee) { left = true; return; }
         var list = traineeList.length ? traineeList
                  : (entry.level ? ['none at this level'] : ['none']);
         try { li.setChoiceValues(list); changed = true; } catch (eSet) {}
@@ -622,10 +633,14 @@ function syncRegisteredFormChoicesV1_() {
         } catch (eSet3) {}
       }
     });
+    if (left) out.decisionRecordLeft = true;
     if (changed) {
       touched++;
       out.notes.push((entry.title || entry.key) + ' refreshed' + (keepsClosed
-        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
+        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : '') +
+        (left ? ' (its Trainee list left as it was)' : ''));
+    } else if (left) {
+      out.notes.push((entry.title || entry.key) + ': its Trainee list left as it was');
     }
   });
 
@@ -644,7 +659,7 @@ function syncRegisteredFormChoicesV1_() {
 function formSyncSentenceV1_(sync, who) {
   if (sync && sync.ok && sync.forms > 0) {
     return (who || 'They') + ' now appear on the existing forms (' + sync.forms +
-      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).';
+      ' form dropdown' + (sync.forms === 1 ? '' : 's') + ' refreshed).' + formSyncDecisionRecordLeftV1_(sync);
   }
   var why = sync && sync.why ? sync.why : 'the refresh did not run';
   // Skipped on purpose (not LIVE): nothing to run - the tracker's own
@@ -652,6 +667,16 @@ function formSyncSentenceV1_(sync, who) {
   if (sync && sync.skipped) return 'Form dropdowns were not refreshed: ' + why + '.';
   return 'Form dropdowns were NOT refreshed: ' + why + '. Run refreshDropdowns in the ' +
     'tracker\'s script so the forms offer the change.';
+}
+
+/** Joint review PJ20: the words added wherever a person is told the forms
+ *  were refreshed, when the sync left the Training Decision Record's Trainee
+ *  list as it was (sync.decisionRecordLeft); otherwise ''. */
+function formSyncDecisionRecordLeftV1_(sync) {
+  return sync && sync.decisionRecordLeft
+    ? ' The Training Decision Record\'s Trainee list was left as it was: the open clinical-disagreement items on ' +
+      PORTAL.TAB.DECISION_QUEUE + ' could not be read just now.'
+    : '';
 }
 
 /* ---------------- one-click operator functions ---------------- */

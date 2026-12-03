@@ -665,5 +665,88 @@ section('PJ18: the Training Decision Record keeps exactly the names the tracker 
   }
 }
 
+section('PJ20: when the kept names cannot be worked out, the Decision Record\'s Trainee list is left as it was');
+{
+  // Joint review PJ20 (PJ12-QUEUE-UNREADABLE-STILL-REWRITES). Synthetic people only. The tracker's sync
+  // has left the Training Decision Record offering a closed trainee with an open clinical-disagreement
+  // item. A LIVE portal action then runs this portal's sync while 12 DECISION QUEUE cannot be read (the
+  // read throws). Rewriting the list from the active trainees alone would drop that name, so the list
+  // is left as it was, the form's other lists are refreshed, and the person is told.
+  const pad = () => { const g = []; for (let i = 0; i < PORTAL.HEADER_ROW - 1; i++) g.push([]); return g; };
+  const QH = ['Raised', 'TRAINEE', 'What it is', 'OWNER', 'DUE', 'DECISION', 'DECIDED BY', 'DATED', 'STATUS'];
+  const CLIN = 'Clinical disagreement : Medical Director review';
+  const PRESET = ['Jamie Rivers', 'Syn Trainee Charlie'];
+  const choicesOf = (key, title) => (FORMS[formByKeyV1_(key).id].items.find(i => i.title === title) || {}).choices || [];
+  const LEFT = /The Training Decision Record's Trainee list was left as it was: the open clinical-disagreement items on 12 DECISION QUEUE could not be read just now\./;
+  function world(queue) {
+    seed();
+    PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
+    delete PROPS['PORTAL_STAGING_SPREADSHEET_ID'];
+    SHEETS['01 TRAINEE MASTER'].g.push(['Syn Trainee Charlie', 'STG-07', 'EMT', 'A', 'Dana Whitlock', '', 'Phase 2',
+      'Closed / Released', 'syn.charlie@example.org', '', 'A']);
+    if (queue !== 'missing') {
+      const qg = pad();
+      qg.push(QH);
+      qg.push([new Date('2026-08-20T13:00:00Z'), 'Syn Trainee Charlie', CLIN, 'Medical Director',
+        new Date('2026-08-23T13:00:00Z'), '', '', '', 'OPEN']);
+      SHEETS['12 DECISION QUEUE'] = new FakeSheet('12 DECISION QUEUE', qg);
+      if (queue === 'throws') {
+        SHEETS['12 DECISION QUEUE'].getRange = function () { throw new Error('Service Spreadsheets timed out (test)'); };
+      }
+    }
+    FORMS[formByKeyV1_('DECISION_RECORD').id].items.find(i => i.title === 'Trainee').choices = PRESET.slice();
+    ACTIVE = 'chief@example.org'; EFFECTIVE = ACTIVE;
+    forgetTabsV1_();
+  }
+  const add = () => { try { return addTraineeV1({ name: 'Casey Holt', email: 'casey.holt@example.org', level: 'EMT',
+                                                 phase: 'Phase 1', fto: 'Dana Whitlock', entry: 'A' }); }
+                      catch (e) { return { ok: false, message: 'threw: ' + e.message }; } };
+
+  // 12 cannot be read: the read throws.
+  world('throws');
+  const r = add();
+  const s = LAST_FORM_SYNC_V1 || {};
+  ok(r.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(PRESET),
+     'PJ20: the read throws: the Decision Record\'s Trainee list is left as it was (' +
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+  ok(JSON.stringify(choicesOf('DECISION_RECORD', 'FTO name')) === JSON.stringify(['Dana Whitlock', 'Marcus Vane']) &&
+     choicesOf('FTO_EVAL', 'Trainee').indexOf('Casey Holt') >= 0,
+     'PJ20: its other lists, and every other form, are refreshed as before');
+  ok(s.ok === true && s.decisionRecordLeft === true &&
+     s.notes.some(n => /could not be read \(Service Spreadsheets timed out \(test\)\), so its Trainee list was left as it was/.test(n)) &&
+     !s.notes.some(n => /Syn Trainee|Jamie|Casey/.test(n)),
+     'PJ20: the sync says so in its notes, without a name (' + JSON.stringify(s.notes || []).slice(0, 300) + ')');
+  ok(LEFT.test(String(r.message)), 'PJ20: and the Division\'s answer says so (' + String(r.message).slice(0, 300) + ')');
+  ok(LEFT.test(formSyncSentenceV1_(s, 'Casey Holt')) && /now appear on the existing forms/.test(formSyncSentenceV1_(s, 'Casey Holt')),
+     'PJ20: formSyncSentenceV1_ adds it to the sentence about the forms');
+  // The release and close answers say 'Form Trainee lists updated.' themselves (92_Lifecycle.gs).
+  const life = fs.readFileSync(ROOT + '/portal/92_Lifecycle.gs', 'utf8');
+  ok((life.match(/msg \+= ' Form Trainee lists updated\.' \+ formSyncDecisionRecordLeftV1_\(sync\);/g) || []).length === 2,
+     'PJ20: the release and close answers add it after "Form Trainee lists updated."');
+  let closed = null;
+  try { closed = closeTraineeV1('Jamie Rivers', 'Synthetic: training ended for the test.'); } catch (e) { closed = { message: 'threw: ' + e.message }; }
+  ok(closed && closed.ok && /Form Trainee lists updated\./.test(closed.message) && LEFT.test(closed.message) &&
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(PRESET),
+     'PJ20: a LIVE close with 12 unreadable: the list left as it was, and the answer says so (' +
+     String(closed && closed.message).slice(0, 300) + ')');
+
+  // Controls. 12 readable: the list is rewritten, with the kept name, and nothing is said.
+  world('readable');
+  const r2 = add();
+  ok(r2.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(['Casey Holt', 'Jamie Rivers', 'Syn Trainee Charlie']) &&
+     !LEFT.test(String(r2.message)) && !LAST_FORM_SYNC_V1.decisionRecordLeft,
+     'PJ20 control: 12 readable: the list is rewritten with the kept name, and no "left as it was" (' +
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+  // No 12 at all: no open clinical item exists, so nothing is kept and the list is rewritten, as the
+  // tracker's sync rewrites it (PJ18 vector no-queue-tab).
+  world('missing');
+  const r3 = add();
+  ok(r3.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(['Casey Holt', 'Jamie Rivers']) &&
+     !LEFT.test(String(r3.message)) && !LAST_FORM_SYNC_V1.decisionRecordLeft &&
+     LAST_FORM_SYNC_V1.notes.some(n => /12 DECISION QUEUE is not in this spreadsheet/.test(n)),
+     'PJ20 control: no 12 DECISION QUEUE: nothing kept, the list rewritten as the tracker rewrites it, with the note (' +
+     JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
