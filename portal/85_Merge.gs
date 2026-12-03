@@ -284,17 +284,18 @@ function mergePlanV1_(sourceId, tabName) {
   // counts as already here. Getting this wrong duplicates the record.
   var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   // JI2 (review RV3BI2-S2): on 19 SKILL EVIDENCE LOG a response is many rows,
-  // so a row is already here by response id AND item (evidenceMergeKeyV1_),
+  // so a row is already here by response id AND item (evidenceMergeIndexV1_),
   // as the record reads it (readTabAllV1_). By response id alone, one skill of
   // a response here hid the other book's other skills from the merge while
-  // the record showed them.
+  // the record showed them. JI8 (review JI2-SKILLID): when either side's
+  // SKILL ID is blank, by the skill's name, as the record keys it.
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
+  var evIndex = evidenceMergeIndexV1_();
   var cellOf = function (col, r, H) { return col[H] === undefined ? '' : r[col[H]]; };
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
-    if (v && perRow) {
-      seen[evidenceMergeKeyV1_(v, cellOf(dest.col, r, 'SKILL ID'), cellOf(dest.col, r, 'SKILL'))] = true;
-    } else if (v) seen[v] = true;
+    if (v && perRow) evIndex.add(v, cellOf(dest.col, r, 'SKILL ID'), cellOf(dest.col, r, 'SKILL'));
+    else if (v) seen[v] = true;
     var byHeader = {};
     dest.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     seen[sharedFingerprintV1_(dest.headers, idCol, noteCol, byHeader)] = true;
@@ -330,7 +331,7 @@ function mergePlanV1_(sourceId, tabName) {
     var shared = sharedFingerprintV1_(dest.headers, idCol, noteCol, mapped);
     var key = own || (PORTAL_MERGE_PREFIX + ':' + sourceId.slice(0, 8) + ':' + shared);
     var mappedOf = function (H) { return dest.col[H] === undefined ? '' : mapped[dest.headers[dest.col[H]]]; };
-    var here = (own && perRow) ? seen[evidenceMergeKeyV1_(own, mappedOf('SKILL ID'), mappedOf('SKILL'))] : seen[key];
+    var here = (own && perRow) ? evIndex.has(own, mappedOf('SKILL ID'), mappedOf('SKILL')) : seen[key];
     if (here || seen[shared]) { plan.present++; return; }
 
     var extra = spare.map(function (a) {

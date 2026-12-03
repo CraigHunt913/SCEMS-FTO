@@ -551,9 +551,10 @@ function readTabAllV1_(tabName) {
   // rows. Only this book's rows count. JI2 (review RV3BI2-S2): EVENT ID is not
   // part of the key - a second tracker that wrote the same form response
   // itself gives its rows their own EVENT IDs, and they are the same evidence.
-  // mergePlanV1_ uses the same key (evidenceMergeKeyV1_).
+  // mergePlanV1_ uses the same rule (evidenceMergeIndexV1_). JI8 (review
+  // JI2-SKILLID): when either side's SKILL ID is blank, the skill's name.
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
-  var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
+  var evIndex = evidenceMergeIndexV1_();
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
   // book, so two rows of one other book can be told apart (sourceRowV1_).
@@ -567,9 +568,9 @@ function readTabAllV1_(tabName) {
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
     if (idCol) {
       var v = String(r[here.col[idCol.toUpperCase()]] || '').trim();
-      if (v && perRow) {
-        seen[evidenceKey(v, function (H) { return here.col[H] === undefined ? '' : r[here.col[H]]; })] = true;
-      } else if (v) seen[v] = true;
+      var cellH = function (H) { return here.col[H] === undefined ? '' : r[here.col[H]]; };
+      if (v && perRow) evIndex.add(v, cellH('SKILL ID'), cellH('SKILL'));
+      else if (v) seen[v] = true;
     }
   });
 
@@ -609,11 +610,8 @@ function readTabAllV1_(tabName) {
         ? String(r[src.col[srcIdCol.toUpperCase()]] || '').trim() : '';
       var fp = '';
       try { fp = sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader); } catch (e) {}
-      var ownSeen = own && (perRow
-        ? seen[evidenceKey(own, function (H) {
-            return here.col[H] === undefined ? '' : byHeader[here.headers[here.col[H]]];
-          })]
-        : seen[own]);
+      var mappedH = function (H) { return here.col[H] === undefined ? '' : byHeader[here.headers[here.col[H]]]; };
+      var ownSeen = own && (perRow ? evIndex.has(own, mappedH('SKILL ID'), mappedH('SKILL')) : seen[own]);
       if (ownSeen || (fp && seen[fp])) return;
       if (own && !perRow) seen[own] = true;
       if (fp) seen[fp] = true;
@@ -633,13 +631,32 @@ function readTabAllV1_(tabName) {
   return out;
 }
 
-/** JI2 (review RV3BI2-S2): when a 19 SKILL EVIDENCE LOG row from another book
- *  is the same evidence as a row here: the same response id and item (its
- *  SKILL ID, else the skill's name). The record (readTabAllV1_) and the merge
- *  plan (mergePlanV1_) both use it, so they agree on what is already here. */
-function evidenceMergeKeyV1_(rid, skillId, skill) {
-  var sid = String(skillId == null ? '' : skillId).trim().toLowerCase();
-  return 'EV:' + String(rid) + '|' + (sid || normNameV1_(skill));
+/** JI2 (review RV3BI2-S2), JI8 (review JI2-SKILLID): which 19 SKILL EVIDENCE
+ *  LOG rows of THIS book a row from another book is already here as. add()
+ *  takes each of this book's rows; has() asks for the other book's row. It is
+ *  here when this book has a row of the same response id and item:
+ *    - the same SKILL ID; or
+ *    - when either side's SKILL ID is blank, the same skill name (normNameV1_)
+ *      - the rule markCurrentV1_ keys a response's skill by (PR6 L2,
+ *      blankId), so a row the record would call the same skill written twice
+ *      is the same evidence here. Two different SKILL IDs are two items.
+ *  The record (readTabAllV1_) and the merge plan (mergePlanV1_) both use it,
+ *  so they agree on what is already here. */
+function evidenceMergeIndexV1_() {
+  var byId = Object.create(null), byName = Object.create(null), blankName = Object.create(null);   // no prototype (P11)
+  var sidOf = function (v) { return String(v == null ? '' : v).trim().toLowerCase(); };
+  return {
+    add: function (rid, skillId, skill) {
+      var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
+      if (sid) byId[String(rid) + '|' + sid] = true; else blankName[nm] = true;
+      byName[nm] = true;
+    },
+    has: function (rid, skillId, skill) {
+      var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
+      if (sid && byId[String(rid) + '|' + sid]) return true;
+      return !!byName[nm] && (!sid || !!blankName[nm]);
+    }
+  };
 }
 
 /** The row number in THIS spreadsheet, or -1 for a row that came from another

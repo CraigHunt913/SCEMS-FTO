@@ -36,6 +36,10 @@
 //         refused when a skill's rows in the marked cluster count as more
 //         than one write (responseWritesV1_), never recording the other
 //         write's row.
+//   JI8   another book's 19 row whose response and skill are here, with the
+//         SKILL ID blank on one side: already here by the skill's name (the
+//         rule the record keys the skill by), so it is shown once, unflagged,
+//         off Settle, and the merge plan calls it present.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -773,6 +777,74 @@ section('JI7  writes that chain into one time cluster: "This one stands" is refu
     ok(st.ok && J(keepRows(rt)) === J([['ID:R-RQ|sk-1', String(A[1])], ['ID:R-RQ|sk-2', String(A[2])]]),
        'control: reps of a skill in the marked write are one write - accepted, the marked row and its write\'s other skill (' + J([keepRows(rt), B]) + ')');
   }
+}
+
+/* ================================================================== */
+section('JI8  a twin row with a blank SKILL ID on one side is the same evidence; the plan agrees');
+/* ================================================================== */
+{
+  function obWorld8() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS, other = st.books[otherId];
+    const sd = { sheetId: 7108, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    other.sheets.push(sd);
+    return { rt, other: sd, otherId };
+  }
+  const row8 = o => {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  };
+  function look(w, rid) {
+    const rec = val(call(w.rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    const got = sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+    const pr = w.rt.editorRun(PR.OWNER, 'mergePlanV1_', [w.otherId, EV_TAB]);
+    if (pr.error) throw new Error('mergePlanV1_: ' + (pr.error.message || pr.error));
+    const p = pr.result;
+    return { got, flagged: got.filter(x => x.possibleDuplicate).length, items: ofRid(evItems(w.rt), rid).length,
+             plan: [p.total, p.present, p.missing.length], adds: p.missing.map(m => m.row[H19.indexOf('SKILL')]).sort(),
+             where: got.map(x => [x.group, x.row > 0 ? 'here' : 'other']) };
+  }
+  const H = (w, o) => tab(w.rt, EV_TAB).grid.push(row8(o));
+  const O = (w, o) => w.other.grid.push(row8(o));
+  // [A] control and the [E] / [E2] / both-blank shapes: one row here, its twin 2 s later in the other book.
+  [['[A] both carry SK-1', 'SK-1', 'SK-1'], ['[E] the other book\'s row has no SKILL ID', 'SK-1', ''],
+   ['[E2] this book\'s row has no SKILL ID', '', 'SK-1'], ['both rows have no SKILL ID', '', '']].forEach(([label, idHere, idThere], n) => {
+    const w = obWorld8(), rid = 'R-E8-' + n;
+    H(w, { 'EVENT ID': 'STG-E8-H' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': idHere, 'SKILL': 'IV access', 'SOURCE RESPONSE ID': rid });
+    O(w, { 'EVENT ID': 'STG-E8-T' + n, 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': idThere, 'SKILL': ' iv  ACCESS ', 'SOURCE RESPONSE ID': rid });
+    const r = look(w, rid);
+    ok(r.got.length === 1 && r.got[0].row > 0 && r.flagged === 0 && r.items === 0 && J(r.plan) === J([1, 1, 0]),
+       label + ': shown once from this book, unflagged, no Settle item; the plan says 1 present (' +
+       J({ where: r.where, flagged: r.flagged, items: r.items, plan: r.plan }) + ')');
+  });
+  // The response's other skills still come across: this book has IV access (SK-1); the other book has it with no
+  // SKILL ID, and Intubation (SK-2).
+  {
+    const w = obWorld8();
+    H(w, { 'EVENT ID': 'STG-E8-HM', 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-E8-M' });
+    O(w, { 'EVENT ID': 'STG-E8-TM1', 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': '', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-E8-M' });
+    O(w, { 'EVENT ID': 'STG-E8-TM2', 'TIMESTAMP': AT(21, 0, 2, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-E8-M' });
+    const r = look(w, 'R-E8-M');
+    ok(J(r.where.slice().sort()) === J([['IV access', 'here'], ['Intubation', 'other']]) && r.flagged === 0 &&
+       J(r.plan) === J([2, 1, 1]) && J(r.adds) === J(['Intubation']),
+       'with another skill only in the other book: IV access once, Intubation from the other book, and the plan adds only Intubation (' +
+       J({ where: r.where, plan: r.plan, adds: r.adds }) + ')');
+  }
+  // Controls: these are different items, shown from both books and added by the plan, as before.
+  [['two different SKILL IDs with one name', ['SK-1', 'IV access'], ['SK-9', 'IV access']],
+   ['no SKILL ID, another skill\'s name', ['SK-1', 'IV access'], ['', 'Intubation']]].forEach(([label, h, t], n) => {
+    const w = obWorld8(), rid = 'R-E8-C' + n;
+    H(w, { 'EVENT ID': 'STG-E8-HC' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': h[0], 'SKILL': h[1], 'SOURCE RESPONSE ID': rid });
+    O(w, { 'EVENT ID': 'STG-E8-TC' + n, 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': t[0], 'SKILL': t[1], 'SOURCE RESPONSE ID': rid });
+    const r = look(w, rid);
+    ok(r.got.length === 2 && r.where.some(x => x[1] === 'other') && J(r.plan) === J([1, 0, 1]),
+       'control, ' + label + ': not the same evidence - shown from both books, the plan adds it (' + J({ where: r.where, plan: r.plan }) + ')');
+  });
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
