@@ -188,11 +188,26 @@ function classifySheetEventV20_1_(sheet) {
   if (h2 === 'FTO name') return 'eval';
   if (h2 === 'Trainee') return 'reflect';
   if (h2.indexOf('Have you called') === 0) return 'urgent';
-  // v20.8 (Phase 3b T-N2): by name, not position. A Decision Record form that
-  // collects verified emails gets an 'Email Address' column at B, and 'Filed
-  // by' moves to C; the tab read as unclassified and every filing was quarantined.
-  if (decisionColsV20_8_(headers).fields[1] !== undefined) return 'decision';
+  // v20.8 (Phase 3b T-N2): A Decision Record form that collects verified
+  // emails gets an 'Email Address' column at B, and 'Filed by' moves to C; the
+  // tab read as unclassified and every filing was quarantined.
+  // v20.8 (Phase 3b TR12): only the Decision Record's own two layouts are a
+  // decision tab: 'Filed by' at B, or at C with B reading 'Email Address'
+  // (decisionTabLayoutV20_8_). Another form with a 'Filed by' question
+  // anywhere else is unclassified and quarantined, never mirrored onto 16
+  // DECISIONS RAW or routed as a decision.
+  if (decisionTabLayoutV20_8_(headers)) return 'decision';
   return '';
+}
+
+/** v20.8 (Phase 3b TR12). True only for the Decision Record's own response
+ *  layouts: 'Filed by' at column B, or 'Filed by' at C with B reading 'Email
+ *  Address' (the column Google inserts when the form collects addresses).
+ *  Headers compare as releaseHeaderColsV20_8_ reads them: trimmed,
+ *  upper-cased, inner whitespace collapsed. */
+function decisionTabLayoutV20_8_(headers) {
+  var h = function (i) { return String((headers || [])[i] == null ? '' : headers[i]).trim().toUpperCase().replace(/\s+/g, ' '); };
+  return h(1) === 'FILED BY' || (h(2) === 'FILED BY' && h(1) === 'EMAIL ADDRESS');
 }
 
 /** v20.8 (Phase 3b T-N2). The Training Decision Record, field by field, in the

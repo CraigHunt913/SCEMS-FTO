@@ -30,6 +30,9 @@
 //   TR11 off the live submit event (backfillHubTabV20_1, a hand run, any
 //        replay) the Email Address answer is not used for rule K2 (FILED BY
 //        decides, with the existing WARN) and 16 EMAIL ADDRESS is not written
+//   TR12 a response tab is a decision tab only in the Decision Record's own
+//        layouts ('Filed by' at B, or at C with B 'Email Address'); another
+//        form with 'Filed by' elsewhere is quarantined
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -645,5 +648,45 @@ deliver11(resp11, 2, HUB11, [['onHubFormSubmit', HUB11]]);
 ok(open11() && warn11().length === 1 && warn11()[0].detail.indexOf('"RESPONDER_INPUT"') >= 0 && !/not the live/.test(warn11()[0].detail),
    'control: the live submit of a RESPONDER_INPUT form: the WARN names the collection type, as before');
 FormApp.openByUrl = openByUrl11;
+
+// ================================================================= //
+section('TR12  a decision tab is only the Decision Record\'s own layout; "Filed by" elsewhere is quarantined');
+// ================================================================= //
+const DEC12 = ['Timestamp', 'Filed by', 'Your role', 'Trainee', 'Item type', 'Decision', 'Rationale', 'Effective date'];
+function world12() {
+  F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []); prodTab(TAB.DECISIONS, []);
+  tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], []);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+}
+const cls12 = h => classifySheetEventV20_1_(tab('Form Responses 40', h, [], 1));
+// The Decision Record's own layouts (controls: pass on 5a27890 too).
+ok(cls12(DEC12) === 'decision' && cls12(['Timestamp', 'Email Address'].concat(DEC12.slice(1))) === 'decision' &&
+   cls12(['Timestamp', ' filed  BY ', 'Your role']) === 'decision' && cls12(['Timestamp', 'email  ADDRESS', 'Filed by', 'Your role']) === 'decision' &&
+   cls12(DEC12.concat(['Email Address'])) === 'decision',
+   'control: "Filed by" at B, or at C with B "Email Address" (any case and spacing; an Email Address column further right too) is a decision tab');
+// "Filed by" anywhere else: not a decision tab.
+const ELSEWHERE12 = [
+  ['"Filed by" at D (B "Your name")', ['Timestamp', 'Your name', 'Trainee', 'Filed by', 'Notes'], ['', 'Syn Reporter', 'Syn Trainee Alpha', 'Syn Somebody', 'a note']],
+  ['"Filed by" at C with B "Your role"', ['Timestamp', 'Your role', 'Filed by', 'Trainee', 'Item type', 'Decision'],
+    ['', 'Medical Director', 'Syn Somebody', 'Syn Trainee Alpha', 'Clinical disagreement', 'Reviewed : No Action']],
+  ['"Filed by" at D with B "Email Address"', ['Timestamp', 'Email Address', 'Your name', 'Filed by', 'Trainee'],
+    ['', 'syn.someone@example.invalid', 'Syn Reporter', 'Syn Somebody', 'Syn Trainee Alpha']]];
+ELSEWHERE12.forEach(([what, h, v]) => {
+  ok(cls12(h) === '', what + ': not a decision tab (classified ' + JSON.stringify(cls12(h)) + ')');
+  world12();
+  const resp = tab('Form Responses 40', h, [], 1);
+  const row = [new Date()].concat(v.slice(1));
+  resp.g.push(row);
+  let threw = '';
+  try { onHubFormSubmit({ range: resp.getRange(2, 1, 1, row.length), values: resp.getRange(2, 1, 1, row.length).getDisplayValues()[0] }); }
+  catch (e) { threw = String(e.message || e); }
+  const L = S.SHEETS[TAB.LEDGER].g.slice(4).filter(r => r && r.some(Boolean)).map(r => r[F.PROD_HEADERS[TAB.LEDGER].indexOf('STATE')]);
+  const r16 = S.SHEETS[TAB.DECISIONS].g.slice(4).filter(r => r && r.some(Boolean)).length;
+  ok(!threw && JSON.stringify(L) === '["QUARANTINED"]' && r16 === 0 && S.SENT.length === 0 &&
+     S.SYSLOG.some(l => l.lvl === 'ERROR' && l.kind === 'FORM EVENT UNCLASSIFIED'),
+     what + ': a response is QUARANTINED on the ledger with the ERROR, nothing on 16 DECISIONS RAW, no decision mail' +
+     (threw ? '   threw: ' + threw.slice(0, 80) : '   ledger ' + JSON.stringify(L) + ', 16 rows ' + r16 + ', mails ' + S.SENT.length));
+});
 
 F.done();
