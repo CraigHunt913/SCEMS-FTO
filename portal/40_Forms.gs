@@ -706,11 +706,15 @@ function formSyncSentenceV1_(sync, who) {
 
 /** Joint review PJ20: the words added wherever a person is told the forms
  *  were refreshed, when the sync left the Training Decision Record's Trainee
- *  list as it was (sync.decisionRecordLeft); otherwise ''. */
+ *  list as it was (sync.decisionRecordLeft); otherwise ''.
+ *  Joint review PJ29 (PJ20-SENTENCE-BLAMES-12-ON-ARCHIVE-READ): the list is
+ *  left on any failure while the kept names are worked out, a failed read of
+ *  17 TRAINEE ARCHIVE as well as of 12 DECISION QUEUE, so the words name no
+ *  tab; the sync's own note carries the error itself. */
 function formSyncDecisionRecordLeftV1_(sync) {
   return sync && sync.decisionRecordLeft
-    ? ' The Training Decision Record\'s Trainee list was left as it was: the open clinical-disagreement items on ' +
-      PORTAL.TAB.DECISION_QUEUE + ' could not be read just now.'
+    ? ' The Training Decision Record\'s Trainee list was left as it was: the names to keep for open ' +
+      'clinical-disagreement items could not be worked out just now.'
     : '';
 }
 

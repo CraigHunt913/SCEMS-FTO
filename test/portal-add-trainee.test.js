@@ -677,7 +677,7 @@ section('PJ20: when the kept names cannot be worked out, the Decision Record\'s 
   const CLIN = 'Clinical disagreement : Medical Director review';
   const PRESET = ['Jamie Rivers', 'Syn Trainee Charlie'];
   const choicesOf = (key, title) => (FORMS[formByKeyV1_(key).id].items.find(i => i.title === title) || {}).choices || [];
-  const LEFT = /The Training Decision Record's Trainee list was left as it was: the open clinical-disagreement items on 12 DECISION QUEUE could not be read just now\./;
+  const LEFT = /The Training Decision Record's Trainee list was left as it was: the names to keep for open clinical-disagreement items could not be worked out just now\./;
   function world(queue) {
     seed();
     PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;      // LIVE on the real tracker: the sync runs
@@ -746,6 +746,28 @@ section('PJ20: when the kept names cannot be worked out, the Decision Record\'s 
      LAST_FORM_SYNC_V1.notes.some(n => /12 DECISION QUEUE is not in this spreadsheet/.test(n)),
      'PJ20 control: no 12 DECISION QUEUE: nothing kept, the list rewritten as the tracker rewrites it, with the note (' +
      JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+
+  // Joint review PJ29 (PJ20-SENTENCE-BLAMES-12-ON-ARCHIVE-READ): 12 is readable and the read of 17 TRAINEE
+  // ARCHIVE throws (the archive is read first). The list is still left as it was, and the Division's answer
+  // does not say 12 could not be read: it says the names to keep could not be worked out just now.
+  world('readable');
+  SHEETS['17 TRAINEE ARCHIVE'] = new FakeSheet('17 TRAINEE ARCHIVE',
+    pad().concat([['DATE ARCHIVED', 'TRAINEE', 'LEVEL', 'FINAL STATUS', 'PHASE AT EXIT', 'NOTES']]));
+  SHEETS['17 TRAINEE ARCHIVE'].getRange = function () { throw new Error('Service Spreadsheets timed out (test)'); };
+  forgetTabsV1_();
+  const r4 = add();
+  const s4 = LAST_FORM_SYNC_V1 || {};
+  ok(r4.ok && JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) === JSON.stringify(PRESET) && s4.decisionRecordLeft === true &&
+     choicesOf('FTO_EVAL', 'Trainee').indexOf('Casey Holt') >= 0,
+     'PJ29: 17 TRAINEE ARCHIVE cannot be read (12 can): the Decision Record\'s Trainee list is left as it was, the other ' +
+     'forms refreshed (' + JSON.stringify(choicesOf('DECISION_RECORD', 'Trainee')) + ')');
+  ok(LEFT.test(String(r4.message)) && !/12 DECISION QUEUE/.test(String(r4.message)),
+     'PJ29: and the Division\'s answer says the names to keep could not be worked out, without naming 12 DECISION QUEUE (' +
+     String(r4.message).slice(0, 300) + ')');
+  const said = formSyncDecisionRecordLeftV1_({ decisionRecordLeft: true });
+  ok(/^ The Training Decision Record's Trainee list was left as it was: /.test(said) && !/12 DECISION QUEUE|could not be read/.test(said) &&
+     formSyncDecisionRecordLeftV1_({ decisionRecordLeft: false }) === '',
+     'PJ29: the sentence names no tab and no read, whichever read failed (' + said + ')');
 }
 
 section('PJ25: the sync keeps a closed trainee with an open clinical item whenever it does not offer them itself');

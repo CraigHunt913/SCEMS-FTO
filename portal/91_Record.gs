@@ -465,18 +465,33 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   }
 
   // 2. The queue row. The permanent row exists now, so a failure here must say so.
-  try {
-    t.sheet.getRange(r, t.col['DECISION'] + 1).setValue(decision);
-    t.sheet.getRange(r, t.col['DECIDED BY'] + 1).setValue(viewer.email);
-    t.sheet.getRange(r, t.col['DECISION DATE'] + 1).setValue(today);
-    t.sheet.getRange(r, t.col['RATIONALE'] + 1).setValue(clean_(why));
-    t.sheet.getRange(r, t.col['RECORD STATUS'] + 1).setValue(recordStatus);
-  } catch (eQ) {
-    forgetTabsV1_();
-    throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
-      ', but queue row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' could not be closed (' +
-      String((eQ && eQ.message) || eQ) + '). Do not decide it again: close that row by hand in ' +
-      'the tracker, marked ' + recordStatus + '.');
+  // Joint review PJ31 (RVTR6-LOCKS-3): the tracker sorts 20 under its own
+  // lock after every recorded decision and every skills submission, and a
+  // lock of another Apps Script project does not exclude this one, so row r
+  // may hold another request by now. The request is found again here, just
+  // before the write (signoffQueueRowAgainV1_), its five cells are written on
+  // that row and read back (signoffQueueCloseV1_). When it cannot be found
+  // again, is no longer OPEN with a blank DECISION, or the read-back does not
+  // show it, no other row is written, and the answer says the queue row was
+  // not closed (notClosed).
+  var qRow = r, notClosed = '', wroteRow = 0;
+  var again = signoffQueueRowAgainV1_(rid, r, trainee, skillId, skill);
+  if (again.row) qRow = again.row;
+  if (again.why) {
+    notClosed = again.why;
+  } else {
+    try {
+      notClosed = signoffQueueCloseV1_(again.t, again.row, [['DECISION', decision], ['DECIDED BY', viewer.email],
+        ['DECISION DATE', today], ['RATIONALE', clean_(why)], ['RECORD STATUS', recordStatus]],
+        rid, trainee, skillId, skill);
+      if (notClosed) wroteRow = again.row;
+    } catch (eQ) {
+      forgetTabsV1_();
+      throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
+        ', but queue row ' + qRow + ' on ' + PORTAL.TAB.QUEUE + ' could not be closed (' +
+        String((eQ && eQ.message) || eQ) + '). Do not decide it again: close that row by hand in ' +
+        'the tracker, marked ' + recordStatus + '.');
+    }
   }
 
   // 3. The matrix: a convenience so clearance sees the decision before the
@@ -489,7 +504,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   forgetTabsV1_();
   PEOPLE_CACHE_V1 = null;
 
-  var msg = decision === 'Return for more evidence'
+  var msg = notClosed
+    ? (decision === 'Return for more evidence'
+      ? 'Returned on the tracker: sign-off log written (' + decisionId + '), but queue NOT marked ' + recordStatus
+      : 'Accepted on the tracker: permanent sign-off log written (' + decisionId + '), but queue row NOT closed')
+    : decision === 'Return for more evidence'
     ? 'Returned on the tracker: queue ' + recordStatus + ', sign-off log written'
     : 'Accepted on the tracker: queue closed, permanent sign-off log written';
   if (matrixError) {
@@ -501,13 +520,126 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   } else {
     msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
   }
+  if (notClosed) msg += ' ' + signoffNotClosedV1_(notClosed, rid, r, recordStatus, wroteRow);
 
   // The identity tier (R2): the portal acts only for the account Google names
   // (whoIsVisitingV1_, no fallback), which the tracker calls ACTIVE, verified.
   // Neither queue tab has a tier column, so it is said here.
   auditRequiredV1_('SIGN-OFF RECORDED', viewer.email, decision + ' | ' + decisionId +
-    ' | row ' + r + (have ? ' | ' + have : '') + ' | identity ACTIVE | ' + why.slice(0, 120), msg);
+    ' | row ' + qRow + (have ? ' | ' + have : '') + (notClosed ? ' | queue row NOT closed' : '') +
+    ' | identity ACTIVE | ' + why.slice(0, 120), msg);
   return msg;
+}
+
+/** Joint review PJ31 (RVTR6-LOCKS-3). The decided request's queue row, found
+ *  again on a fresh read of 20 just before it is written, by the tracker's
+ *  own rule (round 6 TR35/TR40, queueRequestRowV20_8_ and
+ *  queueTickedRowV20_8_): by its REQUEST ID when it has one (exactly one row
+ *  carries it, and that row still names the same trainee, SKILL ID and
+ *  SKILL); with none, row `row` only while it still names them. The row must
+ *  also still be OPEN with a blank DECISION. { t, row } when it is, else
+ *  { why } (with { row } when the request was found but has changed).
+ *  READ-ONLY. */
+function signoffQueueRowAgainV1_(rid, row, trainee, skillId, skill) {
+  var t = readTabUncachedV1_(PORTAL.TAB.QUEUE);
+  if (!t.ok) return { why: PORTAL.TAB.QUEUE + ' could not be read again before the write' };
+  var missing = ['DECISION', 'DECIDED BY', 'DECISION DATE', 'RATIONALE', 'RECORD STATUS']
+    .filter(function (h) { return t.col[h] === undefined; });
+  if (missing.length) return { why: 'its header row no longer has ' + missing.join(', ') };
+  var cell = function (live, h) {
+    return t.col[h] === undefined ? '' : String(live[t.col[h]] == null ? '' : live[t.col[h]]).trim();
+  };
+  var at = -1;
+  if (rid) {
+    var hits = [];
+    t.rows.forEach(function (live, i) { if (cell(live, 'REQUEST ID') === rid) hits.push(i); });
+    if (!hits.length) return { why: 'request ' + rid + ' is no longer on any row of ' + PORTAL.TAB.QUEUE };
+    if (hits.length > 1) return { why: 'request ' + rid + ' is on ' + hits.length + ' rows of ' + PORTAL.TAB.QUEUE };
+    at = hits[0];
+  } else {
+    at = row - t.firstDataRow;
+    if (at < 0 || at >= t.rows.length) return { why: 'row ' + row + ' is no longer on ' + PORTAL.TAB.QUEUE };
+  }
+  var live = t.rows[at], found = t.firstDataRow + at;
+  if (!signoffQueueRowIsV1_(t, live, rid, trainee, skillId, skill)) {
+    return rid ? { row: found, why: 'the row of request ' + rid + ' (row ' + found + ') no longer names the same trainee and skill' }
+               : { why: 'row ' + row + ' no longer holds that trainee and skill (the queue has moved)' };
+  }
+  var status = cell(live, 'RECORD STATUS'), already = cell(live, 'DECISION');
+  if (status !== 'OPEN' || already) {
+    return { row: found, why: 'row ' + found + ' is no longer OPEN with a blank DECISION (' + (status || 'no status') +
+      (already ? ', DECISION ' + already : '') + ')' };
+  }
+  return { t: t, row: found };
+}
+
+/** Whether queue row `live` (of table `t`) is the request: its REQUEST ID
+ *  when the request has one, and the same trainee, SKILL ID and SKILL
+ *  (normalised as rule V compares them). */
+function signoffQueueRowIsV1_(t, live, rid, trainee, skillId, skill) {
+  var cell = function (h) {
+    return t.col[h] === undefined ? '' : String(live[t.col[h]] == null ? '' : live[t.col[h]]).trim();
+  };
+  if (rid && cell('REQUEST ID') !== rid) return false;
+  return signoffMatchNormV1_(cell('TRAINEE')) === signoffMatchNormV1_(trainee) &&
+    cell('SKILL ID') === String(skillId || '').trim() &&
+    signoffMatchNormV1_(cell('SKILL')) === signoffMatchNormV1_(skill);
+}
+
+/** Joint review PJ31: writes the decision's cells on queue row `row` of the
+ *  table just read (each run of adjacent cells with one setValues, so only
+ *  those cells are written: on the tracker's layout EXPIRATION sits between
+ *  DECISION DATE and the reason, and is not touched), then reads the row
+ *  back. '' when the row shows the request with the decision on it, else why
+ *  not. cells: [[header, value], ...]. */
+function signoffQueueCloseV1_(t, row, cells, rid, trainee, skillId, skill) {
+  var byCol = cells.map(function (c) { return { col: t.col[c[0]], v: c[1] }; })
+    .sort(function (a, b) { return a.col - b.col; });
+  for (var i = 0; i < byCol.length;) {
+    var j = i;
+    while (j + 1 < byCol.length && byCol[j + 1].col === byCol[j].col + 1) j++;
+    t.sheet.getRange(row, byCol[i].col + 1, 1, j - i + 1)
+      .setValues([byCol.slice(i, j + 1).map(function (x) { return x.v; })]);
+    i = j + 1;
+  }
+  flushPortalWritesV1_();
+  var back = t.sheet.getRange(row, 1, 1, Math.max(t.headers.length, 1)).getValues()[0] || [];
+  var text = function (h) { return String(back[t.col[h]] == null ? '' : back[t.col[h]]).trim(); };
+  var wanted = function (h) {
+    for (var k = 0; k < cells.length; k++) if (cells[k][0] === h) return String(cells[k][1]).trim();
+    return '';
+  };
+  if (!signoffQueueRowIsV1_(t, back, rid, trainee, skillId, skill) ||
+      text('DECISION') !== wanted('DECISION') || text('DECIDED BY') !== wanted('DECIDED BY') ||
+      text('RECORD STATUS') !== wanted('RECORD STATUS')) {
+    return 'it was written to row ' + row + ', but read back that row does not show ' +
+      (rid ? 'request ' + rid : 'this request') + ' with this decision (the queue may have moved as it was written)';
+  }
+  return '';
+}
+
+/** Joint review PJ31: the words added when the queue row was not closed.
+ *  row: the row as first read; written: the row written, when the read-back
+ *  did not show the request there (it may then hold another request's row
+ *  with this decision on it).
+ *  Nothing in the tracker closes such a row by itself. Its read-only
+ *  reconcileDecisionsV20 shows an OPEN row with a REQUEST ID, a blank
+ *  DECISION and a decision on 21 under TYPE CONTRADICTIONS ("log has ... but
+ *  the row now asks (nothing)"), not under STATUS LAG, which needs the row's
+ *  DECISION to match. The RECORD tick, recordPendingDecisionsV20_1 and
+ *  applyStrandedDecisionsV20_1 act only on OPEN rows that carry a DECISION,
+ *  and the single writer's "this exact decision is already recorded (...).
+ *  Status corrected; no duplicate written." comes after its gates (for an
+ *  Approve, the evidence gate refuses once the matrix reads SIGNED OFF,
+ *  unless the reason carries the override marker); a row with no REQUEST ID
+ *  is given a new one first, so it would be recorded a second time. So the
+ *  row is closed by hand, as when the queue write fails (above). */
+function signoffNotClosedV1_(why, rid, row, recordStatus, written) {
+  return 'The queue row was not closed: ' + why + '. Do not decide it again. Nothing in the tracker closes it ' +
+    'by itself. The Training Division should check ' +
+    (rid ? 'request ' + rid : 'the OPEN row of this trainee and skill') +
+    (written ? ' and row ' + written + ' (written)' : ' (row ' + row + ' when it was read)') +
+    ' on ' + PORTAL.TAB.QUEUE + ' and mark the request ' + recordStatus + ' there by hand.';
 }
 
 /**

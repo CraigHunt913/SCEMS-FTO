@@ -693,5 +693,160 @@ as('chief@example.invalid');
 ok(auditV1_('X', 'chief@example.invalid', 'd') === '' && rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).length === 0,
    'in PRODUCTION nothing is written and nothing is reported as failed');
 
+/* ================================================================== */
+section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)');
+/* ================================================================== */
+// Joint review PJ31 (RVTR6-LOCKS-3). The tracker sorts 20 SKILL VALIDATION QUEUE under its own lock after every
+// recorded decision and every skills submission. LockService locks are per project, so nothing excludes that sort
+// from the portal's window between its verified read of the row and its writes to it. Each case below lets the
+// tracker act right after the portal's 21 append (the hook), as the reviewer's race probe does. Synthetic people only.
+{
+  const QH = () => BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.QUEUE].g[HR - 1];
+  const ci = h => QH().indexOf(h);
+  const G = () => BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.QUEUE].g;
+  const OTHER = 'syn.other@example.invalid', OTHER_WHY = 'Synthetic: the other decider reason';
+  const BEN6 = { trainee: 'Ben Early', skill: 'Skill B', requestId: 'QR-1', requested: '' };
+  const BEN6_NOID = { trainee: 'Ben Early', skill: 'Skill B', requestId: '', requested: '' };
+  // Row 5: Aaa Synthetic (QR-0), OPEN, with another decider's draft on it; row 6: Ben Early (QR-1), OPEN. The
+  // tracker's sorted order (RECORD STATUS, trainee, skill). ids false: neither row has a REQUEST ID yet.
+  function twoRows(ids) {
+    world(PORTAL.MODE_LIVE);
+    const g = G(), ben = g[HR].slice(), aaa = ben.slice();
+    aaa[1] = 'Aaa Synthetic'; aaa[ci('REQUEST ID')] = ids ? 'QR-0' : '';
+    aaa[ci('DECISION')] = 'Approve sign-off'; aaa[ci('DECIDED BY')] = OTHER; aaa[ci('Reason for the decision')] = OTHER_WHY;
+    if (!ids) ben[ci('REQUEST ID')] = '';
+    g[HR] = aaa; g[HR + 1] = ben;
+    return { aaa: aaa.slice(), ben: ben.slice() };
+  }
+  // The tracker, right after the portal's 21 append: what = 'sort' (its single writer records the other decider's
+  // draft, RECORDED, and its rebuild re-sorts 20, so Ben moves up to row 5), 'delete' (Ben's row is removed),
+  // 'draft' (another decider drafts a DECISION on Ben's row in the tracker).
+  const realAppend = appendSignoffLogV1_;
+  function tracker(what) {
+    appendSignoffLogV1_ = function () {
+      const out = realAppend.apply(this, arguments);
+      const g = G(), i = g.findIndex((r, k) => k >= HR && r && r[1] === 'Ben Early');
+      if (what === 'sort') {
+        g[HR][ci('RECORD STATUS')] = 'RECORDED';
+        const body = g.slice(HR, HR + 2);
+        body.sort((a, b) => { for (const c of [ci('RECORD STATUS'), 1, ci('SKILL')]) { const x = String(a[c]), y = String(b[c]); if (x !== y) return x < y ? -1 : 1; } return 0; });
+        g[HR] = body[0]; g[HR + 1] = body[1];
+      } else if (what === 'delete') {
+        g.splice(i, 1);
+      } else if (what === 'draft') {
+        g[i][ci('DECISION')] = 'Return for more evidence'; g[i][ci('DECIDED BY')] = OTHER; g[i][ci('Reason for the decision')] = OTHER_WHY;
+      }
+      return out;
+    };
+  }
+  const untrack = () => { appendSignoffLogV1_ = realAppend; };
+  const rowOf = who => G().slice(HR).find(r => r && r[1] === who) || [];
+  const five = r => [r[ci('DECISION')], r[ci('DECIDED BY')], r[ci('Reason for the decision')], r[ci('RECORD STATUS')]];
+  const log21 = () => rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF);
+  const run = fn => { let out = ''; try { out = fn(); } catch (e) { out = 'THREW ' + e.message; } untrack(); return String(out); };
+
+  // 1. The reviewer's race: the sort lands between the portal's read and its writes.
+  let before = twoRows(true);
+  as('chief@example.invalid');
+  tracker('sort');
+  let out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  ok(JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'RECORDED']),
+     'PJ31 race: the other request\'s row keeps its own decider and reason (' + JSON.stringify(five(rowOf('Aaa Synthetic'))) + ')');
+  ok(JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Approve sign-off', 'chief@example.invalid', WHY, 'RECORDED']) &&
+     rowOf('Ben Early')[ci('REQUEST ID')] === 'QR-1',
+     'PJ31 race: the decided request\'s own row (QR-1, moved up to row 5) is the one closed (' + JSON.stringify(five(rowOf('Ben Early'))) + ')');
+  ok(/^Accepted on the tracker: queue closed/.test(out) && log21().length === 1 && log21()[0][12] === 'QR-1',
+     'PJ31 race: one permanent sign-off for QR-1, and the answer says the queue was closed, which it was (' + out.slice(0, 90) + ')');
+
+  // 1b. The same on the return path.
+  twoRows(true);
+  as('chief@example.invalid');
+  tracker('sort');
+  out = run(() => returnSignoffV1(6, WHY, 'QR-1', BEN6));
+  ok(JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'RECORDED']) &&
+     JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Return for more evidence', 'chief@example.invalid', WHY, 'RETURNED']) &&
+     /^Returned on the tracker: queue RETURNED/.test(out),
+     'PJ31 race, return: QR-1\'s own row is marked RETURNED, the other request\'s row is untouched (' + out.slice(0, 80) + ')');
+
+  // 2. No REQUEST ID on either row: row 6 is used only while it still names Ben Early, SK-2 and Skill B. After the
+  //    sort it names the other request, so no queue row is written, and the answer says so.
+  twoRows(false);
+  as('chief@example.invalid');
+  tracker('sort');
+  out = run(() => approveSignoffV1(6, WHY, '', BEN6_NOID));
+  ok(JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'RECORDED']) &&
+     JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['', '', '', 'OPEN']),
+     'PJ31 no REQUEST ID: row 6 now holds another request, so neither row is written (Ben ' + JSON.stringify(five(rowOf('Ben Early'))) +
+     ', other ' + JSON.stringify(five(rowOf('Aaa Synthetic'))) + ')');
+  ok(log21().length === 1 && !/queue closed/.test(out) && /permanent sign-off log written/.test(out) && /NOT closed/.test(out) &&
+     /Do not decide it again/.test(out) && /Training Division should check/.test(out),
+     'PJ31 no REQUEST ID: the answer says the permanent sign-off was written and the queue row was not closed, and what to ' +
+     'do (' + out.slice(0, 400) + ')');
+  // Its control: with no sort, row 6 still names the request and is closed as before.
+  twoRows(false);
+  as('chief@example.invalid');
+  out = run(() => approveSignoffV1(6, WHY, '', BEN6_NOID));
+  ok(JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Approve sign-off', 'chief@example.invalid', WHY, 'RECORDED']) &&
+     /^Accepted on the tracker: queue closed/.test(out),
+     'PJ31 control, no REQUEST ID and no sort: row 6 is closed as before (' + out.slice(0, 60) + ')');
+
+  // 3. The row is deleted after the append (row 7 was Cee Synthetic's open request, QR-2, and moves up to row 6).
+  twoRows(true);
+  const cee = G()[HR + 1].slice(); cee[1] = 'Cee Synthetic'; cee[ci('REQUEST ID')] = 'QR-2'; G()[HR + 2] = cee;
+  as('chief@example.invalid');
+  tracker('delete');
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  ok(JSON.stringify(five(rowOf('Cee Synthetic'))) === JSON.stringify(['', '', '', 'OPEN']) &&
+     JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'OPEN']) &&
+     G().slice(HR).filter(r => r && r.some(v => v !== '' && v != null)).length === 2,
+     'PJ31 row deleted: QR-1 is on no row, so nothing is written to 20, and the row that moved into its place is untouched (' +
+     JSON.stringify(five(rowOf('Cee Synthetic'))) + ')');
+  ok(log21().length === 1 && !/queue closed/.test(out) && /NOT closed/.test(out) && /QR-1/.test(out),
+     'PJ31 row deleted: the answer says the queue row was not closed, and names the request (' + out.slice(0, 400) + ')');
+
+  // 4. Another decider drafts a DECISION on the row in the tracker after the append: it is no longer OPEN with a
+  //    blank DECISION, so it is left as that decider left it.
+  twoRows(true);
+  as('chief@example.invalid');
+  tracker('draft');
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  ok(JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Return for more evidence', OTHER, OTHER_WHY, 'OPEN']) &&
+     !/queue closed/.test(out) && /NOT closed/.test(out),
+     'PJ31 drafted meanwhile: the row keeps the other decider\'s draft, and the answer says the queue row was not closed (' +
+     out.slice(0, 120) + ')');
+
+  // 5. The queue moves after the portal writes the row and before it reads it back (a skills submission adds an
+  //    OPEN request for Abe Synthetic, which the tracker's sort puts at row 6, above Ben Early): the read-back of
+  //    row 6 does not show the request, so the answer does not claim the queue was closed, and no other row is
+  //    written to put it right.
+  twoRows(true);
+  as('chief@example.invalid');
+  let g5 = null;
+  global.SpreadsheetApp.flush = () => {
+    if (g5) return; g5 = true;
+    const abe = G()[HR].slice(); abe[1] = 'Abe Synthetic'; abe[ci('REQUEST ID')] = 'QR-3';
+    abe[ci('DECISION')] = ''; abe[ci('DECIDED BY')] = ''; abe[ci('Reason for the decision')] = ''; abe[ci('RECORD STATUS')] = 'OPEN';
+    G().splice(HR + 1, 0, abe);
+  };
+  out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+  delete global.SpreadsheetApp.flush;
+  ok(!/queue closed/.test(out) && /NOT closed/.test(out) && /read back/.test(out) &&
+     JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'OPEN']) &&
+     JSON.stringify(five(rowOf('Abe Synthetic'))) === JSON.stringify(['', '', '', 'OPEN']),
+     'PJ31 moved after the write: the read-back does not show the request where it was written, so the answer says the ' +
+     'queue row was not closed, and nothing else is written (' + out.slice(0, 300) + ')');
+
+  // 6. Control: the normal path is unchanged (one OPEN row, nothing moves).
+  world(PORTAL.MODE_LIVE);
+  as('chief@example.invalid');
+  out = run(() => approveSignoffV1(5, WHY, 'QR-1', BEN));
+  const r6 = q1('PROD-BOOK');
+  ok(out === 'Accepted on the tracker: queue closed, permanent sign-off log written, matrix SIGNED OFF.' &&
+     JSON.stringify(five(r6)) === JSON.stringify(['Approve sign-off', 'chief@example.invalid', WHY, 'RECORDED']) &&
+     r6[ci('DECISION DATE')] instanceof Date && r6[ci('EXPIRATION')] === '' && log21().length === 1 &&
+     rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
+     'PJ31 control: the normal path closes the row with the same five cells (EXPIRATION untouched) and the same answer (' + out + ')');
+}
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;
