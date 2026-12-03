@@ -111,7 +111,7 @@ function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
  *  Phase-4 release requires both the Division Chief of Training and the
  *  Medical Director (rule B', owner decision D-2) before the queue item can
  *  close. */
-function decisionAlerts_(v) {
+function decisionAlerts_(v, verifiedEmail) {
   var filedBy = String(v[1] || '').trim();
   var role    = String(v[2] || '').trim();
   var trainee = String(v[3] || '').trim();
@@ -320,20 +320,38 @@ function decisionAlerts_(v) {
   // Guide" and raises a "Medical Director review" item. v20.8: only a filing
   // in the Medical Director role closes that item; any other filing is kept
   // on 16 DECISIONS RAW, the item stays open, and the Medical Director is told.
+  // Phase 3b T-N1: and only when the filer IS the Medical Director on record
+  // (rule K2, the release key's own test, mdOnRecordMismatchV20_8_: the
+  // verified email when the filing has one, else FILED BY without one leading
+  // "Dr"). It used to close on any filing whose chosen ROLE was Medical
+  // Director. Which items are the Medical Director's is
+  // queueItemForMedicalDirectorV20_8_, the rule the backfill cleanup and
+  // CLOSE TRAINEE use.
   if (key === 'Clinical' && qRow > 0) {
-    var itemText = String(S.getSheetByName(TAB.QUEUE).getRange(qRow, 3).getValue() || '');
-    if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
-      systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
-        trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
-      sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
-        'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
-        'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
-        filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
-        '\n\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
-        'The 72-hour Decision Queue item stays OPEN until the Medical Director files on the\n' +
-        'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
-        'Their filing is kept on 16 DECISIONS RAW.');
-      return;
+    var qCells = S.getSheetByName(TAB.QUEUE).getRange(qRow, 1, 1, 9).getValues()[0];
+    if (queueItemForMedicalDirectorV20_8_(qCells)) {
+      var notMdWhy = '';
+      if (role !== DUAL_ROLE_MEDICAL_V19) {
+        notMdWhy = 'filed under the role "' + role + '", not ' + DUAL_ROLE_MEDICAL_V19;
+      } else {
+        var k2 = mdOnRecordMismatchV20_8_({ by: cleanNameV20_1_(filedBy), byKey: releaseFilerKeyV20_8_(filedBy),
+                                             email: normalizeNameV20_1_(verifiedEmail) });
+        if (k2) notMdWhy = MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + k2 + ')';
+      }
+      if (notMdWhy) {
+        systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
+          trainee + ' | filed by ' + filedBy + ' (' + role + ') | ' + notMdWhy + ' | item stays open for the Medical Director');
+        sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+          'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
+          'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
+          filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
+          '\n\nIt does not close the item: ' + notMdWhy + '.\n' +
+          '\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
+          'The 72-hour Decision Queue item stays OPEN until the Medical Director on record files on the\n' +
+          'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
+          'Their filing is kept on 16 DECISIONS RAW.');
+        return;
+      }
     }
   }
 

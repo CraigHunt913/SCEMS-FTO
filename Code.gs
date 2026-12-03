@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build f426d7aa
+ * Build d08161eb
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -4290,7 +4290,7 @@ function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
  *  Phase-4 release requires both the Division Chief of Training and the
  *  Medical Director (rule B', owner decision D-2) before the queue item can
  *  close. */
-function decisionAlerts_(v) {
+function decisionAlerts_(v, verifiedEmail) {
   var filedBy = String(v[1] || '').trim();
   var role    = String(v[2] || '').trim();
   var trainee = String(v[3] || '').trim();
@@ -4499,20 +4499,38 @@ function decisionAlerts_(v) {
   // Guide" and raises a "Medical Director review" item. v20.8: only a filing
   // in the Medical Director role closes that item; any other filing is kept
   // on 16 DECISIONS RAW, the item stays open, and the Medical Director is told.
+  // Phase 3b T-N1: and only when the filer IS the Medical Director on record
+  // (rule K2, the release key's own test, mdOnRecordMismatchV20_8_: the
+  // verified email when the filing has one, else FILED BY without one leading
+  // "Dr"). It used to close on any filing whose chosen ROLE was Medical
+  // Director. Which items are the Medical Director's is
+  // queueItemForMedicalDirectorV20_8_, the rule the backfill cleanup and
+  // CLOSE TRAINEE use.
   if (key === 'Clinical' && qRow > 0) {
-    var itemText = String(S.getSheetByName(TAB.QUEUE).getRange(qRow, 3).getValue() || '');
-    if (/medical director/i.test(itemText) && role !== DUAL_ROLE_MEDICAL_V19) {
-      systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
-        trainee + ' | filed by ' + filedBy + ' (' + role + ') | item stays open for the Medical Director');
-      sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
-        'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
-        'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
-        filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
-        '\n\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
-        'The 72-hour Decision Queue item stays OPEN until the Medical Director files on the\n' +
-        'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
-        'Their filing is kept on 16 DECISIONS RAW.');
-      return;
+    var qCells = S.getSheetByName(TAB.QUEUE).getRange(qRow, 1, 1, 9).getValues()[0];
+    if (queueItemForMedicalDirectorV20_8_(qCells)) {
+      var notMdWhy = '';
+      if (role !== DUAL_ROLE_MEDICAL_V19) {
+        notMdWhy = 'filed under the role "' + role + '", not ' + DUAL_ROLE_MEDICAL_V19;
+      } else {
+        var k2 = mdOnRecordMismatchV20_8_({ by: cleanNameV20_1_(filedBy), byKey: releaseFilerKeyV20_8_(filedBy),
+                                             email: normalizeNameV20_1_(verifiedEmail) });
+        if (k2) notMdWhy = MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + k2 + ')';
+      }
+      if (notMdWhy) {
+        systemLog_('WARN', 'CLINICAL DISAGREEMENT : NOT CLOSED (NOT MEDICAL DIRECTOR)',
+          trainee + ' | filed by ' + filedBy + ' (' + role + ') | ' + notMdWhy + ' | item stays open for the Medical Director');
+        sendMail_(CONFIG.MD_EMAIL + ',' + CONFIG.TCO_EMAIL,
+          'Medical Director Decision Still Needed : ' + trainee + ' : Clinical disagreement',
+          'A decision on the clinical-readiness disagreement for ' + trainee + ' was filed by ' +
+          filedBy + ' (' + role + ').\nTheir decision: ' + decision + '\nTheir rationale: ' + String(v[6] || '') +
+          '\n\nIt does not close the item: ' + notMdWhy + '.\n' +
+          '\nThis item is a Medical Director review; per the FTO Guide your decision governs.\n' +
+          'The 72-hour Decision Queue item stays OPEN until the Medical Director on record files on the\n' +
+          'Training Decision Record form (Item type: Clinical disagreement, role: Medical Director).\n' +
+          'Their filing is kept on 16 DECISIONS RAW.');
+        return;
+      }
     }
   }
 
@@ -10722,6 +10740,31 @@ function medicalDirectorsOnRecordV20_8_() {
   return out;
 }
 
+/** v20.8 (rule K2, R9; Phase 3b T-N1). THE test of whether a filing is by the
+ *  Medical Director on record, for the Paramedic release key
+ *  (signaturesOnFileV19_) and the clinical-disagreement closure
+ *  (decisionAlerts_). A verified email decides when the filing has one (it
+ *  must equal the EMAIL of an active Medical Director row); otherwise FILED BY,
+ *  normalised with one leading title removed, must equal such a row's DISPLAY
+ *  NAME read the same way, and not be empty. `filing` is { by, byKey, email }:
+ *  FILED BY cleaned, releaseFilerKeyV20_8_(FILED BY), and the verified email
+ *  normalised ('' when there is none). `onRecord` is
+ *  medicalDirectorsOnRecordV20_8_(), read here when not passed. READ-ONLY.
+ *  Returns '' for a match, otherwise the detail the K2 reason gives in
+ *  brackets after MD_NOT_ON_RECORD_PHRASE_V20_8. */
+function mdOnRecordMismatchV20_8_(filing, onRecord) {
+  var rec = onRecord || medicalDirectorsOnRecordV20_8_();
+  var f = filing || {};
+  var matched = rec.ok && rec.rows.some(function (p) {
+    return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
+  });
+  if (matched) return '';
+  return !rec.ok ? rec.problem
+    : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
+      : 'FILED BY "' + (f.by || '') + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
+        ' (a leading "Dr" is ignored)');
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
@@ -10842,15 +10885,13 @@ function signaturesOnFileV19_(trainee, sinceMs) {
       // Medical Director on record. A verified email decides when the filing
       // has one; otherwise FILED BY, with one leading title ignored. It used to
       // be any FILED BY at all under the Medical Director role (Phase 3 D6).
+      // Phase 3b T-N1: the test is mdOnRecordMismatchV20_8_, which the
+      // clinical-disagreement closure (decisionAlerts_) uses too.
       if (!onRecord) onRecord = medicalDirectorsOnRecordV20_8_();
-      var matched = onRecord.ok && onRecord.rows.some(function (p) {
-        return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
-      });
-      if (!matched) {
-        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + (!onRecord.ok ? onRecord.problem
-          : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
-            : 'FILED BY "' + f.by + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
-              ' (a leading "Dr" is ignored)')) + '): the Medical Director on record must file the Advancement review, ' +
+      var notOnRecord = mdOnRecordMismatchV20_8_(f, onRecord);
+      if (notOnRecord) {
+        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + notOnRecord +
+          '): the Medical Director on record must file the Advancement review, ' +
           'or ' + TAB.REGISTRY + ' must be corrected');
       }
     }
@@ -18292,4 +18333,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'f426d7aa';
+var SCEMS_BUILD = 'd08161eb';

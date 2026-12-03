@@ -1160,6 +1160,31 @@ function medicalDirectorsOnRecordV20_8_() {
   return out;
 }
 
+/** v20.8 (rule K2, R9; Phase 3b T-N1). THE test of whether a filing is by the
+ *  Medical Director on record, for the Paramedic release key
+ *  (signaturesOnFileV19_) and the clinical-disagreement closure
+ *  (decisionAlerts_). A verified email decides when the filing has one (it
+ *  must equal the EMAIL of an active Medical Director row); otherwise FILED BY,
+ *  normalised with one leading title removed, must equal such a row's DISPLAY
+ *  NAME read the same way, and not be empty. `filing` is { by, byKey, email }:
+ *  FILED BY cleaned, releaseFilerKeyV20_8_(FILED BY), and the verified email
+ *  normalised ('' when there is none). `onRecord` is
+ *  medicalDirectorsOnRecordV20_8_(), read here when not passed. READ-ONLY.
+ *  Returns '' for a match, otherwise the detail the K2 reason gives in
+ *  brackets after MD_NOT_ON_RECORD_PHRASE_V20_8. */
+function mdOnRecordMismatchV20_8_(filing, onRecord) {
+  var rec = onRecord || medicalDirectorsOnRecordV20_8_();
+  var f = filing || {};
+  var matched = rec.ok && rec.rows.some(function (p) {
+    return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
+  });
+  if (matched) return '';
+  return !rec.ok ? rec.problem
+    : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
+      : 'FILED BY "' + (f.by || '') + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
+        ' (a leading "Dr" is ignored)');
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
@@ -1280,15 +1305,13 @@ function signaturesOnFileV19_(trainee, sinceMs) {
       // Medical Director on record. A verified email decides when the filing
       // has one; otherwise FILED BY, with one leading title ignored. It used to
       // be any FILED BY at all under the Medical Director role (Phase 3 D6).
+      // Phase 3b T-N1: the test is mdOnRecordMismatchV20_8_, which the
+      // clinical-disagreement closure (decisionAlerts_) uses too.
       if (!onRecord) onRecord = medicalDirectorsOnRecordV20_8_();
-      var matched = onRecord.ok && onRecord.rows.some(function (p) {
-        return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
-      });
-      if (!matched) {
-        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + (!onRecord.ok ? onRecord.problem
-          : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
-            : 'FILED BY "' + f.by + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
-              ' (a leading "Dr" is ignored)')) + '): the Medical Director on record must file the Advancement review, ' +
+      var notOnRecord = mdOnRecordMismatchV20_8_(f, onRecord);
+      if (notOnRecord) {
+        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + notOnRecord +
+          '): the Medical Director on record must file the Advancement review, ' +
           'or ' + TAB.REGISTRY + ' must be corrected');
       }
     }
