@@ -105,11 +105,14 @@ function editorOnlyV20_8_(fnName) {
     'This is an editor-only action. Run it from the script editor as the\n' +
     'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
     'from the web app or by an unnamed caller. Nothing was changed.';
+  var why = fnName + ' | active ' + (a || '(none)') +
+    ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
+    ' | no spreadsheet UI, no trigger';
   try {
-    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', fnName + ' | active ' + (a || '(none)') +
-      ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
-      ' | no spreadsheet UI, no trigger');
+    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', why);
   } catch (e3) {}
+  // v20.8 (D13, R2): every denial also goes to 93 ACCESS LOG.
+  accessLogRowV20_8_('EDITOR-ONLY ACTION', a, false, why);
   Logger.log(msg);
   return msg;
 }
@@ -368,6 +371,13 @@ function logAccessV20_2_(action, email, authorized, detail) {
   systemLog_(authorized ? 'INFO' : 'WARN',
     'ACCESS ' + (authorized ? 'GRANTED' : 'REFUSED'),
     action + ' | ' + (email || '(unidentified)') + ' | ' + String(detail || '').slice(0, 300));
+  accessLogRowV20_8_(action, email, authorized, detail);
+}
+
+/** v20.8 (D13). One row on 93 ACCESS LOG, the shape every grant and denial
+ *  there has. Never throws: callers have already written the same event to
+ *  18 SYSTEM LOG, which holds it when the access log is not there yet. */
+function accessLogRowV20_8_(action, email, authorized, detail) {
   try {
     appendRowsHeaderMappedV20_1_(TAB.ACCESS, 4, [{
       'ACCESS ID': newIdV20_1_('AC'), 'TIMESTAMP': new Date(), 'KIND': action,
@@ -375,7 +385,7 @@ function logAccessV20_2_(action, email, authorized, detail) {
       'AUTHORIZED': authorized ? 'YES' : 'NO', 'SUBJECT': '', 'DELIVERED TO': '',
       'REASON': '', 'DETAIL': String(detail || '').slice(0, 400)
     }], ['ACCESS ID']);
-  } catch (e) { /* system log above already holds it */ }
+  } catch (e) { /* the system log already holds it */ }
 }
 
 /** THE GATE. Returns { ok, actor, email, message }.
@@ -1024,7 +1034,7 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only'];
+  var L = ['SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only'];
   // v20.8 (A-R10): the delivery mode is the first thing on the page, every
   // time, whatever else is listed. Reporting only: this check never changes it.
   L.push(deliveryModeBannerV20_8_());

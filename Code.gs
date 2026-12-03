@@ -1,5 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
+ * Build 6eb24c1b
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -176,7 +177,7 @@ function whichModeV19() {
 function versionReportV20_1() {
   var deny8 = editorOnlyV20_8_('versionReportV20_1'); if (deny8) return deny8;
   var msg = [
-    'SCEMS source version : ' + SCEMS_VERSION,
+    'SCEMS source version : ' + buildLabelV20_8_(),
     'Writer version stamp : ' + SCEMS_WRITER_VERSION,
     'Effective mode       : ' + (isLiveMode_() ? 'LIVE' : 'TEST'),
     'Spreadsheet          : ' + ss().getId(),
@@ -815,11 +816,14 @@ function editorOnlyV20_8_(fnName) {
     'This is an editor-only action. Run it from the script editor as the\n' +
     'owner, or from the SCEMS menu inside the spreadsheet. It cannot be run\n' +
     'from the web app or by an unnamed caller. Nothing was changed.';
+  var why = fnName + ' | active ' + (a || '(none)') +
+    ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
+    ' | no spreadsheet UI, no trigger';
   try {
-    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', fnName + ' | active ' + (a || '(none)') +
-      ' | effective ' + (f ? (a && a !== f ? 'differs from active' : 'set') : '(none)') +
-      ' | no spreadsheet UI, no trigger');
+    systemLog_('WARN', 'EDITOR-ONLY ACTION REFUSED', why);
   } catch (e3) {}
+  // v20.8 (D13, R2): every denial also goes to 93 ACCESS LOG.
+  accessLogRowV20_8_('EDITOR-ONLY ACTION', a, false, why);
   Logger.log(msg);
   return msg;
 }
@@ -1078,6 +1082,13 @@ function logAccessV20_2_(action, email, authorized, detail) {
   systemLog_(authorized ? 'INFO' : 'WARN',
     'ACCESS ' + (authorized ? 'GRANTED' : 'REFUSED'),
     action + ' | ' + (email || '(unidentified)') + ' | ' + String(detail || '').slice(0, 300));
+  accessLogRowV20_8_(action, email, authorized, detail);
+}
+
+/** v20.8 (D13). One row on 93 ACCESS LOG, the shape every grant and denial
+ *  there has. Never throws: callers have already written the same event to
+ *  18 SYSTEM LOG, which holds it when the access log is not there yet. */
+function accessLogRowV20_8_(action, email, authorized, detail) {
   try {
     appendRowsHeaderMappedV20_1_(TAB.ACCESS, 4, [{
       'ACCESS ID': newIdV20_1_('AC'), 'TIMESTAMP': new Date(), 'KIND': action,
@@ -1085,7 +1096,7 @@ function logAccessV20_2_(action, email, authorized, detail) {
       'AUTHORIZED': authorized ? 'YES' : 'NO', 'SUBJECT': '', 'DELIVERED TO': '',
       'REASON': '', 'DETAIL': String(detail || '').slice(0, 400)
     }], ['ACCESS ID']);
-  } catch (e) { /* system log above already holds it */ }
+  } catch (e) { /* the system log already holds it */ }
 }
 
 /** THE GATE. Returns { ok, actor, email, message }.
@@ -1734,7 +1745,7 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + SCEMS_VERSION + ' — read only'];
+  var L = ['SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only'];
   // v20.8 (A-R10): the delivery mode is the first thing on the page, every
   // time, whatever else is listed. Reporting only: this check never changes it.
   L.push(deliveryModeBannerV20_8_());
@@ -1879,7 +1890,10 @@ function loadRegistryV20_1_() {
       trainsAemt: String(r[t.col['TRAINS AEMT']] || '').trim().toUpperCase() === 'Y',
       trainsPmd: String(r[t.col['TRAINS PARAMEDIC']] || '').trim().toUpperCase() === 'Y',
       role: String(r[t.col['ROLE']] || '').trim(),
-      active: String(r[t.col['ACTIVE']] || 'Y').trim().toUpperCase() !== 'N'
+      // v20.8 (review8 F3): 'N' or 'No', any case, trimmed, is inactive. It
+      // used to be 'N' only, so a row marked 'No' still granted its roles.
+      // A blank cell still reads as active, as before.
+      active: !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] || 'Y').trim())
     };
     out.rows.push(rec);
     out.byId[id] = rec;
@@ -2093,6 +2107,22 @@ function resolveFtoV20_1_(name) {
  *  Authorization : verified email → roles
  * ---------------------------------------------------------------- */
 
+/** v20.8 (D1). True only when a 90 PERSON REGISTRY ROLE title, normalised,
+ *  is exactly 'division chief of training': the documented title, the one the
+ *  migration writes for CONFIG.TCO_EMAIL (DUAL_ROLE_TRAINING_V19).
+ *  Normalised: the stray U+00C2 and the invisible U+200B, U+200C, U+200D,
+ *  U+2060 and U+FEFF removed, U+00A0 read as a space, whitespace collapsed,
+ *  trimmed, case ignored. 'Training Division', 'Medical Director', 'Chief',
+ *  'Assistant Chief', 'Leader' and every other title are not (review8 F1:
+ *  which other titles mean Training Division is an owner question). */
+function registryTitleIsDivisionV20_8_(title) {
+  var t = String(title == null ? '' : title)
+    .replace(/[\u00C2\u200B\u200C\u200D\u2060\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+  return t === 'division chief of training';
+}
+
 /** Maps a VERIFIED email address to roles. The allowlist is the person
  *  registry's EMAIL column plus the configured leadership addresses.
  *  A typed name is never an identity; only this function grants roles. */
@@ -2135,7 +2165,16 @@ function resolveAuthorizedActorV20_1_(email) {
     out.person = reg.byEmail[e];
     if (out.person.type === 'FTO' && out.person.active) out.roles.push('FTO');
     if (out.person.type === 'TRAINEE' && out.person.active) out.roles.push('TRAINEE');
-    if (out.person.role && /chief|director|leader/i.test(out.person.role)) {
+    // v20.8 (D1, R2): only an active row titled for the Training Division adds
+    // TRAINING_DIVISION, and never to someone CONFIG already names Medical
+    // Director or Chief / Assistant Chief. It used to be any title containing
+    // chief|director|leader, which handed the Medical Director and both Chiefs
+    // ADVANCE, CLOSE, CHANGE DELIVERY MODE and RUN BACKUP. The row must also be
+    // TYPE 'LEADER' (review8 F2): the migration writes titles only on LEADER
+    // rows, and every active titled row in production is one.
+    if (out.person.active && out.person.type === 'LEADER' &&
+        registryTitleIsDivisionV20_8_(out.person.role) &&
+        out.roles.indexOf('MEDICAL_DIRECTOR') < 0 && out.roles.indexOf('COMMAND') < 0) {
       if (out.roles.indexOf('TRAINING_DIVISION') < 0) out.roles.push('TRAINING_DIVISION');
     }
   }
@@ -10485,6 +10524,71 @@ function parseSkills(v) {
  *  Portal serving : live links injected at serve time
  * ---------------------------------------------------------------- */
 
+/** v20.8 (review8 F5). Why portalHtmlV19_ gave doGet nothing to serve, or
+ *  null when it did. kind is
+ *    'missing'    the project has no HTML file PORTAL_FILE_V19: Apps Script
+ *                 says "No HTML file named <name> was found";
+ *    'empty'      the file is there but holds nothing (or only whitespace),
+ *                 treated like a missing file;
+ *    'unloadable' the file could not be read for any other reason (quota,
+ *                 authorisation, a service error). Any error whose text is
+ *                 not the missing-file message lands here, so an unknown
+ *                 error is never reported as a missing file.
+ *  event and detail are for 18 SYSTEM LOG; detail carries the error text. */
+function portalPageProblemV20_8_(built) {
+  var b = built || {};
+  var file = String(PORTAL_FILE_V19);
+  if (!b.ok && b.how === 'file not found') {
+    var note = String(b.note || '');
+    if (/No HTML file named/i.test(note)) {
+      return { kind: 'missing', event: 'PORTAL PAGE FILE MISSING',
+               detail: "doGet: HTML file '" + file + "' is not in this project | " + note };
+    }
+    return { kind: 'unloadable', event: 'PORTAL PAGE FILE COULD NOT BE LOADED',
+             detail: "doGet: HTML file '" + file + "' could not be loaded | " + (note || '(no error text)') };
+  }
+  if (!String(b.html || '').trim()) {
+    return { kind: 'empty', event: 'PORTAL PAGE FILE EMPTY',
+             detail: "doGet: HTML file '" + file + "' is in this project but empty" };
+  }
+  return null;
+}
+
+/** v20.8 (review8 F5). Writes the problem, error text included, to
+ *  18 SYSTEM LOG. Any web visitor reaches doGet, so this writes at most one
+ *  row per kind every 10 minutes (script cache), not one per page load. With
+ *  no cache available it logs every time. Never throws. */
+function logPortalPageProblemV20_8_(problem) {
+  var cache = null, key = 'SCEMS_PAGE_PROBLEM_LOGGED_' + problem.kind, seen = false;
+  try { cache = CacheService.getScriptCache(); seen = !!(cache && cache.get(key)); } catch (e) { cache = null; seen = false; }
+  if (seen) return;
+  systemLog_('ERROR', problem.event, problem.detail);
+  try { if (cache) cache.put(key, '1', 600); } catch (e2) {}
+}
+
+/** v20.8 (review8 F5). The short plain page doGet serves instead of a blank
+ *  one. It names the file and says which problem it is; it never carries the
+ *  error text (that is on 18 SYSTEM LOG). */
+function portalPageProblemHtmlV20_8_(kind) {
+  var file = String(PORTAL_FILE_V19).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
+  var what, todo;
+  if (kind === 'unloadable') {
+    what = 'The HTML file \'' + file + '\' could not be loaded just now, so there is nothing to serve. ' +
+      'The reason has been written to 18 SYSTEM LOG.';
+    todo = 'Try again in a few minutes. If this keeps happening, check 18 SYSTEM LOG in the tracker. ' +
+      'The Google Forms themselves still work.';
+  } else {
+    what = kind === 'empty'
+      ? 'The HTML file \'' + file + '\' in this Apps Script project is empty, so there is nothing to serve.'
+      : 'The HTML file \'' + file + '\' is missing from this Apps Script project, so there is nothing to serve.';
+    todo = 'In the script editor, put the page into an HTML file named \'' + file + '\', then deploy a new ' +
+      'version (Deploy, Manage deployments). The Google Forms themselves still work.';
+  }
+  return '<!DOCTYPE html><html><body style="font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em">' +
+    '<h1 style="font-size:1.3em">This page cannot be shown</h1>' +
+    '<p>' + what + '</p><p>' + todo + '</p></body></html>';
+}
+
 /** Serves the portal with the badge injected (ported portalHtmlV19_) and
  *  every card's href replaced by the CURRENT published URL of its stored
  *  form. A missing form leaves the file's static link in place, so the
@@ -10492,6 +10596,14 @@ function parseSkills(v) {
 function doGet() {
   var built = portalHtmlV19_();
   var html = built.html || '';
+  // v20.8 (A4, review8 F5): with the page file missing, empty or unreadable
+  // this served an empty page that said nothing. Say which, on a short plain
+  // page; the error text itself goes to 18 SYSTEM LOG, never to the page.
+  var problem = portalPageProblemV20_8_(built);
+  if (problem) {
+    logPortalPageProblemV20_8_(problem);
+    html = portalPageProblemHtmlV20_8_(problem.kind);
+  }
   PORTAL_CARDS.forEach(function (card) {
     var f = getStoredFormV19_(FORM_TITLES[card.key]);
     if (!f) return;
@@ -10695,12 +10807,21 @@ function reconcileDecisionsReadOnlyV20_1_() {
   return '  skill queue: ' + open + ' open (' + stranded + ' stranded), ' + recorded + ' decided';
 }
 
+/** v20.8 (D16, shared rule B). 'v20.8.0 build <hash>': the version and the
+ *  SCEMS_BUILD stamp tools/build-tracker.js writes at the end of Code.gs, so a
+ *  paste can be tied to the commit that was tested. A paste cut short, or
+ *  sources pasted without the build, has no stamp, and this says so. */
+function buildLabelV20_8_() {
+  var b = (typeof SCEMS_BUILD === 'string' && SCEMS_BUILD) ? SCEMS_BUILD : '';
+  return SCEMS_VERSION + ' build ' + (b || '(none: Code.gs was not built by tools/build-tracker.js, or the paste was cut short)');
+}
+
 /** Runtime health check: mode, forms, triggers, identity, access,
  *  source/mirror reconciliation, formula hygiene, queues, backup health.
  *  READ-ONLY. */
 function runtimeHealthCheckV20_1() {
   var deny8 = editorOnlyV20_8_('runtimeHealthCheckV20_1'); if (deny8) return deny8;
-  var L = ['RUNTIME HEALTH CHECK ' + SCEMS_VERSION + ' — READ ONLY', ''];
+  var L = ['RUNTIME HEALTH CHECK ' + buildLabelV20_8_() + ' — READ ONLY', ''];
   L.push('mode: ' + (isLiveMode_() ? 'LIVE' : 'TEST'));
   var expectedHandlers = MANAGED_TRIGGER_HANDLERS.slice();
   var have = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
@@ -16502,3 +16623,8 @@ var CONTROL_DIALS = Object.freeze({
   FLAG_LOOKBACK: 'Flag lookback (days)'
 });
 
+
+/* ====================================================================== */
+/** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
+ *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
+var SCEMS_BUILD = '6eb24c1b';

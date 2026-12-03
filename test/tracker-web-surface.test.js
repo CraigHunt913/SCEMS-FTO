@@ -237,11 +237,29 @@ const quietLeaks = [];
 PUBLIC.filter(n => /HARMLESS|SIMPLE|WEB/.test(cls[n].join())).forEach(fn => {
   ctx('', OWNER, false);
   const out = callAs(fn, []);
-  if (WRITES(TOUCH).length || SYSLOG.length || /@/.test(typeof out === 'string' ? out : ''))
-    quietLeaks.push(fn + ' ' + WRITES(TOUCH).join('/') + (SYSLOG.length ? ' logged' : ''));
+  // review8 F5: this stub's page file cannot be read, and doGet now records
+  // that, with the error text, as one 18 SYSTEM LOG row. That row and nothing
+  // else is allowed; a readable page file logs nothing (checked below).
+  const logs = fn === 'doGet'
+    ? SYSLOG.filter((e, i) => !(i === 0 && e.l === 'ERROR' && e.k === 'PORTAL PAGE FILE COULD NOT BE LOADED'))
+    : SYSLOG;
+  if (WRITES(TOUCH).length || logs.length || /@/.test(typeof out === 'string' ? out : ''))
+    quietLeaks.push(fn + ' ' + WRITES(TOUCH).join('/') + (logs.length ? ' logged' : ''));
 });
 ok(quietLeaks.length === 0, 'the harmless functions, onOpen and doGet write nothing, send nothing, log nothing and return no address' +
+   ' (doGet: only its one PORTAL PAGE FILE COULD NOT BE LOADED row, as this stub page file cannot be read)' +
    (quietLeaks.length ? ' — ' + quietLeaks.join('; ') : ''));
+{
+  ctx('', OWNER, false);
+  const realFromFile = HtmlService.createHtmlOutputFromFile;
+  HtmlService.createHtmlOutputFromFile = () => { TOUCH.push('html');
+    return { getContent: () => '<html><head><style>:root{--badge:none; --badge-size:0px;}</style></head><body>page</body></html>' }; };
+  const out = callAs('doGet', []);
+  HtmlService.createHtmlOutputFromFile = realFromFile;
+  ok(SYSLOG.length === 0 && WRITES(TOUCH).length === 0 && !/^THREW/.test(String(out)),
+     'doGet with a readable page file writes nothing, sends nothing and logs nothing' +
+     (SYSLOG.length ? ' — logged ' + SYSLOG.map(e => e.k).join(', ') : ''));
+}
 
 // ---------------------------------------------------------------- //
 section('Trigger handlers: the platform can fire them, a web visitor cannot');
