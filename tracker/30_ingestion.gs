@@ -779,6 +779,7 @@ function reconcileIngestionV20_1() {
 
   var ids = storedFormIdsV20_1_();
   var missingTotal = 0;
+  var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
   ids.forEach(function (id) {
     var f, title = '', n = 0;
     try { f = FormApp.openById(id); title = String(f.getTitle() || ''); n = f.getResponses().length; }
@@ -787,7 +788,12 @@ function reconcileIngestionV20_1() {
     var isHandover = title === FORM_TITLES.HANDOVER;
     var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
     if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      var unledgered = f.getResponses().filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      var all8 = f.getResponses();
+      var unledgered = all8.filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+      all8.forEach(function (resp) {
+        var hk = ledgerByResp[resp.getId()] ? hist8.kind(resp, title) : '';
+        if (hk) histItems.push({ formId: id, title: title, rid: String(resp.getId()), when: resp.getTimestamp(), kind: hk });
+      });
       // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
       // only a 93 ACCESS LOG entry. That entry is the record it was handled,
       // and one entry vouches for ONE response (nearest first, used once).
@@ -832,8 +838,17 @@ function reconcileIngestionV20_1() {
   if (hub.lines.length) { L.push(''); hub.lines.forEach(function (x) { L.push(x); }); }
   missingTotal += hub.total;
 
+  if (histItems.length) {
+    L.push('');
+    L.push('  HISTORICAL RESPONSES (' + histItems.length + '): ' + HIST_NO_EVIDENCE_PHRASE_V20_8 + '.');
+    L.push('  The ledger holds them only as a historical acknowledgement (a HIST- row, RECONCILED), and no row on ' +
+      TAB.SKILL_EVIDENCE + ' carries their response ID. Nothing replays them automatically.');
+    historicalAckLinesV20_8_(histItems).forEach(function (x) { L.push(x); });
+  }
+
   L.push('');
   L.push(missingTotal ? missingTotal + ' response(s) need replay.' : 'No missing downstream responses detected.');
+  if (histItems.length) L.push(histItems.length + ' historical response(s) with no evidence by response ID need a person to review (listed above).');
   if (hub.uncompared) L.push(hub.uncompared + ' response tab(s) could NOT be compared (NOT COMPARED above): review them by hand.');
   var msg = L.join('\n');
   Logger.log(msg);
@@ -1033,6 +1048,136 @@ function hubFormGapsV20_8_(ledger) {
   return { total: total, lines: lines, unrouted: unrouted, uncompared: uncompared };
 }
 
+/** v20.8 (Phase 3b TR4). READ-ONLY. The 19 SKILL EVIDENCE LOG rows the skills
+ *  gap checks join a form response to, from rows whose SOURCE FORM starts with
+ *  `srcPrefix` ('' keeps every row): { byRid: { responseId: has an ACCEPTED
+ *  row }, rows: [{ who, fto, src, ts, day, accepted }] } (byRid has no
+ *  prototype). skillsEvidenceGapsV20_8_ and historicalAckGapsV20_8_ share it. */
+function skillEvidenceIndexV20_8_(srcPrefix) {
+  var out = { byRid: Object.create(null), rows: [] };
+  var ev = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  if (!ev.ok) return out;
+  var c = ev.col, pre = String(srcPrefix || '');
+  var at = function (r, h) { return c[h] !== undefined ? r[c[h]] : ''; };
+  ev.rows.forEach(function (r) {
+    var src = String(at(r, 'SOURCE FORM') || '').trim();
+    if (pre && src.indexOf(pre) !== 0) return;
+    var ts = parseDateSafeV20_1_(at(r, 'TIMESTAMP'));
+    var acc = String(at(r, 'VALIDATION RESULT') || '').trim() === 'ACCEPTED';
+    out.rows.push({ who: normalizeNameV20_1_(at(r, 'TRAINEE')), fto: normalizeNameV20_1_(at(r, 'FTO')), src: src,
+      ts: ts ? ts.getTime() : 0, day: shiftDayKeyV20_8_(at(r, 'SHIFT DATE')), accepted: acc });
+    var rid = String(at(r, 'SOURCE RESPONSE ID') || '').trim();
+    if (rid) out.byRid[rid] = (out.byRid[rid] || false) || acc;
+  });
+  return out;
+}
+
+/** v20.8 (Phase 3b TR4). The evidence rows of `idx` that vouch for one response
+ *  `rec` ({ ms, who, fto, day, titles }) by name and time, the rule
+ *  skillsEvidenceGapsV20_8_ documents: same trainee and FTO (normalised; a
+ *  name that cleans to '' matches nothing), from the response's own form when
+ *  its title is known, written from 2 minutes before to 60 minutes after the
+ *  response or holding the same shift day. */
+function skillEvidenceHitsV20_8_(idx, rec) {
+  return idx.rows.filter(function (e) {
+    // G5: a trainee or FTO name that cleans to '' matches nothing, not a blank name
+    if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
+    if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
+    return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
+  });
+}
+
+/** v20.8 (Phase 3b TR4). The words every recovery tool uses for a response the
+ *  ingestion ledger holds only as a historical acknowledgement and that has no
+ *  evidence. */
+var HIST_NO_EVIDENCE_PHRASE_V20_8 = 'acknowledged as historical, no evidence found — needs a person to review; ' +
+  'replay one with replayResponseV20_1 after approval';
+/** v20.8 (Phase 3b TR4). The caution beside one of those responses when no
+ *  evidence row carries its response ID but a row by name and time might be
+ *  its evidence (or another response's): a replay could then duplicate it. */
+var HIST_NEAR_EVIDENCE_NOTE_V20_8 = 'no row carries its response ID, but a row for the same trainee and FTO near ' +
+  'that time or shift day exists: check it before any replay';
+
+/** v20.8 (Phase 3b TR4). READ-ONLY. Which skills-form responses the recovery
+ *  tools must not count as processed although the ledger holds them.
+ *
+ *  stepL_acknowledgeHistorical wrote a 'HIST-' ledger row in STATE RECONCILED
+ *  for every response older than its cutoff, saying the data was present
+ *  through the original pipeline. It never checked. The tools that list or
+ *  replay lost responses (reconcileIngestionV20_1, catchUpUnprocessed(Preview),
+ *  replayMissingSinceV20_1_) took any ledger row with the RESPONSE ID as
+ *  processed, so a historical response that never produced evidence was
+ *  invisible to all of them.
+ *
+ *  Built once per tool run from the ledger table `ledger`. kind(resp, title)
+ *  is '' unless the response's ONLY ledger rows are HIST- RECONCILED rows (a
+ *  later handler row means it was processed after all), its form is a skills
+ *  form (onSkillsGridSubmitV20; the handover form's record is a 93 ACCESS LOG
+ *  row and is not judged here), and no 19 SKILL EVIDENCE LOG row carries its
+ *  SOURCE RESPONSE ID. Then it is 'none' when no row vouches for it by name and
+ *  time either (skillEvidenceHitsV20_8_, rows of that form), else 'near': a
+ *  row of the same trainee and FTO near that time or on that shift day exists,
+ *  which may be this response's evidence written before response IDs were
+ *  stored, or another response's. Both are listed (a name match never hides
+ *  a response); 'near' carries HIST_NEAR_EVIDENCE_NOTE_V20_8.
+ *  Such a response is only LISTED. Nothing replays it automatically: a person
+ *  reviews it and, after approval, replays it with replayResponseV20_1. */
+function historicalAckGapsV20_8_(ledger) {
+  var histOnly = Object.create(null);
+  if (ledger && ledger.ok && ledger.col['RESPONSE ID'] !== undefined && ledger.col['STATE'] !== undefined) {
+    var cK = ledger.col['LEDGER KEY'];
+    ledger.rows.forEach(function (r) {
+      var rid = String(r[ledger.col['RESPONSE ID']] || '').trim();
+      if (!rid) return;
+      var key = cK === undefined ? '' : String(r[cK] || '').trim();
+      var hist = key.indexOf('HIST-') === 0 && String(r[ledger.col['STATE']] || '').trim() === 'RECONCILED';
+      histOnly[rid] = hist && histOnly[rid] !== false;
+    });
+  }
+  var skillTitles = formBoundTriggerPlanV20_2_().filter(function (p) { return p.handler === 'onSkillsGridSubmitV20'; })
+    .map(function (p) { return p.title; });
+  var idx = null;
+  return {
+    kind: function (resp, title) {
+      var rid = String(resp.getId());
+      if (histOnly[rid] !== true || skillTitles.indexOf(title) < 0) return '';
+      if (!idx) idx = skillEvidenceIndexV20_8_('');
+      if (rid in idx.byRid) return '';
+      var rec = { ms: 0, who: '', fto: '', day: '', titles: {} };
+      rec.titles[title] = true;
+      try { var ts = resp.getTimestamp(); if (ts instanceof Date) rec.ms = ts.getTime(); } catch (e0) {}
+      try {
+        resp.getItemResponses().forEach(function (ir) {
+          var q = String(ir.getItem().getTitle() || '').trim(), v = ir.getResponse();
+          if (Object.prototype.toString.call(v) === '[object Array]') return;
+          if (!rec.who && /^Trainee( \d+)?$/.test(q)) rec.who = normalizeNameV20_1_(v);
+          if (!rec.fto && /^FTO name( \d+)?$/.test(q)) rec.fto = normalizeNameV20_1_(v);
+          if (!rec.day && /^Shift date( \d+)?$/.test(q)) rec.day = shiftDayKeyV20_8_(v);
+        });
+      } catch (e1) {}
+      return skillEvidenceHitsV20_8_(idx, rec).length ? 'near' : 'none';
+    }
+  };
+}
+
+/** v20.8 (Phase 3b TR4). The lines a recovery tool prints for the responses
+ *  historicalAckGapsV20_8_ lists: one per response, with the replay call a
+ *  person may run after approval. */
+function historicalAckLinesV20_8_(items, indent) {
+  var pad = indent || '      ';
+  var L = [];
+  var near = items.filter(function (it) { return it.kind === 'near'; }).length;
+  L.push(pad + (items.length - near) + ' with no evidence found' +
+    (near ? '; ' + near + ' where ' + HIST_NEAR_EVIDENCE_NOTE_V20_8 + ' (marked CHECK FIRST)' : '') + ':');
+  items.slice(0, 50).forEach(function (it) {
+    L.push(pad + it.title + '  ' + (it.when ? dateKeyV20_1_(it.when) : '(no date)') + '  ' + it.rid +
+      (it.kind === 'near' ? '  CHECK FIRST' : '') +
+      '  → after approval: replayResponseV20_1("' + it.formId + '","' + it.rid + '")');
+  });
+  if (items.length > 50) L.push(pad + '…and ' + (items.length - 50) + ' more.');
+  return L;
+}
+
 /** v20.8 (round 8, D4). READ-ONLY. Skills Quick Log responses that have no
  *  row on 19 SKILL EVIDENCE LOG. When a tab's form can be opened, a response
  *  is joined to its evidence by response ID (SOURCE RESPONSE ID), which is
@@ -1053,23 +1198,8 @@ function hubFormGapsV20_8_(ledger) {
 function skillsEvidenceGapsV20_8_() {
   var out = { tabs: [], responses: 0, withEvidence: 0, accepted: 0, none: 0, noneWithAnswers: 0, noneNoAnswers: 0,
               byResponseId: 0, noneLedger: {}, ledger: {}, nothingRecorded: 0 };
-  var evByRid = {};
-  var ev = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
-  var evRows = [];
-  if (ev.ok) {
-    var c = ev.col;
-    var at = function (r, h) { return c[h] !== undefined ? r[c[h]] : ''; };
-    ev.rows.forEach(function (r) {
-      var src = String(at(r, 'SOURCE FORM') || '').trim();
-      if (src.indexOf(FORM_TITLES.SKILLS_COMBINED) !== 0) return;
-      var ts = parseDateSafeV20_1_(at(r, 'TIMESTAMP'));
-      var acc = String(at(r, 'VALIDATION RESULT') || '').trim() === 'ACCEPTED';
-      evRows.push({ who: normalizeNameV20_1_(at(r, 'TRAINEE')), fto: normalizeNameV20_1_(at(r, 'FTO')), src: src,
-        ts: ts ? ts.getTime() : 0, day: shiftDayKeyV20_8_(at(r, 'SHIFT DATE')), accepted: acc });
-      var rid = String(at(r, 'SOURCE RESPONSE ID') || '').trim();
-      if (rid) evByRid[rid] = (evByRid[rid] || false) || acc;
-    });
-  }
+  var evIdx = skillEvidenceIndexV20_8_(FORM_TITLES.SKILLS_COMBINED);
+  var evByRid = evIdx.byRid;
   var blank = function (v) { return String(v == null ? '' : v).trim() === ''; };
   var byKey = {}, order = [];
   ss().getSheets().forEach(function (sh) {
@@ -1127,12 +1257,7 @@ function skillsEvidenceGapsV20_8_() {
       if (evByRid[rec.rid]) out.accepted++;
       return;
     }
-    var hits = evRows.filter(function (e) {
-      // G5: a trainee or FTO name that cleans to '' matches nothing, not a blank name
-      if (!rec.who || !rec.fto || e.who !== rec.who || e.fto !== rec.fto) return false;
-      if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
-      return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
-    });
+    var hits = skillEvidenceHitsV20_8_(evIdx, rec);
     rec.has = hits.length > 0;
     out.responses++;
     if (rec.has) {

@@ -219,6 +219,7 @@ function replayMissingSinceV20_1_(cutoffText) {
   var owned = formTitlesOwnedByFormTriggersV20_1_();
   var out = [], replayed = 0, failed = 0;
   var skippedOld = 0, skippedLedger = 0, skippedEvidence = 0;
+  var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
 
   storedFormIdsV20_1_().forEach(function (id) {
     var f, title;
@@ -229,7 +230,14 @@ function replayMissingSinceV20_1_(cutoffText) {
       var rid = resp.getId();
       var when = resp.getTimestamp();
       if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
-      if (inLedger[rid]) { skippedLedger++; return; }
+      if (inLedger[rid]) {
+        // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
+        // no evidence: listed for a person, never replayed from here.
+        var hk = hist8.kind(resp, title);
+        if (hk) histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk });
+        else skippedLedger++;
+        return;
+      }
       if (inEvidence[rid]) {
         skippedEvidence++;
         out.push('SKIP ' + title + ' ' + (when ? dateKeyV20_1_(when) : '(no date)') +
@@ -256,7 +264,10 @@ function replayMissingSinceV20_1_(cutoffText) {
     '\nSkipped, submitted before the cutoff (their data survived inside the restored sheets) : ' + skippedOld +
     '\nSkipped, already in the ledger : ' + skippedLedger +
     '\nSkipped, evidence already present on tab 19 : ' + skippedEvidence +
+    '\nNot replayed, ' + HIST_NO_EVIDENCE_PHRASE_V20_8 + ' : ' + histItems.length +
     (out.length ? '\n\n' + out.join('\n') : '') +
+    (histItems.length ? '\n\nHISTORICAL RESPONSES (the ledger holds only a HIST- row, RECONCILED; no row on ' +
+      'tab 19 carries the response ID). Not replayed:\n' + historicalAckLinesV20_8_(histItems, '  ').join('\n') : '') +
     '\n\nNext: the hub-form lane (shift evals, reflections, concerns, decision records).';
   systemLog_('WARN', 'LOST RESPONSES REPLAYED',
     replayed + ' replayed, ' + failed + ' failed, cutoff ' +
@@ -840,6 +851,7 @@ function catchUpUnprocessedV20_2_(previewOnly) {
 
   var owned = formTitlesOwnedByFormTriggersV20_1_();
   var todo = [];
+  var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
   storedFormIdsV20_1_().forEach(function (id) {
     var f, title = '';
     try { f = FormApp.openById(id); title = String(f.getTitle() || '').trim(); }
@@ -849,19 +861,34 @@ function catchUpUnprocessedV20_2_(previewOnly) {
     try { responses = f.getResponses(); } catch (e2) {
       L.push('  ' + title + ' : could not list responses — ' + e2); return;
     }
-    var mine = [];
+    var mine = [], hist = 0;
     responses.forEach(function (resp) {
       var rid = resp.getId();
       if (!inLedger[rid]) mine.push(rid);
+      else {
+        var hk = hist8.kind(resp, title);
+        if (hk) { hist++; histItems.push({ formId: id, title: title, rid: String(rid), when: resp.getTimestamp(), kind: hk }); }
+      }
     });
     L.push('  ' + title + ' : ' + responses.length + ' response(s), ' +
-           mine.length + ' never processed');
+           mine.length + ' never processed' +
+           (hist ? ', ' + hist + ' acknowledged as historical with no evidence by response ID' : ''));
     mine.forEach(function (rid) { todo.push({ formId: id, title: title, rid: rid }); });
   });
 
   L.push('');
+  // v20.8 (Phase 3b TR4): listed, never replayed from here.
+  var histL = [];
+  if (histItems.length) {
+    histL.push('HISTORICAL RESPONSES  (' + histItems.length + '): ' + HIST_NO_EVIDENCE_PHRASE_V20_8 + '.');
+    histL.push('  The ledger holds them only as a historical acknowledgement (a HIST- row, RECONCILED), and');
+    histL.push('  no row on ' + TAB.SKILL_EVIDENCE + ' carries their response ID. This tool does not replay them.');
+    historicalAckLinesV20_8_(histItems, '    ').forEach(function (x) { histL.push(x); });
+    histL.push('');
+  }
   if (!todo.length) {
     L.push('Nothing is waiting. Every response has been through the ledger.');
+    if (histL.length) { L.push(''); histL.forEach(function (x) { L.push(x); }); }
     var msg0 = L.join('\n');
     Logger.log(msg0);
     return msg0;
@@ -872,6 +899,7 @@ function catchUpUnprocessedV20_2_(previewOnly) {
     L.push('which is the same path a live submission takes. Nothing has been written.');
     L.push('');
     L.push('To do it: catchUpUnprocessed()');
+    if (histL.length) { L.push(''); histL.forEach(function (x) { L.push(x); }); }
     var msg1 = L.join('\n');
     Logger.log(msg1);
     return msg1;
@@ -899,6 +927,7 @@ function catchUpUnprocessedV20_2_(previewOnly) {
     L.push('  Nothing is lost. Running this again retries only these.');
   }
   L.push('');
+  histL.forEach(function (x) { L.push(x); });
   L.push('Check it with reconcileIngestionV20_1(), which reads and writes nothing.');
   L.push('Anything accepted is now on ' + TAB.SKILL_EVIDENCE + ', and anything that');
   L.push('crossed its threshold is on ' + TAB.SKILL_VALIDATION + ' waiting for a decision.');
@@ -1237,7 +1266,9 @@ function reconciliationPreviewV20_8() {
     ' have evidence: ' + sg.accepted + ' with an ACCEPTED row, ' + (sg.withEvidence - sg.accepted) + ' with REJECTED rows only' +
     ' (' + sg.byResponseId + ' joined by response ID).');
   if (sg.none) L.push('      The ' + sg.none + ' with none, by ingestion ledger: ' + Object.keys(sg.noneLedger).map(function (k) {
-    return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.');
+    return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.' +
+    ' reconcileIngestionV20_1, catchUpUnprocessedPreview() and recoverLostSubmissionsV20_2 list, by response ID, those the' +
+    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review.');
   sg.tabs.forEach(function (t) {
     L.push('      ' + t.name + ' (' + (t.title || 'form link not readable') + ') : ' + t.rows + ' response(s), ' +
       t.withEvidence + ' with evidence, ' + t.none + ' with none' +

@@ -6,6 +6,11 @@
 //   TR3  a new 21 SKILL SIGN-OFF LOG row names the verified actor (ACTIVE tier),
 //        not the self-typed DECIDED BY cell; a typed name that is someone else
 //        is kept as " (typed: ...)"; attested tiers are unchanged
+//   TR4  a response the ledger holds only as a historical acknowledgement
+//        (HIST-, RECONCILED) with no evidence row carrying its response ID is
+//        listed by the recovery tools for a person to review (a name-and-time
+//        candidate is marked CHECK FIRST, never hidden), and never replayed
+//        automatically
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -196,5 +201,86 @@ const after = dataRows(TAB.SKILL_SIGNOFF);
 ok(after.length === 2 && JSON.stringify(after[0]) === JSON.stringify(oldRow) &&
    String(after[1][col(TAB.SKILL_SIGNOFF, 'DECIDED BY')]) === 'Syn Leader Lee (typed: Syn Somebody Else)',
    'an existing 21 row is left exactly as it was; only the new row names the verified actor');
+
+// ================================================================= //
+section('TR4  historical acknowledgements with no evidence are listed for review, never replayed by the bulk tools');
+// ================================================================= //
+const AW = ['Synthetic airway skill one', 'Synthetic airway skill two'];
+const COMB = FORM_TITLES.SKILLS_COMBINED;
+const skItem = (t, type, v, rows) => ({ getItem: () => ({ getTitle: () => t, getType: () => type, asGridItem: () => ({ getRows: () => rows }) }), getResponse: () => v });
+const skResp = (rid, when, trainee) => ({ getId: () => rid, getRespondentEmail: () => '', getTimestamp: () => when,
+  getItemResponses: () => [skItem('FTO name', 'TEXT', 'Syn Hist Fto'), skItem('Trainee', 'TEXT', trainee || 'Syn Hist Trainee'),
+    skItem('Shift date', 'DATE', when.getFullYear() + '-' + String(when.getMonth() + 1).padStart(2, '0') + '-' + String(when.getDate()).padStart(2, '0')),
+    skItem('Airway / Ventilation', 'GRID', ['Performed with coaching', null], AW), skItem('Attestation', 'CHECKBOX', ['yes'])] });
+const histRow = (rid, extra) => Object.assign({ 'LEDGER KEY': 'HIST-FORMCOMB-' + rid, 'FORM ID': 'FORMCOMB', 'RESPONSE ID': rid, 'FORM TITLE': COMB,
+  'KIND': 'historical', 'STATE': 'RECONCILED', 'DETAIL': 'Pre-v20.1 processing acknowledged; data present via original pipeline.' }, extra || {});
+const EVH = F.PROD_HEADERS[TAB.SKILL_EVIDENCE];
+const evRow = o => F.prodRow(TAB.SKILL_EVIDENCE, Object.assign({ 'EVENT ID': 'EV-SYN-' + Math.random().toString(36).slice(2, 8), 'SKILL ID': 'SYN-AW-0',
+  'SKILL': AW[0], 'FTO': 'Syn Hist Fto', 'TRAINEE': 'Syn Hist Trainee' }, o));
+const D1 = new Date(2026, 6, 1, 12), D2 = new Date(2026, 6, 2, 12), D3 = new Date(2026, 6, 3, 12), D4 = new Date(2026, 6, 4, 12), D5 = new Date(2026, 6, 5, 12);
+function histWorld() {
+  F.reset();
+  S.ACTIVE = 'owner@example.invalid'; S.EFFECTIVE = 'owner@example.invalid'; S.UI = false;
+  prodTab(TAB.LEDGER, [
+    histRow('R-HIST-LOST'),                                                  // historical only, no evidence: listed
+    histRow('R-HIST-RID'),                                                   // historical, evidence by SOURCE RESPONSE ID
+    histRow('R-HIST-NAME'),                                                  // historical, evidence by name and time (no response id)
+    histRow('R-HIST-LATER'),                                                 // historical, then processed by its handler
+    { 'LEDGER KEY': 'FORM-FORMCOMB-R-HIST-LATER', 'FORM ID': 'FORMCOMB', 'RESPONSE ID': 'R-HIST-LATER', 'FORM TITLE': COMB, 'KIND': 'skills', 'STATE': 'PROCESSED' }]);
+  prodTab(TAB.SKILL_EVIDENCE, []);
+  S.SHEETS[TAB.SKILL_EVIDENCE].g.push(evRow({ 'TIMESTAMP': D2, 'SHIFT DATE': D2, 'SOURCE FORM': COMB, 'SOURCE RESPONSE ID': 'R-HIST-RID', 'Accepted?': 'ACCEPTED' }));
+  S.SHEETS[TAB.SKILL_EVIDENCE].g.push(evRow({ 'TIMESTAMP': new Date(D3.getTime() + 5 * 60000), 'SHIFT DATE': D3, 'SOURCE FORM': COMB, 'Accepted?': 'ACCEPTED' }));
+  prodTab(TAB.SKILL_SIGNOFF, []); prodTab(TAB.SKILL_VALIDATION, []); tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, []);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Hist Trainee', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Hist Fto' },
+    { 'Trainee': 'Syn New Trainee', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Training officer': 'Syn Hist Fto' }]);
+  prodTab(TAB.FTO_ROSTER, [{ 'FTO NAME': 'Syn Hist Fto', 'TRAINS EMT': 'Y', 'ACTIVE': 'Y' }]);
+  prodTab(TAB.CATALOG, AW.map((sk, i) => ({ 'SKILL ID': 'SYN-AW-' + i, 'DOMAIN': 'Airway / Ventilation', 'SKILL': sk, 'EMT REQUIRED': 'Yes', 'AEMT REQUIRED': 'Yes',
+    'PARAMEDIC REQUIRED': 'Yes', 'ACTIVE': 'Yes', 'MIN SUCCESSFUL REPS': 1, 'MIN INDEPENDENT REPS': 1, 'MIN DISTINCT DATES': 1, 'MIN DISTINCT FTOS': 1, 'APPROVAL STATUS': 'APPROVED' })));
+  const resps = [skResp('R-HIST-LOST', D1), skResp('R-HIST-RID', D2), skResp('R-HIST-NAME', D3), skResp('R-HIST-LATER', D4),
+    skResp('R-NEVER-SEEN', D5, 'Syn New Trainee')];
+  S.FORMS.FORMCOMB = { getId: () => 'FORMCOMB', getTitle: () => COMB, getResponses: () => resps, getResponse: id => resps.find(r => r.getId() === id) || null };
+  S.PROPS.FORM_IDS = JSON.stringify(['FORMCOMB']);
+}
+const evFor = rid => S.SHEETS[TAB.SKILL_EVIDENCE].g.slice(4).filter(r => r && r[EVH.indexOf('SOURCE RESPONSE ID')] === rid).length;
+const lostLine = 'replayResponseV20_1("FORMCOMB","R-HIST-LOST")';
+const line = (txt, rid) => (txt.split('\n').find(l => l.indexOf('replayResponseV20_1("FORMCOMB","' + rid + '")') >= 0) || '');
+// R-HIST-LOST: no evidence at all; R-HIST-NAME: no row with its response ID, but a row by name and time (CHECK FIRST);
+// R-HIST-RID (evidence by response ID) and R-HIST-LATER (a later handler row) are not listed.
+const onlyLost = txt => line(txt, 'R-HIST-LOST') && !/CHECK FIRST/.test(line(txt, 'R-HIST-LOST')) &&
+  /CHECK FIRST/.test(line(txt, 'R-HIST-NAME')) && !line(txt, 'R-HIST-RID') && !line(txt, 'R-HIST-LATER') &&
+  /1 with no evidence found; 1 where no row carries its response ID, but a row for the same trainee and FTO near that time or shift day exists: check it before any replay \(marked CHECK FIRST\):/.test(txt);
+const PHRASE = 'acknowledged as historical, no evidence found — needs a person to review; replay one with replayResponseV20_1 after approval';
+
+histWorld();
+const rec4 = String(reconcileIngestionV20_1());
+ok(onlyLost(rec4) && rec4.indexOf('HISTORICAL RESPONSES (2): ' + PHRASE) >= 0,
+   'reconcileIngestionV20_1 lists the historical responses with no evidence by response ID, with the review wording; a name-and-time candidate is marked CHECK FIRST, never hidden');
+ok(rec4.indexOf('missing downstream: R-NEVER-SEEN') >= 0 && rec4.indexOf('1 response(s) need replay.') >= 0,
+   'and still lists the response never in the ledger as missing (counted apart from the historical one)');
+histWorld();
+const pv4 = String(catchUpUnprocessedPreview());
+ok(onlyLost(pv4) && pv4.indexOf(PHRASE) >= 0 && /1 never processed, 2 acknowledged as historical with no evidence by response ID/.test(pv4) &&
+   /^1 response\(s\) would be replayed/m.test(pv4),
+   'catchUpUnprocessedPreview lists it separately; only the never-processed response would be replayed');
+ok(evFor('R-HIST-LOST') === 0 && evFor('R-NEVER-SEEN') === 0, 'the preview writes nothing');
+histWorld();
+const run4 = String(catchUpUnprocessed());
+ok(evFor('R-HIST-LOST') === 0 && evFor('R-HIST-NAME') === 0 && evFor('R-NEVER-SEEN') > 0 && /^1 of 1 replayed\./m.test(run4) && onlyLost(run4),
+   'catchUpUnprocessed replays only the never-processed response; the historical ones are listed, not replayed');
+histWorld();
+const rm4 = String(replayMissingSinceV20_1_(''));
+ok(evFor('R-HIST-LOST') === 0 && evFor('R-NEVER-SEEN') > 0 && rm4.indexOf('Not replayed, ' + PHRASE + ' : 2') >= 0 &&
+   /Skipped, already in the ledger : 2/.test(rm4) && onlyLost(rm4) && evFor('R-HIST-NAME') === 0,
+   'replayMissingSinceV20_1_ (recover lost submissions) lists them and replays neither; the 2 with response-ID evidence or a later row stay "already in the ledger"');
+histWorld();
+replayResponseV20_1('FORMCOMB', 'R-HIST-LOST');
+ok(evFor('R-HIST-LOST') > 0, 'the documented one-by-one recovery after approval, replayResponseV20_1, still records it');
+const rec4b = String(reconcileIngestionV20_1());
+ok(!line(rec4b, 'R-HIST-LOST'), 'and once it has evidence (and a handler ledger row) it is no longer listed');
+// The handover form is not judged by this rule.
+histWorld();
+ok(typeof historicalAckGapsV20_8_ === 'function' &&
+   historicalAckGapsV20_8_(readTableV20_1_(TAB.LEDGER, 4)).kind(skResp('R-HIST-LOST', D1), FORM_TITLES.HANDOVER) === '',
+   'a historical response of the handover form is not judged by 19 evidence (its record is a 93 ACCESS LOG row)');
 
 F.done();
