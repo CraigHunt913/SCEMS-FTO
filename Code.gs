@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 40245c11
+ * Build 4de2e08e
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1052,7 +1052,8 @@ var SCHEDULED_JOB_DONE_V20_8 = 'SCHEDULED JOB COMPLETED';
 /** Its DETAIL's second part when the job's own trigger fired it. Only those
  *  rows count for liveness; a run by hand says so and does not count. */
 var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
-/** Written once per build (TR13), at the first execution of a new Code.gs
+/** Written once per build (TR13): one start row (rarely two; the earliest
+ *  counts), at the first execution of a new Code.gs
  *  (armLivenessStartV20_8_), with the DETAIL 'build <SCEMS_BUILD> | ...':
  *  liveness is counted from here, so a new Code.gs is not reported overdue
  *  before its jobs have had their first chance, and a start row of an
@@ -1072,6 +1073,11 @@ var LIVENESS_RESTART_V20_8 = 're-paste after rollback';
 /** The script property holding the build stamp whose start row is already on
  *  18 SYSTEM LOG, so an execution need not read the log to know (TR13). */
 var LIVENESS_STARTED_PROP_V20_8 = 'SCEMS_LIVENESS_STARTED_BUILD';
+/** v20.8 (round 4 TR26). What the health check and the skill matrix rebuild
+ *  preview say they may write: the first execution of a build, which can be
+ *  either of them, writes its liveness start row and sets the property. */
+var LIVENESS_WRITE_EXCEPTION_V20_8 = 'except one liveness start row and one script property (' +
+  LIVENESS_STARTED_PROP_V20_8 + ') per build';
 /** What the HOME status line and the health check tell the operator.
  *  v20.8 (Phase 3b TR15): look, do not change; changing the triggers is not
  *  the operator's call. The same advice closes the health check's
@@ -1120,12 +1126,13 @@ function livenessWhenV20_8_(d) {
  *  new Code.gs calls it: each scheduled job on entry (clockTriggerOnlyV20_8_,
  *  whether the call then runs or is refused), onOpen, the health check, the
  *  skill matrix rebuild preview and the HOME status line. The first of them
- *  writes the build's one INFO "SCHEDULED JOB LIVENESS STARTED" row
- *  ('build <stamp> | ...'); after that the script property says it is
- *  there and nothing is read or written. `recheck` reads the log even when
- *  the property says so (the HOME line and the health check, when they find
- *  no start row). Two executions in the same second could both write one;
- *  the earliest counts. Returns true when it wrote the row. Never throws.
+ *  writes the build's INFO "SCHEDULED JOB LIVENESS STARTED" row
+ *  ('build <stamp> | ...'): one start row (rarely two; the earliest counts:
+ *  two first executions that overlap, with no lock so that a job's own lock
+ *  is never touched, can both write one). After that the script property
+ *  says it is there and nothing is read or written. `recheck` reads the log
+ *  even when the property says so (the HOME line and the health check, when
+ *  they find no start row). Returns true when it wrote the row. Never throws.
  *  v20.8 (round 4 TR21). After a later build was rolled back to this one,
  *  the property names the later build, so the next execution reads the log,
  *  finds the later build's start row newer than this build's, and writes a
@@ -1973,9 +1980,10 @@ var HEALTH_RANK_V20_2 = { BLOCKER: 0, WARN: 1, INFO: 2, CLEAR: 3 };
  *  worst first, each naming the exact function to run. This exists because
  *  every gap-detector in this system is otherwise editor-only and invisible:
  *  the checks were already written, nobody could find them. Writes nothing,
- *  except (TR13) the one liveness start row of a new build when no execution
- *  of that build has written it yet (armLivenessStartV20_8_), once the
- *  editor-only gate has passed. */
+ *  except (TR13) the liveness start row of a new build (one start row, rarely
+ *  two; the earliest counts) and its script property when no execution of
+ *  that build has written them yet (armLivenessStartV20_8_), once the
+ *  editor-only gate has passed. The header says so (TR26). */
 function healthCheckV20_2() {
   var deny8 = editorOnlyV20_8_('healthCheckV20_2'); if (deny8) return deny8;
   armLivenessStartV20_8_('the health check');
@@ -2201,7 +2209,7 @@ function healthCheckV20_2() {
 
   items.sort(function (a, b) { return HEALTH_RANK_V20_2[a.sev] - HEALTH_RANK_V20_2[b.sev]; });
 
-  var L = ['SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only'];
+  var L = ['SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only, ' + LIVENESS_WRITE_EXCEPTION_V20_8];
   // v20.8 (A-R10): the delivery mode is the first thing on the page, every
   // time, whatever else is listed. Reporting only: this check never changes it.
   L.push(deliveryModeBannerV20_8_());
@@ -7969,12 +7977,14 @@ function skillMatrixHealthItemsV20_8_() {
  *  05 SKILLS PROGRESS, in counts: rows it would add, change, leave and
  *  remove, which fields and readiness values change, and whether every hold
  *  and sign-off on the matrix now would be kept. Nothing is written, except
- *  (TR13) the one liveness start row of a new build when no execution of
- *  that build has written it yet, once the editor-only gate has passed. */
+ *  (TR13) the liveness start row of a new build (one start row, rarely two;
+ *  the earliest counts) and its script property when no execution of that
+ *  build has written them yet, once the editor-only gate has passed. The
+ *  header says so (TR26). */
 function previewSkillMatrixRebuildV20_8() {
   var deny8 = editorOnlyV20_8_('previewSkillMatrixRebuildV20_8'); if (deny8) return deny8;
   armLivenessStartV20_8_('the skill matrix rebuild preview');
-  var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED', ''];
+  var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED ' + LIVENESS_WRITE_EXCEPTION_V20_8, ''];
   var d;
   try { d = skillMatrixDiffV20_8_(); } catch (e) {
     L.push('Could not compute the rebuild: ' + (e && e.message ? e.message : e));
@@ -19725,4 +19735,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '40245c11';
+var SCEMS_BUILD = '4de2e08e';

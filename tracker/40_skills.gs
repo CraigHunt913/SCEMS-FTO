@@ -444,12 +444,14 @@ function skillMatrixHealthItemsV20_8_() {
  *  05 SKILLS PROGRESS, in counts: rows it would add, change, leave and
  *  remove, which fields and readiness values change, and whether every hold
  *  and sign-off on the matrix now would be kept. Nothing is written, except
- *  (TR13) the one liveness start row of a new build when no execution of
- *  that build has written it yet, once the editor-only gate has passed. */
+ *  (TR13) the liveness start row of a new build (one start row, rarely two;
+ *  the earliest counts) and its script property when no execution of that
+ *  build has written them yet, once the editor-only gate has passed. The
+ *  header says so (TR26). */
 function previewSkillMatrixRebuildV20_8() {
   var deny8 = editorOnlyV20_8_('previewSkillMatrixRebuildV20_8'); if (deny8) return deny8;
   armLivenessStartV20_8_('the skill matrix rebuild preview');
-  var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED', ''];
+  var L = ['SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED ' + LIVENESS_WRITE_EXCEPTION_V20_8, ''];
   var d;
   try { d = skillMatrixDiffV20_8_(); } catch (e) {
     L.push('Could not compute the rebuild: ' + (e && e.message ? e.message : e));

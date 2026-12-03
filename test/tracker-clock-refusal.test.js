@@ -24,7 +24,7 @@
 //     its interval plus a margin (counted from the liveness start row the
 //     HOME status line writes once);
 //   - refusals appear in the health check as INFO only.
-// TR13 (round 3): the liveness start row is written once per build
+// TR13 (round 3): the liveness start row is written once per build (one start row, rarely two; the earliest counts)
 // ('build <SCEMS_BUILD> | ...') by the first execution of the new Code.gs:
 // any scheduled-job call (run or refused), onOpen, the health check, the
 // skill matrix rebuild preview or the HOME line. Only this build's start row
@@ -559,5 +559,21 @@ ok(curStarts().length === 2 && homeBlocker() && /since liveness started/.test(bl
    'two start rows of this build with no other build between them (overlapping first executions): the earliest counts ' +
    '(31 h ago: dailyChecks is overdue; from the later one, 29 h ago, it would not be)');
 SCEMS_BUILD = THIS_BUILD21;
+
+// ---------------------------------------------------------------- //
+section('TR26 the health check and the matrix preview say what they may write');
+// ---------------------------------------------------------------- //
+// Round 4 (RV3BTR3-OPS-4): the first execution of a build can be either of them, and it writes the liveness start row
+// and the script property; their texts said "read only" / "NOTHING IS CHANGED" without the exception. Wording only.
+const EXC26 = 'except one liveness start row and one script property (SCEMS_LIVENESS_STARTED_BUILD) per build';
+world();
+const hc26 = health();
+ok(hc26.split('\n')[0] === 'SCEMS HEALTH CHECK — ' + buildLabelV20_8_() + ' — read only, ' + EXC26 && curStarts().length === 1,
+   'the health check header: "' + hc26.split('\n')[0].replace(/build [0-9a-f]{8}/, 'build <b>') + '"');
+world();
+asOwner(); const pv26 = String(previewSkillMatrixRebuildV20_8()); asClock();
+const pvl26 = pv26.split('\n');
+ok(pvl26[0] === 'SKILL MATRIX REBUILD PREVIEW — ' + SCEMS_VERSION + ' — READ ONLY, NOTHING IS CHANGED ' + EXC26 && curStarts().length === 1,
+   'the matrix preview header: "' + pvl26[0] + '"');
 
 F.done();

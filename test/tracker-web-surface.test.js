@@ -113,7 +113,8 @@ ok(missing.length === 0, 'the guard is the first statement of every listed entry
 //   CLOCK     a time-driven trigger handler; first statement clockTriggerOnlyV20_8_
 //   EVENT     a form-submit / edit trigger handler; first statement eventTriggerOnlyV20_8_
 //   SIMPLE    the onOpen simple trigger (builds the menu; TR13: also arms
-//             scheduled-job liveness, one start row per build, and refreshes
+//             scheduled-job liveness, one start row per build (rarely two;
+//             the earliest counts), and refreshes
 //             the HOME status line at most every 10 minutes, both computed
 //             from the log alone; this stub book has no sheets, so those are
 //             tested with sheets in tracker-clock-refusal.test.js)
