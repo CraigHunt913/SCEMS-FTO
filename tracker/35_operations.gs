@@ -1611,7 +1611,11 @@ function refreshSkillValidationQueueV19_() {
       add.length + ' row(s) added starting at row ' + start + '.');
   }
 
-  // sort open rows by trainee then skill, leaving recorded rows in place
+  // v20.8 (Phase 3b TR5): re-sort the WHOLE queue body (sortQueueByTraineeV20_:
+  // RECORD STATUS as text, then trainee, then skill). Recorded, returned and
+  // cancelled rows move too; nothing stays in place. This runs after every
+  // matrix rebuild, i.e. every accepted skills submission, recorded decision,
+  // new master name and trainee closure (existing behaviour).
   // v20.1: never re-sort while any OPEN row holds a draft decision —
   // sorting under a leader mid-selection was the row-swap defect.
   var drafts = queueRows.some(function (qr) {
@@ -1732,7 +1736,13 @@ function armQueueValidationV20_(sheet) {
 }
 
 /* ---- ported from zz (effective winner) ---- */
-/** Sorts the queue body by trainee, then skill. */
+/** Sorts the whole queue body, rows 5 to the last real row, by RECORD STATUS
+ *  as text (CANCELLED, OPEN, RECORDED, RETURNED, REVOKED), then trainee, then
+ *  skill. Every row in that range moves with the sort, recorded ones included;
+ *  none stays in place. 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW therefore names
+ *  the row a request had when its decision was recorded, not where it is now.
+ *  Called by the queue refresh after every matrix rebuild (existing
+ *  behaviour; Phase 3b TR5 corrected this description, not the sort). */
 function sortQueueByTraineeV20_(sheet) {
   var q = sheet || ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q) return;
@@ -2448,8 +2458,11 @@ function dailyChecks(e) {
   }
   // v20.8 round 8 (check 6): say when 05 SKILLS PROGRESS no longer matches what
   // a rebuild would write. It drifted for three months unnoticed. Counts only;
-  // the rebuild itself stays a governed, owner-approved step. Round 8b (F4):
-  // one 18 SYSTEM LOG row per run and a health-check line; no mail.
+  // this check rebuilds nothing. (Phase 3b TR5: the routine rebuild after each
+  // accepted submission, recorded decision, new master name or closure is
+  // existing behaviour; only a manual rebuildSkillMatrix() run on production is
+  // the governed, owner-approved step.) Round 8b (F4): one 18 SYSTEM LOG row
+  // per run and a health-check line; no mail.
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }

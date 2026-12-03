@@ -11,6 +11,11 @@
 //        listed by the recovery tools for a person to review (a name-and-time
 //        candidate is marked CHECK FIRST, never hidden), and never replayed
 //        automatically
+//   TR5  the texts say what the code does: the matrix rebuild and the queue
+//        re-sort after each accepted submission, recorded decision, new
+//        master name and closure are existing behaviour; only a manual
+//        rebuildSkillMatrix() run and the queue padding cleanup are governed;
+//        the queue sort moves recorded rows too (behaviour unchanged)
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -282,5 +287,53 @@ histWorld();
 ok(typeof historicalAckGapsV20_8_ === 'function' &&
    historicalAckGapsV20_8_(readTableV20_1_(TAB.LEDGER, 4)).kind(skResp('R-HIST-LOST', D1), FORM_TITLES.HANDOVER) === '',
    'a historical response of the handover form is not judged by 19 evidence (its record is a 93 ACCESS LOG row)');
+
+// ================================================================= //
+section('TR5  the rebuild-and-sort texts match the code (texts only; the rebuild and the sort are unchanged)');
+// ================================================================= //
+const fs5 = require('fs'), path5 = require('path');
+const src5 = f => fs5.readFileSync(path5.join(__dirname, '..', 'tracker', f), 'utf8');
+const s40 = src5('40_skills.gs'), s35 = src5('35_operations.gs'), s90 = src5('90_recovery.gs');
+const holdCmt = s40.slice(s40.lastIndexOf('/* ----', s40.indexOf('var SKILL_HOLD_STATES_V20_8')), s40.indexOf('var SKILL_HOLD_STATES_V20_8'));
+ok(!/None of them rebuilds: running the rebuild on production is\s+\*\s+a governed step/.test(holdCmt) &&
+   /the rebuild itself is routine, existing behaviour/.test(holdCmt) && /only a MANUAL run of\s+\*\s+rebuildSkillMatrix\(\)/.test(holdCmt) &&
+   /queue\s+\*\s+padding cleanup \(reconciliationPreviewV20_8 item 6\)/.test(holdCmt),
+   'the comment above SKILL_HOLD_STATES_V20_8: the routine rebuild and sort are existing behaviour; a manual run and the padding cleanup are governed');
+const code5 = F.code();
+const item6 = code5.slice(code5.indexOf("L.push('6. CHECKBOX PADDING ON "), code5.indexOf("var sg = p.skillsGaps;"));
+ok(/Queue rows already move without this step/.test(item6) && /re-sorts the whole/.test(item6) &&
+   /Only this padding cleanup and a'\);\s*L\.push\('      manual rebuildSkillMatrix\(\) run are the governed steps; the routine rebuild and sort are not\./.test(item6),
+   'reconciliationPreviewV20_8 item 6 says queue rows already move on every rebuild, and only the cleanup and a manual rebuild are governed');
+ok(!/leaving recorded rows in place/.test(s35) && /Recorded, returned and\s*\/\/ cancelled rows move too; nothing stays in place/.test(s35),
+   'the queue refresh no longer claims recorded rows stay in place');
+const sortDoc = s35.slice(s35.lastIndexOf('/**', s35.indexOf('function sortQueueByTraineeV20_(')), s35.indexOf('function sortQueueByTraineeV20_('));
+ok(/recorded ones included;\s+\*\s+none stays in place/.test(sortDoc), 'the sortQueueByTraineeV20_ description says every row moves, recorded ones included');
+ok(!/the rebuild itself stays a governed, owner-approved step/.test(s35) && /only a manual rebuildSkillMatrix\(\) run on production is\s*\/\/ the governed, owner-approved step/.test(s35),
+   'the dailyChecks drift comment says only a manual rebuild is the governed step');
+const prev4 = code5.slice(code5.indexOf("L.push('4. GOVERNED STEP : "), code5.indexOf("NOTHING WAS CHANGED.", code5.indexOf("L.push('4. GOVERNED STEP : ")));
+ok(/by hand on production/.test(prev4) && /already run on'\);\s*L\.push\('      their own, as existing behaviour, after every accepted skills submission/.test(prev4),
+   'the rebuild preview says the same rebuild and re-sort already run on their own after each accepted submission');
+ok(/rebuilds it anyway \(existing behaviour\); running rebuildSkillMatrix\(\) by hand/.test(s40),
+   'the health-check drift line says the next submission rebuilds it anyway and only a manual run is governed');
+ok(!/every queue or header change is its own governed action/.test(s90), 'the reconciliation preview header no longer calls every queue change governed');
+// Behaviour pin (unchanged): the sort moves a RECORDED row; it does not stay in place.
+F.reset();
+const QH = F.PROD_HEADERS[TAB.SKILL_VALIDATION];
+const qrow = (t, sk, st) => { const r = new Array(QH.length).fill(''); r[1] = t; r[2] = 'SYN-' + sk; r[4] = sk; r[11] = st; return r; };
+tab(TAB.SKILL_VALIDATION, QH, [qrow('Syn Zed', 'Skill Z', 'RECORDED'), qrow('Syn Amy', 'Skill A', 'OPEN'), qrow('Syn Bob', 'Skill B', 'OPEN')]);
+let sorted = false;
+const qs = S.SHEETS[TAB.SKILL_VALIDATION];
+const rangeProto = Object.getPrototypeOf(qs.getRange(5, 1, 1, 1));
+const hadSort = rangeProto.sort;
+rangeProto.sort = function (specs) {   // the fakes' Range has no sort: a multi-key text sort over the range
+  sorted = true;
+  const vals = this.getValues();
+  vals.sort((a, b) => { for (const sp of specs) { const x = String(a[sp.column - 1]), y = String(b[sp.column - 1]); if (x !== y) return (x < y ? -1 : 1) * (sp.ascending ? 1 : -1); } return 0; });
+  this.setValues(vals); return this;
+};
+sortQueueByTraineeV20_(qs);
+rangeProto.sort = hadSort;
+ok(sorted && qs.g[4][1] === 'Syn Amy' && qs.g[5][1] === 'Syn Bob' && qs.g[6][1] === 'Syn Zed' && qs.g[6][11] === 'RECORDED',
+   'behaviour pin: the RECORDED row at row 5 moves to row 7 (the sort covers recorded rows; unchanged by TR5)');
 
 F.done();

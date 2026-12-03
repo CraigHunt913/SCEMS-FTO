@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build fc5890ff
+ * Build cd81d160
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -6256,7 +6256,11 @@ function refreshSkillValidationQueueV19_() {
       add.length + ' row(s) added starting at row ' + start + '.');
   }
 
-  // sort open rows by trainee then skill, leaving recorded rows in place
+  // v20.8 (Phase 3b TR5): re-sort the WHOLE queue body (sortQueueByTraineeV20_:
+  // RECORD STATUS as text, then trainee, then skill). Recorded, returned and
+  // cancelled rows move too; nothing stays in place. This runs after every
+  // matrix rebuild, i.e. every accepted skills submission, recorded decision,
+  // new master name and trainee closure (existing behaviour).
   // v20.1: never re-sort while any OPEN row holds a draft decision —
   // sorting under a leader mid-selection was the row-swap defect.
   var drafts = queueRows.some(function (qr) {
@@ -6377,7 +6381,13 @@ function armQueueValidationV20_(sheet) {
 }
 
 /* ---- ported from zz (effective winner) ---- */
-/** Sorts the queue body by trainee, then skill. */
+/** Sorts the whole queue body, rows 5 to the last real row, by RECORD STATUS
+ *  as text (CANCELLED, OPEN, RECORDED, RETURNED, REVOKED), then trainee, then
+ *  skill. Every row in that range moves with the sort, recorded ones included;
+ *  none stays in place. 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW therefore names
+ *  the row a request had when its decision was recorded, not where it is now.
+ *  Called by the queue refresh after every matrix rebuild (existing
+ *  behaviour; Phase 3b TR5 corrected this description, not the sort). */
 function sortQueueByTraineeV20_(sheet) {
   var q = sheet || ss().getSheetByName(TAB.SKILL_VALIDATION);
   if (!q) return;
@@ -7093,8 +7103,11 @@ function dailyChecks(e) {
   }
   // v20.8 round 8 (check 6): say when 05 SKILLS PROGRESS no longer matches what
   // a rebuild would write. It drifted for three months unnoticed. Counts only;
-  // the rebuild itself stays a governed, owner-approved step. Round 8b (F4):
-  // one 18 SYSTEM LOG row per run and a health-check line; no mail.
+  // this check rebuilds nothing. (Phase 3b TR5: the routine rebuild after each
+  // accepted submission, recorded decision, new master name or closure is
+  // existing behaviour; only a manual rebuildSkillMatrix() run on production is
+  // the governed, owner-approved step.) Round 8b (F4): one 18 SYSTEM LOG row
+  // per run and a health-check line; no mail.
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
@@ -7391,8 +7404,18 @@ function rebuildSkillMatrixV19_() {
  *
  *  skillMatrixDiffV20_8_ compares the matrix with what the rebuild would
  *  write; previewSkillMatrixRebuildV20_8 reports it; dailyChecks logs when
- *  they differ. None of them rebuilds: running the rebuild on production is
- *  a governed step that needs the owner's approval and a backup first.
+ *  they differ. None of these three rebuilds anything.
+ *
+ *  v20.8 (Phase 3b TR5): the rebuild itself is routine, existing behaviour.
+ *  Every accepted skills submission, every recorded sign-off decision (the
+ *  RECORD tick, the guided queue, tab 23, a witnessed skill), every new name
+ *  on 01 TRAINEE MASTER column A and every trainee closure rebuilds the whole
+ *  matrix, and the queue refresh that follows re-sorts 20 SKILL VALIDATION
+ *  QUEUE (sortQueueByTraineeV20_, skipped while an OPEN row holds a draft).
+ *  That needs no approval and nothing here changes it. The governed step,
+ *  with the owner's approval and a backup first, is only a MANUAL run of
+ *  rebuildSkillMatrix() on production outside those events, and the queue
+ *  padding cleanup (reconciliationPreviewV20_8 item 6).
  * ---------------------------------------------------------------- */
 
 /** Readiness values that hold a skill for a person's review or decision. */
@@ -7543,8 +7566,9 @@ function skillMatrixHealthItemsV20_8_() {
   var dr = skillMatrixDriftV20_8_();
   if (!dr) return [];
   return [{ sev: 'WARN', headline: TAB.SKILLS + ' does not match what a rebuild from the evidence and sign-off logs ' +
-    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. Rebuilding it on production is a ' +
-    'governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
+    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. The next accepted skills submission, ' +
+    'recorded decision or new master name rebuilds it anyway (existing behaviour); running rebuildSkillMatrix() by hand ' +
+    'on production now is a governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
 }
 
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
@@ -7603,9 +7627,12 @@ function previewSkillMatrixRebuildV20_8() {
     d.queueWouldCancel + ' OPEN row(s) no longer ready (its sweep refuses to cancel more than ' + QUEUE_SWEEP_MAX_V20_2 +
     ' rows, or half the open queue, at once).');
   L.push('');
-  L.push('4. GOVERNED STEP : running rebuildSkillMatrix() on production rewrites 05 SKILLS PROGRESS and refreshes the');
-  L.push('      validation queue. It needs the owner\'s approval and a backup copy of the workbook first. Nothing here runs it,');
-  L.push('      and no job runs it automatically.');
+  L.push('4. GOVERNED STEP : running rebuildSkillMatrix() by hand on production rewrites 05 SKILLS PROGRESS and refreshes');
+  L.push('      (and re-sorts) the validation queue. It needs the owner\'s approval and a backup copy of the workbook first.');
+  L.push('      Nothing here runs it, and no job runs it automatically. The same rebuild and queue re-sort already run on');
+  L.push('      their own, as existing behaviour, after every accepted skills submission, every recorded decision (the RECORD');
+  L.push('      tick), every new name on 01 TRAINEE MASTER column A and every trainee closure; this preview is what the next');
+  L.push('      of those would write.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');
@@ -17569,7 +17596,10 @@ function skillShiftDateReportV20_8() {
  *  It writes nothing, sends nothing, and fixes nothing: duplicates are
  *  settled through the human-approved settlement flow, re-validation needs
  *  Training Division approval and is appended, never edited in place, and
- *  every queue or header change is its own governed action. Rows are named
+ *  every queue cleanup or header change proposed here is its own governed
+ *  action. (Phase 3b TR5: the routine matrix rebuild and queue re-sort that
+ *  follow each accepted skills submission, recorded decision, new master name
+ *  and trainee closure are existing behaviour, not proposals.) Rows are named
  *  by tab and row number (plus IDs), never by a person's name.
  * ---------------------------------------------------------------- */
 
@@ -17806,6 +17836,11 @@ function reconciliationPreviewV20_8() {
   L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
   L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
   L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
+  L.push('      Queue rows already move without this step: every accepted skills submission, recorded decision');
+  L.push('      (the RECORD tick), new master name and trainee closure rebuilds the matrix and re-sorts the whole');
+  L.push('      queue by status, trainee and skill (existing behaviour, unless an OPEN row holds a draft), so');
+  L.push('      SOURCE QUEUE ROW already names the row at the time of recording. Only this padding cleanup and a');
+  L.push('      manual rebuildSkillMatrix() run are the governed steps; the routine rebuild and sort are not.');
   L.push('');
   var sg = p.skillsGaps;
   L.push('7. SKILLS QUICK LOG RESPONSES WITH NO EVIDENCE : ' + sg.none + ' of ' + sg.responses + ' response(s) on ' +
@@ -19113,4 +19148,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'fc5890ff';
+var SCEMS_BUILD = 'cd81d160';

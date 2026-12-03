@@ -273,8 +273,18 @@ function rebuildSkillMatrixV19_() {
  *
  *  skillMatrixDiffV20_8_ compares the matrix with what the rebuild would
  *  write; previewSkillMatrixRebuildV20_8 reports it; dailyChecks logs when
- *  they differ. None of them rebuilds: running the rebuild on production is
- *  a governed step that needs the owner's approval and a backup first.
+ *  they differ. None of these three rebuilds anything.
+ *
+ *  v20.8 (Phase 3b TR5): the rebuild itself is routine, existing behaviour.
+ *  Every accepted skills submission, every recorded sign-off decision (the
+ *  RECORD tick, the guided queue, tab 23, a witnessed skill), every new name
+ *  on 01 TRAINEE MASTER column A and every trainee closure rebuilds the whole
+ *  matrix, and the queue refresh that follows re-sorts 20 SKILL VALIDATION
+ *  QUEUE (sortQueueByTraineeV20_, skipped while an OPEN row holds a draft).
+ *  That needs no approval and nothing here changes it. The governed step,
+ *  with the owner's approval and a backup first, is only a MANUAL run of
+ *  rebuildSkillMatrix() on production outside those events, and the queue
+ *  padding cleanup (reconciliationPreviewV20_8 item 6).
  * ---------------------------------------------------------------- */
 
 /** Readiness values that hold a skill for a person's review or decision. */
@@ -425,8 +435,9 @@ function skillMatrixHealthItemsV20_8_() {
   var dr = skillMatrixDriftV20_8_();
   if (!dr) return [];
   return [{ sev: 'WARN', headline: TAB.SKILLS + ' does not match what a rebuild from the evidence and sign-off logs ' +
-    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. Rebuilding it on production is a ' +
-    'governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
+    'would write (' + dr.off + ' row(s)): ' + dr.summary + '. Nothing was changed. The next accepted skills submission, ' +
+    'recorded decision or new master name rebuilds it anyway (existing behaviour); running rebuildSkillMatrix() by hand ' +
+    'on production now is a governed step: the owner\'s approval and a backup copy first.', run: 'previewSkillMatrixRebuildV20_8' }];
 }
 
 /** EDITOR-ONLY, READ-ONLY. What rebuildSkillMatrix() would do to
@@ -485,9 +496,12 @@ function previewSkillMatrixRebuildV20_8() {
     d.queueWouldCancel + ' OPEN row(s) no longer ready (its sweep refuses to cancel more than ' + QUEUE_SWEEP_MAX_V20_2 +
     ' rows, or half the open queue, at once).');
   L.push('');
-  L.push('4. GOVERNED STEP : running rebuildSkillMatrix() on production rewrites 05 SKILLS PROGRESS and refreshes the');
-  L.push('      validation queue. It needs the owner\'s approval and a backup copy of the workbook first. Nothing here runs it,');
-  L.push('      and no job runs it automatically.');
+  L.push('4. GOVERNED STEP : running rebuildSkillMatrix() by hand on production rewrites 05 SKILLS PROGRESS and refreshes');
+  L.push('      (and re-sorts) the validation queue. It needs the owner\'s approval and a backup copy of the workbook first.');
+  L.push('      Nothing here runs it, and no job runs it automatically. The same rebuild and queue re-sort already run on');
+  L.push('      their own, as existing behaviour, after every accepted skills submission, every recorded decision (the RECORD');
+  L.push('      tick), every new name on 01 TRAINEE MASTER column A and every trainee closure; this preview is what the next');
+  L.push('      of those would write.');
   L.push('');
   L.push('NOTHING WAS CHANGED.');
   var msg = L.join('\n');

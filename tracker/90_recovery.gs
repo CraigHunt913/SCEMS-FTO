@@ -1021,7 +1021,10 @@ function skillShiftDateReportV20_8() {
  *  It writes nothing, sends nothing, and fixes nothing: duplicates are
  *  settled through the human-approved settlement flow, re-validation needs
  *  Training Division approval and is appended, never edited in place, and
- *  every queue or header change is its own governed action. Rows are named
+ *  every queue cleanup or header change proposed here is its own governed
+ *  action. (Phase 3b TR5: the routine matrix rebuild and queue re-sort that
+ *  follow each accepted skills submission, recorded decision, new master name
+ *  and trainee closure are existing behaviour, not proposals.) Rows are named
  *  by tab and row number (plus IDs), never by a person's name.
  * ---------------------------------------------------------------- */
 
@@ -1258,6 +1261,11 @@ function reconciliationPreviewV20_8() {
   L.push('      (they hold no data), which moves the real rows under them up; write down the old and new row');
   L.push('      of each moved REQUEST ID, because 21 SKILL SIGN-OFF LOG SOURCE QUEUE ROW names the old row.');
   L.push('      Then remove the RECORD checkboxes from the tail rows. No decision or record changes.');
+  L.push('      Queue rows already move without this step: every accepted skills submission, recorded decision');
+  L.push('      (the RECORD tick), new master name and trainee closure rebuilds the matrix and re-sorts the whole');
+  L.push('      queue by status, trainee and skill (existing behaviour, unless an OPEN row holds a draft), so');
+  L.push('      SOURCE QUEUE ROW already names the row at the time of recording. Only this padding cleanup and a');
+  L.push('      manual rebuildSkillMatrix() run are the governed steps; the routine rebuild and sort are not.');
   L.push('');
   var sg = p.skillsGaps;
   L.push('7. SKILLS QUICK LOG RESPONSES WITH NO EVIDENCE : ' + sg.none + ' of ' + sg.responses + ' response(s) on ' +
