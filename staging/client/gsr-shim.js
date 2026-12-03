@@ -15,6 +15,20 @@
   var FUNCS = window.__STG_FUNCS__ || [];
   var pending = {}, seq = 0;
 
+  /* Harness marker (review PJ11), not part of Apps Script and never read by
+     the portal: how many calls this page has sent and how many have been
+     answered with their handler run to the end (an alert in it closed, a
+     call it makes in turn already sent). The shell counts a call only when
+     its message arrives and clears the count before the answer reaches this
+     page, so the walkthrough waits on these as well. */
+  var sent = 0, answered = 0;
+  function mark() {
+    var h = document.documentElement;
+    if (!h) return;
+    h.setAttribute('data-stg-sent', String(sent));
+    h.setAttribute('data-stg-answered', String(answered));
+  }
+
   window.addEventListener('message', function (ev) {
     if (ev.source !== window.parent) return;
     var d = ev.data;
@@ -22,13 +36,18 @@
     var p = pending[d.id];
     if (!p) return;
     delete pending[d.id];
-    if (d.ok) {
-      if (p.success) p.success(d.value, p.userObject);
-    } else {
-      var err = new Error((d.error && d.error.message) || 'The server call failed.');
-      err.name = (d.error && d.error.name) || 'ScriptError';
-      if (p.failure) p.failure(err, p.userObject);
-      else if (window.console) console.error('google.script.run: unhandled failure in ' + d.fn + ': ' + err.message);
+    try {
+      if (d.ok) {
+        if (p.success) p.success(d.value, p.userObject);
+      } else {
+        var err = new Error((d.error && d.error.message) || 'The server call failed.');
+        err.name = (d.error && d.error.name) || 'ScriptError';
+        if (p.failure) p.failure(err, p.userObject);
+        else if (window.console) console.error('google.script.run: unhandled failure in ' + d.fn + ': ' + err.message);
+      }
+    } finally {
+      answered++;
+      mark();
     }
   });
 
@@ -67,6 +86,8 @@
       }
       var id = ++seq;
       pending[id] = { success: this._s, failure: this._f, userObject: this._u };
+      sent++;
+      mark();
       window.parent.postMessage({ stg: 'rpc', id: id, fn: name, args: JSON.parse(JSON.stringify(args)) }, '*');
     };
   });

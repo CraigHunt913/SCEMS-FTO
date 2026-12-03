@@ -52,9 +52,13 @@
 html{-webkit-text-size-adjust:100%;}
 /* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a
    control that keyboard focus scrolls to the top edge would sit under it.
-   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px
-   wide) plus a margin clear above whatever it brings into view. */
-html{scroll-padding-top:104px;}
+   Scrolling keeps the bar's height plus a margin clear above whatever it
+   brings into view. Joint review PJ16: the bar is taller where it wraps (at
+   320 px, 114 px in STAGING and 131 px in PRODUCTION), so the page measures
+   it and sets --bar-pad to its height plus 12 px (sizeBarPadding_). The
+   fixed values (the bar's 92 px on a phone and 83 px from 700 px wide, plus
+   a margin) stand until it has. */
+html{scroll-padding-top:104px;scroll-padding-top:var(--bar-pad,104px);}
 html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
   font-family:"IBM Plex Sans",system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.5;
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
@@ -62,7 +66,7 @@ html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
 .app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;
   box-shadow:none;}
 @media(min-width:700px){
-  html{scroll-padding-top:96px;}
+  html{scroll-padding-top:96px;scroll-padding-top:var(--bar-pad,96px);}
   body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100%);
     background-attachment:fixed;padding:28px 24px 48px;}
   /* PR4: clip, not a scroll container, so the sticky .bar sticks to the screen;
@@ -651,6 +655,28 @@ function paintChrome_(){
   chip.style.display = label ? '' : 'none';
   el('foot').innerHTML = footHtml_();
   showNotice_(stripHtml_());
+  sizeBarPadding_();   // the chip's text sets how far the bar wraps
+}
+
+/* Joint review PJ16 (PJ2-320PX-BAR-TALLER-THAN-PADDING): the scroll padding
+   follows the bar's measured height, so a control that keyboard focus brings
+   into view is never under the bar, however far the bar wraps. Measured on
+   load, when the mode chip is painted, on resize, and whenever the bar
+   changes size where the browser has a ResizeObserver. */
+function sizeBarPadding_(){
+  try {
+    var bar = document.querySelector('.bar');
+    var h = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;
+    if (h > 0) document.documentElement.style.setProperty('--bar-pad', (h + 12) + 'px');
+  } catch (e) {}
+}
+function watchBarPadding_(){
+  try {
+    sizeBarPadding_();
+    if (window.addEventListener) window.addEventListener('resize', sizeBarPadding_);
+    var bar = document.querySelector('.bar');
+    if (bar && typeof ResizeObserver === 'function') new ResizeObserver(function(){ sizeBarPadding_(); }).observe(bar);
+  } catch (e) {}
 }
 
 /* The strip under the bar, outside the screen itself: filling it never
@@ -1686,6 +1712,9 @@ function paintDivInbox_(d, fw, house){
 function paintDivMenu_(d, closed){
   var h = '<p class="sub" style="margin-bottom:12px">Roster, reports, and desk tools — off the main Decide screen.</p>';
   var shareUrl = String((d && d.portalUrl) || BOOT.portalUrl || '').trim();
+  // Joint review PJ17 (PRE-320PX-MENU-SIDEWAYS): the setPortalShortAddress snippet is one unbroken
+  // monospace run, wider than a 320 px screen; it may break anywhere, as the address above does. So may
+  // the suggested Sites Hub address after it, the next run too wide once the snippet wraps.
   if (shareUrl){
     h += sec('Portal link for the crew');
     h += '<div class="panel" style="margin-bottom:14px">'+
@@ -1693,13 +1722,13 @@ function paintDivMenu_(d, closed){
          '<div class="mono" style="word-break:break-all;font-size:.92rem;margin:6px 0 10px">'+esc(shareUrl)+'</div>'+
          '<button type="button" class="btn ghost" onclick="copyPortalLink('+jsStr(shareUrl)+')">Copy link</button>'+
          '<p class="sub" style="margin-top:10px">Set or change the short address in the Apps Script editor with '+
-         '<span class="mono">setPortalShortAddress("https://…")</span>. '+
-         'Suggested Sites Hub: sites.google.com/view/scemsfieldtraininghub</p>'+
+         '<span class="mono" style="overflow-wrap:anywhere">setPortalShortAddress("https://…")</span>. '+
+         'Suggested Sites Hub: <span style="overflow-wrap:anywhere">sites.google.com/view/scemsfieldtraininghub</span></p>'+
          '</div>';
   } else {
     h += '<div class="note n-info" style="margin-bottom:14px"><b>No short portal address yet</b>'+
          'Deploy the web app, embed it on the Sites Hub (or a county redirect), then run '+
-         '<span class="mono">setPortalShortAddress("https://…")</span> in the portal project. '+
+         '<span class="mono" style="overflow-wrap:anywhere">setPortalShortAddress("https://…")</span> in the portal project. '+
          '<span class="mono">portalAddress()</span> prints both links.</div>';
   }
   h += '<div class="menu-list">';
@@ -3029,8 +3058,10 @@ function mdDecisionCard(x, desk){
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
     '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>'+
     // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is raised + 72 hours.
-    (x.dueEstimated ? '<div class="m">Due date estimated from the raised date: this row on 12 DECISION QUEUE '+
-                      'has no due date.</div>' : '');
+    // Joint review PJ15 (PJ5-ESTIMATED-WORDING): E may hold a due date typed as text, so the card does
+    // not say the row has none; it says the portal cannot read one.
+    (x.dueEstimated ? '<div class="m">Column E on this row of 12 DECISION QUEUE holds no date the portal can read '+
+                      '(blank or typed as text), so the due time is estimated as raised + 72 hours.</div>' : '');
   if (over) h += '<div class="flag" style="--accent:var(--stop)">OVERDUE: the 72-hour window has passed.'+
     (dl === 'breached' ? ' It was due before today, so the tracker\u2019s daily check reports it as a missed window.' : '')+
     '</div>';
@@ -3055,7 +3086,7 @@ function mdDecisionCard(x, desk){
   if (theirs){
     h += '<div class="m" style="margin-top:12px">Read only here: the Medical Director records this decision on the '+
          'Training Decision Record form. It closes when the tracker processes it.</div>';
-  } else if (!url && desk && x.linkOnRequest){
+  } else if (desk && x.linkOnRequest && !x.decisionFormUrl){
     h += decisionLinkHtml_(x.trainee, asked);
   } else if (url){
     h += '<a class="btn" href="'+esc(url)+'" target="_blank" rel="noopener">'+
@@ -3073,30 +3104,82 @@ function mdDecisionCard(x, desk){
    Record link only from the cache, so the server never opens a form while the
    desk loads. When it is not cached, the card offers it: one call for that
    trainee (decisionRecordLinkV1), "Preparing" while it runs, the link once it
-   is back, and the server's words with Try again if it fails. */
+   is back, and the server's words with Try again if it fails.
+   Joint review PJ13 (PJ4-SCROLL-FOCUS-LOST): all of that happens inside the
+   card's own slot (data-dlink), updated in place - the desk is not painted
+   again, so the page does not jump to the top - and focus moves to what came
+   back (the link, or the error). The slot's status line is always on the page
+   and starts empty, so "Preparing" is written into a live region and is
+   announced. An answer that comes back after the person has gone to another
+   tab or screen is only kept, and is drawn when the desk is next painted. */
 function decisionLinkHtml_(trainee, asked){
-  if (asked && asked.busy)
-    return '<div class="m" style="margin-top:12px" role="status">Preparing the Training Decision Record link\u2026</div>';
-  return (asked && asked.error ? '<div class="note n-warn" style="margin-top:12px"><b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
+  return '<div class="dlink" data-dlink="'+esc(trainee)+'">'+
+    '<div class="dlink-body">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+
+    '<div class="m dlink-status" role="status" aria-live="polite" tabindex="-1" style="margin-top:6px">'+
+    decisionLinkStatusHtml_(asked)+'</div></div>';
+}
+/* The slot's live status line: "Preparing" while the call runs; and, joint
+   review PJ14, under a link the server could not fill in (prefilled false:
+   FormApp could not read the form), that the trainee is not filled in. */
+function decisionLinkStatusHtml_(asked){
+  if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';
+  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not filled in;</b> choose them on the form.';
+  return '';
+}
+function decisionLinkBodyHtml_(trainee, asked){
+  if (asked && asked.busy) return '';
+  if (asked && asked.url)
+    return '<a class="btn" href="'+esc(asked.url)+'" target="_blank" rel="noopener" data-dlink-focus style="margin-top:12px">'+
+      'Record the decision</a>'+
+      '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
+  return (asked && asked.error ? '<div class="note n-warn" data-dlink-focus tabindex="-1" style="margin-top:12px">'+
+                                 '<b>No link yet</b>'+esc(asked.error)+'</div>' : '')+
     '<button type="button" class="btn ghost" style="margin-top:12px" onclick="getDecisionLink_('+jsStr(trainee)+')">'+
     (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+
     '<div class="m" style="margin-top:6px">Opens the Training Decision Record form, with the trainee filled in, once it is ready.</div>';
+}
+/* The card's slot on the page now, or null (another tab or screen). */
+function decisionLinkSlot_(trainee){
+  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || [];
+  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) return all[i];
+  return null;
+}
+/* Draws the slot's state in place. take: move focus to it (the person just
+   pressed the button, or is still waiting on it). */
+function showDecisionLink_(trainee, take){
+  var slot = decisionLinkSlot_(trainee);
+  if (!slot) return;
+  var asked = (S.decisionLinks || {})[trainee] || {};
+  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');
+  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
+  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
+  if (!take) return;
+  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');
+  if (f && f.focus) f.focus();
 }
 function getDecisionLink_(trainee){
   S.decisionLinks = S.decisionLinks || {};
   var cur = S.decisionLinks[trainee];
   if (cur && (cur.busy || cur.url)) return;
   S.decisionLinks[trainee] = { busy: true };
-  render();
+  showDecisionLink_(trainee, true);
+  // The answer takes focus only if the person is still on that card (or
+  // focus was lost to the page), never from wherever they have moved on to.
+  var stillHere = function(){
+    var slot = decisionLinkSlot_(trainee), a = document.activeElement;
+    return !!slot && (!a || a === document.body || slot.contains(a));
+  };
   google.script.run
     .withSuccessHandler(function(r){
-      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }
+      var here = stillHere();
+      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== false }
         : { error: 'The server answered without a link. Try again.' };
-      if (S.screen === 'main') render();
+      showDecisionLink_(trainee, here);
     })
     .withFailureHandler(function(e){
+      var here = stillHere();
       S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };
-      if (S.screen === 'main') render();
+      showDecisionLink_(trainee, here);
     })
     .decisionRecordLinkV1(trainee);
 }
@@ -3790,6 +3873,7 @@ function startLine(){
     .refreshV1();
 }
 
+watchBarPadding_();
 try {
   if (BOOT.deferred) startLine();
   else render();

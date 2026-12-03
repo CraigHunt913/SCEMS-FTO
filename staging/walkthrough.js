@@ -213,15 +213,41 @@ async function main() {
       const v = d.getElementById('view');
       if (!v) return false;
       const txt = v.innerText || '';
+      const h = d.documentElement;
       return !/Opening…|Loading Field Training|Starting…/.test(txt) &&
-             document.documentElement.getAttribute('data-stg-inflight') === '0';
+             document.documentElement.getAttribute('data-stg-inflight') === '0' &&
+             (h.getAttribute('data-stg-sent') || '0') === (h.getAttribute('data-stg-answered') || '0');
     }, null, { timeout: timeout || 20000 });
     await page.waitForTimeout(250);
     return Date.now() - t0;
   }
+  /* Review PJ11: no call in flight is not enough on its own. The shell counts
+     a call only when the page's message reaches it, and clears the count
+     before the answer reaches the page, so straight after a click (or on a
+     busy machine) it can read 0 before the call is counted or before the
+     page has shown the answer. The page's own marker (gsr-shim.js) says how
+     many calls it has sent and how many have been answered with their
+     handler run; idle waits until those agree as well. */
   async function idle(page) {
-    await page.waitForFunction(() => document.documentElement.getAttribute('data-stg-inflight') === '0', null, { timeout: 20000 });
+    await page.waitForFunction(() => {
+      if (document.documentElement.getAttribute('data-stg-inflight') !== '0') return false;
+      const fr = document.getElementById('stg-app');
+      const h = fr && fr.contentDocument && fr.contentDocument.documentElement;
+      return !h || (h.getAttribute('data-stg-sent') || '0') === (h.getAttribute('data-stg-answered') || '0');
+    }, null, { timeout: 20000 });
     await page.waitForTimeout(250);
+  }
+  /* Wait for the thing a check reads - a dialog, a line of text - for up to
+     ms, then let the check read it as before. Never throws: if it does not
+     come, the check fails as it always did. */
+  async function waitFor(page, cond, ms) {
+    const t0 = Date.now();
+    for (;;) {
+      let ok = false;
+      try { ok = await cond(); } catch (e) {}
+      if (ok || Date.now() - t0 >= (ms || 20000)) return ok;
+      await page.waitForTimeout(100);
+    }
   }
   /* U3 (v5): the Back control on every screen a screenshot is taken of, by
      device, so each device can check it is a 44 px target on all of them. */
@@ -656,9 +682,13 @@ async function main() {
       await stale.frameLocator('#stg-app').locator('#why').fill('Stale tab: approving a row someone already decided.');
       const nd = report.dialogs.length;
       await stale.frameLocator('#stg-app').locator('#ap').click();
+      // Review PJ11: wait for the server's refusal itself, then for the desk
+      // the page reads again after it, before either is checked.
+      await waitFor(stale, () => report.dialogs.length > nd);
       await idle(stale);
       const d = report.dialogs.slice(nd).map(x => x.message);
       check('stale-approve-refused-by-server', d.some(m => /not OPEN|already|moved/.test(m)), JSON.stringify(d).slice(0, 200));
+      await waitFor(stale, async () => /1 sign-off waiting/.test(await stale.frameLocator('#stg-app').locator('#view').innerText()));
       await shot(stale, 'stale-tab-after-refusal');
       const after = await stale.frameLocator('#stg-app').locator('#view').innerText();
       check('stale-tab-refreshes-after-refusal', /1 sign-off waiting/.test(after),
@@ -1289,6 +1319,141 @@ async function main() {
       check('keyboard-focus-never-under-the-top-bar', down.length >= 10 && up.length >= 10 && !hid(down).length && !hid(up).length,
             JSON.stringify(sumUp));
       await fr.evaluate(() => { if (document.activeElement) document.activeElement.blur(); window.scrollTo(0, 0); });
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+    });
+
+    /* ---- Joint review PJ16 / PJ17: 320 px wide, the WCAG 2.2 reflow width (no device here is that narrow) ---- */
+    CUR.role = 'division';
+    await step('layout-at-320px', async () => {
+      const vp0 = page.viewportSize();
+      try {
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions'] });
+        await page.setViewportSize({ width: 320, height: 568 });
+        await as(ctx, page, 'division');
+        // PJ17 (PRE-320PX-MENU-SIDEWAYS): no Division tab scrolls sideways.
+        const off = [];
+        for (const tab of ['Decide', 'Moves', 'People', 'Inbox', 'Menu']) {
+          await F(page).getByRole('tab', { name: new RegExp('^' + tab) }).first().click();
+          await idle(page);
+          const bad = await sidewaysOffender(page);
+          if (bad) off.push(tab + ': ' + bad);
+        }
+        const vw = await appFrame(page).evaluate(() => window.innerWidth);
+        check('division-tabs-no-sideways-scroll-at-320px', vw === 320 && !off.length,
+              'width ' + vw + (off.length ? '; ' + off.join('; ') : ''));
+        // PJ16 (PJ2-320PX-BAR-TALLER-THAN-PADDING): here the bar wraps, most in PRODUCTION, whose chip is the
+        // longest. The scroll padding must clear the bar's measured height, and keyboard focus, Tab down the
+        // People tab and Shift+Tab back up, must never sit under the bar, wholly or in part (as UI-PR4-1 above).
+        for (const mode of ['STAGING', 'PRODUCTION']) {
+          await api(ctx, '/__staging/mode', { mode });
+          await as(ctx, page, 'division');
+          await F(page).getByRole('tab', { name: /^People/ }).first().click();
+          await idle(page);
+          const fr = appFrame(page);
+          const m = await fr.evaluate(() => ({
+            bar: Math.round(document.querySelector('.bar').getBoundingClientRect().height),
+            pad: Math.round(parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0),
+            chip: ((document.getElementById('mode') || {}).textContent || '').trim() }));
+          check('scroll-padding-clears-the-bar-at-320px-' + mode.toLowerCase(), m.bar > 0 && m.pad >= m.bar,
+                JSON.stringify(m));
+          await fr.evaluate(() => { window.scrollTo(0, 0); if (document.activeElement) document.activeElement.blur(); });
+          await page.locator('#stg-app').click({ position: { x: 5, y: 5 } }).catch(() => {});
+          const focusStop = () => fr.evaluate(() => {
+            const a = document.activeElement;
+            if (!a || a === document.body || !a.closest('.app') || a.closest('.bar')) return null;
+            const bar = document.querySelector('.bar').getBoundingClientRect(), r = a.getBoundingClientRect();
+            return { el: a.tagName.toLowerCase(), text: (a.textContent || '').trim().slice(0, 24), top: Math.round(r.top),
+                     bottom: Math.round(r.bottom), barBottom: Math.round(bar.bottom),
+                     wholly: r.bottom <= bar.bottom + 0.5, partly: r.top < bar.bottom - 0.5 && r.bottom > bar.bottom + 0.5 };
+          });
+          const down = [], up = [];
+          for (let i = 0; i < 40; i++) { await page.keyboard.press('Tab'); const f = await focusStop(); if (f) down.push(f); }
+          for (let i = 0; i < 40; i++) { await page.keyboard.press('Shift+Tab'); const f = await focusStop(); if (f) up.push(f); }
+          const hid = down.concat(up).filter(x => x.wholly || x.partly);
+          check('keyboard-focus-never-under-the-top-bar-at-320px-' + mode.toLowerCase(),
+                down.length >= 10 && up.length >= 10 && !hid.length,
+                JSON.stringify({ stopsDown: down.length, stopsUp: up.length, under: hid.length, first: hid[0] || null }));
+          await fr.evaluate(() => { if (document.activeElement) document.activeElement.blur(); window.scrollTo(0, 0); });
+        }
+      } finally {
+        await api(ctx, '/__staging/mode', { mode: 'STAGING' });
+        if (vp0) await page.setViewportSize(vp0);
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      }
+    });
+
+    /* ---- Joint review PJ13: the on-request Decision Record link stays on its card ---- */
+    CUR.role = 'division';
+    await step('decision-link-in-place', async () => {
+      const FIX = { clock: SANDBOX_CLOCK || null, fixtures: ['md-decisions', 'form-links-on'] };
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      const fr = () => appFrame(page);   // looked up afresh: a sign-in reloads the frame
+      const SLOT = '[data-dlink="Sam Ledger"]';
+      const ask = () => F(page).locator(SLOT).getByRole('button', { name: /Get the Decision Record link|Try again/ });
+      // Where the page and focus are: the window's scroll, whether focus is on the slot's card and in view.
+      const where = () => fr().evaluate(sel => {
+        const slot = document.querySelector(sel), a = document.activeElement;
+        const card = slot ? slot.closest('.card') : null;
+        const r = a && a !== document.body ? a.getBoundingClientRect() : null;
+        return { y: Math.round(window.scrollY), onCard: !!card && !!a && a !== document.body && card.contains(a),
+                 focus: a ? a.tagName.toLowerCase() : '', text: a && a !== document.body ? a.textContent.trim().slice(0, 60) : '',
+                 inView: !!r && r.top >= 0 && r.bottom <= window.innerHeight,
+                 status: ((slot && slot.querySelector('[role=status]')) || {}).textContent || '' };
+      }, SLOT);
+      const centre = async () => { await ask().evaluate(b => { b.scrollIntoView({ block: 'center' }); b.focus(); }); return (await where()).y; };
+      check('decision-link-offered-on-request', (await ask().count()) === 1, (await ask().count()) + ' button(s)');
+      if (!(await ask().count())) return;
+      // From the keyboard, with the server slow: the working state and then the link appear on the card,
+      // the page does not move, and focus goes to the link.
+      const y0 = await centre();
+      await setLatency(page, 1500);
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      const busy = await where();
+      check('decision-link-busy-stays-on-the-card', Math.abs(busy.y - y0) <= 2 && busy.onCard && busy.inView &&
+            /Preparing/.test(busy.status), JSON.stringify(Object.assign({ y0 }, busy)));
+      await idle(page);
+      await setLatency(page, 0);
+      const done = await where();
+      check('decision-link-answer-takes-focus-on-the-card', Math.abs(done.y - y0) <= 2 && done.onCard && done.inView &&
+            done.focus === 'a' && /Record the decision/.test(done.text), JSON.stringify(Object.assign({ y0 }, done)));
+      // Joint review PJ14: the emulator cannot open the form, so the link is the plain form address and
+      // the card says the trainee is not filled in.
+      check('decision-link-plain-link-says-trainee-not-filled-in',
+            /The trainee is not filled in; choose them on the form\./.test(done.status), done.status);
+      await shot(page, 'decision-link-in-place');
+      // In staging the registered form is a production form the emulator refuses to open: the only tripwires
+      // this step may cause are those refusals, for that one form.
+      const tw = (await serverState(ctx)).tripwires.filter(x => /decisionRecordLinkV1/.test(String(x.exec || '')));
+      check('decision-link-reaches-no-other-production-file', tw.length > 0 && tw.every(x => x.kind === 'FormApp.openById') &&
+            new Set(tw.map(x => x.detail)).size === 1, tw.length + ' tripwire(s): ' + [...new Set(tw.map(x => x.kind))].join(', '));
+      // A failed call: the server's words and Try again appear on the card, and focus moves to the words.
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      const y1 = await centre();
+      await api(ctx, '/__staging/failnext', { n: 1 });
+      await page.keyboard.press('Enter');
+      await idle(page);
+      const err = await where();
+      check('decision-link-error-takes-focus-on-the-card', Math.abs(err.y - y1) <= 2 && err.onCard && err.inView &&
+            /No link yet/.test(err.text) && (await ask().count()) === 1, JSON.stringify(Object.assign({ y1 }, err)));
+      // A late answer: the Division has gone to the Menu tab and scrolled it; the answer does not move them,
+      // and the link is on the card when they come back.
+      await centre();
+      await setLatency(page, 2000);
+      await ask().click();
+      await F(page).getByRole('tab', { name: /Menu/ }).click();
+      await fr().evaluate(() => window.scrollTo(0, 200));
+      const yMenu = (await where()).y;
+      await idle(page);
+      await setLatency(page, 0);
+      const after = await fr().evaluate(() => ({ y: Math.round(window.scrollY),
+        tab: ((document.querySelector('[role=tab].on') || {}).textContent || '').trim() }));
+      check('decision-link-late-answer-leaves-the-other-tab-alone', yMenu > 0 && after.y === yMenu && /Menu/i.test(after.tab),
+            JSON.stringify({ before: yMenu, after }));
+      await F(page).getByRole('tab', { name: /Decide/ }).first().click();
+      check('decision-link-kept-for-the-card', (await F(page).locator(SLOT).locator('a.btn', { hasText: 'Record the decision' }).count()) === 1, '');
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

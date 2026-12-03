@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 5a384f73
+ * Build c95c2e12
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -4085,7 +4085,12 @@ function cachedFormEntryV1_(entry, fields) {
  *  name with no open item of the Division's (an item waiting on the Medical
  *  Director included), and while form links are off. Writes no sheet; the
  *  form lookups cache what they read, as on the Medical Director's screen.
- *  { trainee, url } */
+ *  Joint review PJ14 (PJ4-RPC-FAILURE-ANSWERS): when 12 DECISION QUEUE
+ *  cannot be read it says so (not "no open item"); and `prefilled` is false
+ *  when the link carries no filled-in field (FormApp could not read the
+ *  form, so formUrlV1_ gave the plain form address), so the page can say
+ *  the trainee is not filled in.
+ *  { trainee, url, prefilled } */
 function decisionRecordLinkV1(trainee) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -4099,7 +4104,12 @@ function decisionRecordLinkV1(trainee) {
   var norm = normNameV1_(trainee);
   var it = null;
   if (norm) {
-    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+    var q = decisionQueueRoutedV1_();
+    if (!q.ok) {
+      throw new Error((PORTAL.TAB.DECISION_QUEUE + ' could not be read just now, so no link was made. ' +
+        (q.warnings || []).join(' ')).trim());
+    }
+    q.items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
   }
   if (!it) {
     throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
@@ -4107,7 +4117,7 @@ function decisionRecordLinkV1(trainee) {
   }
   var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
   if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
-  return { trainee: it.trainee, url: url };
+  return { trainee: it.trainee, url: url, prefilled: /[?&]entry\.[^=&]+=/.test(url) };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release
@@ -5210,6 +5220,59 @@ function retiredFormsV1_() {
  */
 var LAST_FORM_SYNC_V1 = null;
 
+/** Joint review PJ12 (tracker review RV3BTR3-DEC-1). CLOSE TRAINEE leaves a
+ *  clinical-disagreement item open on 12 DECISION QUEUE for the Medical
+ *  Director on record, whose filing on the Training Decision Record is the
+ *  one way it closes; the tracker's own sync (TR18, refreshDropdownsV20_8_)
+ *  therefore keeps the name on that form's Trainee list. This portal's sync
+ *  rewrites the same list, so it keeps the same names: the tracker's
+ *  predicate (openClinicalItemTraineesV20_8_): ITEM contains 'Clinical',
+ *  DECISION blank, STATUS not CLOSED. Compared by normalised name, a name is
+ *  kept once, and not at all when an active trainee already covers it. Names
+ *  starting EXAMPLE or ZZ TEST are left out, as the tracker's roster
+ *  (activeTraineesV20_1_) leaves them out outside TEST mode (this sync runs
+ *  in LIVE mode only), and a name is kept only when 01 TRAINEE MASTER or
+ *  17 TRAINEE ARCHIVE holds it, spelled as that row spells it. READ-ONLY.
+ *  all: every master row (traineesV1_), closed ones included.
+ *  { names, note }: note says why nothing could be kept, when the queue
+ *  could not be read. */
+function decisionRecordKeptTraineesV1_(all) {
+  var out = { names: [], note: '' };
+  var q = decisionQueueOpenV1_();
+  if (!q.ok) {
+    out.note = 'Training decision record: ' + (q.warnings[0] || PORTAL.TAB.DECISION_QUEUE + ' could not be read.') +
+      ' No closed trainee name was kept for an open clinical-disagreement item.';
+    return out;
+  }
+  var covered = Object.create(null), record = Object.create(null);   // no prototype (P11)
+  (all || []).forEach(function (t) {
+    if (!t.closed) covered[t.norm] = true;
+    if (!record[t.norm]) record[t.norm] = t.name;
+  });
+  var archived = null;   // 17 TRAINEE ARCHIVE, read only when a name is not on the master
+  q.items.forEach(function (it) {
+    if (it.item.indexOf('Clinical') < 0) return;           // clinicalDisagreementItemV20_8_
+    var n = it.norm;
+    if (!n || covered[n]) return;
+    if (n.indexOf('example') === 0 || n.indexOf('zz test') === 0) return;
+    var name = record[n];
+    if (!name) {
+      if (!archived) {
+        archived = Object.create(null);
+        archivedTraineesV1_(all).list.forEach(function (a) {
+          var an = normNameV1_(a.name);
+          if (an && !archived[an]) archived[an] = a.name;
+        });
+      }
+      name = archived[n];
+    }
+    if (!name) return;
+    covered[n] = true;
+    out.names.push(name);
+  });
+  return out;
+}
+
 function syncRegisteredFormChoicesV1_() {
   var out = { ok: false, forms: 0, notes: [], why: '', skipped: false };
   LAST_FORM_SYNC_V1 = out;
@@ -5224,13 +5287,23 @@ function syncRegisteredFormChoicesV1_() {
         ? 'pointed at the practice sandbox' : 'in ' + modeV1_() + ' mode') + ')';
     return out;
   }
-  var active;
+  var all, active;
   try {
-    active = traineesV1_().filter(function (t) { return !t.closed; });
+    all = traineesV1_();
+    active = all.filter(function (t) { return !t.closed; });
   } catch (e) {
     out.why = String(e.message || e);
     return out;
   }
+  // Joint review PJ12: the Training Decision Record keeps the closed trainees
+  // with an open clinical-disagreement item (decisionRecordKeptTraineesV1_).
+  var kept = { names: [], note: '' };
+  try { kept = decisionRecordKeptTraineesV1_(all); }
+  catch (eKept) {
+    kept = { names: [], note: 'Training decision record: the open clinical-disagreement items could not be ' +
+      'read (' + String(eKept.message || eKept) + '), so no closed trainee name was kept for one.' };
+  }
+  if (kept.note) out.notes.push(kept.note);
   var allNames = active.map(function (t) { return t.name; }).sort();
   var byLevel = { emt: [], aemt: [], pmd: [] };
   active.forEach(function (t) {
@@ -5264,6 +5337,8 @@ function syncRegisteredFormChoicesV1_() {
     var traineeList = entry.level
       ? (byLevel[entry.level] || []).slice()
       : allNames.slice();
+    var keepsClosed = entry.key === 'DECISION_RECORD' && kept.names.length > 0;
+    if (keepsClosed) traineeList = traineeList.concat(kept.names).sort();
     var items;
     try {
       items = FormApp.ItemType && FormApp.ItemType.LIST
@@ -5301,7 +5376,8 @@ function syncRegisteredFormChoicesV1_() {
     });
     if (changed) {
       touched++;
-      out.notes.push((entry.title || entry.key) + ' refreshed');
+      out.notes.push((entry.title || entry.key) + ' refreshed' + (keepsClosed
+        ? ' (' + kept.names.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
     }
   });
 
@@ -15172,9 +15248,13 @@ var PORTAL_PAGE_HTML = [
   "html{-webkit-text-size-adjust:100%;}\n",
   "/* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a\n",
   "   control that keyboard focus scrolls to the top edge would sit under it.\n",
-  "   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px\n",
-  "   wide) plus a margin clear above whatever it brings into view. */\n",
-  "html{scroll-padding-top:104px;}\n",
+  "   Scrolling keeps the bar's height plus a margin clear above whatever it\n",
+  "   brings into view. Joint review PJ16: the bar is taller where it wraps (at\n",
+  "   320 px, 114 px in STAGING and 131 px in PRODUCTION), so the page measures\n",
+  "   it and sets --bar-pad to its height plus 12 px (sizeBarPadding_). The\n",
+  "   fixed values (the bar's 92 px on a phone and 83 px from 700 px wide, plus\n",
+  "   a margin) stand until it has. */\n",
+  "html{scroll-padding-top:104px;scroll-padding-top:var(--bar-pad,104px);}\n",
   "html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);\n",
   "  font-family:\"IBM Plex Sans\",system-ui,-apple-system,sans-serif;font-size:16px;line-heigh",
   "t:1.5;\n",
@@ -15183,7 +15263,7 @@ var PORTAL_PAGE_HTML = [
   ".app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;\n",
   "  box-shadow:none;}\n",
   "@media(min-width:700px){\n",
-  "  html{scroll-padding-top:96px;}\n",
+  "  html{scroll-padding-top:96px;scroll-padding-top:var(--bar-pad,96px);}\n",
   "  body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100",
   "%);\n",
   "    background-attachment:fixed;padding:28px 24px 48px;}\n",
@@ -15900,6 +15980,29 @@ var PORTAL_PAGE_HTML = [
   "  chip.style.display = label ? '' : 'none';\n",
   "  el('foot').innerHTML = footHtml_();\n",
   "  showNotice_(stripHtml_());\n",
+  "  sizeBarPadding_();   // the chip's text sets how far the bar wraps\n",
+  "}\n",
+  "\n",
+  "/* Joint review PJ16 (PJ2-320PX-BAR-TALLER-THAN-PADDING): the scroll padding\n",
+  "   follows the bar's measured height, so a control that keyboard focus brings\n",
+  "   into view is never under the bar, however far the bar wraps. Measured on\n",
+  "   load, when the mode chip is painted, on resize, and whenever the bar\n",
+  "   changes size where the browser has a ResizeObserver. */\n",
+  "function sizeBarPadding_(){\n",
+  "  try {\n",
+  "    var bar = document.querySelector('.bar');\n",
+  "    var h = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;\n",
+  "    if (h > 0) document.documentElement.style.setProperty('--bar-pad', (h + 12) + 'px');\n",
+  "  } catch (e) {}\n",
+  "}\n",
+  "function watchBarPadding_(){\n",
+  "  try {\n",
+  "    sizeBarPadding_();\n",
+  "    if (window.addEventListener) window.addEventListener('resize', sizeBarPadding_);\n",
+  "    var bar = document.querySelector('.bar');\n",
+  "    if (bar && typeof ResizeObserver === 'function') new ResizeObserver(function(){ sizeBa",
+  "rPadding_(); }).observe(bar);\n",
+  "  } catch (e) {}\n",
   "}\n",
   "\n",
   "/* The strip under the bar, outside the screen itself: filling it never\n",
@@ -17079,6 +17182,12 @@ var PORTAL_PAGE_HTML = [
   "  var h = '<p class=\"sub\" style=\"margin-bottom:12px\">Roster, reports, and desk tools — off",
   " the main Decide screen.</p>';\n",
   "  var shareUrl = String((d && d.portalUrl) || BOOT.portalUrl || '').trim();\n",
+  "  // Joint review PJ17 (PRE-320PX-MENU-SIDEWAYS): the setPortalShortAddress snippet is one",
+  " unbroken\n",
+  "  // monospace run, wider than a 320 px screen; it may break anywhere, as the address abov",
+  "e does. So may\n",
+  "  // the suggested Sites Hub address after it, the next run too wide once the snippet wrap",
+  "s.\n",
   "  if (shareUrl){\n",
   "    h += sec('Portal link for the crew');\n",
   "    h += '<div class=\"panel\" style=\"margin-bottom:14px\">'+\n",
@@ -17089,16 +17198,18 @@ var PORTAL_PAGE_HTML = [
   ")+')\">Copy link</button>'+\n",
   "         '<p class=\"sub\" style=\"margin-top:10px\">Set or change the short address in the Ap",
   "ps Script editor with '+\n",
-  "         '<span class=\"mono\">setPortalShortAddress(\"https://…\")</span>. '+\n",
-  "         'Suggested Sites Hub: sites.google.com/view/scemsfieldtraininghub</p>'+\n",
+  "         '<span class=\"mono\" style=\"overflow-wrap:anywhere\">setPortalShortAddress(\"https:/",
+  "/…\")</span>. '+\n",
+  "         'Suggested Sites Hub: <span style=\"overflow-wrap:anywhere\">sites.google.com/view/",
+  "scemsfieldtraininghub</span></p>'+\n",
   "         '</div>';\n",
   "  } else {\n",
   "    h += '<div class=\"note n-info\" style=\"margin-bottom:14px\"><b>No short portal address y",
   "et</b>'+\n",
   "         'Deploy the web app, embed it on the Sites Hub (or a county redirect), then run '",
   "+\n",
-  "         '<span class=\"mono\">setPortalShortAddress(\"https://…\")</span> in the portal proje",
-  "ct. '+\n",
+  "         '<span class=\"mono\" style=\"overflow-wrap:anywhere\">setPortalShortAddress(\"https:/",
+  "/…\")</span> in the portal project. '+\n",
   "         '<span class=\"mono\">portalAddress()</span> prints both links.</div>';\n",
   "  }\n",
   "  h += '<div class=\"menu-list\">';\n",
@@ -18616,9 +18727,13 @@ var PORTAL_PAGE_HTML = [
   "date')+'</div>'+\n",
   "    // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is rais",
   "ed + 72 hours.\n",
-  "    (x.dueEstimated ? '<div class=\"m\">Due date estimated from the raised date: this row on",
-  " 12 DECISION QUEUE '+\n",
-  "                      'has no due date.</div>' : '');\n",
+  "    // Joint review PJ15 (PJ5-ESTIMATED-WORDING): E may hold a due date typed as text, so ",
+  "the card does\n",
+  "    // not say the row has none; it says the portal cannot read one.\n",
+  "    (x.dueEstimated ? '<div class=\"m\">Column E on this row of 12 DECISION QUEUE holds no d",
+  "ate the portal can read '+\n",
+  "                      '(blank or typed as text), so the due time is estimated as raised + ",
+  "72 hours.</div>' : '');\n",
   "  if (over) h += '<div class=\"flag\" style=\"--accent:var(--stop)\">OVERDUE: the 72-hour wind",
   "ow has passed.'+\n",
   "    (dl === 'breached' ? ' It was due before today, so the tracker\\u2019s daily check repo",
@@ -18648,7 +18763,7 @@ var PORTAL_PAGE_HTML = [
   "    h += '<div class=\"m\" style=\"margin-top:12px\">Read only here: the Medical Director reco",
   "rds this decision on the '+\n",
   "         'Training Decision Record form. It closes when the tracker processes it.</div>';\n",
-  "  } else if (!url && desk && x.linkOnRequest){\n",
+  "  } else if (desk && x.linkOnRequest && !x.decisionFormUrl){\n",
   "    h += decisionLinkHtml_(x.trainee, asked);\n",
   "  } else if (url){\n",
   "    h += '<a class=\"btn\" href=\"'+esc(url)+'\" target=\"_blank\" rel=\"noopener\">'+\n",
@@ -18669,34 +18784,92 @@ var PORTAL_PAGE_HTML = [
   "   Record link only from the cache, so the server never opens a form while the\n",
   "   desk loads. When it is not cached, the card offers it: one call for that\n",
   "   trainee (decisionRecordLinkV1), \"Preparing\" while it runs, the link once it\n",
-  "   is back, and the server's words with Try again if it fails. */\n",
+  "   is back, and the server's words with Try again if it fails.\n",
+  "   Joint review PJ13 (PJ4-SCROLL-FOCUS-LOST): all of that happens inside the\n",
+  "   card's own slot (data-dlink), updated in place - the desk is not painted\n",
+  "   again, so the page does not jump to the top - and focus moves to what came\n",
+  "   back (the link, or the error). The slot's status line is always on the page\n",
+  "   and starts empty, so \"Preparing\" is written into a live region and is\n",
+  "   announced. An answer that comes back after the person has gone to another\n",
+  "   tab or screen is only kept, and is drawn when the desk is next painted. */\n",
   "function decisionLinkHtml_(trainee, asked){\n",
-  "  if (asked && asked.busy)\n",
-  "    return '<div class=\"m\" style=\"margin-top:12px\" role=\"status\">Preparing the Training De",
-  "cision Record link\\u2026</div>';\n",
-  "  return (asked && asked.error ? '<div class=\"note n-warn\" style=\"margin-top:12px\"><b>No l",
-  "ink yet</b>'+esc(asked.error)+'</div>' : '')+\n",
+  "  return '<div class=\"dlink\" data-dlink=\"'+esc(trainee)+'\">'+\n",
+  "    '<div class=\"dlink-body\">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+\n",
+  "    '<div class=\"m dlink-status\" role=\"status\" aria-live=\"polite\" tabindex=\"-1\" style=\"mar",
+  "gin-top:6px\">'+\n",
+  "    decisionLinkStatusHtml_(asked)+'</div></div>';\n",
+  "}\n",
+  "/* The slot's live status line: \"Preparing\" while the call runs; and, joint\n",
+  "   review PJ14, under a link the server could not fill in (prefilled false:\n",
+  "   FormApp could not read the form), that the trainee is not filled in. */\n",
+  "function decisionLinkStatusHtml_(asked){\n",
+  "  if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';\n",
+  "  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not fille",
+  "d in;</b> choose them on the form.';\n",
+  "  return '';\n",
+  "}\n",
+  "function decisionLinkBodyHtml_(trainee, asked){\n",
+  "  if (asked && asked.busy) return '';\n",
+  "  if (asked && asked.url)\n",
+  "    return '<a class=\"btn\" href=\"'+esc(asked.url)+'\" target=\"_blank\" rel=\"noopener\" data-d",
+  "link-focus style=\"margin-top:12px\">'+\n",
+  "      'Record the decision</a>'+\n",
+  "      '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form in a ",
+  "new tab.</div>';\n",
+  "  return (asked && asked.error ? '<div class=\"note n-warn\" data-dlink-focus tabindex=\"-1\" ",
+  "style=\"margin-top:12px\">'+\n",
+  "                                 '<b>No link yet</b>'+esc(asked.error)+'</div>' : '')+\n",
   "    '<button type=\"button\" class=\"btn ghost\" style=\"margin-top:12px\" onclick=\"getDecisionL",
   "ink_('+jsStr(trainee)+')\">'+\n",
   "    (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+\n",
   "    '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form, with t",
   "he trainee filled in, once it is ready.</div>';\n",
   "}\n",
+  "/* The card's slot on the page now, or null (another tab or screen). */\n",
+  "function decisionLinkSlot_(trainee){\n",
+  "  var all = (document.querySelectorAll && document.querySelectorAll('[data-dlink]')) || []",
+  ";\n",
+  "  for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-dlink') === trainee) ",
+  "return all[i];\n",
+  "  return null;\n",
+  "}\n",
+  "/* Draws the slot's state in place. take: move focus to it (the person just\n",
+  "   pressed the button, or is still waiting on it). */\n",
+  "function showDecisionLink_(trainee, take){\n",
+  "  var slot = decisionLinkSlot_(trainee);\n",
+  "  if (!slot) return;\n",
+  "  var asked = (S.decisionLinks || {})[trainee] || {};\n",
+  "  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');\n",
+  "  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);\n",
+  "  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);\n",
+  "  if (!take) return;\n",
+  "  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');\n",
+  "  if (f && f.focus) f.focus();\n",
+  "}\n",
   "function getDecisionLink_(trainee){\n",
   "  S.decisionLinks = S.decisionLinks || {};\n",
   "  var cur = S.decisionLinks[trainee];\n",
   "  if (cur && (cur.busy || cur.url)) return;\n",
   "  S.decisionLinks[trainee] = { busy: true };\n",
-  "  render();\n",
+  "  showDecisionLink_(trainee, true);\n",
+  "  // The answer takes focus only if the person is still on that card (or\n",
+  "  // focus was lost to the page), never from wherever they have moved on to.\n",
+  "  var stillHere = function(){\n",
+  "    var slot = decisionLinkSlot_(trainee), a = document.activeElement;\n",
+  "    return !!slot && (!a || a === document.body || slot.contains(a));\n",
+  "  };\n",
   "  google.script.run\n",
   "    .withSuccessHandler(function(r){\n",
-  "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }\n",
+  "      var here = stillHere();\n",
+  "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== f",
+  "alse }\n",
   "        : { error: 'The server answered without a link. Try again.' };\n",
-  "      if (S.screen === 'main') render();\n",
+  "      showDecisionLink_(trainee, here);\n",
   "    })\n",
   "    .withFailureHandler(function(e){\n",
+  "      var here = stillHere();\n",
   "      S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };\n",
-  "      if (S.screen === 'main') render();\n",
+  "      showDecisionLink_(trainee, here);\n",
   "    })\n",
   "    .decisionRecordLinkV1(trainee);\n",
   "}\n",
@@ -19459,6 +19632,7 @@ var PORTAL_PAGE_HTML = [
   "    .refreshV1();\n",
   "}\n",
   "\n",
+  "watchBarPadding_();\n",
   "try {\n",
   "  if (BOOT.deferred) startLine();\n",
   "  else render();\n",
@@ -19488,7 +19662,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '5a384f73';
+var PORTAL_BUILD = 'c95c2e12';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
