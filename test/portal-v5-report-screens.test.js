@@ -36,6 +36,11 @@
 //       but not a scroll container, so the sticky top bar (brand and mode)
 //       sticks to the screen. With hidden alone the bar scrolled away on
 //       tablet and desktop. staging/walkthrough.js measures it on every device.
+//   PJ9 (joint review UI-PRE-1, acceptance check 1: no zeros for unreadable
+//       data) 05 SKILLS PROGRESS, or its TRAINEE column, not read: the trainee
+//       home says "Not read" for skills signed off, with the reason, not "0";
+//       the Division's person sheet says "Not read" under "Skills on the
+//       matrix", with the reason, not an empty list. Read: as before.
 //   PJ2 (joint review UI-PR4-1, WCAG 2.2 SC 2.4.11) The sticky bar must not
 //       cover the control keyboard focus scrolls to: html reserves the bar's
 //       height plus a margin (scroll-padding-top) on a phone and from 700 px.
@@ -496,6 +501,76 @@ const RO_CLEAR = /clear it here|clear from the desk|you can still clear|sync mat
                                        : /Opens their sheet\./.test(lead) && !/both names filled/.test(lead)),
        'U4-d form links ' + links + ': the lead card says ' + (live ? '"Opens eval and skills with both names filled."' : '"Opens their sheet."') + ' (' + show(lead) + ')');
   });
+}
+
+/* ================================================================== */
+section('PJ9  05 SKILLS PROGRESS not read: the trainee home and the person sheet say "Not read", with the reason');
+/* ================================================================== */
+/** The HTML of one h2 section of the page, up to the next h2. */
+function part(html, title) {
+  const at = html.search(new RegExp('<h2[^>]*>' + title));
+  if (at < 0) return '';
+  const next = html.indexOf('<h2', at + 3);
+  return html.slice(at, next < 0 ? html.length : next);
+}
+function pageH(rt, email) {
+  const nodes = {}, calls = [], view = mk('view');
+  let viewHtml = '';
+  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; }, set(h) { viewHtml = String(h); } });
+  nodes.view = view;
+  const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)) };
+  function chain(st) {
+    return new Proxy({}, { get(_, prop) {
+      if (prop === 'withSuccessHandler') return f => chain(Object.assign({}, st, { ok: f }));
+      if (prop === 'withFailureHandler') return f => chain(Object.assign({}, st, { fail: f }));
+      if (/^with/.test(String(prop))) return () => chain(st);
+      return function () { calls.push({ fn: String(prop), args: [].slice.call(arguments), ok: st.ok, fail: st.fail }); };
+    } });
+  }
+  const google = { script: { get run() { return chain({}); } } };
+  const r = rt.rpc(email, 'refreshV1', []);
+  const bootObj = Object.assign({ version: 'portal-test', deferred: false, errorCode: '' }, r.value);
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };');
+  const api = fn(doc, { scrollTo() {}, open() { return null; } }, () => {}, () => true, google);
+  return { api, boot: bootObj, html: () => viewHtml, last: n => calls.filter(c => c.fn === n).pop() || null };
+}
+const TRAINEE = PR.identityByKey('trainee').email;
+const spaced = h => unhtml(String(h).replace(/</g, ' <').replace(/>/g, '> '));
+function personSheet(rt, who) {
+  const p = pageH(rt, DIV);
+  const i = (p.boot.data.people || []).findIndex(x => x.name === who);
+  p.api.run('openPerson(' + i + ')');
+  const call = p.last('personDetailV1');
+  const r = rt.rpc(DIV, 'personDetailV1', call ? call.args : [who]);
+  if (call && r.ok) call.ok(r.value);
+  return { detail: r.ok ? r.value : null, html: p.html() };
+}
+[['the tab renamed', rt => { sheet(rt, '05 SKILLS PROGRESS').name = '05 SKILLS PROGRESS (old)'; }, /05 SKILLS PROGRESS could not be read/],
+ ['the TRAINEE header renamed', rt => { const sh = sheet(rt, '05 SKILLS PROGRESS'); sh.grid[3][col(sh, 'TRAINEE')] = 'TRAINEE NAME'; },
+  /05 SKILLS PROGRESS has no TRAINEE column/]
+].forEach(function ([label, breakIt, why]) {
+  const rt = fresh();
+  breakIt(rt);
+  const home = pageH(rt, TRAINEE), d = home.boot.data || {}, t = spaced(home.html());
+  ok(why.test(String(d.skillsUnread || '')), 'PJ9 ' + label + ': the trainee home payload says why (' + show(String(d.skillsUnread || '').slice(0, 90)) + ')');
+  ok(/Not read skills signed off/.test(t) && !/(^|\s)0 skills signed off/.test(t) && why.test(t),
+     'PJ9 ' + label + ': the trainee home says "Not read" for skills signed off, with the reason, never 0 (' +
+     show((t.match(/.{0,60}skills signed off.{0,40}/) || [''])[0]) + ')');
+  const ps = personSheet(rt, 'Jamie Rivers'), pt = spaced(part(ps.html, 'Skills on the matrix') || '');
+  ok(!!ps.detail && why.test(String(ps.detail.skillsUnread || '')), 'PJ9 ' + label + ': the person sheet\'s detail says why');
+  ok(/^Skills on the matrix Not read/.test(pt) && why.test(pt),
+     'PJ9 ' + label + ': the person sheet shows "Skills on the matrix", "Not read", with the reason, not an empty list (' + show(pt.slice(0, 120)) + ')');
+});
+{
+  // Control: the matrix read. The home counts what it signed; the sheet lists the rows.
+  const rt = fresh();
+  const home = pageH(rt, TRAINEE), d = home.boot.data || {}, t = spaced(home.html());
+  ok(d.skillsUnread === '' && new RegExp('(^|\\s)' + d.signed + ' skills signed off').test(t) && !/Not read/.test(t),
+     'PJ9 control, read: no reason sent, and the home shows the count (' + d.signed + ')');
+  const ps = personSheet(rt, 'Jamie Rivers'), pt = spaced(part(ps.html, 'Skills on the matrix') || '');
+  ok(!!ps.detail && ps.detail.skillsUnread === '' && /^Skills on the matrix \d+/.test(pt) && !/Not read/.test(pt),
+     'PJ9 control, read: the person sheet lists the skills (' + show(pt.slice(0, 60)) + ')');
 }
 
 /* ================================================================== */

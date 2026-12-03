@@ -69,9 +69,16 @@ function portalTemplateV1_() {
   return HtmlService.createTemplateFromFile('Index');
 }
 
+/** Joint review UI-PRE-1: the trainee home says "Not read" for its skills,
+ *  with the reason, when 05 SKILLS PROGRESS was not read (skillsUnreadV1_),
+ *  instead of counting none signed off. */
+function withSkillsUnreadV1_(p) {
+  if (p && typeof p === 'object' && !p.error && !p.ambiguous) p.skillsUnread = skillsUnreadV1_();
+  return p;
+}
 function payloadForV1_(viewer) {
   switch (viewer.role) {
-    case PORTAL.ROLE.TRAINEE:    return traineePayloadV1_(viewer);
+    case PORTAL.ROLE.TRAINEE:    return withSkillsUnreadV1_(traineePayloadV1_(viewer));
     case PORTAL.ROLE.FTO:        return ftoPayloadV1_(viewer);
     case PORTAL.ROLE.DIVISION:   return divisionPayloadV1_();
     case PORTAL.ROLE.SUPERVISOR: return supervisorPayloadV1_(viewer);

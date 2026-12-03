@@ -233,6 +233,23 @@ function catalogMinimumsV1_() {
   return out;
 }
 
+/** Joint review UI-PRE-1 (acceptance check 1: no zeros for unreadable
+ *  data): why skillsForV1_ had no rows to give, when 05 SKILLS PROGRESS was
+ *  never read: the tab could not be read, or it has no TRAINEE column, so no
+ *  row could be matched to anyone. '' when it was read (no rows is then a
+ *  real answer). The words the printable report uses (U1-a); the read is the
+ *  one skillsForV1_ makes (cached). */
+function skillsUnreadV1_() {
+  var why = '';
+  try {
+    var t = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!t.ok) why = 'could not be read';
+    else if (t.col['TRAINEE'] === undefined) why = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  } catch (e) { why = 'could not be read'; }
+  return why ? PORTAL.TAB.SKILLS + ' ' + why + '. No skill is counted or listed here; this is not a finding that ' +
+    'none are signed off.' : '';
+}
+
 function skillsForV1_(norm) {
   if (!norm) return [];                      // no name matches nobody's rows, not the blank ones
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
@@ -1644,6 +1661,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     name: rec.name,
     ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
+    skillsUnread: skillsUnreadV1_(),          // UI-PRE-1: 'Not read', not an empty list
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
         return traineeFormsForV1_(PORTAL.ROLE.FTO, rec,

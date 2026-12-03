@@ -851,8 +851,12 @@ function paintTrainee(d){
        '<div class="stats">'+
        '<div><div class="n">'+esc(String(d.evalCount||0))+'</div><div class="l">shifts evaluated</div></div>'+
        '<div><div class="n">'+(d.evalAvg!=null?esc(String(d.evalAvg)):'—')+'</div><div class="l">average</div></div>'+
-       '<div><div class="n" style="color:var(--ok)">'+esc(String(d.signed))+'</div><div class="l">skills signed off</div></div>'+
+       // Joint review UI-PRE-1: 05 SKILLS PROGRESS not read is "Not read", never 0.
+       (d.skillsUnread
+         ? '<div><div class="n" style="font-size:1.1rem;color:var(--warn)">Not read</div><div class="l">skills signed off</div></div>'
+         : '<div><div class="n" style="color:var(--ok)">'+esc(String(d.signed))+'</div><div class="l">skills signed off</div></div>')+
        '</div></div>';
+  if (d.skillsUnread) h += '<div class="note n-warn"><b>Skills not read</b>'+esc(d.skillsUnread)+'</div>';
 
   var moves = d.nextMoves || [];
   var ackOffered = {};
@@ -1171,6 +1175,7 @@ function loadPersonDetail_(name, screen, entry){
       }
       targets(d.name).forEach(function(p){
         p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
+        p.skillsUnread = d.skillsUnread || '';
         p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];
         if (d.clearance) p.clearance = d.clearance;
         if (d.caution != null) p.caution = d.caution;
@@ -2010,6 +2015,11 @@ function paintPersonSheet(){
   h += '<button class="btn ghost" style="margin-top:10px" onclick="openTraineeReport('+jsStr(t.name)+')">'+
        'Print / save PDF report</button>';
 
+  if (t.detailLoaded && t.skillsUnread){
+    // Joint review UI-PRE-1: not read is said, never an empty list.
+    h += sec('Skills on the matrix')+
+         '<div class="note n-warn"><b>Not read</b>'+esc(t.skillsUnread)+'</div>';
+  }
   if (t.skills && t.skills.length){
     /* Rule G (R8): 'Ready to accept' and Accept only where the server's own
        gate opens with no override (s.gateReady, sent with the row). A skill

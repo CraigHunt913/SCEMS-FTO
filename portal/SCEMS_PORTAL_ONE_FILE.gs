@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b7659ec0
+ * Build 22eea336
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1880,6 +1880,23 @@ function catalogMinimumsV1_() {
   return out;
 }
 
+/** Joint review UI-PRE-1 (acceptance check 1: no zeros for unreadable
+ *  data): why skillsForV1_ had no rows to give, when 05 SKILLS PROGRESS was
+ *  never read: the tab could not be read, or it has no TRAINEE column, so no
+ *  row could be matched to anyone. '' when it was read (no rows is then a
+ *  real answer). The words the printable report uses (U1-a); the read is the
+ *  one skillsForV1_ makes (cached). */
+function skillsUnreadV1_() {
+  var why = '';
+  try {
+    var t = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!t.ok) why = 'could not be read';
+    else if (t.col['TRAINEE'] === undefined) why = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  } catch (e) { why = 'could not be read'; }
+  return why ? PORTAL.TAB.SKILLS + ' ' + why + '. No skill is counted or listed here; this is not a finding that ' +
+    'none are signed off.' : '';
+}
+
 function skillsForV1_(norm) {
   if (!norm) return [];                      // no name matches nobody's rows, not the blank ones
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
@@ -3291,6 +3308,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     name: rec.name,
     ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
+    skillsUnread: skillsUnreadV1_(),          // UI-PRE-1: 'Not read', not an empty list
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
         return traineeFormsForV1_(PORTAL.ROLE.FTO, rec,
@@ -4080,9 +4098,16 @@ function portalTemplateV1_() {
   return HtmlService.createTemplateFromFile('Index');
 }
 
+/** Joint review UI-PRE-1: the trainee home says "Not read" for its skills,
+ *  with the reason, when 05 SKILLS PROGRESS was not read (skillsUnreadV1_),
+ *  instead of counting none signed off. */
+function withSkillsUnreadV1_(p) {
+  if (p && typeof p === 'object' && !p.error && !p.ambiguous) p.skillsUnread = skillsUnreadV1_();
+  return p;
+}
 function payloadForV1_(viewer) {
   switch (viewer.role) {
-    case PORTAL.ROLE.TRAINEE:    return traineePayloadV1_(viewer);
+    case PORTAL.ROLE.TRAINEE:    return withSkillsUnreadV1_(traineePayloadV1_(viewer));
     case PORTAL.ROLE.FTO:        return ftoPayloadV1_(viewer);
     case PORTAL.ROLE.DIVISION:   return divisionPayloadV1_();
     case PORTAL.ROLE.SUPERVISOR: return supervisorPayloadV1_(viewer);
@@ -15744,9 +15769,15 @@ var PORTAL_PAGE_HTML = [
   "luated</div></div>'+\n",
   "       '<div><div class=\"n\">'+(d.evalAvg!=null?esc(String(d.evalAvg)):'—')+'</div><div cla",
   "ss=\"l\">average</div></div>'+\n",
-  "       '<div><div class=\"n\" style=\"color:var(--ok)\">'+esc(String(d.signed))+'</div><div cl",
-  "ass=\"l\">skills signed off</div></div>'+\n",
+  "       // Joint review UI-PRE-1: 05 SKILLS PROGRESS not read is \"Not read\", never 0.\n",
+  "       (d.skillsUnread\n",
+  "         ? '<div><div class=\"n\" style=\"font-size:1.1rem;color:var(--warn)\">Not read</div><",
+  "div class=\"l\">skills signed off</div></div>'\n",
+  "         : '<div><div class=\"n\" style=\"color:var(--ok)\">'+esc(String(d.signed))+'</div><di",
+  "v class=\"l\">skills signed off</div></div>')+\n",
   "       '</div></div>';\n",
+  "  if (d.skillsUnread) h += '<div class=\"note n-warn\"><b>Skills not read</b>'+esc(d.skillsU",
+  "nread)+'</div>';\n",
   "\n",
   "  var moves = d.nextMoves || [];\n",
   "  var ackOffered = {};\n",
@@ -16107,6 +16138,7 @@ var PORTAL_PAGE_HTML = [
   "      }\n",
   "      targets(d.name).forEach(function(p){\n",
   "        p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;\n",
+  "        p.skillsUnread = d.skillsUnread || '';\n",
   "        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];\n",
   "        if (d.clearance) p.clearance = d.clearance;\n",
   "        if (d.caution != null) p.caution = d.caution;\n",
@@ -17068,6 +17100,11 @@ var PORTAL_PAGE_HTML = [
   "tr(t.name)+')\">'+\n",
   "       'Print / save PDF report</button>';\n",
   "\n",
+  "  if (t.detailLoaded && t.skillsUnread){\n",
+  "    // Joint review UI-PRE-1: not read is said, never an empty list.\n",
+  "    h += sec('Skills on the matrix')+\n",
+  "         '<div class=\"note n-warn\"><b>Not read</b>'+esc(t.skillsUnread)+'</div>';\n",
+  "  }\n",
   "  if (t.skills && t.skills.length){\n",
   "    /* Rule G (R8): 'Ready to accept' and Accept only where the server's own\n",
   "       gate opens with no override (s.gateReady, sent with the row). A skill\n",
@@ -19033,7 +19070,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b7659ec0';
+var PORTAL_BUILD = '22eea336';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
