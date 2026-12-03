@@ -823,6 +823,9 @@ function progressLineV19_(name) {
 function viewOverviewV19_(sh, name, rec, row) {
   var sk = traineeSkillsV19_(name);
   var events = traineeEventsV19_(name);
+  // Phase 3b T-N7: only ACCEPTED rows count, as on 05 SKILLS PROGRESS.
+  var counted = events.filter(function (e) { return e.accepted; });
+  var notCounted = events.length - counted.length;
 
   // Phase 3b T-N6: a held skill is its own tile, not NOT STARTED. Five
   // tiles, one column each (B to F), inside the eight columns
@@ -863,7 +866,11 @@ function viewOverviewV19_(sh, name, rec, row) {
     if (f.focus) facts.push(['Working on', f.focus]);
   } catch (e) {}
   try { facts.push(['Shift progress', progressLineV19_(name)]); } catch (e) {}
-  facts.push(['Skill events logged', String(events.length)]);
+  facts.push(['Skill events logged', String(counted.length)]);
+  if (notCounted) {
+    facts.push(['Not counted', notCounted + ' row(s) on 19 SKILL EVIDENCE LOG are not ACCEPTED. ' +
+      'Recent activity lists them with their result; no count on this page includes them.']);
+  }
   facts.push(['Skills', traineeSkillTotalsLineV20_8_(sk)]);
 
   facts.forEach(function (f) {
@@ -898,6 +905,9 @@ function viewOverviewV19_(sh, name, rec, row) {
   if (!events.length) {
     next.push('No skill events logged at all. If they have been on shift, the ' +
       'Skills Quick Log is not being submitted.');
+  } else if (!counted.length) {
+    next.push('No skill event has been accepted yet. ' + notCounted + ' row(s) were ' +
+      'logged but not accepted; Recent activity shows why.');
   }
   if (!next.length) next.push('Nothing outstanding on skills.');
 
@@ -912,16 +922,21 @@ function viewOverviewV19_(sh, name, rec, row) {
 
 function viewActivityV19_(sh, name, row) {
   var events = traineeEventsV19_(name);
+  var counted = events.filter(function (e) { return e.accepted; }).length;
   var shown = events.slice(0, 60);
 
-  row = tvBandV19_(sh, row, 'SKILL EVENTS   ' + events.length +
-    ' total, showing ' + shown.length + ', newest first', TV.BLUE);
+  // Phase 3b T-N7: every row is listed, so nothing is hidden, and RESULT
+  // says which ones count. Only ACCEPTED rows count, as on 05.
+  row = tvBandV19_(sh, row, 'SKILL EVENTS   ' + counted + ' accepted and counted, ' +
+    (events.length - counted) + ' not accepted and not counted, showing ' +
+    shown.length + ', newest first', TV.BLUE);
 
   row = tvTableV19_(sh, row,
-    ['DATE', 'SKILL', 'STAGE', 'OUTCOME', 'FTO', 'CALL REF'],
+    ['DATE', 'SKILL', 'STAGE / OUTCOME', 'FTO', 'CALL REF', 'RESULT'],
     shown.map(function (e) {
-      return [e.date, e.skill, e.stage, e.outcome, e.fto, e.callRef];
-    }), [2, 2]);
+      return [e.date, e.skill, [e.stage, e.outcome].filter(function (x) { return x; }).join(', '),
+              e.fto, e.callRef, traineeEventResultV20_8_(e)];
+    }), [2, 1]);
 
   if (shown.length) {
     sh.getRange(row - shown.length - 1, 3, shown.length, 1)
@@ -930,25 +945,33 @@ function viewActivityV19_(sh, name, row) {
 
   sh.getRange(row, 2, 1, 7).merge()
     .setValue('The full permanent record is on 19 SKILL EVIDENCE LOG. ' +
-              'This page reads it and never writes to it.')
+              'This page reads it and never writes to it. Only ACCEPTED rows count ' +
+              'toward a skill, as on 05 SKILLS PROGRESS; the others are listed with ' +
+              'their result so nothing is hidden.')
     .setFontFamily('Inter').setFontSize(8).setFontStyle('italic')
-    .setFontColor(TV.MUTE);
+    .setFontColor(TV.MUTE).setWrap(true);
 }
 
 function viewSkillsByPhaseV19_(sh, name, row) {
-  var events = traineeEventsV19_(name);
+  var all = traineeEventsV19_(name);
+  // Phase 3b T-N7: only ACCEPTED rows count, as on 05 SKILLS PROGRESS.
+  var events = all.filter(function (e) { return e.accepted; });
+  var notCounted = all.length - events.length;
   if (!events.length) {
-    sh.getRange(row, 3).setValue('No skill events recorded for this trainee yet.')
+    sh.getRange(row, 3).setValue(all.length
+      ? 'No accepted skill events for this trainee yet. ' + notCounted + ' row(s) on ' +
+        '19 SKILL EVIDENCE LOG are not accepted and are not counted; Recent activity lists them.'
+      : 'No skill events recorded for this trainee yet.')
       .setFontFamily('Inter').setFontSize(10).setFontColor(TV.MUTE);
     return;
   }
 
-  var byPhase = {}, order = [];
+  var byPhase = Object.create(null), order = [];
   events.forEach(function (e) {
     var p = e.phase || 'Phase not recorded';
-    if (!byPhase[p]) { byPhase[p] = {}; order.push(p); }
+    if (!byPhase[p]) { byPhase[p] = Object.create(null); order.push(p); }
     if (!byPhase[p][e.skill]) {
-      byPhase[p][e.skill] = { skill: e.skill, count: 0, stages: {}, last: null, ftos: {} };
+      byPhase[p][e.skill] = { skill: e.skill, count: 0, stages: Object.create(null), last: null, ftos: Object.create(null) };
     }
     var s = byPhase[p][e.skill];
     s.count++;
@@ -977,9 +1000,11 @@ function viewSkillsByPhaseV19_(sh, name, row) {
 
   sh.getRange(row, 2, 1, 7).merge()
     .setValue('Stages: O observed, A assisted, P performed with coaching, ' +
-              'I performed independently.')
+              'I performed independently. Only ACCEPTED rows on 19 SKILL EVIDENCE LOG ' +
+              'are counted' + (notCounted ? '; ' + notCounted + ' other row(s) are listed, ' +
+              'not counted, on Recent activity.' : '.'))
     .setFontFamily('Inter').setFontSize(8).setFontStyle('italic')
-    .setFontColor(TV.MUTE);
+    .setFontColor(TV.MUTE).setWrap(true);
 }
 
 function viewSkillsCompletedV19_(sh, name, row) {
@@ -1429,6 +1454,11 @@ function shiftProgressV19_(name) {
   };
 }
 
+/** Every 19 SKILL EVIDENCE LOG row for the trainee, newest first. Each row
+ *  says whether it counts: `accepted` is true only for VALIDATION RESULT
+ *  exactly 'ACCEPTED', the rows computeSkillMatrixV20_8_ counts (T-N7).
+ *  Rows that are not accepted are returned too, so a view can list them
+ *  with their RESULT instead of hiding them; no view counts them. */
 function traineeEventsV19_(name) {
   var out = [];
   var ev = ss().getSheetByName(TAB.SKILL_EVIDENCE);
@@ -1437,14 +1467,23 @@ function traineeEventsV19_(name) {
   if (!key) return out;                  // G5: a blank name matches no row
   ev.getRange(5, 1, ev.getLastRow() - 4, 20).getValues().forEach(function (r) {
     if (normalizeNameV20_1_(r[3]) !== key) return;
+    var result = String(r[18] == null ? '' : r[18]);
     out.push({
       date: r[2], phase: String(r[5] || ''), fto: String(r[6] || ''),
       domain: String(r[7] || ''), skill: String(r[9] || ''),
       context: String(r[10] || ''), stage: String(r[11] || ''),
-      outcome: String(r[12] || ''), callRef: String(r[15] || '')
+      outcome: String(r[12] || ''), callRef: String(r[15] || ''),
+      accepted: result === EV_ACCEPTED_V19,   // exactly as computeSkillMatrixV20_8_ reads r[18]
+      result: result.trim()
     });
   });
   return out.reverse();
+}
+
+/** Phase 3b T-N7. What the RESULT column of Recent activity says for a row. */
+function traineeEventResultV20_8_(e) {
+  if (e.accepted) return EV_ACCEPTED_V19;
+  return 'NOT COUNTED : ' + (e.result || 'no validation result');
 }
 
 /** Phase 3b T-N6. The group a 05 SKILLS PROGRESS row falls in, read from its

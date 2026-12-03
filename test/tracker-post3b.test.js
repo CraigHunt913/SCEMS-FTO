@@ -1,4 +1,4 @@
-// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N6.
+// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N7.
 //
 //   T-N1  a "Clinical disagreement : Medical Director review" item closes only
 //         on a filing by the Medical Director on record (rule K2, the release
@@ -14,6 +14,8 @@
 //   T-N6  the 23 TRAINEE SKILLS views count a held skill (SKILL_HOLD_STATES_V20_8,
 //         or any READINESS the portal reads as a hold) as ON HOLD, with its
 //         matrix STATUS, not as NOT STARTED; every view reconciles with 05
+//   T-N7  only ACCEPTED evidence counts, as computeSkillMatrixV20_8_ reads it;
+//         the other rows are listed on Recent activity with a RESULT column
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -610,5 +612,41 @@ ok(!o.threw && !!o.find(/^SIGNED OFF   2 skill\(s\)$/) && !!o.find(/^EVIDENCE CO
    o.text.indexOf('3 of 13 skill(s) complete or awaiting validation.') >= 0 &&
    o.text.indexOf('7 on hold, 2 not started.') >= 0,
    'T-N6 Skills completed: SIGNED OFF 2, awaiting validation 1, and its footer reconciles with 05');
+
+// ---------------------------------------------------------------------------
+section('T-N7  23 TRAINEE SKILLS: only ACCEPTED evidence counts; the other rows are listed with a RESULT, not counted');
+// ---------------------------------------------------------------------------
+vw = viewsWorld();
+const evs = traineeEventsV19_(TA);
+ok(evs.length === ALPHA_19.length && evs.filter(e => e.accepted).length === ACCEPTED_A,
+   'T-N7 traineeEventsV19_ returns all ' + ALPHA_19.length + ' rows, ' + ACCEPTED_A + ' of them ACCEPTED exactly as computeSkillMatrixV20_8_ reads it (got ' +
+   evs.filter(e => e.accepted).length + ')');
+o = render(vw, TA, 'Overview');
+const logged = o.find(/^Skill events logged$/);
+ok(!!logged && String(o.at(logged.r, 4)) === String(ACCEPTED_A),
+   'T-N7 Overview "Skill events logged" counts the 3 ACCEPTED rows (got ' + (logged ? o.at(logged.r, 4) : 'none') + ')');
+const nc = o.find(/^Not counted$/);
+ok(!!nc && /^5 row\(s\) on 19 SKILL EVIDENCE LOG are not ACCEPTED\./.test(String(o.at(nc.r, 4))),
+   'T-N7 Overview says 5 rows are not counted and where they are listed');
+o = render(vw, TA, 'Recent activity');
+ok(!o.threw && !!o.find(/^SKILL EVENTS   3 accepted and counted, 5 not accepted and not counted, showing 8, newest first$/),
+   'T-N7 Recent activity band: 3 counted, 5 not counted, all 8 shown (got ' + String((o.find(/^SKILL EVENTS/) || {}).v) + ')');
+const hdrRow = (o.find(/^CALL REF$/) || {}).r || 0;
+const colOf = h => { const x = o.all.find(y => y.r === hdrRow && String(y.v) === h); return x ? x.c : 0; };
+ok(hdrRow > 0 && colOf('RESULT') > 0, 'T-N7 Recent activity has a RESULT column');
+const dataRowsAct = o.all.filter(x => x.r > hdrRow && x.c === colOf('SKILL')).map(x => x.r);
+const resultOf = r => String(o.at(r, colOf('RESULT')));
+ok(dataRowsAct.length === 8 && dataRowsAct.filter(r => resultOf(r) === 'ACCEPTED').length === 3 &&
+   dataRowsAct.filter(r => /^NOT COUNTED : /.test(resultOf(r))).length === 5,
+   'T-N7 every row is listed: 3 read ACCEPTED, 5 read NOT COUNTED');
+ok(['REJECTED : SYNTHETIC reason one', 'REJECTED : SYNTHETIC reason two', 'LEGACY IMPORT : SYNTHETIC', 'Accepted', 'no validation result']
+   .every(t => dataRowsAct.some(r => resultOf(r) === 'NOT COUNTED : ' + t)),
+   'T-N7 each not-counted row carries its 19 result (rejected, legacy import, a near-miss spelling, blank)');
+o = render(vw, TA, 'Skills by phase');
+const phaseBands = o.all.filter(x => /^PHASE \d   /.test(String(x.v))).map(x => String(x.v));
+ok(!o.threw && phaseBands.join('|') === 'PHASE 1   1 skill(s), 2 event(s)|PHASE 2   1 skill(s), 1 event(s)',
+   'T-N7 Skills by phase counts ACCEPTED rows only: Phase 1 two events, Phase 2 one, no Phase 3 (got ' + phaseBands.join('|') + ')');
+ok(/Only ACCEPTED rows on 19 SKILL EVIDENCE LOG are counted; 5 other row\(s\) are listed, not counted, on Recent activity\./.test(o.text),
+   'T-N7 Skills by phase says the 5 other rows are not counted');
 
 F.done();
