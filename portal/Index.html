@@ -3109,8 +3109,20 @@ function mdDecisionCard(x, desk){
 function decisionLinkHtml_(trainee, asked){
   return '<div class="dlink" data-dlink="'+esc(trainee)+'">'+
     '<div class="dlink-body">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+
-    '<div class="m dlink-status" role="status" aria-live="polite" tabindex="-1" style="margin-top:6px">'+
+    '<div class="m dlink-status" role="status" aria-live="polite" tabindex="-1" style="margin-top:6px" '+
+    'onkeydown="decisionLinkKey_(event,'+jsStr(trainee)+')">'+
     decisionLinkStatusHtml_(asked)+'</div></div>';
+}
+/* DLINK-DOUBLE-SPACE-SCROLLS (joint review, with PJ28): pressed with Space,
+   the button gives way to the disabled Preparing button (PJ21) and focus
+   moves to the status line, which is not a control, so the second Space of
+   a double press scrolled the page by most of a screen. While the call
+   runs, Space on the status line does nothing; any other key, and Space
+   before the press or after the answer, is left to the browser. */
+function decisionLinkKey_(ev, trainee){
+  var asked = (S.decisionLinks || {})[trainee];
+  if (!ev || !asked || !asked.busy) return;
+  if ((ev.key === ' ' || ev.key === 'Spacebar' || ev.keyCode === 32) && ev.preventDefault) ev.preventDefault();
 }
 /* The slot's live status line: "Preparing" while the call runs; and, joint
    review PJ14, under a link the server could not fill in (prefilled false:

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 33978ebb
+ * Build a67d931e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -18550,8 +18550,21 @@ var PORTAL_PAGE_HTML = [
   "  return '<div class=\"dlink\" data-dlink=\"'+esc(trainee)+'\">'+\n",
   "    '<div class=\"dlink-body\">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+\n",
   "    '<div class=\"m dlink-status\" role=\"status\" aria-live=\"polite\" tabindex=\"-1\" style=\"mar",
-  "gin-top:6px\">'+\n",
+  "gin-top:6px\" '+\n",
+  "    'onkeydown=\"decisionLinkKey_(event,'+jsStr(trainee)+')\">'+\n",
   "    decisionLinkStatusHtml_(asked)+'</div></div>';\n",
+  "}\n",
+  "/* DLINK-DOUBLE-SPACE-SCROLLS (joint review, with PJ28): pressed with Space,\n",
+  "   the button gives way to the disabled Preparing button (PJ21) and focus\n",
+  "   moves to the status line, which is not a control, so the second Space of\n",
+  "   a double press scrolled the page by most of a screen. While the call\n",
+  "   runs, Space on the status line does nothing; any other key, and Space\n",
+  "   before the press or after the answer, is left to the browser. */\n",
+  "function decisionLinkKey_(ev, trainee){\n",
+  "  var asked = (S.decisionLinks || {})[trainee];\n",
+  "  if (!ev || !asked || !asked.busy) return;\n",
+  "  if ((ev.key === ' ' || ev.key === 'Spacebar' || ev.keyCode === 32) && ev.preventDefault)",
+  " ev.preventDefault();\n",
   "}\n",
   "/* The slot's live status line: \"Preparing\" while the call runs; and, joint\n",
   "   review PJ14, under a link the server could not fill in (prefilled false:\n",
@@ -19451,7 +19464,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '33978ebb';
+var PORTAL_BUILD = 'a67d931e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

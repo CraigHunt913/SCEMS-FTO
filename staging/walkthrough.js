@@ -1614,6 +1614,26 @@ async function main() {
         check('decision-link-late-answer-' + name + '-stays-put', sliver.reached && answered.link && still &&
               (!answered.focusOnLink || answered.focusWhollyBelowBar), JSON.stringify({ d, sliver, answered }));
       }
+      // Joint review, optional item after PJ28 (DLINK-DOUBLE-SPACE-SCROLLS): Space twice, 60 ms apart, on the
+      // button, with the server slow (1.5 s). The first press asks for the link and focus moves to the slot's
+      // status line; the second lands there and does not scroll the page, while the call runs or after it.
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      {
+        const ySp = await centre();
+        await setLatency(page, 1500);
+        await page.keyboard.press(' ');
+        await page.waitForTimeout(60);
+        await page.keyboard.press(' ');
+        await page.waitForTimeout(250);
+        const busySp = await where();
+        await idle(page);
+        await setLatency(page, 0);
+        const doneSp = await where();
+        check('decision-link-double-space-does-not-scroll', /Preparing/.test(busySp.status) && Math.abs(busySp.y - ySp) <= 2 &&
+              Math.abs(doneSp.y - ySp) <= 2 && /The Training Decision Record link is ready/.test(doneSp.status),
+              JSON.stringify({ ySp, busy: busySp, done: doneSp }));
+      }
       // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): Enter on the button, then Tab on while the
       // server is slow (4 s). The answer takes no focus, so the slot's live status line says how it ended:
       // for a failure, and for the link.

@@ -983,6 +983,42 @@ function pageSlots(rt, email) {
   }
 }
 {
+  // Joint review, optional item after PJ28 (DLINK-DOUBLE-SPACE-SCROLLS): pressed with Space, the button gives way
+  // to the disabled Preparing button (PJ21) and focus moves to the slot's status line, which is not a control, so
+  // the second Space of a double press scrolled the page by most of a screen. While the call runs, Space on the
+  // status line does nothing; before the press and after the answer it does what it always did.
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read';
+  const p = pageSlots(rt, DIV);
+  const s = p.mount().find(x => x.trainee === 'Sam Ledger');
+  const statusTag = (p.html().match(/<div class="dlink" data-dlink="Sam Ledger"><div class="dlink-body"[^>]*>[\s\S]*?<\/div>(<div class="m dlink-status"[^>]*>)/) || [])[1] || '';
+  ok(/ onkeydown="decisionLinkKey_\(event,(&quot;|')Sam Ledger(&quot;|')\)"/.test(statusTag),
+     'Double Space: the slot\'s status line passes its keys to decisionLinkKey_ for its trainee (' + statusTag + ')');
+  // A key event made inside the page, handed to the status line's handler; whether it was prevented.
+  const pressed = (k, code) => {
+    try {
+      return p.api.run('(function () { var ev = { key: ' + JSON.stringify(k) + ', keyCode: ' + code + ', prevented: false, ' +
+                       'preventDefault: function () { this.prevented = true; } }; decisionLinkKey_(ev, ' + JSON.stringify('Sam Ledger') +
+                       '); return ev.prevented; })()');
+    } catch (e) { return 'threw: ' + e.message; }
+  };
+  const before = pressed(' ', 32);
+  p.press(s);
+  const busySpace = pressed(' ', 32), busyEnter = pressed('Enter', 13), busyTab = pressed('Tab', 9);
+  ok(busySpace === true && p.active() === s.status,
+     'Double Space: while the call runs, Space on the status line (where focus is) does nothing (prevented ' + show(busySpace) + ')');
+  ok(before === false && busyEnter === false && busyTab === false,
+     'Double Space control: before the press, and Enter or Tab while it runs, are left alone (' + show([before, busyEnter, busyTab]) + ')');
+  const c = p.last('decisionRecordLinkV1');
+  if (c) c.ok({ url: 'https://example.invalid/synthetic-decision-record', prefilled: true });
+  const after = pressed(' ', 32);
+  ok(after === false,
+     'Double Space control: once the answer is drawn, Space on the status line is left alone again (prevented ' + show(after) + ')');
+}
+{
   // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): the slot's live status line says how the call
   // ended, so it is announced to someone whose focus moved on while it ran (the answer then takes no focus).
   const rt = fresh(['md-decisions']);
