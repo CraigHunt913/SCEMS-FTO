@@ -199,4 +199,66 @@ section('TR34 fixPhantomsNowV20_1 finds the phantom rows again under the lock');
      'the rows move before the reopen gets the lock: the phantom is reopened, and the recorded row that moved into its old place is not');
 }
 
+section('TR41 a busy lock in the stranded migration fails that row only; the run ends with its summary and its 18 row');
+// Round 6b (RVTR6-LOCKS-2). TR34 put the stranded migration's rationale tag under the script lock, outside the per-row
+// try that wraps the record. When another execution held the lock for 30 s, the error left the whole run: no summary,
+// no STRANDED DECISIONS MIGRATED row, the remaining rows not tried, and from fixPhantomsNowV20_1 no completion message
+// and no HOME refresh. A busy lock now fails that row ("row N FAILED: ... (nothing written)"), as a busy record always
+// did, and the run goes on. The lock is made busy once, for the label given; the real lock helper then throws.
+function busyOnce41(label) {
+  const w = withScriptLockV20_1_; let fired = false;
+  withScriptLockV20_1_ = function (l, ms, fn) {
+    if (l !== label || fired) return w(l, ms, fn);
+    fired = true;
+    const gs = LockService.getScriptLock;
+    LockService.getScriptLock = () => ({ tryLock: () => false, waitLock: () => { throw new Error('busy'); }, releaseLock: () => {} });
+    try { return w(l, ms, fn); } finally { LockService.getScriptLock = gs; }
+  };
+  return () => { withScriptLockV20_1_ = w; return fired; };
+}
+const rows21of41 = () => S.SHEETS[TAB.SKILL_SIGNOFF].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+const BUSY41 = l => 'Error: Could not obtain the script lock for "' + l + '" within 30000 ms.';
+{
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  q[6][qc('REQUEST ID')] = 'REQ-AMY';
+  drafted(q[5], 'Synthetic: stranded reason for Bob'); drafted(q[6], 'Synthetic: stranded reason for Amy');
+  const undo = busyOnce41('strandedTag');
+  let out = '', err = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } catch (e) { err = String(e); } finally { undo(); }
+  ok(err === '' && out.indexOf('row 6 FAILED: ' + BUSY41('strandedTag') + ' (nothing written)') >= 0 && /Recorded SD-.*Syn Amy/.test(out) &&
+     /^STRANDED DECISION MIGRATION\n\nRecorded\/attempted:\n/.test(out) &&
+     S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED' && l.detail === '2 processed, 0 skipped'),
+     'the tag lock is busy for row 6: that row fails, row 7 is still recorded, and the summary and the 18 row are written (before TR41 the run threw)' + (err ? ' -- ' + err : ''));
+  ok(q[5][qc('RECORD STATUS')] === 'OPEN' && String(q[5][qc('Reason for the decision')]) === 'Synthetic: stranded reason for Bob' &&
+     rows21of41().length === 1 && rows21of41()[0].indexOf('Syn Amy') >= 0,
+     'row 6 is left as it was (OPEN, no "[migrated v20.1]" tag) and 21 holds only the row that was recorded');
+}
+{ // the lock for the REQUEST IDs at the start is busy: nothing is written, and the run still says so and logs it
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  drafted(q[5], 'Synthetic: stranded reason for Bob'); drafted(q[6], 'Synthetic: stranded reason for Amy');
+  const before = JSON.stringify(q);
+  const undo = busyOnce41('queueRequestIds');
+  let out = '', err = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } catch (e) { err = String(e); } finally { undo(); }
+  ok(err === '' && out === 'STRANDED DECISION MIGRATION\n\nNothing recorded: ' + BUSY41('queueRequestIds') + ' (nothing written). Run this again in a minute.' &&
+     JSON.stringify(q) === before && rows21of41().length === 0 &&
+     S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED' && l.detail === '0 processed, 0 skipped | ' + BUSY41('queueRequestIds')),
+     'the REQUEST ID lock at the start is busy: nothing written, the summary says so and the 18 row is written (before TR41 the run threw)' + (err ? ' -- ' + err : ''));
+}
+{ // from fixPhantomsNowV20_1: the phantoms are reopened, a tag lock is busy, and the repair still completes
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  q.length = 4;
+  q.push(queueRow({ 'TRAINEE': 'Syn Bob', 'RECORD STATUS': 'RECORDED', 'REQUEST ID': 'REQ-PH1' })); drafted(q[4], 'Synthetic: phantom reason for Bob');
+  q.push(queueRow({ 'TRAINEE': 'Syn Amy', 'RECORD STATUS': 'RECORDED', 'REQUEST ID': 'REQ-PH2' })); drafted(q[5], 'Synthetic: phantom reason for Amy');
+  const undo = busyOnce41('strandedTag');
+  let out = '', err = '';
+  try { out = String(fixPhantomsNowV20_1('FIX PHANTOMS')); } catch (e) { err = String(e); } finally { undo(); }
+  ok(err === '' && /^PHANTOM REPAIR COMPLETE\n\nReopened : 2/.test(out) && out.indexOf('row 5 FAILED: ' + BUSY41('strandedTag') + ' (nothing written)') >= 0 &&
+     /Recorded SD-.*Syn Amy/.test(out) && S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED'),
+     'fixPhantomsNowV20_1 with a busy tag lock: PHANTOM REPAIR COMPLETE, the failed row named, the other recorded (before TR41 it threw after reopening both)' + (err ? ' -- ' + err : ''));
+}
+
 F.done();

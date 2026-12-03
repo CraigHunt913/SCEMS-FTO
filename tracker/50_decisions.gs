@@ -1206,7 +1206,14 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   var includeClosed = includeClosedToken === 'INCLUDE CLOSED';
   // v20.8 (round 6 TR34): every write to the queue's rows here holds the script
   // lock (the single writer takes its own for each row it records).
-  ensureQueueRequestIdsLockedV20_8_();
+  // round 6b TR41: when that lock is busy nothing is written, and the run ends
+  // with its summary and its 18 row, as it does when a row fails.
+  try { ensureQueueRequestIdsLockedV20_8_(); } catch (eI) {
+    var busy = 'STRANDED DECISION MIGRATION\n\nNothing recorded: ' + eI + ' (nothing written). Run this again in a minute.';
+    systemLog_('WARN', 'STRANDED DECISIONS MIGRATED', '0 processed, 0 skipped | ' + eI);
+    Logger.log(busy);
+    return busy;
+  }
   var t = queueTableV20_1_();
   // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
   var closed = closedTraineeNormsV20_8_(), onMaster = Object.create(null);
@@ -1239,7 +1246,8 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     var sh = t.sheet;
     var rat = t.col['RATIONALE'] + 1;
     var rid = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '';
-    var tagged = withScriptLockV20_1_('strandedTag', 30000, function () {
+    var tagged;
+    try { tagged = withScriptLockV20_1_('strandedTag', 30000, function () {
       // round 6 TR34: the row still holds the request read above, or it is left alone
       if (rid && String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() !== rid) return false;
       var current = String(sh.getRange(row, rat).getValue() || '');
@@ -1247,7 +1255,11 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
         sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
       }
       return true;
-    });
+    }); } catch (eT) {
+      // round 6b TR41: a busy lock fails this row only, as a busy record does; the run goes on to its summary
+      done.push('row ' + row + ' FAILED: ' + eT + ' (nothing written)');
+      return;
+    }
     if (!tagged) {
       skipped.push('row ' + row + ' ' + trainee + ' (request ' + rid + ' is no longer on that row; nothing written. Run this again)');
       return;
