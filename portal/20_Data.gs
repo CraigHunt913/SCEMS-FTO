@@ -1279,6 +1279,16 @@ function divisionPayloadV1_() {
   var rosterShift = rosterShiftByNameV1_();
   var archive = archivedTraineesV1_(all);
 
+  // PR3 (check 7): the open 12 DECISION QUEUE items. A failure to list them
+  // is said on the desk, not allowed to take the desk down with it.
+  var dd;
+  try { dd = divisionDecisionsV1_(); }
+  catch (eDq) {
+    dd = { read: false, decisions: [], unnamed: 0, total: 0,
+           warnings: ['The open items on ' + PORTAL.TAB.DECISION_QUEUE + ' could not be listed: ' +
+                      ((eDq && eDq.message) || String(eDq))] };
+  }
+
   // Home load stays sheet-only. FormApp, form-response scans, freshness, and
   // per-trainee skills used to run here for every active person — that is why
   // Division felt frozen on open. Inbox + person sheet load those on demand.
@@ -1349,7 +1359,11 @@ function divisionPayloadV1_() {
                by: q.decidedBy, since: daysAgoTextV1_(q.since) };
     }),
     canAssignFto: mayWriteV1_(),
-    warnings: [evalHeaderProblemV1_()].filter(function (w) { return !!w; }),
+    warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
+    decisions: dd.decisions.slice(0, 25),
+    decisionsTotal: dd.total,
+    decisionsUnnamed: dd.unnamed,
+    decisionsRead: dd.read,
     incomplete: incomplete.map(function (t) {
       var missing = [];
       if (!t.level) missing.push('level');
@@ -1780,11 +1794,14 @@ function decisionQueueRowOpenV1_(r) {
 /** Open 12 DECISION QUEUE items: { ok, items, warnings }. Open is the
  *  tracker's own rule: a trainee, no DECISION, and STATUS not CLOSED. */
 function decisionQueueOpenV1_() {
-  var out = { ok: false, items: [], warnings: [] };
+  // unnamed (PR3): open rows whose TRAINEE cell holds something that is blank
+  // once trimmed. The tracker counts them as open work (openWorkTotalsV20_1_
+  // tests the cell, not its trimmed text); they are counted here, never listed.
+  var out = { ok: false, items: [], warnings: [], unnamed: 0 };
   var t = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
   if (!t.ok) {
-    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, so items ' +
-      'routed to the Medical Director for review cannot be shown.');
+    out.warnings.push(PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, so its open items ' +
+      '(the 72-hour decisions) cannot be shown.');
     return out;
   }
   if (!decisionQueueLayoutOkV1_(t)) {
@@ -1797,7 +1814,10 @@ function decisionQueueOpenV1_() {
   var now = new Date();
   t.rows.forEach(function (r, i) {
     var trainee = String(r[DQ_POS_V1.trainee] == null ? '' : r[DQ_POS_V1.trainee]).trim();
-    if (!trainee) return;
+    if (!trainee) {
+      if (r[DQ_POS_V1.trainee] && decisionQueueRowOpenV1_(r)) out.unnamed++;
+      return;
+    }
     if (!decisionQueueRowOpenV1_(r)) return;
     var status = String(r[DQ_POS_V1.status] == null ? '' : r[DQ_POS_V1.status]).trim();
     var raised = r[DQ_POS_V1.raised] instanceof Date && !isNaN(r[DQ_POS_V1.raised].getTime())
@@ -1840,17 +1860,25 @@ function routedToMedicalDirectorV1_(item, byNorm) {
   return k.unresolved || k.levelInDoubt || dualReleaseLevelV1_(k.rec.level);
 }
 
-/** The open items routed to the Medical Director, oldest deadline first. */
-function medicalRoutedItemsV1_() {
+/** Every open 12 DECISION QUEUE item, oldest deadline first, each marked
+ *  `medical` when it is routed to the Medical Director (PR3: the Division's
+ *  "Decisions due" and the Medical Director's list read the same items). */
+function decisionQueueRoutedV1_() {
   var q = decisionQueueOpenV1_();
   var byNorm = Object.create(null);   // no prototype (P11): a name such as 'constructor' is an ordinary key
   traineesV1_().forEach(function (t) { if (!byNorm[t.norm]) byNorm[t.norm] = t; });
-  var items = q.items.filter(function (it) { return routedToMedicalDirectorV1_(it, byNorm); });
-  items.sort(function (a, b) {
+  q.items.forEach(function (it) { it.medical = routedToMedicalDirectorV1_(it, byNorm); });
+  q.items.sort(function (a, b) {
     var da = a.dueAt ? a.dueAt.getTime() : Infinity, db = b.dueAt ? b.dueAt.getTime() : Infinity;
     return da - db;
   });
-  return { items: items, warnings: q.warnings };
+  return q;
+}
+
+/** The open items routed to the Medical Director, oldest deadline first. */
+function medicalRoutedItemsV1_() {
+  var q = decisionQueueRoutedV1_();
+  return { items: q.items.filter(function (it) { return it.medical; }), warnings: q.warnings };
 }
 
 /** Trainees with an open item routed to the Medical Director, by name. */
@@ -1862,19 +1890,23 @@ function medicalOpenItemTraineesV1_() {
 
 var EVAL_FLAG_HEADERS_V1 = {
   clinical: ['CLINICAL DISAGREEMENT'],
-  advancement: ['ADVANCEMENT REVIEW']
+  advancement: ['ADVANCEMENT REVIEW'],
+  nrt: ['NRT']                       // PR3: the NRT outcome item (the tracker's EV.NRT)
 };
+var EVAL_FLAG_WORDS_V1 = { clinical: 'Clinical disagreement', advancement: 'Advancement review',
+                           nrt: 'NRT designation' };
 
-/** The record(s) that raised an item. For a clinical disagreement or an
- *  advancement request: the shift evaluation that ticked that box, at or
- *  before the item was raised. For an advancement awaiting the Medical
+/** The record(s) that raised an item. For a clinical disagreement, an
+ *  advancement request or an NRT outcome: the shift evaluation that ticked
+ *  that box, at or before the item was raised. For an advancement awaiting the Medical
  *  Director: the Division Chief's decision record filed since. Nothing is
  *  guessed at: when no row fits, the list is empty. */
 function decisionEvidenceV1_(item) {
   var out = [];
   if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
-           : (/advancement/i.test(item.item) ? 'advancement' : '');
+           : (/advancement/i.test(item.item) ? 'advancement'
+           : (/^NRT outcome/i.test(item.item) ? 'nrt' : ''));
   var limit = item.raisedAt ? item.raisedAt.getTime() + 24 * 3600000 : Infinity;
 
   if (kind) {
@@ -1899,7 +1931,7 @@ function decisionEvidenceV1_(item) {
         hits.sort(function (a, b) { return (b.ts ? b.ts.getTime() : 0) - (a.ts ? a.ts.getTime() : 0); });
         hits.slice(0, 1).forEach(function (h) {
           var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
-          var parts = [(kind === 'clinical' ? 'Clinical disagreement' : 'Advancement review') + ' marked Yes.'];
+          var parts = [EVAL_FLAG_WORDS_V1[kind] + ' marked Yes.'];
           if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
           if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
           out.push({
@@ -1966,25 +1998,67 @@ function medicalDecisionsV1_(viewer) {
     } catch (eReg) { filedBy = ''; }
   }
   var decisions = routed.items.map(function (it) {
-    var url = '';
-    if (links && entry) {
-      try { url = prefilledUrlV1_(entry, { trainee: it.trainee, filedBy: filedBy }) || ''; } catch (e) { url = ''; }
-    }
-    var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
-    return {
-      trainee: it.trainee,
-      item: it.item,
-      raised: it.raisedAt ? it.raisedAt.toDateString() : '',
-      due: it.dueAt ? it.dueAt.toDateString() : '',
-      hoursLeft: it.hoursLeft,
-      overdue: !!it.overdue,
-      status: awaiting || it.status || 'OPEN',
-      owner: it.owner,
-      evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
-      decisionFormUrl: url
-    };
+    return decisionCardV1_(it, decisionRecordUrlV1_(entry, links, it.trainee, filedBy));
   });
   return { decisions: decisions, warnings: routed.warnings };
+}
+
+/** The prefilled Training Decision Record for one trainee, or '' (form links
+ *  off, no form, or no link could be made). FILED BY only when given. */
+function decisionRecordUrlV1_(entry, links, trainee, filedBy) {
+  if (!links || !entry) return '';
+  try { return prefilledUrlV1_(entry, { trainee: trainee, filedBy: filedBy || '' }) || ''; } catch (e) { return ''; }
+}
+
+/** One open 12 item as a decider's screen shows it, display strings only: the
+ *  Medical Director's list and the Division's "Decisions due" (PR3) both. */
+function decisionCardV1_(it, url) {
+  var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+  return {
+    trainee: it.trainee,
+    item: it.item,
+    raised: it.raisedAt ? it.raisedAt.toDateString() : '',
+    due: it.dueAt ? it.dueAt.toDateString() : '',
+    hoursLeft: it.hoursLeft,
+    overdue: !!it.overdue,
+    deadline: decisionDeadlineV1_(it),
+    status: awaiting || it.status || 'OPEN',
+    owner: it.owner,
+    evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
+    decisionFormUrl: url || ''
+  };
+}
+
+/** PR3: 'due' inside the 72-hour window; 'overdue' once the due time has
+ *  passed (the tracker's STATUS formula and HOME's DUE list read BREACHED from
+ *  then); 'breached' when it was due before today, the rule of the tracker's
+ *  daily check (dailyChecks), which mails it as a missed 72-hour window;
+ *  'none' when the row has no date to count from. */
+function decisionDeadlineV1_(it) {
+  if (!it.dueAt) return 'none';
+  if (!it.overdue) return 'due';
+  var today = new Date(); today.setHours(0, 0, 0, 0);
+  return it.dueAt.getTime() < today.getTime() ? 'breached' : 'overdue';
+}
+
+/** PR3 (check 7): the Training Division's "Decisions due". Every open 12
+ *  DECISION QUEUE item, by the tracker's one closure rule, so the count is
+ *  the tracker's open decisions (openWorkTotalsV20_1_, HOME H7). An item
+ *  routed to the Medical Director is hers to decide: it is listed with
+ *  waitingOn and no link. A row that names nobody is counted, not listed.
+ *  Read only: the decision is the Training Decision Record form. */
+function divisionDecisionsV1_() {
+  var q = decisionQueueRoutedV1_();
+  var entry = formByKeyV1_('DECISION_RECORD');
+  var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  var list = q.items.map(function (it) {
+    // FILED BY is not prefilled: nobody on the Division is guessed at.
+    var card = decisionCardV1_(it, it.medical ? '' : decisionRecordUrlV1_(entry, links, it.trainee, ''));
+    card.waitingOn = it.medical ? 'MEDICAL_DIRECTOR' : '';
+    return card;
+  });
+  return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
+           total: list.length + (q.unnamed || 0), warnings: q.warnings };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release

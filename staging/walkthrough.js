@@ -31,9 +31,13 @@
  * plain approval whose reason carries the [THRESHOLD OVERRIDE] marker is sent
  * and the server's answer shown: I6 while the skill is READY (the screen and
  * the reason kept), the rule V refusal once the matrix stops calling it READY
- * under the page (the desk read again). Checks that depend on the server side
- * of CONTRACT.md fail against a server that predates it; the report says
- * what the screen showed.
+ * under the page (the desk read again). PR3 (check 7): with md-decisions the
+ * Division's Decide tab lists every open 12 DECISION QUEUE item under
+ * "Decisions due" (the server's count, the tracker's), with raised, due and
+ * the deadline (due / overdue / breached), the items routed to the Medical
+ * Director read only and labelled so, and no link while form links are off.
+ * Checks that depend on the server side of CONTRACT.md fail against a server
+ * that predates it; the report says what the screen showed.
  *
  * Starts its own server on a free port with a throwaway state directory,
  * resets the sandbox before each device pass, and writes:
@@ -1074,6 +1078,42 @@ async function main() {
       const heldCard = await F(page).locator('button.card.act', { hasText: 'Theo Marsh' }).first().innerText().catch(() => '');
       check('ready-card-shows-missing-key', /Medical Director authorisation not on file/.test(heldCard), heldCard.replace(/\n/g, ' ').slice(0, 160));
       await shot(page, 'ready-for-truck-cautions');
+
+      // PR3 (check 7): the 72-hour items in the Division's own queue view. (Chips are upper case on
+      // screen, and innerText reads them so.)
+      const dv = await rpcIn(page, 'refreshV1', []);
+      const serverTotal = dv.ok ? dv.v.data.decisionsTotal : null;
+      const ddHead = await appFrame(page).evaluate(() => {
+        const h = [...document.querySelectorAll('#view h2')].find(x => /^Decisions due/.test(x.textContent || ''));
+        return h ? { n: (h.querySelector('.n') || {}).textContent || '' } : null;
+      });
+      const ddPart = parts['decisions due'] || '';
+      check('division-decisions-due-section', !!ddHead && ddHead.n === '4' && serverTotal === 4,
+            'shown ' + (ddHead ? ddHead.n : 'no section') + ', server ' + serverTotal + ' (md-decisions: the tracker counts 4 open)');
+      const dcard = (who, what) => F(page).locator('div.card', { hasText: who }).filter({ hasText: 'What raised it' })
+        .filter({ hasText: what }).first().innerText().catch(() => '');
+      const dSam = await dcard('Sam Ledger', 'NRT outcome'), dJamie = await dcard('Jamie Rivers', 'Clinical disagreement');
+      const dAlex = await dcard('Alex Bramble', 'Clinical disagreement'), dTheo = await dcard('Theo Marsh', 'Advancement review');
+      check('division-decisions-own-nrt-item', /NRT outcome : extend \/ reassign \/ release/.test(dSam) &&
+            /Raised Tue Aug 18 2026/.test(dSam) && /due Fri Aug 21 2026/.test(dSam) && /Due \S \d+ h left/i.test(dSam) &&
+            !/Waiting on the Medical Director/i.test(dSam), dSam.slice(0, 160).replace(/\n/g, ' '));
+      check('division-decisions-deadline-breached', /Breached \S \d+ h past due/i.test(dJamie) && /missed window/i.test(dJamie),
+            dJamie.slice(0, 120).replace(/\n/g, ' '));
+      check('division-decisions-md-items-read-only', [dJamie, dAlex, dTheo].every(c => /Waiting on the Medical Director/i.test(c) &&
+            /Read only here/i.test(c)) &&
+            (await F(page).locator('div.card', { hasText: 'Waiting on the Medical Director' }).locator('a').count()) === 0,
+            [dJamie, dAlex, dTheo].map(c => (c ? 'shown' : 'missing')).join(', '));
+      check('division-decisions-evidence', /Shift evaluation by Dana Whitlock/.test(dJamie) && /Clinical disagreement marked Yes/.test(dJamie), '');
+      check('division-decisions-closed-item-absent', !!ddPart && !/Mon Aug 03 2026/.test(ddPart), '');
+      const dLinks = await F(page).locator('a.btn', { hasText: 'Record the decision' }).count();
+      check('division-decisions-no-link-while-form-links-off', dLinks === 0 && /form links are switched off/i.test(dSam),
+            dLinks + ' "Record the decision" link(s) with form links OFF');
+      const decideTab = await F(page).getByRole('tab', { name: /Decide/ }).first().innerText().catch(() => '');
+      const qLen = dv.ok ? (dv.v.data.queue || []).length : -1;
+      check('division-decide-tab-counts-own-decision', Number((decideTab.match(/\d+/) || ['0'])[0]) === qLen + 1,
+            decideTab.replace(/\n/g, ' ') + ' (sign-offs ' + qLen + ' + 1 decision)');
+      check('division-decisions-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'division-decisions-due', true);
       if (await openPersonByName(page, 'Theo Marsh')) {
         const sh = await viewText(page);
         check('person-sheet-shows-two-keys', /Division Chief of Training\s*On file/i.test(sh) && /Medical Director\s*Not on file/i.test(sh),

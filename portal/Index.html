@@ -1360,7 +1360,7 @@ function paintDivision(d){
   h += warningsHtml_(d.warnings);
 
   h += '<div class="tabs" role="tablist">'+
-    tabBtn('waiting','Decide', q.length)+
+    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+
     tabBtn('moves','Moves', flagged.length + seen.length)+
     tabBtn('people','People', (d.people||[]).length)+
     tabBtn('inbox','Inbox', inboxN)+
@@ -1427,7 +1427,8 @@ function retryInbox(){
 function paintDivWaiting_(d, q, ready, showReady){
   var h = '';
   if (!q.length){
-    h += '<div class="note n-ok"><b>Nothing waiting</b>When a skill needs your call, it shows here first.</div>';
+    h += '<div class="note n-ok"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Nothing waiting')+
+         '</b>When a skill needs your call, it shows here first.</div>';
   } else {
     var lead = q[0];
     h += decisionLeadHtml(lead);
@@ -1438,6 +1439,7 @@ function paintDivWaiting_(d, q, ready, showReady){
     if (d.queueCount > q.length)
       h += '<p class="sub">Showing the oldest '+q.length+' of '+d.queueCount+'.</p>';
   }
+  h += divDecisionsHtml_(d);
   if (showReady){
     var now = [], held = [];
     ready.forEach(function(r){ (keysMissing(releaseDual_(d, r)).length ? held : now).push(r); });
@@ -1455,6 +1457,36 @@ function paintDivWaiting_(d, q, ready, showReady){
     }
   }
   return h;
+}
+/* PR3 (check 7): the open 12 DECISION QUEUE items on the Decide tab, on the
+   Medical Director's card (mdDecisionCard). The count is the tracker's open
+   decisions (HOME); an item routed to the Medical Director is listed, read
+   only, never hidden. Nothing is painted when nothing is open. */
+function divDecisionsHtml_(d){
+  if (!Array.isArray(d.decisions)) return '';
+  var list = d.decisions;
+  var total = (d.decisionsTotal === undefined) ? list.length : d.decisionsTotal;
+  if (d.decisionsRead === false)
+    return sec('Decisions due')+'<div class="note n-warn"><b>Not listed here</b>12 DECISION QUEUE could not be read '+
+           '(see above), so it is not known whether a decision is due.</div>';
+  if (!total) return '';
+  var md = list.length - divOwnDecisions_(d), unnamed = d.decisionsUnnamed || 0;
+  var h = sec('Decisions due', total)+
+    '<p class="sub" style="margin-bottom:9px">Open on 12 DECISION QUEUE, each with its 72-hour clock: '+
+    (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director (read only here)' : '')+
+    '. A decision is recorded on the Training Decision Record form, not on this page; the item closes when '+
+    'the tracker processes it.</p>';
+  list.forEach(function(x){ h += mdDecisionCard(x || {}, true); });
+  if (total - unnamed > list.length) h += '<p class="sub">Showing '+list.length+' of '+(total - unnamed)+'.</p>';
+  if (unnamed)
+    h += '<p class="sub">'+unnamed+(unnamed === 1 ? ' open row on 12 DECISION QUEUE names no trainee, so it is'
+                                                : ' open rows on 12 DECISION QUEUE name no trainee, so they are')+
+         ' counted here but cannot be listed. Open the tab to see '+(unnamed === 1 ? 'it' : 'them')+'.</p>';
+  return h;
+}
+/* The Division's own open decisions: the ones not waiting on the Medical Director. */
+function divOwnDecisions_(d){
+  return (d.decisions || []).filter(function(x){ return x && x.waitingOn !== 'MEDICAL_DIRECTOR'; }).length;
 }
 /* The two-key status for one releaseReady entry: the entry's own, else the
    person's clearance. */
@@ -2873,22 +2905,31 @@ function paintMedical(d){
   paint(h);
 }
 
-/* A decision-queue item routed to the Medical Director, as a card. */
-function mdDecisionCard(x){
-  var over = !!x.overdue;
+/* A decision-queue item as a card: on the Medical Director's list, and
+   (desk, PR3) on the Division's "Decisions due", where an item routed to
+   the Medical Director is shown read only. The deadline is the server's
+   (due / overdue / breached); an older server sends only overdue. */
+function mdDecisionCard(x, desk){
   var hrs = (x.hoursLeft === null || x.hoursLeft === undefined || x.hoursLeft === '') ? null : Number(x.hoursLeft);
   if (hrs !== null && isNaN(hrs)) hrs = null;
+  var dl = x.deadline || (x.overdue ? 'overdue' : (hrs !== null ? 'due' : 'none'));
+  var over = dl === 'overdue' || dl === 'breached';
   var soon = !over && hrs !== null && hrs <= 24;
+  var theirs = !!desk && x.waitingOn === 'MEDICAL_DIRECTOR';
   var clock = over
-    ? '<span class="chip c-stop">Overdue'+(hrs !== null ? ' &middot; '+Math.abs(hrs)+' h past due' : '')+'</span>'
-    : (hrs !== null ? '<span class="chip '+(soon ? 'c-warn' : 'c-mute')+'">'+hrs+' h left</span>'
-                    : '<span class="chip c-mute">No due date</span>');
+    ? '<span class="chip c-stop">'+(dl === 'breached' ? 'Breached' : 'Overdue')+
+      (hrs !== null ? ' &middot; '+Math.abs(hrs)+' h past due' : '')+'</span>'
+    : (dl === 'due' && hrs !== null ? '<span class="chip '+(soon ? 'c-warn' : 'c-mute')+'">Due &middot; '+hrs+' h left</span>'
+                                    : '<span class="chip c-mute">No due date</span>');
   // Red only when the window has passed, amber inside its last day.
   var h = '<div class="card"'+spine(over ? 'due' : (soon ? 'soon' : ''))+'>'+
     '<div class="hd"><span class="h">'+esc(x.trainee)+'</span>'+clock+'</div>'+
+    (theirs ? '<div class="m"><span class="chip c-mute">Waiting on the Medical Director</span></div>' : '')+
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
     '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>';
-  if (over) h += '<div class="flag" style="--accent:var(--stop)">OVERDUE: the 72-hour window has passed.</div>';
+  if (over) h += '<div class="flag" style="--accent:var(--stop)">OVERDUE: the 72-hour window has passed.'+
+    (dl === 'breached' ? ' It was due before today, so the tracker\u2019s daily check reports it as a missed window.' : '')+
+    '</div>';
   h += '<div style="margin-top:10px">'+kv('Status', esc(x.status || 'OPEN'))+
        kv('Owner on the queue', esc(x.owner || 'not set'))+'</div>';
 
@@ -2903,13 +2944,17 @@ function mdDecisionCard(x){
            (e.summary ? '<div class="v">'+esc(e.summary)+'</div>' : '')+'</div>';
     });
   }
-  if (x.decisionFormUrl){
-    h += '<a class="btn" href="'+esc(x.decisionFormUrl)+'" target="_blank" rel="noopener">Record your decision</a>'+
+  if (theirs){
+    h += '<div class="m" style="margin-top:12px">Read only here: the Medical Director records this decision on the '+
+         'Training Decision Record form. It closes when the tracker processes it.</div>';
+  } else if (x.decisionFormUrl){
+    h += '<a class="btn" href="'+esc(x.decisionFormUrl)+'" target="_blank" rel="noopener">'+
+         (desk ? 'Record the decision' : 'Record your decision')+'</a>'+
          '<div class="m" style="margin-top:6px">Opens the Training Decision Record form in a new tab.</div>';
   } else {
     h += '<div class="m" style="margin-top:12px">No button here: form links are switched off in this mode, so this '+
-         'page cannot open the Training Decision Record for you. Use the form link you already have, or ask the '+
-         'Training Division for it.</div>';
+         'page cannot open the Training Decision Record for you. Use the form link you already have'+
+         (desk ? '.' : ', or ask the Training Division for it.')+'</div>';
   }
   return h + '</div>';
 }

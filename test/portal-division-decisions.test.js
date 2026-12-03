@@ -1,0 +1,389 @@
+// Field Training (portal) - PR3, Phase 3b check 7: "72-hour items appear in
+// the deciders' queue views". The Training Division decides the Advancement
+// review and NRT outcome items on 12 DECISION QUEUE, but its desk never
+// showed an open 12 item; only the Medical Director's screen read the tab.
+//
+//   D1  The Division's count of open 12 items is the tracker's open-work total
+//       for 12 (openWorkTotalsV20_1_, HOME H7's decision part), on the seed,
+//       md-decisions, dual-keys and md-decisions + dual-keys: the tracker runs
+//       in a child process (test/tracker-fakes.js + Code.gs) on the same grid,
+//       and HOME's DUE list (collectActionItemsV19_) names the same items.
+//   D2  Closed rows show nothing: DECISION filled (the tracker's own
+//       'Closed : trainee released' included) or STATUS CLOSED in any case.
+//       Everything the tracker still counts open is counted: a typed STATUS
+//       CANCELLED with DECISION blank (the tracker counts and mails it), a
+//       STATUS BREACHED, and a row whose TRAINEE cell holds only spaces
+//       (counted, said, not listed by name).
+//   D3  Each item: trainee, item, raised, due (72 hours), status and its
+//       deadline - due (inside the window), overdue (past the due time today)
+//       or breached (due before today: the tracker's daily check mails it as a
+//       missed window). HOME's DUE list reads BREACHED for both of the last two.
+//   D4  The evaluation that raised it: the Medical Director's evidence for her
+//       items (the same function), and the NRT evaluation for an NRT outcome.
+//   D5  The Training Decision Record link, as on the Medical Director's
+//       screen (prefilled TRAINEE; FILED BY is not guessed) for the Division's
+//       own items; none for an item routed to the Medical Director.
+//   D6  The page: a "Decisions due" section on the Decide tab, painted with
+//       the Medical Director's card (one renderer), items waiting on the
+//       Medical Director labelled read only, the deadline words, the link or
+//       why there is none, an unreadable tab said, nothing when nothing is open.
+//
+// Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
+// (a child process per build). Synthetic staging people only.
+//
+//   node test/portal-division-decisions.test.js
+
+process.env.TZ = 'America/New_York';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const ROOT = path.resolve(__dirname, '..');
+
+/* ---------------- child: the tracker on one 12 DECISION QUEUE grid ---------------- */
+if (process.argv.includes('--tracker')) {
+  const revive = (k, v) => (v && typeof v === 'object' && typeof v.d === 'string' && Object.keys(v).length === 1 ? new Date(v.d) : v);
+  const input = JSON.parse(fs.readFileSync(0, 'utf8'), revive);
+  // The tracker reads the clock with new Date(): held at the portal's clock.
+  const RealDate = Date, NOW = new RealDate(input.now).getTime();
+  class HeldDate extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(NOW); }
+    static now() { return NOW; }
+  }
+  global.Date = HeldDate;
+  const F = require('./tracker-fakes.js');
+  F.install();
+  eval(F.code());
+  F.reset();
+  F.S.SHEETS[TAB.QUEUE] = new F.FakeSheet(TAB.QUEUE, input.grid.map(r => (r || []).map(v => (v instanceof RealDate ? new HeldDate(v.getTime()) : v))));
+  const totals = openWorkTotalsV20_1_();
+  const home = collectActionItemsV19_().filter(i => i.action === 'File on the Decision Record form')
+    .map(i => ({ who: i.who, detail: i.detail, sev: i.sev }));
+  process.stdout.write(JSON.stringify({ open: totals.generalDecisionsOpen, home: home }));
+  process.exit(0);
+}
+
+const BUILD = (process.argv.find(a => /^--build=/.test(a)) || '').slice(8);
+if (!BUILD) {
+  let failed = 0;
+  ['modular', 'onefile'].forEach(function (b) {
+    const r = spawnSync(process.execPath, [__filename, '--build=' + b], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    process.stdout.write(r.stdout || '');
+    if (r.stderr) process.stdout.write(r.stderr);
+    if (r.status !== 0) failed++;
+    console.log('[' + b + '] ' + (r.status === 0 ? 'passed' : 'FAILED'));
+  });
+  process.exit(failed ? 1 : 0);
+}
+
+const PR = require(path.join(ROOT, 'staging/core/portal-runtime.js'));
+let PASS = 0, FAIL = 0;
+function ok(c, w) { if (c) { PASS++; console.log('  PASS  [' + BUILD + '] ' + w); } else { FAIL++; console.log('  FAIL  [' + BUILD + '] ' + w); } }
+function section(t) { console.log('\n' + t); }
+function show(x) { return String(JSON.stringify(x)).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')); }
+
+const PORTAL_DIR = path.join(ROOT, 'portal');
+const ONE = path.join(PORTAL_DIR, 'SCEMS_PORTAL_ONE_FILE.gs');
+const SOURCES = BUILD === 'onefile'
+  ? [{ name: 'SCEMS_PORTAL_ONE_FILE', code: fs.readFileSync(ONE, 'utf8') }]
+  : fs.readdirSync(PORTAL_DIR).filter(f => /^\d\d_.*\.gs$/.test(f)).sort()
+      .map(n => ({ name: n.replace(/\.gs$/, ''), code: fs.readFileSync(path.join(PORTAL_DIR, n), 'utf8') }));
+const PAGE = BUILD === 'onefile'
+  ? new Function(fs.readFileSync(ONE, 'utf8') + '\nreturn PORTAL_PAGE_HTML;')()
+  : fs.readFileSync(path.join(PORTAL_DIR, 'Index.html'), 'utf8');
+const BODY = PAGE.slice(PAGE.lastIndexOf('<script>') + 8, PAGE.lastIndexOf('</script>'));
+// 14:00 in the script's zone on 2026-08-19: Theo Marsh's review (due 12:30 today) has just run out.
+const T0 = '2026-08-19T18:00:00Z';
+const DIV = PR.identityByKey('division').email;
+const MED = PR.identityByKey('medical').email;
+const QTAB = '12 DECISION QUEUE';
+
+function fresh(fixtures, clock) {
+  const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+  PR.seedStaging(rt, { clock: clock || T0, fixtures: fixtures || [] });
+  return rt;
+}
+function book(rt) { const st = rt.state(); return st.books[st.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID]; }
+function sheet(rt, name) { return book(rt).sheets.find(s => s.name === name); }
+function unhtml(s) {
+  return String(s).replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>').replace(/&middot;/g, '\u00b7').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+function divData(rt) {
+  const r = rt.rpc(DIV, 'refreshV1', []);
+  if (!r.ok) throw new Error('refreshV1 refused: ' + r.error.message);
+  return r.value.data;
+}
+function mdData(rt) {
+  const r = rt.rpc(MED, 'refreshV1', []);
+  if (!r.ok) throw new Error('refreshV1 refused: ' + r.error.message);
+  return r.value.data;
+}
+/** The tracker's answer on this book's 12 DECISION QUEUE, at the portal's clock. */
+function tracker(rt, now) {
+  const enc = JSON.stringify({ now: now || T0, grid: sheet(rt, QTAB).grid }, function (k, v) {
+    const raw = this[k]; return raw instanceof Date ? { d: raw.toISOString() } : v;
+  });
+  const child = spawnSync(process.execPath, [__filename, '--tracker'], { input: enc, encoding: 'utf8' });
+  try { return JSON.parse(child.stdout); } catch (e) { return { open: null, home: [], error: String(child.stderr || child.stdout).slice(0, 300) }; }
+}
+const ny = (m, d, H, M) => new Date(Date.UTC(2026, m - 1, d, H + 4, M || 0));   // EDT
+const listed = d => (Array.isArray(d.decisions) ? d.decisions : []);
+const keyOf = x => x.trainee + ' | ' + x.item;
+const find = (d, who, what) => listed(d).find(x => x.trainee === who && (!what || x.item.indexOf(what) === 0)) || null;
+
+/* ================================================================== */
+section('D1  The Division counts what the tracker counts open on 12 DECISION QUEUE');
+/* ================================================================== */
+[[[], 2], [['md-decisions'], 4], [['dual-keys'], 1], [['md-decisions', 'dual-keys'], 3]].forEach(function (c) {
+  const rt = fresh(c[0]);
+  const d = divData(rt), t = tracker(rt);
+  const label = (c[0].join(' + ') || 'seed') + ': ';
+  ok(t.open === c[1], label + 'the tracker\'s openWorkTotalsV20_1_ counts ' + c[1] + ' open (' + t.open + (t.error ? ', ' + t.error : '') + ')');
+  ok(d.decisionsTotal === t.open, label + 'the Division payload counts the same (' + d.decisionsTotal + ')');
+  ok(listed(d).length + (d.decisionsUnnamed || 0) === d.decisionsTotal && d.decisionsRead === true,
+     label + 'every one of them is listed (' + listed(d).length + ' listed, ' + d.decisionsUnnamed + ' naming nobody)');
+  const home = t.home.map(h => h.who + ' | ' + String(h.detail).split(',')[0]).sort();
+  ok(JSON.stringify(listed(d).map(keyOf).sort()) === JSON.stringify(home),
+     label + 'and they are the items HOME\'s DUE list names (' + show(home) + ')');
+});
+
+/* ================================================================== */
+section('D2  Closed rows show nothing; whatever the tracker still counts open is counted');
+/* ================================================================== */
+{
+  const rt = fresh(['md-decisions']);
+  const g = sheet(rt, QTAB).grid;
+  const due = a => new Date(a.getTime() + 3 * 86400000);
+  const add = (raised, who, item, decision, by, status) => g.push([raised, who, item, 'Division Chief of Training', due(raised),
+    decision, by, decision ? raised : '', status]);
+  add(ny(8, 17, 9), 'Priya Okafor', 'NRT outcome : extend / reassign / release', 'Closed : trainee released', 'System', '');
+  add(ny(8, 17, 10), 'Theo Marsh', 'NRT outcome : extend / reassign / release', '', '', 'closed');
+  add(ny(8, 17, 11), 'Jamie Rivers', 'NRT outcome : extend / reassign / release', '', '', 'CANCELLED');
+  add(ny(8, 15, 8), 'Alex Bramble', 'Advancement review', '', '', 'BREACHED');
+  add(ny(8, 18, 12), '   ', 'NRT outcome : extend / reassign / release', '', '', 'OPEN');
+  add(ny(8, 18, 13), '', 'NRT outcome : extend / reassign / release', '', '', '');
+  const d = divData(rt), t = tracker(rt);
+  ok(t.open === 7, 'the tracker counts 7 open: the 4 of md-decisions, CANCELLED, BREACHED and the spaces-only name (' + t.open + ')');
+  ok(d.decisionsTotal === t.open, 'the Division counts the same (' + d.decisionsTotal + ')');
+  ok(listed(d).length === 6 && d.decisionsUnnamed === 1, 'six listed by name and one counted as naming nobody (' +
+     listed(d).length + ' / ' + d.decisionsUnnamed + ')');
+  ok(!find(d, 'Priya Okafor'), 'a row the tracker closed when the trainee was released (DECISION filled) is not shown');
+  ok(!find(d, 'Theo Marsh', 'NRT outcome'), 'STATUS "closed" in lower case is closed, as the tracker reads it');
+  ok(!listed(d).some(x => /Aug 03 2026/.test(x.raised)), 'the md-decisions row with a DECISION and CLOSED is not shown');
+  const can = find(d, 'Jamie Rivers', 'NRT outcome');
+  ok(!!can && can.status === 'CANCELLED', 'a typed CANCELLED with DECISION blank is listed with its STATUS, because the tracker still counts it open (' +
+     (can ? can.status : 'absent') + ')');
+  const br = find(d, 'Alex Bramble', 'Advancement review');
+  ok(!!br && br.deadline === 'breached', 'a STATUS BREACHED row is listed, breached (' + (br ? br.deadline : 'absent') + ')');
+  ok(!listed(d).some(x => !String(x.trainee).trim()), 'no row naming nobody is listed by name');
+}
+
+/* ================================================================== */
+section('D3  Each item: raised, due, status and its deadline (due / overdue / breached)');
+/* ================================================================== */
+{
+  const rt = fresh(['md-decisions']);
+  const d = divData(rt);
+  const jamie = find(d, 'Jamie Rivers'), alex = find(d, 'Alex Bramble'), theo = find(d, 'Theo Marsh'), sam = find(d, 'Sam Ledger');
+  ok(!!(jamie && alex && theo && sam), 'the four open items are listed: ' + show(listed(d).map(keyOf)));
+  ok(sam && sam.item === 'NRT outcome : extend / reassign / release' && sam.raised === 'Tue Aug 18 2026' &&
+     sam.due === 'Fri Aug 21 2026' && sam.owner === 'Division Chief of Training' && sam.status === 'OPEN',
+     'the NRT outcome: item, raised, due 72 hours on, owner and status (' + show(sam && [sam.item, sam.raised, sam.due, sam.owner, sam.status]) + ')');
+  ok(jamie && jamie.deadline === 'breached' && jamie.overdue === true && jamie.due === 'Mon Aug 17 2026',
+     'due on the 17th: breached (' + (jamie && jamie.deadline) + ')');
+  ok(theo && theo.deadline === 'overdue' && theo.overdue === true && theo.status === 'AWAITING MEDICAL DIRECTOR',
+     'due at 12:30 today, now 14:00: overdue (' + (theo && theo.deadline) + '), status AWAITING MEDICAL DIRECTOR');
+  ok(alex && sam && alex.deadline === 'due' && sam.deadline === 'due' && (sam.hoursLeft === 42 || sam.hoursLeft === 43),   // 43 h, less the clock's own ticks
+     'inside the window: due, with its hours left (' + (alex && alex.deadline) + ', ' + (sam && sam.deadline) + ', ' + (sam && sam.hoursLeft) + ' h)');
+  ok(JSON.stringify(listed(d).map(x => x.trainee)) === JSON.stringify(['Jamie Rivers', 'Theo Marsh', 'Alex Bramble', 'Sam Ledger']),
+     'oldest deadline first, as the Medical Director\'s list');
+  // The tracker's two clocks: HOME's DUE list (BREACHED from the due time) and the daily check (due before today).
+  [['2026-08-19T16:29:00Z', 'due'], [T0, 'overdue'], ['2026-08-20T04:30:00Z', 'breached']].forEach(function (c) {
+    const r = fresh(['md-decisions'], c[0]);
+    const dd = divData(r), t = tracker(r, c[0]);
+    const th = find(dd, 'Theo Marsh');
+    const homeTheo = t.home.find(h => h.who === 'Theo Marsh') || {};
+    const midnight = new Date(c[0]); midnight.setHours(0, 0, 0, 0);
+    const dailyBreach = ny(8, 19, 12, 30) < midnight;   // dailyChecks: due < today (midnight)
+    ok(th && th.deadline === c[1] && (homeTheo.sev === 'BREACHED') === (c[1] !== 'due') && dailyBreach === (c[1] === 'breached'),
+       c[0] + ': Theo Marsh ' + (th && th.deadline) + '; HOME ' + homeTheo.sev + '; the daily check counts it breached: ' + dailyBreach);
+  });
+  const none = fresh(['md-decisions']);
+  sheet(none, QTAB).grid[7][0] = ''; sheet(none, QTAB).grid[7][4] = '';
+  const nd = find(divData(none), 'Sam Ledger');
+  ok(nd && nd.deadline === 'none' && nd.due === '', 'a row with no Raised and no Due: no deadline is made up (' + (nd && nd.deadline) + ')');
+}
+
+/* ================================================================== */
+section('D4  The evaluation that raised it');
+/* ================================================================== */
+{
+  const rt = fresh(['md-decisions']);
+  const ev = sheet(rt, '02 FTO SHIFT EVAL RAW');
+  const H = ev.grid[3].map(h => String(h).toUpperCase());
+  const row = (at, nrt) => {
+    const r = H.map(() => '');
+    r[H.indexOf('TIMESTAMP')] = at; r[H.indexOf('SHIFT DATE')] = at; r[H.indexOf('FTO')] = 'Marcus Vane';
+    r[H.indexOf('TRAINEE')] = 'Sam Ledger'; r[H.indexOf('NRT')] = nrt;
+    r[H.indexOf('STRENGTH')] = 'Synthetic strength.'; r[H.indexOf('IMPROVE')] = 'Synthetic improve.';
+    return r;
+  };
+  ev.grid.push(row(ny(8, 18, 8, 30), 'Yes'));     // the evaluation that raised it (raised 09:00)
+  ev.grid.push(row(ny(8, 20, 9, 0), 'Yes'));      // two days later: not the one that raised it
+  ev.grid.push(row(ny(8, 18, 7, 0), 'No'));       // NRT not ticked
+  const d = divData(rt), m = mdData(rt);
+  const sam = find(d, 'Sam Ledger');
+  const e = (sam && sam.evidence) || [];
+  ok(e.length === 1 && e[0].label === 'Shift evaluation by Marcus Vane' && e[0].when === 'Tue Aug 18 2026' &&
+     /^NRT designation marked Yes\./.test(e[0].summary),
+     'the NRT outcome names the evaluation that ticked NRT, at or before it was raised (' + show(e) + ')');
+  const jamie = find(d, 'Jamie Rivers'), mdJamie = (m.decisions || []).find(x => x.trainee === 'Jamie Rivers');
+  ok(!!jamie && !!mdJamie && JSON.stringify(jamie.evidence) === JSON.stringify(mdJamie.evidence) && jamie.evidence.length === 1,
+     'an item routed to the Medical Director carries the evidence her own screen shows');
+  ok(!(m.decisions || []).some(x => /NRT/.test(x.item)), 'the Medical Director\'s list is unchanged: no NRT outcome is routed to her');
+}
+
+/* ================================================================== */
+section('D5  The Training Decision Record link, as on the Medical Director\'s screen');
+/* ================================================================== */
+{
+  const rt = fresh(['md-decisions']);
+  let d = divData(rt);
+  ok(listed(d).length === 4 && listed(d).every(x => x.decisionFormUrl === ''), 'form links OFF (staging): no link on any item');
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  rt.setScriptProperty('PORTAL_FORM_URL_DECISION_RECORD', 'https://docs.google.com/forms/d/e/DECISION/viewform');
+  rt.setScriptProperty('PORTAL_FORM_FIELDS_DECISION_RECORD', JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null },
+    filedBy: { id: 'entry.222', type: 'TEXT', choices: null } }));
+  d = divData(rt);
+  const sam = find(d, 'Sam Ledger');
+  ok(sam && /^https:\/\/docs\.google\.com\/forms\/d\/e\/DECISION\/viewform\?usp=pp_url&entry\.111=Sam%20Ledger$/.test(sam.decisionFormUrl),
+     'form links ON: the Division\'s own item opens the Decision Record with TRAINEE filled, FILED BY not guessed (' + (sam && sam.decisionFormUrl) + ')');
+  ok(sam && sam.waitingOn === '', 'and it is the Division\'s to decide');
+  const md = listed(d).filter(x => x.waitingOn === 'MEDICAL_DIRECTOR');
+  ok(md.length === 3 && md.every(x => x.decisionFormUrl === ''),
+     'the three items routed to the Medical Director are marked so and carry no link (' + show(md.map(x => x.trainee)) + ')');
+  const m = mdData(rt);
+  ok((m.decisions || []).length === 3 && m.decisions.every(x => /entry\.111=/.test(x.decisionFormUrl)),
+     'on her own screen those three still carry her link');
+  ok(JSON.stringify(md.map(keyOf).sort()) === JSON.stringify((m.decisions || []).map(keyOf).sort()),
+     'the items the Division sees as waiting on her are exactly her list');
+}
+
+/* ================================================================== */
+section('D6  The page: "Decisions due" on the Division\'s Decide tab');
+/* ================================================================== */
+function mk(id) { return { id: id, textContent: '', innerHTML: '', value: '', disabled: false, style: {} }; }
+function pageAs(rt, email, tweak) {
+  const nodes = {}, view = mk('view');
+  let viewHtml = '';
+  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; }, set(h) { viewHtml = String(h); } });
+  nodes.view = view;
+  const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)) };
+  const win = { scrollTo() {}, open() { return null; } };
+  function chain() {
+    return new Proxy({}, { get(_, prop) {
+      if (/^with/.test(String(prop))) return () => chain();
+      return function () {};
+    } });
+  }
+  const google = { script: { get run() { return chain(); } } };
+  const r = rt.rpc(email, 'refreshV1', []);
+  const bootObj = Object.assign({ version: 'portal-test', deferred: false, errorCode: '' }, r.value);
+  if (tweak) tweak(bootObj);
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };');
+  const api = fn(doc, win, () => {}, () => true, google);
+  return { api, html: () => viewHtml, boot: bootObj };
+}
+/** The HTML of one h2 section of the page, up to the next h2. */
+function part(html, title) {
+  const at = html.search(new RegExp('<h2[^>]*>' + title));
+  if (at < 0) return '';
+  const next = html.indexOf('<h2', at + 3);
+  return html.slice(at, next < 0 ? html.length : next);
+}
+function cardOf(sec, who, what) {
+  const cards = sec.split('<div class="card"').slice(1);
+  return cards.find(c => c.indexOf('>' + who + '<') >= 0 && (!what || c.indexOf(what) >= 0)) || '';
+}
+{
+  const rt = fresh(['md-decisions']);
+  const p = pageAs(rt, DIV);
+  const h = p.html(), dd = part(h, 'Decisions due');
+  ok(!!dd, 'the Decide tab has a "Decisions due" section');
+  ok(/<h2>Decisions due<span class="n">4<\/span><\/h2>/.test(dd),
+     'headed with the tracker\'s count, 4 (' + show(unhtml(dd).slice(0, 40)) + ')');
+  ['Jamie Rivers', 'Alex Bramble', 'Theo Marsh', 'Sam Ledger'].forEach(function (who) {
+    ok(!!cardOf(dd, who), who + ' has a card in it');
+  });
+  const sam = cardOf(dd, 'Sam Ledger'), jamie = cardOf(dd, 'Jamie Rivers'), theo = cardOf(dd, 'Theo Marsh'), alex = cardOf(dd, 'Alex Bramble');
+  ok(/NRT outcome : extend \/ reassign \/ release/.test(sam) && /Raised Tue Aug 18 2026/.test(unhtml(sam)) &&
+     /due Fri Aug 21 2026/.test(unhtml(sam)), 'the NRT card: item, raised and due');
+  ok(/Due \u00b7 4[23] h left/.test(unhtml(sam)), 'its deadline: Due, with its hours left (' + show(unhtml(sam).slice(0, 60)) + ')');
+  ok(/Overdue \u00b7 2 h past due/.test(unhtml(theo)) && /OVERDUE: the 72-hour window has passed/.test(unhtml(theo)),
+     'Theo Marsh\'s: Overdue (' + show(unhtml(theo).slice(0, 70)) + ')');
+  ok(/Breached \u00b7 \d+ h past due/.test(unhtml(jamie)) && /missed/i.test(unhtml(jamie)),
+     'Jamie Rivers\'s: Breached, and why (' + show(unhtml(jamie).slice(0, 70)) + ')');
+  [jamie, alex, theo].forEach(function (c, i) {
+    ok(/Waiting on the Medical Director/.test(c) && /read only here/i.test(unhtml(c)) && !/<a /.test(c),
+       ['Jamie', 'Alex', 'Theo'][i] + ': labelled waiting on the Medical Director, read only, no link');
+  });
+  ok(!/Waiting on the Medical Director/.test(sam), 'the Division\'s own item is not labelled as hers');
+  ok(/What raised it/.test(jamie) && /Shift evaluation by Dana Whitlock/.test(jamie) && /Clinical disagreement marked Yes/.test(jamie),
+     'the evaluation that raised it is on the card');
+  ok(!/<a /.test(sam) && /form links are switched off/i.test(unhtml(sam)) && !/ask the Training Division/i.test(unhtml(sam)),
+     'form links OFF: no button, and plain words say why (not "ask the Training Division")');
+  ok(!/Aug 03 2026/.test(dd), 'the closed item is not shown');
+  ok(/1 for the Division/.test(unhtml(dd)) && /3 waiting on the Medical Director/.test(unhtml(dd)),
+     'the section says how many are the Division\'s and how many wait on the Medical Director');
+  const badge = (h.match(/onclick="setDivTab\(&quot;waiting&quot;\)">Decide(?:<span class="ct">(\d+)<\/span>)?/) || [])[1];
+  const q = (p.boot.data.queue || []).length;
+  ok(Number(badge || 0) === q + 1, 'the Decide tab counts the sign-offs and the Division\'s own decision (' + badge + ' = ' + q + ' + 1)');
+  ok((PAGE.match(/What raised it/g) || []).length === 1, 'one card renderer on the page: the Medical Director\'s');
+
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  rt.setScriptProperty('PORTAL_FORM_URL_DECISION_RECORD', 'https://docs.google.com/forms/d/e/DECISION/viewform');
+  rt.setScriptProperty('PORTAL_FORM_FIELDS_DECISION_RECORD', JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null } }));
+  const on = part(pageAs(rt, DIV).html(), 'Decisions due');
+  const a = on.match(/<a class="btn"[^>]*>Record the decision<\/a>/g) || [];
+  ok(a.length === 1 && a[0].indexOf('entry.111=Sam%20Ledger') >= 0 && /target="_blank"/.test(a[0]) && /rel="noopener"/.test(a[0]),
+     'form links ON: one "Record the decision" button, Sam Ledger\'s, prefilled, in a new tab (' + a.length + ')');
+}
+{
+  // The MD's own screen is painted by the same card: still "Record your decision".
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  rt.setScriptProperty('PORTAL_FORM_URL_DECISION_RECORD', 'https://docs.google.com/forms/d/e/DECISION/viewform');
+  rt.setScriptProperty('PORTAL_FORM_FIELDS_DECISION_RECORD', JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null } }));
+  const h = pageAs(rt, MED).html();
+  ok((h.match(/>Record your decision<\/a>/g) || []).length === 3 && !/Waiting on the Medical Director/.test(h) &&
+     !/Record the decision/.test(h), 'the Medical Director\'s screen: her three buttons, no "waiting on" label');
+}
+{
+  const rt = fresh(['md-decisions']);
+  const g = sheet(rt, QTAB).grid;
+  g.push([ny(8, 18, 12), '   ', 'NRT outcome : extend / reassign / release', 'Division Chief of Training', ny(8, 21, 12), '', '', '', 'OPEN']);
+  const dd = part(pageAs(rt, DIV).html(), 'Decisions due');
+  ok(/Decisions due<span class="n">5<\/span>/.test(dd) && /1 open row on 12 DECISION QUEUE names no trainee/.test(unhtml(dd)),
+     'a row naming nobody is counted and said (' + show(unhtml(dd).slice(0, 50)) + ')');
+}
+{
+  const rt = fresh(['md-decisions']);
+  sheet(rt, QTAB).name = '12 DECISION QUEUE (old)';
+  const d = divData(rt);
+  const h = pageAs(rt, DIV).html(), dd = part(h, 'Decisions due');
+  ok(d.decisionsRead === false && (d.warnings || []).some(w => /12 DECISION QUEUE/.test(w)),
+     'the tab cannot be read: the payload says so (' + show((d.warnings || []).filter(w => /DECISION QUEUE/.test(w))) + ')');
+  ok(/not known whether a decision is due/i.test(unhtml(dd)) && !/Nothing due/.test(dd),
+     'and the page says it is not known, never that nothing is due');
+}
+{
+  const rt = fresh(['dual-keys']);
+  sheet(rt, QTAB).grid.slice(4).forEach(r => { if (r && r[1]) r[8] = 'CLOSED'; });
+  const d = divData(rt), h = pageAs(rt, DIV).html();
+  ok(d.decisionsTotal === 0 && tracker(rt).open === 0 && !part(h, 'Decisions due'),
+     'nothing open on 12: no section (the tracker counts 0 as well)');
+}
+
+console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
+process.exit(FAIL ? 1 : 0);
