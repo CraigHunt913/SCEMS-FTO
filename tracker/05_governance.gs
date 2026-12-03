@@ -348,7 +348,10 @@ var SCHEDULED_JOB_BY_TRIGGER_V20_8 = 'by its trigger';
  *  start row of another build is newer than this build's newest start row,
  *  another Code.gs ran in between (a later build rolled back to this one):
  *  the next execution of this build writes a new start row, and only this
- *  build's rows after it count. The deployed v20.7.1 writes no row that
+ *  build's rows after it count. v20.8 (round 5 TR28): only when that other
+ *  build also completed a scheduled job by its own trigger after its start
+ *  row; a start row alone can come from a web-app deployment pinned to
+ *  another build (livenessScanV20_8_). The deployed v20.7.1 writes no row that
  *  identifies it, so a re-paste of this same build after a rollback to it is
  *  marked by hand: restartLivenessAfterRollbackV20_8 writes a start row
  *  whose second part is LIVENESS_RESTART_V20_8, and only rows after it count. */
@@ -421,8 +424,9 @@ function livenessWhenV20_8_(d) {
  *  they find no start row). Returns true when it wrote the row. Never throws.
  *  v20.8 (round 4 TR21). After a later build was rolled back to this one,
  *  the property names the later build, so the next execution reads the log,
- *  finds the later build's start row newer than this build's, and writes a
- *  new start row ('first run of this Code.gs since another build started
+ *  finds the later build's start row newer than this build's (and, round 5
+ *  TR28, a completion by its own trigger of that build after it), and writes
+ *  a new start row ('first run of this Code.gs since another build started
  *  <when> ...'): this build's earlier rows no longer count. */
 function armLivenessStartV20_8_(source, recheck) {
   try {
@@ -436,6 +440,8 @@ function armLivenessStartV20_8_(source, recheck) {
     // TR21: this build is armed when its current window has a start row (or,
     // as scheduledJobLivenessV20_8_ reads it, a completion row). A start row of
     // another build newer than all of this build's closes the old window.
+    // TR29: after such an interruption only a start row of this build counts;
+    // the scan drops this build's completions below it, so earliestDone is null.
     var sc = livenessScanV20_8_(sh, stamp);
     var have = !!(sc.startedAt || sc.earliestDone);
     if (!have) {
@@ -462,9 +468,13 @@ function armLivenessStartV20_8_(source, recheck) {
  *  property SCEMS_LIVENESS_STARTED_BUILD to this build. Liveness then counts
  *  from that row only: a job that does not complete from its own trigger
  *  within its interval plus a margin from now is still reported. It changes
- *  no trigger, form, mail setting or other row. A rollback from a later v20.8
- *  build to this one needs no such step (the later build's start row marks
- *  it). */
+ *  no trigger, form, mail setting or other row. v20.8 (round 5 TR30): it then
+ *  rewrites the HOME status line (homeStatusLineV20_8_: H3:J3 only, from the
+ *  log as it now is), so a BLOCKER that line showed before the restart goes. A rollback from a later v20.8
+ *  build to this one needs no such step: once the later build has completed a
+ *  scheduled job by its own trigger, its start row marks it (TR28); before
+ *  that, this build's window goes on, and a job that has not completed in it
+ *  is still reported. */
 function restartLivenessAfterRollbackV20_8() {
   var deny8 = editorOnlyV20_8_('restartLivenessAfterRollbackV20_8'); if (deny8) return deny8;
   var stamp = livenessBuildStampV20_8_(), msg;
@@ -476,10 +486,16 @@ function restartLivenessAfterRollbackV20_8() {
       ' (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. ' +
       livenessWindowsTextV20_8_());
     try { PropertiesService.getScriptProperties().setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (eP) {}
+    // v20.8 (round 5 TR30): an onOpen or a form submission of the re-pasted
+    // code may already have put a BLOCKER on the HOME status line (H3:J3).
+    // Rewrite that line, and nothing else on HOME, from the log as it now is.
+    var home = '';
+    try { home = homeStatusLineV20_8_(); } catch (eH) { home = ''; }
     msg = 'LIVENESS RESTARTED : ' + stamp + '\n\n' +
       'One INFO "' + SCHEDULED_JOB_LIVENESS_STARTED_V20_8 + '" row (' + LIVENESS_RESTART_V20_8 + ') was written to ' +
       TAB.LOG + '. Liveness counts from now: each scheduled job must complete from its own trigger within its ' +
-      'interval plus a margin, or the HOME status line and the health check report it. No trigger was changed.';
+      'interval plus a margin, or the HOME status line and the health check report it. ' +
+      (home ? 'The HOME status line was rewritten from it (that line only). ' : '') + 'No trigger was changed.';
   }
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (eU) {}
@@ -510,12 +526,31 @@ function livenessWindowsTextV20_8_() {
  *  this build's newest start row are not collected. When a start row of
  *  another build comes before any start row of this build, `interruptedAt`
  *  is its time and this build has no window yet (startedAt null): rows of
- *  this build from before it never count. */
+ *  this build from before it never count.
+ *  v20.8 (round 5 TR28). Before this build's window start is found, a start
+ *  row of another build interrupts only when that build also wrote a
+ *  "SCHEDULED JOB COMPLETED <job> | by its trigger | <that build>" row after
+ *  it. Only a genuine trigger writes that row, and the triggers run the
+ *  latest saved Code.gs, so it proves that build replaced this one. A start
+ *  row alone proves only that some other code ran: a web-app deployment
+ *  pinned to another build writes one whenever anyone calls its onOpen or a
+ *  scheduled job's name through google.script.run. Such a row is passed over,
+ *  and this build's window, and every completion in it, still counts. Once
+ *  this build's window start is found, any other build's start row ends the
+ *  scan, as before.
+ *  v20.8 (round 5 TR29). The window starts only at a start row of this build
+ *  written after the latest interruption. When the scan ends at an
+ *  interruption with no such row (startedAt null), the completions of this
+ *  build collected below it are dropped (lastByJob, earliestDone): such a
+ *  row comes from a run of this build that was still going when the other
+ *  build took over (Apps Script finishes a run with the code it started
+ *  with). It neither starts nor fills a window, so this build's next
+ *  execution writes the new start row (armLivenessStartV20_8_). */
 function livenessScanV20_8_(sh, stamp) {
   var out = { startedAt: null, lastByJob: Object.create(null), earliestDone: null, refusedByJob: Object.create(null),
               interruptedAt: null, restartedAt: null };
   var jobs = SCHEDULED_JOBS_V20_8.map(function (j) { return j.job; });
-  var found = 0, end = sh ? sh.getLastRow() : 0, stop = false;
+  var found = 0, end = sh ? sh.getLastRow() : 0, stop = false, otherRan = Object.create(null);
   while (sh && end >= 5 && found < jobs.length && !stop) {
     var start = Math.max(5, end - 499);
     var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
@@ -528,6 +563,7 @@ function livenessScanV20_8_(sh, stamp) {
       var head = String(parts[0] || '').trim();
       if (ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8) {
         if (head !== stamp) {                                                   // TR21: another build ran
+          if (!out.startedAt && !otherRan[head]) continue;                      // TR28: it never ran a job by its trigger
           if (!out.startedAt) out.interruptedAt = when;
           stop = true;
           continue;
@@ -548,12 +584,19 @@ function livenessScanV20_8_(sh, stamp) {
         continue;
       }
       if (String(parts[1] || '').trim() !== SCHEDULED_JOB_BY_TRIGGER_V20_8) continue;
-      if (String(parts[2] || '').trim() !== stamp) continue;                       // TR14
+      if (String(parts[2] || '').trim() !== stamp) {                               // TR14
+        otherRan[String(parts[2] || '').trim()] = true;                            // TR28
+        continue;
+      }
       if (!out.earliestDone || when < out.earliestDone) out.earliestDone = when;
       if (!out.lastByJob[head]) { out.lastByJob[head] = when; found++; }
     }
     if (out.startedAt) break;
     end = start - 1;
+  }
+  if (out.interruptedAt && !out.startedAt) {                                     // TR29
+    out.lastByJob = Object.create(null);
+    out.earliestDone = null;
   }
   return out;
 }

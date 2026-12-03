@@ -534,6 +534,26 @@ ok(traineeRecordV19_('Syn Trainee Alpha') === null && !flagged8(),
    'TR22: the name no longer on the master (archived): judged on 16 alone, both keys back it, as before');
 planWorld8(TWO8, [DIV8], [{ 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
 ok(flagged8(), 'TR22: archived with only the Division key on 16: FLAGGED, as before');
+// Round 5 TR31 (RV3BTR4-DEC-2): K1 counts against the closure only while MORE THAN ONE row of the name is active, the
+// case the release refuses. A re-enrolled trainee keeps an old cleared row; once the release closes the current row,
+// no row is active, and the system's own genuine two-key closure is judged on 16 alone, as for an archived name.
+const REENROLLED31 = st => [Object.assign({}, PMD22, { 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Cleared' }),
+                            Object.assign({}, PMD22, { 'Program status': st })];
+planWorld8(TWO8, [DIV8, MDK8], REENROLLED31('Closed / Released'));
+const rec31 = traineeRecordV19_('Syn Trainee Alpha');
+ok(rec31.ambiguous && rec31.activeCandidates === 0 && !flagged8(),
+   'TR31: re-enrolled, after the release closed the current row (two master rows, none active): both keys on 16 back it (before TR31: FLAGGED)');
+planWorld8(TWO8, [DIV8, MDK8], REENROLLED31('Cleared / Independent'));
+ok(traineeRecordV19_('Syn Trainee Alpha').activeCandidates === 0 && !flagged8(),
+   'TR31: the same with the portal\'s "Cleared / Independent" on the current row: backed');
+planWorld8(TWO8, [DIV8], REENROLLED31('Closed / Released'));
+ok(flagged8(), 'TR31: re-enrolled, none active, only the Division key on 16: FLAGGED (judged on 16 alone)');
+planWorld8(TWO8, [DIV8, MDK8], [PMD22, Object.assign({}, PMD22, { 'Current Phase': 'Phase 2' })]);
+ok(traineeRecordV19_('Syn Trainee Alpha').activeCandidates === 2 && flagged8(),
+   'TR31: two rows active (the case the release refuses): still FLAGGED with both keys on 16');
+S.ACTIVE = S.EFFECTIVE;
+ok(/Here a closure is not backed while more than one of those\n\s+rows is active; with none active \(the release closed the row\), it is judged on 16 alone, as when archived\./
+   .test(String(reconciliationPreviewV20_8())), 'TR31: section 5 of the preview says when rule K1 applies to a closure');
 S.ACTIVE = S.EFFECTIVE;
 ok(/As for the release itself, no key counts while the name is on more than one row of 01 TRAINEE MASTER\n\s+and not exactly one is active \(rule K1\)\./.test(String(reconciliationPreviewV20_8())),
    'TR22: section 5 of the preview says rule K1 applies');
@@ -1026,6 +1046,267 @@ function race24(run, prep, answers, otherDecision) {
      dataRows(TAB.SKILL_SIGNOFF).length === 1 && row24().r[c24('RECORD STATUS')] === 'RETURNED' &&
      S.SYSLOG.some(l => l.kind === 'GUIDED QUEUE SESSION' && /^0 approved, 1 returned, 0 skipped via workMyQueueV20_1$/.test(l.detail)),
      'control, no race: Returned : 1, one 21 row, RETURNED, and the session row as before');
+}
+
+// ================================================================= //
+section('TR27 the guided queue loops write and record only the request the decider answered, even when the queue re-sorts meanwhile');
+// ================================================================= //
+// Round 5 (RV3BTR4-DEC-1). TR24 looked a request's row up by REQUEST ID before taking the script lock, then trusted
+// that row number. While session A waits on the lock, another writer can re-sort 20 SKILL VALIDATION QUEUE: another
+// decider's RECORD tick, or a Skills Quick Log rebuild. A's decision then landed on a different OPEN request and the
+// single writer recorded it on 21 for a trainee or skill A never saw. The races are the reviewer's and the skeptic's
+// probes. The fakes' Range has no sort, so a multi-key text sort that really reorders the rows is installed (as the
+// TR5 pin does). Synthetic people only; session A is the configured Training Division address, never printed.
+const Q27 = TAB.SKILL_VALIDATION, c27 = h => col(Q27, h), s27 = h => col(TAB.SKILL_SIGNOFF, h);
+function world27(rows) {
+  skillWorld();
+  prodTab(TAB.MASTER, [...new Set(rows.map(r => r[0]))].map(n => ({ 'Trainee': n, 'Level': 'EMT', 'Current Phase': 'Phase 2',
+    'Program status': 'Active', 'Phase started': daysAgo(30) })));
+  tab(TAB.CATALOG, CAT_H, [...new Set(rows.map(r => r[1]))].map(id => [id, 'Assessment', 'Synthetic ' + id, 'Y', 'Y', 'Y', 'Y', '', 3, 1, 2, 1, '', '', '', '', 'APPROVED']));
+  tab(TAB.SKILLS, SKILLS_H, rows.map(r => [r[0], 'Synthetic ' + r[1], 'Assessment', 'EMT', 3, 3, 'READY FOR VALIDATION', '', '', r[1], 1, '', 3, 2]));
+  prodTab(Q27, rows.map(r => ({ 'Ready since': daysAgo(9), 'TRAINEE': r[0], 'SKILL ID': r[1], 'SKILL': 'Synthetic ' + r[1],
+    'RECORD STATUS': 'OPEN', 'REQUEST ID': r[2] })));
+  asLeader(); S.SYSLOG.length = 0;
+}
+const find27 = id => { const q = S.SHEETS[Q27].g; for (let i = 4; i < q.length; i++) if (q[i] && q[i][c27('REQUEST ID')] === id) return { r: q[i], n: i + 1 }; return null; };
+function sortOn27() {
+  const p = Object.getPrototypeOf(S.SHEETS[Q27].getRange(5, 1, 1, 1)), had = p.sort;
+  p.sort = function (specs) {
+    const v = this.getValues();
+    v.sort((a, b) => { for (const sp of specs) { const x = String(a[sp.column - 1]), y = String(b[sp.column - 1]); if (x !== y) return (x < y ? -1 : 1) * (sp.ascending ? 1 : -1); } return 0; });
+    this.setValues(v); return this;
+  };
+  return () => { p.sort = had; };
+}
+// What the real rebuild derives from 21 (a recorded pair is no longer READY), then the REAL queue refresh: sweep,
+// append, the draft rule and the sort.
+function finishRebuild27(extra) {
+  const q = S.SHEETS[Q27].g, m = S.SHEETS[TAB.SKILLS].g;
+  for (let i = 4; i < q.length; i++) {
+    if (!q[i] || !q[i][1] || q[i][c27('RECORD STATUS')] === 'OPEN') continue;
+    for (let j = 4; j < m.length; j++) if (m[j] && m[j][0] === q[i][1] && m[j][9] === q[i][2]) m[j][6] = 'SIGNED OFF';
+  }
+  (extra || []).forEach(r => m.push(r));
+  refreshSkillValidationQueueV19_();
+  ensureQueueRequestIdsV20_1_();
+}
+const otherDecides27 = id => {
+  const x = find27(id);
+  x.r[c27('DECISION')] = 'Approve sign-off'; x.r[c27('DECIDED BY')] = 'Syn Other Decider';
+  x.r[c27('DECISION DATE')] = new Date(); x.r[c27('Reason for the decision')] = 'Synthetic: the other decider\'s reason';
+  return x.n;
+};
+const AARON27 = ['Syn Aaron', 'Synthetic SYN-A', 'Assessment', 'EMT', 3, 3, 'READY FOR VALIDATION', '', '', 'SYN-A', 1, '', 3, 2];
+// o.model 'lookup' (the reviewer's): the other writer runs whole at A's first tryLock after A looked up o.target.
+// o.model 'prompt' (the skeptic's): the other writer starts at A's prompt o.at, before A's lookup, and its rebuild and
+// sort finish at A's next tryLock. o.other: 'record' (a decider records o.otherReq) or 'submit' (a skills submission
+// makes a READY request for Syn Aaron, who sorts first). o.atRecord: run at the single writer's tryLock instead.
+function race27(o) {
+  world27(o.rows); o.prep && o.prep();
+  const unsort = sortOn27(), realRebuild = rebuildSkillMatrixV19_, realLock = LockService.getScriptLock, realLookup = queueRowByRequestIdV20_1_;
+  let pending = null, otherOut = '', locks = 0;
+  const startOther = () => {
+    if (o.other === 'record') {
+      const n = otherDecides27(o.otherReq);
+      if (o.model === 'prompt') rebuildSkillMatrixV19_ = () => { pending = () => finishRebuild27(); };
+      try { otherOut = String(recordDecisionForRowV20_1_(n)); } finally { rebuildSkillMatrixV19_ = () => finishRebuild27(); }
+    } else if (o.model === 'prompt') { pending = () => finishRebuild27([AARON27]); otherOut = 'submission'; }
+    else { finishRebuild27([AARON27]); otherOut = 'submission'; }
+  };
+  rebuildSkillMatrixV19_ = () => finishRebuild27();
+  LockService.getScriptLock = function () {
+    const l = realLock();
+    return { tryLock: ms => {
+      locks++;
+      if (o.atLock && locks === o.atLock) o.atLockDo();
+      if (pending) { const p = pending; pending = null; p(); }
+      return l.tryLock(ms);
+    }, waitLock: l.waitLock, releaseLock: l.releaseLock };
+  };
+  if (o.model === 'lookup') {
+    queueRowByRequestIdV20_1_ = function (id) {
+      const n = realLookup(id);
+      if (id === o.target) pending = startOther;
+      return n;
+    };
+  }
+  const alerts = []; let n = 0; const qa = o.answers.slice();
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: function () {
+      n++;
+      if (o.model === 'prompt' && n === o.at) startOther();
+      const a = qa.length ? qa.shift() : null;
+      return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => (a === null ? '' : a) };
+    }
+  });
+  try { o.run(); }
+  finally {
+    SpreadsheetApp.getUi = realGetUi; LockService.getScriptLock = realLock; queueRowByRequestIdV20_1_ = realLookup;
+    rebuildSkillMatrixV19_ = realRebuild; unsort();
+  }
+  const r21 = dataRows(TAB.SKILL_SIGNOFF).map(r => [r[s27('REQUEST ID')], r[s27('TRAINEE')], r[s27('SKILL ID')], r[s27('DECISION')], r[s27('Reason given')]].join('|'));
+  return { sum: alerts[alerts.length - 1] || '', r21, otherOut, find: find27 };
+}
+const ROWS27 = [['Syn Amy', 'SYN-A', 'REQ-AMY'], ['Syn Bob', 'SYN-A', 'REQ-BOB'], ['Syn Cal', 'SYN-A', 'REQ-CAL']];
+const ROWS27V = [['Syn Amy', 'SYN-A', 'REQ-A1'], ['Syn Amy', 'SYN-B', 'REQ-A2'], ['Syn Amy', 'SYN-C', 'REQ-A3']];
+const view27 = () => { tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Amy']; };
+const WQ27 = () => workMyQueueV20_1(), VA27 = () => approveTraineeOnViewV20_1();
+const BOB_A = ['S', 'A', 'Synthetic: approval rationale written for Bob'], BOB_R = ['S', 'R', 'Synthetic: reason written for Bob'];
+const SYNB_A = ['S', 'A', 'Synthetic: approval rationale written for SYN-B'];
+const untouched27 = (w, ids) => ids.every(id => { const x = w.find(id); return x && x.r[c27('RECORD STATUS')] === 'OPEN' && !String(x.r[c27('DECISION')] || '').trim(); });
+[
+  // [shape, options, the request A answered, its 21 row, the summary counts, OPEN requests that must stay untouched]
+  ['W-A', { model: 'lookup', other: 'record', otherReq: 'REQ-AMY', target: 'REQ-BOB', run: WQ27, answers: BOB_A, rows: ROWS27 },
+   'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob', /Approved : 1\nReturned : 0\nSkipped : 1/, ['REQ-CAL']],
+  ['W-R', { model: 'lookup', other: 'record', otherReq: 'REQ-AMY', target: 'REQ-BOB', run: WQ27, answers: BOB_R, rows: ROWS27 },
+   'REQ-BOB|Syn Bob|SYN-A|Return for more evidence|Synthetic: reason written for Bob', /Approved : 0\nReturned : 1\nSkipped : 1/, ['REQ-CAL']],
+  ['V-A', { model: 'lookup', other: 'record', otherReq: 'REQ-A1', target: 'REQ-A2', run: VA27, prep: view27, answers: SYNB_A, rows: ROWS27V },
+   'REQ-A2|Syn Amy|SYN-B|Approve sign-off|Synthetic: approval rationale written for SYN-B', /Approved : 1\nReturned : 0\nSkipped : 1/, ['REQ-A3']],
+  ['SUBMIT-A', { model: 'lookup', other: 'submit', target: 'REQ-BOB', run: WQ27, answers: BOB_A, rows: ROWS27 },
+   'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob', /Approved : 1\nReturned : 0\nSkipped : 1/, ['REQ-AMY', 'REQ-CAL']],
+  ['REC-W-A', { model: 'prompt', at: 3, other: 'record', otherReq: 'REQ-AMY', run: WQ27, answers: BOB_A, rows: ROWS27 },
+   'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob', /Approved : 1\nReturned : 0\nSkipped : 1/, ['REQ-CAL']],
+  ['REC-W-R', { model: 'prompt', at: 3, other: 'record', otherReq: 'REQ-AMY', run: WQ27, answers: BOB_R, rows: ROWS27 },
+   'REQ-BOB|Syn Bob|SYN-A|Return for more evidence|Synthetic: reason written for Bob', /Approved : 0\nReturned : 1\nSkipped : 1/, ['REQ-CAL']],
+  ['REC-V-A', { model: 'prompt', at: 3, other: 'record', otherReq: 'REQ-A1', run: VA27, prep: view27, answers: SYNB_A, rows: ROWS27V },
+   'REQ-A2|Syn Amy|SYN-B|Approve sign-off|Synthetic: approval rationale written for SYN-B', /Approved : 1\nReturned : 0\nSkipped : 1/, ['REQ-A3']],
+  ['REC-SUBMIT-A', { model: 'prompt', at: 3, other: 'submit', run: WQ27, answers: BOB_A, rows: ROWS27 },
+   'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob', /Approved : 1\nReturned : 0\nSkipped : 1/, ['REQ-AMY', 'REQ-CAL']]
+].forEach(([shape, o, want21, counts, still]) => {
+  const w = race27(o);
+  const mine = w.r21.filter(r => !/the other decider/.test(r));
+  if (o.other === 'record') ok(/^Recorded /.test(w.otherOut), shape + ': setup, the other decider\'s record goes through while session A waits for the lock');
+  else ok(dataRows(Q27).some(r => r[1] === 'Syn Aaron' && r[c27('RECORD STATUS')] === 'OPEN'), shape + ': setup, the submission adds an OPEN request for Syn Aaron, who sorts first');
+  ok(mine.length === 1 && mine[0] === want21,
+     shape + ': 21 holds session A\'s decision on the request A answered, and on no other (before TR27: ' + (shape.indexOf('SUBMIT') >= 0 ? 'another request' : 'the next request') + ')');
+  ok(counts.test(w.sum) && !/Not recorded/.test(w.sum) && w.sum.indexOf(want21.split('|')[1] + ' / Synthetic ' + want21.split('|')[2] + ' / ') >= 0,
+     shape + ': the summary counts it and names that trainee and skill');
+  ok(untouched27(w, still), shape + ': every other OPEN request is still OPEN with no decision written');
+});
+// Control: no other writer, the same answers.
+{
+  const w = race27({ model: 'none', run: WQ27, answers: BOB_A, rows: ROWS27 });
+  ok(w.r21.length === 1 && w.r21[0] === 'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob' &&
+     /Approved : 1\nReturned : 0\nSkipped : 1/.test(w.sum) && untouched27(w, ['REQ-AMY', 'REQ-CAL']),
+     'control, no other writer: Bob is recorded, as before');
+}
+// Between the draft write and the single writer's lock (A's second tryLock), the queue re-sorts, or the row changes.
+{
+  const w = race27({ model: 'none', run: WQ27, answers: BOB_A, rows: ROWS27, atLock: 2, atLockDo: () => {
+    const q = S.SHEETS[Q27];
+    q.g.push(q.g[4].slice()); const r = q.g[q.g.length - 1];
+    r[1] = 'Syn Aaron'; r[c27('REQUEST ID')] = 'REQ-AARON'; r[c27('DECISION')] = ''; r[c27('RECORD STATUS')] = 'OPEN';
+    S.SHEETS[TAB.SKILLS].g.push(AARON27.slice());   // READY on the matrix too, so the later refresh keeps it
+    sortQueueByTraineeV20_(q);   // any re-sort: Bob's drafted row moves down one
+  } });
+  ok(w.r21.length === 1 && w.r21[0] === 'REQ-BOB|Syn Bob|SYN-A|Approve sign-off|Synthetic: approval rationale written for Bob' &&
+     /Approved : 1/.test(w.sum) && untouched27(w, ['REQ-AARON', 'REQ-AMY', 'REQ-CAL']) &&
+     dataRows(TAB.SKILL_SIGNOFF)[0][s27('SOURCE QUEUE ROW')] === 7,
+     'a re-sort between the draft write and the single writer: the single writer finds REQ-BOB again by REQUEST ID and records it, from its new row 7 (it was row 6)');
+}
+{
+  const w = race27({ model: 'none', run: WQ27, answers: BOB_A, rows: ROWS27, atLock: 2, atLockDo: () => {
+    find27('REQ-BOB').r[1] = 'Syn Bobby';   // the row now names another trainee
+  } });
+  ok(w.r21.length === 0 && /Approved : 0/.test(w.sum) && /Not recorded : 1/.test(w.sum) &&
+     w.sum.indexOf('Request REQ-BOB (Syn Bob / Synthetic SYN-A) NOT recorded: this request moved or changed while you were answering.') >= 0 &&
+     S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && /^REQ-BOB \| Request REQ-BOB/.test(l.detail)),
+     'the row of REQ-BOB names another trainee when the single writer runs: nothing on 21, counted Not recorded, logged SKILL DECISION BLOCKED');
+}
+{
+  const w = race27({ model: 'none', run: WQ27, answers: BOB_A, rows: ROWS27, atLock: 2, atLockDo: () => {
+    find27('REQ-BOB').r[c27('DECISION')] = 'Return for more evidence';   // typed over the draft by hand
+  } });
+  ok(w.r21.length === 0 && /Not recorded : 1/.test(w.sum) &&
+     w.sum.indexOf('NOT recorded: its DECISION on ' + Q27 + ' is no longer the one you chose.') >= 0,
+     'the DECISION on REQ-BOB was typed over before the single writer runs: nothing on 21, counted Not recorded');
+}
+// The draft write itself: a REQUEST ID on two rows, or a request no longer on the queue, writes nothing.
+{
+  world27(ROWS27);
+  find27('REQ-CAL').r[c27('REQUEST ID')] = 'REQ-BOB';
+  const want = { requestId: 'REQ-BOB', trainee: 'Syn Bob', skillId: 'SYN-A', skill: 'Synthetic SYN-A' };
+  const a = writeQueueDecisionIfOpenV20_8_(want, 'Approve sign-off', 'Syn Decider', new Date(), 'Synthetic: r');
+  const b = writeQueueDecisionIfOpenV20_8_(Object.assign({}, want, { requestId: 'REQ-GONE' }), 'Approve sign-off', 'Syn Decider', new Date(), 'Synthetic: r');
+  ok(a === QUEUE_REQUEST_MOVED_V20_8 && b === QUEUE_REQUEST_MOVED_V20_8 &&
+     dataRows(Q27).every(r => !String(r[c27('DECISION')] || '').trim()) &&
+     QUEUE_REQUEST_MOVED_V20_8 === 'this request moved or changed while you were answering. Nothing was written for this row.',
+     'writeQueueDecisionIfOpenV20_8_: a REQUEST ID on two rows, or one no longer on the queue, writes nothing and gives the moved-or-changed reason');
+}
+
+// ================================================================= //
+section('TR32 a guided queue session lists what was not recorded first, and counts a failed item');
+// ================================================================= //
+// Round 5 (RV3BTR4-DEC-3). The closing alert cut the result lines at 900 characters (800 on tab 23) in the order they
+// happened, so in a long session the reason that "Not recorded : N (the reason is below)" pointed to, or a TR24
+// "SKIPPED: decided by someone else" line, was cut away. An item whose single writer could not get the lock counted in
+// no total and left its draft on tab 20 without saying so. Synthetic people only.
+const many32 = (view) => { const rows = []; for (let i = 0; i < 12; i++) rows.push(view ? ['Syn Amy', 'SYN-' + String.fromCharCode(65 + i), 'REQ-' + i] : ['Syn Trainee ' + String.fromCharCode(65 + i) + 'x', 'SYN-A', 'REQ-' + i]); return rows; };
+const ans32 = () => { const a = []; for (let i = 0; i < 12; i++) a.push('R', 'Synthetic reason ' + i); return a; };
+[['workMyQueueV20_1', WQ27, null, false], ['approveTraineeOnViewV20_1', VA27, view27, true]].forEach(([name, run, prep, view]) => {
+  // The 12th item is refused by the single writer.
+  world27(many32(view)); prep && prep();
+  const real32 = recordDecisionForRowV20_1_;
+  recordDecisionForRowV20_1_ = (row, want) => (want && want.requestId === 'REQ-11'
+    ? 'Row ' + row + ' NOT recorded: synthetic refusal of the twelfth item.' : real32(row, want));
+  let u;
+  try { u = fakeUi(ans32()); run(); } finally { SpreadsheetApp.getUi = realGetUi; recordDecisionForRowV20_1_ = real32; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  const iRef = sum.indexOf('NOT recorded: synthetic refusal of the twelfth item.'), iRec = sum.indexOf('Recorded SD-');
+  ok(/Returned : 11\nSkipped : 0\nNot recorded : 1 \(the reason is below\)/.test(sum) && iRef > 0 && iRec > iRef,
+     name + ', 12 items, the 12th refused: the refusal is in the alert, above the Recorded lines (before TR32 it was cut away)');
+  const shown = (sum.match(/^Recorded SD-/gm) || []).length, more = sum.match(/\((\d+) more "Recorded" line\(s\) not shown here; each is on 18 SYSTEM LOG as SKILL DECISION RECORDED\.\)$/);
+  ok(more && shown + Number(more[1]) === 11 &&
+     sum.split('\n').filter(l => /^Recorded SD-/.test(l)).every(l => /^Recorded SD-\S+ : .+ \/ .+ \/ Return for more evidence\.$/.test(l)),
+     name + ': the Recorded lines are whole, and the ones left out are counted (' + shown + ' shown, ' + (more ? more[1] : '?') + ' more)');
+});
+// Another decider records the 12th request while this session answers it: the TR24 skip line stays visible.
+{
+  world27(many32(false));
+  const u32 = { alerts: [] }; let n = 0; const qa = ans32();
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { u32.alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: function () {
+      n++;
+      if (n === 24) { const x = find27('REQ-11'); otherDecides27('REQ-11'); recordDecisionForRowV20_1_(x.n); }
+      const a = qa.length ? qa.shift() : null;
+      return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => (a === null ? '' : a) };
+    }
+  });
+  try { workMyQueueV20_1(); } finally { SpreadsheetApp.getUi = realGetUi; }
+  const sum = u32.alerts[u32.alerts.length - 1] || '';
+  ok(/Returned : 11\nSkipped : 1/.test(sum) && sum.indexOf('SKIPPED: decided by someone else while you were answering. Nothing was written for this row.') >= 0,
+     'workMyQueueV20_1, 12 items, the 12th decided by someone else meanwhile: Skipped : 1, and its reason is in the alert');
+}
+// The draft write gets the lock, the single writer does not: Failed : 1, and the draft on tab 20 is named.
+[['workMyQueueV20_1', WQ27, null, ROWS27, ['R', 'Synthetic: reason written for Amy'], 'REQ-AMY', 'GUIDED QUEUE SESSION', /^0 approved, 0 returned, 0 skipped, 1 failed via workMyQueueV20_1$/],
+ ['approveTraineeOnViewV20_1', VA27, view27, ROWS27V, ['R', 'Synthetic: reason written for SYN-A'], 'REQ-A1', 'TRAINEE VIEW APPROVAL SESSION', /^Syn Amy : 0 approved, 0 returned, 0 skipped, 1 failed$/]
+].forEach(([name, run, prep, rows, answers, req, kind, logRe]) => {
+  world27(rows); prep && prep();
+  const realLock = LockService.getScriptLock; let calls = 0;
+  LockService.getScriptLock = function () { const l = realLock(); return { tryLock: ms => (++calls === 1), waitLock: l.waitLock, releaseLock: l.releaseLock }; };
+  let u;
+  try { u = fakeUi(answers); run(); } finally { SpreadsheetApp.getUi = realGetUi; LockService.getScriptLock = realLock; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(/Approved : 0\nReturned : 0\nSkipped : 0\nFailed : 1 \(the reason is below\)/.test(sum) &&
+     sum.indexOf('FAILED: Error: Could not obtain the script lock for "recordDecision" within 30000 ms. Its draft decision was left on ' + Q27 +
+       ': finish it there with the RECORD checkbox, or clear it.') >= 0 &&
+     find27(req).r[c27('DECISION')] === 'Return for more evidence' && find27(req).r[c27('RECORD STATUS')] === 'OPEN' &&
+     S.SYSLOG.some(l => l.kind === kind && logRe.test(l.detail)),
+     name + ', the single writer cannot get the lock: Failed : 1, the line says the draft was left on tab 20 (it is there), and the session row counts it');
+});
+// The draft write itself cannot get the lock: Failed : 1, nothing written.
+{
+  world27(ROWS27); S.LOCK_FREE = false;
+  let u;
+  try { u = fakeUi(['R', 'Synthetic: reason written for Amy']); workMyQueueV20_1(); } finally { SpreadsheetApp.getUi = realGetUi; S.LOCK_FREE = true; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(/Failed : 1 \(the reason is below\)/.test(sum) && /FAILED: Error: Could not obtain the script lock for "queueDecisionDraft" within 30000 ms\. Its draft decision was not written\./.test(sum) &&
+     !String(find27('REQ-AMY').r[c27('DECISION')] || '').trim(),
+     'workMyQueueV20_1, the draft write cannot get the lock: Failed : 1, "Its draft decision was not written", and the row is untouched');
 }
 
 F.done();

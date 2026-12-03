@@ -560,6 +560,115 @@ ok(curStarts().length === 2 && homeBlocker() && /since liveness started/.test(bl
    '(31 h ago: dailyChecks is overdue; from the later one, 29 h ago, it would not be)');
 SCEMS_BUILD = THIS_BUILD21;
 
+section('TR28 a start row of another build interrupts only when that build also ran a job by its own trigger');
+// ---------------------------------------------------------------- //
+// Round 5 (RV3BTR4-LIVE-1). Triggers and spreadsheet opens run the latest saved Code.gs (this build), but a web-app
+// deployment pinned to another v20.8 build can still be called through google.script.run (its onOpen, or a
+// scheduled job's name, which arms before it is refused) and then writes that build's start row. Before TR28 each
+// such row was an interruption, this build started a new window at its next execution, and a dead trigger was never
+// reported. Only a genuine trigger writes "SCHEDULED JOB COMPLETED <job> | by its trigger | <build>", and triggers
+// run the latest saved code, so only such a row after it makes another build's start row an interruption.
+const OTHER28 = '1234abcd';
+/** A web visitor calls `fn` on the deployment pinned to the other build. */
+const pinned28 = fn => { SCEMS_BUILD = OTHER28; asVisitor(); try { fn(); } catch (e) {} SCEMS_BUILD = THIS_BUILD21; asClock(); };
+const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0] === 'build ' + OTHER28);
+[['onOpen every 12 h', h => h % 12 === 3, () => onOpen({})],
+ ['a forged dailyChecks call every 24 h', h => h % 24 === 5, () => dailyChecks({ triggerUid: 'forged' })]
+].forEach(([what, when, call]) => {
+  world();
+  onOpen({}); CLOCK.forEach(j => genuine(j));        // this build pasted; every job completes once; dailyChecks then dies
+  let at29 = null, at31 = null;
+  for (let h = 1; h <= 31; h++) {
+    advance(HOUR);
+    if (when(h)) pinned28(call);
+    if (h % 24 === 19) onOpen({});                   // staff open the spreadsheet (this build)
+    if (h === 29) at29 = health();
+    if (h === 31) { at31 = health(); homeStatusLineV20_8_(); }
+  }
+  ok(otherStarts28().length >= 1 && curStarts().length === 1,
+     'pinned other build, ' + what + ': it writes its start row(s) (' + otherStarts28().length + '), and this build writes no new one (its window is not restarted)');
+  ok(!healthBlocker(at29, 'dailyChecks') && healthBlocker(at31, 'dailyChecks') && homeBlocker(),
+     'pinned other build, ' + what + ': dailyChecks dead is reported at its window end (not at 29 h, at 31 h; health check and HOME)');
+});
+// The rows themselves: what the other build wrote after its start row decides.
+[['only a run by hand of the other build', 'dailyChecks | run by hand, not by its trigger (not counted for liveness) | build ' + OTHER28, false],
+ ['a completion of the other build by its own trigger', 'dailyChecks | by its trigger | build ' + OTHER28, true]
+].forEach(([what, row, interrupts]) => {
+  world();
+  startAt(40 * HOUR);
+  logAt(20 * HOUR, 'INFO', 'SCHEDULED JOB LIVENESS STARTED', 'build ' + OTHER28 + ' | first run of this Code.gs seen (the spreadsheet was opened)');
+  logAt(19 * HOUR, 'INFO', 'SCHEDULED JOB COMPLETED', row);
+  onOpen({});
+  const t = health();
+  ok(interrupts
+     ? curStarts().length === 2 && /\| first run of this Code\.gs since another build started/.test(newestStart21()) && blockerLines(t).length === 0
+     : curStarts().length === 1 && healthBlocker(t, 'dailyChecks'),
+     'another build\'s start row followed by ' + what + ': ' + (interrupts
+       ? 'an interruption; this build starts a new window, no BLOCKER'
+       : 'no interruption; no new start row, and dailyChecks (no completion in this build\'s 40 h window) is reported'));
+});
+SCEMS_BUILD = THIS_BUILD21;
+
+section('TR29 after an interruption, only a start row of this build starts its window');
+// ---------------------------------------------------------------- //
+// Round 5 (RV3BTR4-LIVE-2). A run of this build still going when a later build is pasted finishes with this build's
+// code, so its "by its trigger | <this build>" row lands below the later build's start row. When the later build is
+// rolled back to this one, that stale row used to count as this build's window: no new start row was written, and
+// every job was measured from it (a false BLOCKER, with the advice to roll back).
+/** This build live 30 days; a later build pasted (its first execution writes its start row) while this build's
+ *  `job` run is still going; that run then finishes; the later build runs its jobs by their triggers for 7 days;
+ *  then it is rolled back to this build. */
+function straddle29(job) {
+  world(); day21 = 0;
+  onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = OTHER28; advance(HOUR); onOpen({});
+  advance(2 * 60000);
+  logAt(0, 'INFO', 'SCHEDULED JOB COMPLETED', job + ' | by its trigger | ' + stamp);   // this build's run finishes
+  CLOCK.forEach(j => genuine(j)); days21(7);
+  SCEMS_BUILD = THIS_BUILD21; advance(HOUR);
+}
+['supervisorDigest', 'dailyChecks'].forEach(job => {
+  straddle29(job);
+  const t = health();                                   // the first execution after the rollback
+  ok(blockerLines(t).length === 0 && curStarts().length === 2 &&
+     /\| first run of this Code\.gs since another build started .*\(the health check\)\. Rows of this build from before that do not count\./.test(newestStart21()),
+     'this build\'s ' + job + ' row below the later build\'s start row: at the rollback, no BLOCKER, and the first execution writes a new start row');
+  homeStatusLineV20_8_();
+  const seen = Object.keys(watch21(40));
+  ok(!/^BLOCKER/.test(h3()) && seen.length === 0, 'then 40 days of runs by their triggers: no BLOCKER at any check' + (seen.length ? ' (' + seen.join(', ') + ')' : ''));
+});
+straddle29('supervisorDigest');
+health();
+advance(29 * HOUR);
+ok(!healthBlocker(health(), 'dailyChecks'), 'after the straddle, dailyChecks dead: 29 h after the rollback, no BLOCKER yet');
+advance(2 * HOUR); homeStatusLineV20_8_();
+ok(healthBlocker(health(), 'dailyChecks') && homeBlocker(), 'after the straddle, dailyChecks dead: 31 h after the rollback, the BLOCKER (health check and HOME)');
+SCEMS_BUILD = THIS_BUILD21;
+
+section('TR30 restartLivenessAfterRollbackV20_8 rewrites the HOME status line, and only that line');
+// ---------------------------------------------------------------- //
+// Round 5 (RV3BTR4-LIVE-4). An onOpen of the re-pasted code (a sheet reload) can put the false BLOCKER on HOME before
+// the operator runs the restart; the restart used to leave it there until the next HOME refresh.
+sameBuildRepaste21();
+onOpen({});
+const before30 = h3();
+S.SHEETS.HOME.g[2][6] = 'sentinel G3'; S.SHEETS.HOME.g[2][10] = 'sentinel K3';
+(S.SHEETS.HOME.g[5] = S.SHEETS.HOME.g[5] || [])[1] = 'sentinel B6';
+setH3(before30.replace(/LAST FORM RECEIVED : .*$/, 'LAST FORM RECEIVED : 11/30 09:15 AM'));
+const home30 = JSON.stringify(S.SHEETS.HOME.g.map((r, i) => (r || []).map((v, k) => (i === 2 && k === 7 ? '(H3)' : v))));
+const log30 = LOG().length;
+asOwner();
+const msg30 = String(restartLivenessAfterRollbackV20_8());
+asClock();
+ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks/.test(before30), 'setup: an onOpen of the re-pasted code put the BLOCKER on HOME');
+ok(!/^BLOCKER/.test(h3()) && /LAST FORM RECEIVED : 11\/30 09:15 AM$/.test(h3()) && /^DELIVERY : /.test(h3()),
+   'after the restart the HOME status line has no BLOCKER and keeps its LAST FORM RECEIVED text: ' + h3().slice(0, 60));
+ok(JSON.stringify(S.SHEETS.HOME.g.map((r, i) => (r || []).map((v, k) => (i === 2 && k === 7 ? '(H3)' : v)))) === home30 &&
+   LOG().length === log30 + 1,
+   'nothing else on HOME changed, and 18 SYSTEM LOG has only the one start row more');
+ok(/The HOME status line was rewritten from it \(that line only\)\. No trigger was changed\.$/.test(msg30),
+   'its message says the HOME status line was rewritten, and still ends "No trigger was changed."');
+
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');
 // ---------------------------------------------------------------- //

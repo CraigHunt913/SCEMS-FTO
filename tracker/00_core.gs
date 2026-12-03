@@ -179,11 +179,14 @@ function versionReportV20_1() {
  * ---------------------------------------------------------------- */
 
 /** Appends one row to 18 SYSTEM LOG. Never throws into a caller: logging
- *  must not be able to break the operation being logged. */
+ *  must not be able to break the operation being logged.
+ *  v20.8 (round 5 TR33): returns true when the row was written to 18 SYSTEM
+ *  LOG, false when it went to Logger instead (no 18 SYSTEM LOG, or the write
+ *  failed). Callers that ignore the result are unchanged. */
 function systemLog_(severity, event, detail) {
   try {
     var sh = getSheetOrNullV20_1_(TAB.LOG);
-    if (!sh) { Logger.log('[' + severity + '] ' + event + ' : ' + detail); return; }
+    if (!sh) { Logger.log('[' + severity + '] ' + event + ' : ' + detail); return false; }
     var row = Math.max(sh.getLastRow() + 1, 5);
     if (sh.getMaxRows() < row) sh.insertRowsAfter(sh.getMaxRows(), 20);
     sh.getRange(row, 1, 1, 5).setValues([[
@@ -191,8 +194,10 @@ function systemLog_(severity, event, detail) {
       sanitizeCellV20_1_(String(detail || '').slice(0, 900)),
       Session.getActiveUser().getEmail() || '(unknown)'
     ]]);
+    return true;
   } catch (e) {
     Logger.log('systemLog_ failed: ' + e + ' | ' + severity + ' ' + event + ' ' + detail);
+    return false;
   }
 }
 
