@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build f254d768
+ * Build 64a576f4
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -193,11 +193,14 @@ function versionReportV20_1() {
  * ---------------------------------------------------------------- */
 
 /** Appends one row to 18 SYSTEM LOG. Never throws into a caller: logging
- *  must not be able to break the operation being logged. */
+ *  must not be able to break the operation being logged.
+ *  v20.8 (round 5 TR33): returns true when the row was written to 18 SYSTEM
+ *  LOG, false when it went to Logger instead (no 18 SYSTEM LOG, or the write
+ *  failed). Callers that ignore the result are unchanged. */
 function systemLog_(severity, event, detail) {
   try {
     var sh = getSheetOrNullV20_1_(TAB.LOG);
-    if (!sh) { Logger.log('[' + severity + '] ' + event + ' : ' + detail); return; }
+    if (!sh) { Logger.log('[' + severity + '] ' + event + ' : ' + detail); return false; }
     var row = Math.max(sh.getLastRow() + 1, 5);
     if (sh.getMaxRows() < row) sh.insertRowsAfter(sh.getMaxRows(), 20);
     sh.getRange(row, 1, 1, 5).setValues([[
@@ -205,8 +208,10 @@ function systemLog_(severity, event, detail) {
       sanitizeCellV20_1_(String(detail || '').slice(0, 900)),
       Session.getActiveUser().getEmail() || '(unknown)'
     ]]);
+    return true;
   } catch (e) {
     Logger.log('systemLog_ failed: ' + e + ' | ' + severity + ' ' + event + ' ' + detail);
+    return false;
   }
 }
 
@@ -13463,13 +13468,17 @@ function portalPageProblemV20_8_(built) {
 /** v20.8 (review8 F5). Writes the problem, error text included, to
  *  18 SYSTEM LOG. Any web visitor reaches doGet, so this writes at most one
  *  row per kind every 10 minutes (script cache), not one per page load. With
- *  no cache available it logs every time. Never throws. */
+ *  no cache available it logs every time. Never throws.
+ *  v20.8 (round 5 TR33): the 10 minutes start only when the row really is on
+ *  18 SYSTEM LOG. When systemLog_ could not write it (no 18 SYSTEM LOG, the
+ *  book unreadable, a failed write) and fell back to Logger, the cache key is
+ *  not set, so the next page load tries again. */
 function logPortalPageProblemV20_8_(problem) {
   var cache = null, key = 'SCEMS_PAGE_PROBLEM_LOGGED_' + problem.kind, seen = false;
   try { cache = CacheService.getScriptCache(); seen = !!(cache && cache.get(key)); } catch (e) { cache = null; seen = false; }
   if (seen) return;
-  systemLog_('ERROR', problem.event, problem.detail);
-  try { if (cache) cache.put(key, '1', 600); } catch (e2) {}
+  var written = systemLog_('ERROR', problem.event, problem.detail) === true;
+  try { if (cache && written) cache.put(key, '1', 600); } catch (e2) {}
 }
 
 /** v20.8 (review8 F5). The short plain page doGet serves instead of a blank
@@ -19892,4 +19901,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'f254d768';
+var SCEMS_BUILD = '64a576f4';

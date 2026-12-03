@@ -325,13 +325,17 @@ function portalPageProblemV20_8_(built) {
 /** v20.8 (review8 F5). Writes the problem, error text included, to
  *  18 SYSTEM LOG. Any web visitor reaches doGet, so this writes at most one
  *  row per kind every 10 minutes (script cache), not one per page load. With
- *  no cache available it logs every time. Never throws. */
+ *  no cache available it logs every time. Never throws.
+ *  v20.8 (round 5 TR33): the 10 minutes start only when the row really is on
+ *  18 SYSTEM LOG. When systemLog_ could not write it (no 18 SYSTEM LOG, the
+ *  book unreadable, a failed write) and fell back to Logger, the cache key is
+ *  not set, so the next page load tries again. */
 function logPortalPageProblemV20_8_(problem) {
   var cache = null, key = 'SCEMS_PAGE_PROBLEM_LOGGED_' + problem.kind, seen = false;
   try { cache = CacheService.getScriptCache(); seen = !!(cache && cache.get(key)); } catch (e) { cache = null; seen = false; }
   if (seen) return;
-  systemLog_('ERROR', problem.event, problem.detail);
-  try { if (cache) cache.put(key, '1', 600); } catch (e2) {}
+  var written = systemLog_('ERROR', problem.event, problem.detail) === true;
+  try { if (cache && written) cache.put(key, '1', 600); } catch (e2) {}
 }
 
 /** v20.8 (review8 F5). The short plain page doGet serves instead of a blank

@@ -125,4 +125,32 @@ global.CacheService = realCache;
 ok(afterThree === 1 && kinds === 'PORTAL PAGE FILE MISSING | PORTAL PAGE FILE COULD NOT BE LOADED',
    'three loads with the file missing write one row; two more with another error write one more (got ' + kinds + ')');
 
+// Phase 3b verifier v1 (P3B-7), round 5 TR33: the 10 minutes start only when the row really is on 18 SYSTEM LOG.
+// When systemLog_ could not write it and fell back to Logger, the next page load must try again.
+{
+  const C33 = {};
+  global.CacheService = { getScriptCache: () => ({ get: k => (k in C33 ? C33[k] : null), put: (k, v) => { C33[k] = String(v); } }) };
+  const keyed = () => Object.keys(C33).some(k => /^SCEMS_PAGE_PROBLEM_LOGGED_/.test(k));
+  world(null);                                   // no 18 SYSTEM LOG tab: the row goes to Logger
+  doGet();
+  const keyedNoTab = keyed();
+  prodTab(TAB.LOG, []);                          // the tab is there again, inside the 10 minutes
+  doGet();
+  const rowsAfter = logRows().map(r => r[2]).join(' | ');
+  doGet();
+  ok(!keyedNoTab && rowsAfter === 'PORTAL PAGE FILE MISSING' && logRows().length === 1 && keyed(),
+     'no 18 SYSTEM LOG tab: nothing is cached, so the next load writes the row; after that the 10 minutes hold (got ' + rowsAfter + ')');
+  Object.keys(C33).forEach(k => delete C33[k]);
+  world(null); prodTab(TAB.LOG, []);
+  const sh33 = S.SHEETS[TAB.LOG], realRange33 = sh33.getRange;
+  sh33.getRange = function () { const r = realRange33.apply(this, arguments); r.setValues = () => { throw new Error('synthetic write failure'); }; return r; };
+  doGet();
+  const keyedFailed = keyed(), rowsFailed = logRows().length;
+  delete sh33.getRange; if (sh33.getRange !== realRange33) sh33.getRange = realRange33;
+  doGet();
+  ok(!keyedFailed && rowsFailed === 0 && logRows().length === 1 && logRows()[0][2] === 'PORTAL PAGE FILE MISSING',
+     'the write to 18 SYSTEM LOG fails: nothing is cached, so the next load writes the row');
+  global.CacheService = realCache;
+}
+
 F.done();
