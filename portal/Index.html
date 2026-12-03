@@ -402,6 +402,22 @@ function countOpening_(){
    page to the desk, so a form opened and typed into meanwhile is never
    repainted or taken over (review4 UI 3). */
 function beginWrite_(){ S.busy = true; S.act++; S.write = here_(); return S.write; }
+/* Interface E (shared rule W): one writeId per intended submission. The same
+   thing sent again - a retry after a failure, the same words pressed again -
+   carries the same id, so the server answers "already saved" instead of
+   writing it twice; different words are a different submission and get a new
+   id. Spent once the server has answered that it is on file. */
+function writeIdFor_(kind, content){
+  S.writeIds = S.writeIds || {};
+  var sig = JSON.stringify(content);
+  var cur = S.writeIds[kind];
+  if (cur && cur.sig === sig) return cur.id;
+  var id = 'w' + new Date().getTime().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  S.writeIds[kind] = { sig: sig, id: id };
+  return id;
+}
+function writeIdSpent_(kind){ if (S.writeIds) delete S.writeIds[kind]; }
+var ALREADY_SAVED_ = 'Already saved. It was on file already, so nothing was written again.';
 /* Whether the person has gone somewhere since w (a write, or a refresh) was
    sent: another screen, or a screen opened since - for something else, or
    for the same thing again (S.nav, review5 UI 3). */
@@ -938,9 +954,16 @@ function sendReflection(){
   if (reflectionEmpty_(words)) { syncReflectBtn(); return; }
   var w = beginWrite_();
   var b = el('send'); b.disabled = true; b.textContent = 'Sending…';
+  var wid = writeIdFor_('reflection', words);
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
+      writeIdSpent_('reflection');
+      // Sent before and on file already (rule W): said, and nothing new to show.
+      if (r && r.duplicate){
+        alert((r.message) || ALREADY_SAVED_);
+        return reload({ from: w });
+      }
       // Gone on to a screen that may hold something typed: say it, and read the desk underneath.
       if (movedOn_(w) && S.screen !== 'main'){
         alert('Your reflection was filed'+(r && r.ref ? ' as '+r.ref : '')+'.');
@@ -950,7 +973,7 @@ function sendReflection(){
     })
     .withFailureHandler(function(e){ endWrite_(); b.textContent='Submit reflection'; syncReflectBtn();
       alert((e && e.message) || e); })
-    .submitReflectionV1(words);
+    .submitReflectionV1(words, wid);
 }
 function paintReceipt(){
   var r = S.ctx || {};
@@ -1177,13 +1200,17 @@ function submitCoaching(name){
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
   var sheet = S.ctx;
+  var wkind = 'coaching|' + name;
+  var wid = writeIdFor_(wkind, note);
   google.script.run
     .withSuccessHandler(function(r){
       endWrite_();
-      // Filed: the draft is spent. Left on the sheet it would come back,
-      // pre-filled with File coaching on, if the refresh below failed.
+      writeIdSpent_(wkind);
+      // Filed (or on file already, rule W): the draft is spent. Left on the
+      // sheet it would come back, pre-filled with File coaching on, if the
+      // refresh below failed.
       clearCoachDraft_(name, sheet, note, !movedOn_(w));
-      alert((r && r.message) || 'Coaching filed.');
+      alert((r && r.message) || (r && r.duplicate ? ALREADY_SAVED_ : 'Coaching filed.'));
       reload({ from: w });
     })
     .withFailureHandler(function(e){
@@ -1192,7 +1219,7 @@ function submitCoaching(name){
       syncCoachBtn();
       alert(e.message||e);
     })
-    .createCoachingV1(name, note);
+    .createCoachingV1(name, note, wid);
 }
 /* A coaching note being typed lives on the trainee's entry in the desk
    (coachDraft, see syncCoachBtn). A read of the desk brings new entries, so
@@ -2112,16 +2139,25 @@ function sendAck(){
   var why = el('ackwhy').value.trim();
   if (why.length < 8) { alert('Say what you are doing about it.'); return; }
   var w = beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
-  google.script.run.withSuccessHandler(function(){ endWrite_(); reload({ saved: true, from: w }); })
+  var wkind = 'ack|' + S.ctx.name + '|' + S.ctx.finding;
+  var wid = writeIdFor_(wkind, [why, S.ackDays || 7]);
+  google.script.run.withSuccessHandler(function(r){
+      endWrite_();
+      writeIdSpent_(wkind);
+      // On file already (rule W): said, then the desk as it is.
+      if (r && r.duplicate){ alert(r.message || ALREADY_SAVED_); return reload({ from: w }); }
+      reload({ saved: true, from: w });
+    })
     .withFailureHandler(function(e){ endWrite_(); b.disabled=false; b.textContent='Record it';
       alert(e.message||e); })
-    .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7);
+    .acknowledgeFindingV1(S.ctx.name, S.ctx.finding, why, S.ackDays || 7, wid);
 }
 
 function openSignoff(row,trainee,skill,evidence,requestId){
   var q = (BOOT.data.queue||[]).filter(function(x){ return Number(x.row)===Number(row); })[0] || {};
   S.ctx = {
     row:row, trainee:trainee, skill:skill, evidence:evidence, requestId:requestId||'',
+    requested: q.since || '',
     bars: q.bars || null, recommend: q.recommend || '', hoursLeft: q.hoursLeft, clockPct: q.clockPct
   };
   S.screen = 'signoff'; render();
@@ -2384,8 +2420,21 @@ var STALE_REFUSALS_ = [
   /^Request .+ already has a permanent sign-off on /,
   /^That is not the row you were looking at any more/,
   /^That skill is already SIGNED OFF on the matrix\./,
-  /is not the (?:phase|status) you were looking at\. Nothing was written\./
+  /is not the (?:phase|status) you were looking at\. Nothing was written\./,
+  // Interface D (shared rule V): the row is no longer the request this screen
+  // showed, or the call did not say which request it meant.
+  /This request has changed since you opened it\. Nothing was written\./,
+  /Reload the page and try again\. Nothing was written\./
 ];
+/* Interface D (shared rule V): which request a decision is about, as the desk
+   showed it. The server re-reads that row under its lock and writes nothing
+   unless it is still this trainee and skill (and REQUEST ID, where both have
+   one). */
+function signoffExpect_(){
+  var c = S.ctx || {};
+  return { trainee: c.trainee || '', skill: c.skill || '', requestId: c.requestId || '',
+           requested: c.requested || '' };
+}
 function staleRefusal_(msg){
   var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');
   for (var i = 0; i < STALE_REFUSALS_.length; i++) if (STALE_REFUSALS_[i].test(m)) return true;
@@ -2421,7 +2470,7 @@ function approve(){
       if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       b.textContent='Approve sign-off'; syncDecideBtns();
       alert(msg); })
-    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
+    .approveSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_());
 }
 function returnSkill(){
   if (writeBlocked_()) return;
@@ -2441,7 +2490,7 @@ function returnSkill(){
       if (staleRefusal_(msg)) return refreshAfterStale_(msg, w);
       b.textContent='Return for more evidence'; syncDecideBtns();
       alert(msg); })
-    .returnSignoffV1(S.ctx.row, why, S.ctx.requestId||'');
+    .returnSignoffV1(S.ctx.row, why, S.ctx.requestId||'', signoffExpect_());
 }
 
 /* ---------------- supervisor — shift strip ---------------- */

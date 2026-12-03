@@ -320,7 +320,7 @@ try { approveSignoffV1(HR + 1, 'ok'); } catch (e) { threw = /Type why/.test(e.me
 ok(threw, 'the Division cannot approve with a token reason');
 
 world(); as('chief@example.org');
-approveSignoffV1(HR + 1, 'Directly observed on two separate shifts and verified.');
+approveSignoffV1(HR + 1, 'Directly observed on two separate shifts and verified.', 'QR-1', { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' });
 let q = readTabV1_(PORTAL.TAB.QUEUE);
 ok(q.rows[0][q.col['DECISION']] === 'Approve sign-off', 'a proper approval records the decision');
 ok(q.rows[0][q.col['DECIDED BY']] === 'chief@example.org', 'against the real signed-in account');
@@ -331,20 +331,22 @@ ok(so.ok && so.rows.some(r => /Jamie Rivers/.test(String(r[so.col['TRAINEE']]||'
    /Approve sign-off|Intubation/.test(JSON.stringify(r))),
    'and appends a permanent row on the sign-off log');
 threw = false;
-try { approveSignoffV1(HR + 1, 'Watched it again and it was clean.'); }
+try { approveSignoffV1(HR + 1, 'Watched it again and it was clean.', 'QR-1', { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' }); }
 catch (e) { threw = /not OPEN|already/.test(e.message); }
 ok(threw, 'and a second approval on the same row is refused rather than doubled');
 threw = false;
 try {
   // fresh OPEN row 2
-  approveSignoffV1(HR + 2, 'A perfectly good reason.', 'SOME-OTHER-REQUEST');
+  // The screen showed another request at this row (rule V, Interface D).
+  approveSignoffV1(HR + 2, 'A perfectly good reason.', 'SOME-OTHER-REQUEST',
+    { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'SOME-OTHER-REQUEST' });
 }
-catch (e) { threw = /not the row you were looking at/.test(e.message); }
+catch (e) { threw = /This request has changed since you opened it\. Nothing was written\./.test(e.message); }
 ok(threw, 'and a stale screen whose row has moved is refused, not written');
 
 world(); as('chief@example.org');
 ok(typeof returnSignoffV1 === 'function', 'returnSignoffV1 exists in Field Training');
-returnSignoffV1(HR + 1, 'Needs two more independent reps on different dates.');
+returnSignoffV1(HR + 1, 'Needs two more independent reps on different dates.', 'QR-1', { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' });
 q = readTabV1_(PORTAL.TAB.QUEUE);
 ok(q.rows[0][q.col['DECISION']] === 'Return for more evidence', 'a return records the honest decision');
 ok(q.rows[0][q.col['RECORD STATUS']] === 'RETURNED', 'and closes the row as RETURNED');
@@ -398,7 +400,7 @@ ok(threwMsg(() => ackCoachingV1(HR + 1)) === '',
 ok(/practice spreadsheet/i.test(threwMsg(() => submitReflectionV1({ wentWell: 'Slowed the primary survey.' }))),
    'but filing a reflection through the portal is refused, because the form owns that tab');
 as('chief@example.org');
-ok(threwMsg(() => approveSignoffV1(HR + 1, 'Watched the last three in person.')) === '',
+ok(threwMsg(() => approveSignoffV1(HR + 1, 'Watched the last three in person.', 'QR-1', { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' })) === '',
    'and the Division can approve a sign-off with a typed reason');
 
 // everything the role model refuses is STILL refused
@@ -433,7 +435,7 @@ world(); PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_LIVE;
 PEOPLE_CACHE_V1 = null; TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
 auditBefore = auditRows();
 as('chief@example.org');
-approveSignoffV1(HR + 1, 'Watched the last three in person.');
+approveSignoffV1(HR + 1, 'Watched the last three in person.', 'QR-1', { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' });
 ok(auditRows() > auditBefore,
    'LIVE records who approved it, which is the whole reason a decision is safe to allow');
 
@@ -683,7 +685,7 @@ ok(!/Jamie Rivers|Alex Bramble|Priya Okafor/.test(page._t.boot),
 PROPS[PORTAL.PROPERTY_MODE] = PORTAL.MODE_STAGING;
 [['ackCoachingV1', () => ackCoachingV1(PORTAL.HEADER_ROW + 1)],
  ['submitReflectionV1', () => submitReflectionV1({ wentWell: 'x' })],
- ['approveSignoffV1', () => approveSignoffV1(PORTAL.HEADER_ROW + 1, 'because of reasons')],
+ ['approveSignoffV1', () => approveSignoffV1(PORTAL.HEADER_ROW + 1, 'because of reasons', 'QR-1', { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' })],
  ['recordV1', () => recordV1('Jamie Rivers')]
 ].forEach(c => {
   deployedAsOwner('chief@example.org');
@@ -829,6 +831,16 @@ ok(now.needs === target.needs,
    'and the finding is UNCHANGED - seeing something is not fixing it');
 ok(/Riding together Thursday/.test(now.ack.note), 'the screen can show what was said');
 ok(now.ack.daysLeft === 7, 'and how long the hold has left');
+
+// Rule W (Interface E): the same account acknowledging the same finding again
+// within 15 minutes is the same acknowledgement (a retry, a second tab). It is
+// answered "already saved" and nothing is written.
+const again = acknowledgeFindingV1(target.name, target.needs, 'Second look, still on it.', 1);
+ok(again.duplicate === true && readTabV1_(PORTAL.TAB.ACKS).rows.length === 1,
+   'the same finding acknowledged again within 15 minutes is answered already saved, and not written');
+// Twenty minutes on, it is a new acknowledgement.
+SHEETS[PORTAL.TAB.ACKS].g[HR][0] = new Date(Date.now() - 20 * 60 * 1000);
+TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
 
 // it expires, and it is keyed to the words
 acknowledgeFindingV1(target.name, target.needs, 'Second look, still on it.', 1);

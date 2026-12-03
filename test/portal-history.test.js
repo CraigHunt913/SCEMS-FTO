@@ -507,8 +507,10 @@ const mRow = SHEETS[PORTAL.TAB.SKILLS].g[HR];
 ok(String(mRow[3]) === 'IN PROGRESS', 'readiness is untouched: ' + mRow[3]);
 ok(Number(mRow[5]) >= 3, 'successful reps recounted: ' + mRow[5]);
 ok(synced.queueAdded === 0, 'no OPEN queue row is made for a skill the tracker has not called READY');
-// The gate still opens on evidence alone - against 15 SKILL CATALOG minimums
-// (B-12), not invented ones - and stays shut when no minimum can be read.
+// Shared rule G (Phase 3 D3, R8): the gate opens only on READY FOR VALIDATION
+// or a typed override, never on evidence counts - with or without catalog
+// minimums to compare them against. The last assertion below used to require
+// the opposite (counts meeting the catalog minimums opened it).
 ok(!!portalEvidenceGateV1_('Approve sign-off', 'Jamie Rivers', 'Intubation', 'SK-2',
   'Evidence thresholds met after sync.'),
   'with no catalog minimum to compare against, the approve gate does not open on bars');
@@ -517,9 +519,12 @@ tab('15 SKILL CATALOG',
    'ALLOWED CONTEXT','MIN SUCCESSFUL REPS','MIN INDEPENDENT REPS','MIN DISTINCT DATES','MIN DISTINCT FTOS'],
   [['SK-2','Airway','Intubation','No','No','Yes','Yes','Patient care',3,2,2,2]]);
 TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {};
+ok(/READY FOR VALIDATION/.test(portalEvidenceGateV1_('Approve sign-off', 'Jamie Rivers', 'Intubation', 'SK-2',
+  'Evidence thresholds met after sync.')),
+  'evidence meeting the catalog minimums does not open the gate before the tracker marks READY (rule G)');
 ok(!portalEvidenceGateV1_('Approve sign-off', 'Jamie Rivers', 'Intubation', 'SK-2',
-  'Evidence thresholds met after sync.'),
-  'approve gate allows when the evidence meets the catalog minimums even before the tracker marks READY');
+  'Evidence thresholds met after sync. ' + PORTAL_OVERRIDE_MARKER),
+  'the typed override still opens it');
 
 world();
 as('chief@example.org');
@@ -583,7 +588,8 @@ world();
 SHEETS[PORTAL.TAB.SKILLS].g.push(['Jamie Rivers','Intubation','READY FOR VALIDATION','',4,2]);
 as('chief@example.org');
 recordForV1_('Jamie Rivers');
-approveSignoffV1(HR + 1, 'Watched the last attempt myself and it was clean.');
+approveSignoffV1(HR + 1, 'Watched the last attempt myself and it was clean.', 'QR-1',
+  { trainee: 'Jamie Rivers', skill: 'Intubation', requestId: 'QR-1' });
 const qNow = readTabV1_(PORTAL.TAB.QUEUE);
 ok(String(qNow.rows[0][qNow.col['RATIONALE']]).indexOf('Watched the last attempt') === 0,
    'a read straight after a write sees the written value');

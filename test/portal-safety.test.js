@@ -620,11 +620,13 @@ ok(det.clearance && det.clearance.dualAuth.required === true && det.clearance.wa
 section('6.a-6.c  A failed required write is never reported as success');
 /* ================================================================== */
 const WHY = 'synthetic reason text for the record';
+// Interface D (shared rule V): row 5 is Ben Early / Skill B, QR-1.
+const BEN = { trainee: 'Ben Early', skill: 'Skill B', requestId: 'QR-1', requested: '' };
 function q1(bookId) { return rowsOf(bookId, PORTAL.TAB.QUEUE)[0]; }
 
 world(PORTAL.MODE_LIVE);
 as('chief@example.invalid');
-const good = approveSignoffV1(5, WHY, 'QR-1');
+const good = approveSignoffV1(5, WHY, 'QR-1', BEN);
 ok(/matrix SIGNED OFF/.test(good), 'baseline: a clean approval says matrix SIGNED OFF (' + good + ')');
 ok(rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'), 'and the audit row is there');
 
@@ -632,7 +634,7 @@ world(PORTAL.MODE_LIVE);
 FAIL_WRITES_ON['05 SKILLS PROGRESS'] = true;
 as('chief@example.invalid');
 let res = '';
-msg = threw(() => { res = approveSignoffV1(5, WHY, 'QR-1'); });
+msg = threw(() => { res = approveSignoffV1(5, WHY, 'QR-1', BEN); });
 ok(!msg && !/matrix SIGNED OFF/.test(res) && /NOT updated/.test(res),
    '6.a: a failed matrix write is reported as not updated, never "matrix SIGNED OFF" (' + (res || msg).slice(0, 90) + ')');
 ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] === 'RECORDED',
@@ -641,18 +643,18 @@ ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1 && q1('PROD-BOOK')[11] =
 world(PORTAL.MODE_LIVE);
 FAIL_WRITES_ON[PORTAL.TAB.AUDIT] = true;
 as('chief@example.invalid');
-msg = threw(() => approveSignoffV1(5, WHY, 'QR-1'));
+msg = threw(() => approveSignoffV1(5, WHY, 'QR-1', BEN));
 ok(/audit entry/.test(msg) && /WAS made/.test(msg) && /do not repeat/.test(msg),
    '6.b: a failed audit write is surfaced, saying the decision was made and not to repeat it');
 ok(rowsOf('PROD-BOOK', PORTAL.TAB.SIGNOFF).length === 1, '6.b: exactly one sign-off row exists');
 FAIL_WRITES_ON = {};
 as('chief@example.invalid');
-ok(/not OPEN/.test(threw(() => approveSignoffV1(5, WHY, 'QR-1'))), '6.b: and repeating it is refused');
+ok(/not OPEN/.test(threw(() => approveSignoffV1(5, WHY, 'QR-1', BEN))), '6.b: and repeating it is refused');
 
 world(PORTAL.MODE_LIVE);
 FAIL_WRITES_ON[PORTAL.TAB.SIGNOFF] = true;
 as('chief@example.invalid');
-msg = threw(() => approveSignoffV1(5, WHY, 'QR-1'));
+msg = threw(() => approveSignoffV1(5, WHY, 'QR-1', BEN));
 ok(/Nothing was written/.test(msg) && q1('PROD-BOOK')[11] === 'OPEN' && q1('PROD-BOOK')[6] === '',
    'when the permanent log cannot be written, the queue row is left OPEN and the user is told');
 
@@ -677,7 +679,7 @@ ok(/is now in Phase 3/.test(msg) && /audit entry/.test(msg), 'an advance whose a
 world(PORTAL.MODE_LIVE);
 delete BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.AUDIT];
 as('chief@example.invalid');
-approveSignoffV1(5, WHY, 'QR-1');
+approveSignoffV1(5, WHY, 'QR-1', BEN);
 ok(rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
    'a missing audit tab is recreated (as goLive does) rather than the entry silently dropped');
 

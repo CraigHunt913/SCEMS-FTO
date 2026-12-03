@@ -179,7 +179,11 @@ function ackCoachingV1(row) {
  *  So: STAGING only, where the flow can be practised end to end, and mapped by
  *  header even there, because a practice run that exercises a different shape
  *  from the real one proves nothing. */
-function submitReflectionV1(answers) {
+function submitReflectionV1(answers, writeId) {
+  return withPortalLockV1_(function () { return submitReflectionUnlockedV1_(answers, writeId); });
+}
+
+function submitReflectionUnlockedV1_(answers, writeId) {
   requireStagingV1_('file a reflection from inside the portal');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.TRAINEE) throw new Error('Only a trainee may file a reflection.');
@@ -196,6 +200,12 @@ function submitReflectionV1(answers) {
   var t = readTabV1_(PORTAL.TAB.REFLECT);
   if (!t.ok) throw new Error('No reflection log.');
 
+  // Rule W: the same submission again (a retry, a second tab) writes nothing.
+  var once = writeIdCacheKeyV1_('reflection', viewer.email, writeId);
+  if (writeIdSeenV1_(once) || reflectionRepeatedV1_(t, viewer.traineeName, a)) {
+    return alreadySavedV1_('Your reflection');
+  }
+
   var byHeader = {};
   byHeader[headerNameV1_(t, ['TIMESTAMP', 'DATE'])] = new Date();
   byHeader[headerNameV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME'])] = viewer.traineeName;
@@ -209,11 +219,85 @@ function submitReflectionV1(answers) {
     return v === undefined ? '' : v;
   });
   t.sheet.appendRow(row);
+  rememberWriteIdV1_(once);
 
   var ref = 'RF-' + String(t.sheet.getLastRow());
   forgetTabsV1_();
   auditRequiredV1_('REFLECTION FILED', viewer.email, ref, 'Your reflection was filed (' + ref + ').');
   return { ref: ref, at: new Date().toString() };
+}
+
+/* ---------------- shared rule W: one submission, one row ----------------
+ *
+ * Interface E (Phase 3 D8). A reflection, a coaching note and an
+ * acknowledgement are appended rows with no REQUEST ID, so a retried call, a
+ * second tab or a second device used to write the same thing twice. Each
+ * call carries a writeId the page makes once per intended submission and
+ * sends again on a retry. Under the portal lock the write is answered
+ * { ok: true, duplicate: true } and NOTHING is written when
+ *   (a) the script cache already holds that writeId (6 hours), or
+ *   (b) the same signed-in account already wrote the same trainee and the
+ *       same words, normalised (for an acknowledgement, the same finding),
+ *       within the last 15 minutes - read from the rows already on file, so
+ *       it holds without a writeId and when the cache has been emptied.
+ * No column is added anywhere. */
+var PORTAL_WRITE_ID_SECONDS_V1 = 6 * 60 * 60;
+var PORTAL_REPEAT_WINDOW_MS_V1 = 15 * 60 * 1000;
+
+function writeIdCacheKeyV1_(kind, email, writeId) {
+  var id = String(writeId == null ? '' : writeId).trim();
+  if (!id) return '';
+  return ('portal-write|' + kind + '|' + String(email || '').trim().toLowerCase() + '|' + id).slice(0, 240);
+}
+function writeIdSeenV1_(key) {
+  if (!key || typeof CacheService === 'undefined' || !CacheService) return false;
+  try { return CacheService.getScriptCache().get(key) != null; } catch (e) { return false; }
+}
+function rememberWriteIdV1_(key) {
+  if (!key || typeof CacheService === 'undefined' || !CacheService) return;
+  try { CacheService.getScriptCache().put(key, '1', PORTAL_WRITE_ID_SECONDS_V1); } catch (e) {}
+}
+/** Words as compared for a repeat: the guard quote clean_ puts before a
+ *  leading = + - @ dropped, invisible characters removed, NBSP to space,
+ *  runs of space collapsed, trimmed. Case is kept: different words are a
+ *  different note. */
+function repeatTextV1_(v) {
+  return String(v == null ? '' : v).replace(/^'(?=[=+\-@\t\r])/, '')
+    .replace(/[\u200B-\u200D\uFEFF\u00C2]/g, '').replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+/** Whether a cell's date is within the last 15 minutes. */
+function withinRepeatWindowV1_(v) {
+  var d = asDateV1_(v);
+  if (!d) return false;
+  var age = new Date().getTime() - d.getTime();
+  return age >= -60 * 1000 && age <= PORTAL_REPEAT_WINDOW_MS_V1;
+}
+function alreadySavedV1_(what) {
+  return { ok: true, duplicate: true,
+    message: 'Already saved. ' + what + ' was on file already, so nothing was written again.' };
+}
+
+/** (b) for a reflection: this trainee filed the same words in the last 15
+ *  minutes. Only the trainee files their own, so the trainee is the actor. */
+function reflectionRepeatedV1_(t, traineeName, a) {
+  var whenH = headerNameV1_(t, ['TIMESTAMP', 'DATE']);
+  var whoH = headerNameV1_(t, ['TRAINEE', 'TRAINEE NAME', 'NAME']);
+  if (!whenH || !whoH) return false;
+  var words = [[headerNameV1_(t, ['WHAT WENT WELL', 'WENT WELL']), a.wentWell],
+    [headerNameV1_(t, ['WHAT WAS HARD', 'WAS HARD', 'WHAT WAS DIFFICULT']), a.wasHard],
+    [headerNameV1_(t, ['WHAT I WANT TO WORK ON', 'WORK ON', 'GOALS']), a.workOn]]
+    .filter(function (w) { return !!w[0]; });
+  if (!words.length) return false;
+  var me = normNameV1_(traineeName);
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    var r = t.rows[i];
+    if (normNameV1_(r[t.col[whoH]]) !== me) continue;
+    if (!withinRepeatWindowV1_(r[t.col[whenH]])) continue;
+    var same = words.every(function (w) { return repeatTextV1_(r[t.col[w[0]]]) === repeatTextV1_(w[1]); });
+    if (same) return true;
+  }
+  return false;
 }
 
 /** The first of these headers the tab actually has, upper-cased, or ''. */
@@ -239,7 +323,13 @@ function headerNameV1_(t, headers) {
  *  evaluation" is not the same finding as "34 days since an evaluation", so
  *  acknowledging one cannot silence the other, and when the data moves the
  *  new state surfaces on its own without anybody remembering to look. */
-function acknowledgeFindingV1(trainee, finding, note, days) {
+function acknowledgeFindingV1(trainee, finding, note, days, writeId) {
+  return withPortalLockV1_(function () {
+    return acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId);
+  });
+}
+
+function acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId) {
   requireWritableV1_('acknowledge a finding');
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -263,6 +353,12 @@ function acknowledgeFindingV1(trainee, finding, note, days) {
   var t = readTabV1_(PORTAL.TAB.ACKS);
   if (!t.ok) throw new Error('No acknowledgment log.');
 
+  // Rule W: the same acknowledgement again (a retry, a second tab) writes nothing.
+  var once = writeIdCacheKeyV1_('acknowledgement', viewer.email, writeId);
+  if (writeIdSeenV1_(once) || ackRepeatedV1_(t, viewer.email, who, what)) {
+    return alreadySavedV1_('Your acknowledgement of "' + what + '" for ' + who);
+  }
+
   var n = ackDaysV1_(days);
   var until = new Date();
   until.setHours(0, 0, 0, 0);
@@ -274,12 +370,32 @@ function acknowledgeFindingV1(trainee, finding, note, days) {
     var v = byHeader[String(h).toUpperCase()];
     return v === undefined ? '' : v;
   }));
+  rememberWriteIdV1_(once);
 
   forgetTabsV1_();
   auditRequiredV1_('FINDING ACKNOWLEDGED', viewer.email,
     who + ' | ' + what + ' | ' + n + 'd | ' + why.slice(0, 120),
     'Your acknowledgement of "' + what + '" for ' + who + ' was recorded.');
   return { until: until.toDateString(), days: n };
+}
+
+/** (b) for an acknowledgement: this account acknowledged the same finding
+ *  for the same trainee in the last 15 minutes, whatever the note said. */
+function ackRepeatedV1_(t, email, trainee, finding) {
+  var c = t.col;
+  if (c['WHEN'] === undefined || c['WHO'] === undefined || c['TRAINEE'] === undefined ||
+      c['FINDING'] === undefined) return false;
+  var me = String(email || '').trim().toLowerCase();
+  var tn = normNameV1_(repeatTextV1_(trainee));
+  var f = repeatTextV1_(finding);
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    var r = t.rows[i];
+    if (String(r[c['WHO']] == null ? '' : r[c['WHO']]).trim().toLowerCase() !== me) continue;
+    if (normNameV1_(repeatTextV1_(r[c['TRAINEE']])) !== tn) continue;
+    if (repeatTextV1_(r[c['FINDING']]) !== f) continue;
+    if (withinRepeatWindowV1_(r[c['WHEN']])) return true;
+  }
+  return false;
 }
 
 /** One person's whole record: the most recent submission of each kind, then
