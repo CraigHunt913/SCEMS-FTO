@@ -911,6 +911,24 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
      JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Return for more evidence', OTHER, OTHER_WHY, 'RETURNED']),
      'PJ32 (b) returned by another decider meanwhile: no instruction to mark it RECORDED over that decision (' + out + ')');
   untrack();
+
+  // Joint review PJ33 (RVPJ31-3). A REQUEST ID already on two rows when the portal first reads the queue (a hand
+  // copy; the reviewer's D1: row 5 another trainee, row 6 Ben Early, both OPEN with QR-1) is refused before anything
+  // is written, in the tracker's words (round 6 TR36, queueRequestDuplicateV20_8_), on both paths.
+  section('PJ33  A REQUEST ID on two rows is refused before the permanent log is written');
+  for (const [label, call] of [['approve', () => approveSignoffV1(6, WHY, 'QR-1', BEN6)], ['return', () => returnSignoffV1(6, WHY, 'QR-1', BEN6)]]) {
+    twoRows(true);
+    const g33 = G();
+    g33[HR][ci('REQUEST ID')] = 'QR-1'; g33[HR][ci('DECISION')] = ''; g33[HR][ci('DECIDED BY')] = ''; g33[HR][ci('Reason for the decision')] = '';
+    const rows33 = JSON.stringify(g33.slice(HR, HR + 2));
+    as('chief@example.invalid');
+    out = run(call);
+    ok(out === 'THREW REQUEST ID QR-1 is on two rows of ' + QT + ' (rows 5, 6); nothing recorded. Fix the duplicate there first.' &&
+       log21().length === 0 && JSON.stringify(G().slice(HR, HR + 2)) === rows33 &&
+       !rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
+       'PJ33 ' + label + ', QR-1 on rows 5 and 6: refused in the tracker\'s words, nothing on 21, both rows as they were, no ' +
+       'SIGN-OFF RECORDED audit (' + out.slice(0, 160) + ', 21 rows ' + log21().length + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

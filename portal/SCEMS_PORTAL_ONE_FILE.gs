@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build cfe60d5e
+ * Build 305c916e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -9332,6 +9332,12 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // showed is never stamped on a row that does not carry it.
   var rid = have;
   if (rid) {
+    // Joint review PJ33 (RVPJ31-3): a REQUEST ID on more than one row of this
+    // read (a hand copy) is refused here, before anything is written, as the
+    // tracker refuses it (round 6 TR36). signoffQueueRowAgainV1_'s check after
+    // the 21 append stays as a last guard.
+    var dup = signoffRequestDuplicateV1_(t, rid);
+    if (dup) throw new Error(dup);
     var already = signoffForRequestV1_(rid);
     if (already) {
       throw new Error('Request ' + rid + ' already has a permanent sign-off on ' + PORTAL.TAB.SIGNOFF +
@@ -9493,6 +9499,23 @@ function signoffQueueRowAgainV1_(rid, row, trainee, skillId, skill) {
       (status || 'no status') + (already ? ', DECISION ' + already : '') + ')' };
   }
   return { t: t, row: found };
+}
+
+/** Joint review PJ33 (RVPJ31-3). The tracker's refusal, in its words (round 6
+ *  TR36, queueRequestDuplicateV20_8_), when REQUEST ID `rid` is on more than
+ *  one row of the queue table `t`: 'REQUEST ID <id> is on two rows of 20
+ *  SKILL VALIDATION QUEUE (rows 6, 7); nothing recorded. Fix the duplicate
+ *  there first.' '' when it is on one row or none. READ-ONLY. */
+function signoffRequestDuplicateV1_(t, rid) {
+  var want = String(rid || '').trim();
+  if (!want || !t || !t.ok || t.col['REQUEST ID'] === undefined) return '';
+  var rows = [];
+  for (var i = 0; i < t.rows.length; i++) {
+    if (String((t.rows[i] || [])[t.col['REQUEST ID']] || '').trim() === want) rows.push(t.firstDataRow + i);
+  }
+  if (rows.length < 2) return '';
+  return 'REQUEST ID ' + want + ' is on ' + (['two', 'three', 'four'][rows.length - 2] || String(rows.length)) +
+    ' rows of ' + PORTAL.TAB.QUEUE + ' (rows ' + rows.join(', ') + '); nothing recorded. Fix the duplicate there first.';
 }
 
 /** Whether queue row `live` (of table `t`) is the request: its REQUEST ID
@@ -19620,7 +19643,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'cfe60d5e';
+var PORTAL_BUILD = '305c916e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
