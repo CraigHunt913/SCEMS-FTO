@@ -41,6 +41,11 @@
 //       home says "Not read" for skills signed off, with the reason, not "0";
 //       the Division's person sheet says "Not read" under "Skills on the
 //       matrix", with the reason, not an empty list. Read: as before.
+//   PJ10 (joint review UI-PRE-2) The printable report's skills table no
+//       longer scrolls the page sideways on a phone (425 px in 390): on
+//       screen its wrapper scrolls the table inside it (overflow-x:auto,
+//       keyboard reachable); print styles are unchanged. staging/walkthrough.js
+//       measures the report window on every device.
 //   PJ2 (joint review UI-PR4-1, WCAG 2.2 SC 2.4.11) The sticky bar must not
 //       cover the control keyboard focus scrolls to: html reserves the bar's
 //       height plus a margin (scroll-padding-top) on a phone and from 700 px.
@@ -571,6 +576,26 @@ function personSheet(rt, who) {
   const ps = personSheet(rt, 'Jamie Rivers'), pt = spaced(part(ps.html, 'Skills on the matrix') || '');
   ok(!!ps.detail && ps.detail.skillsUnread === '' && /^Skills on the matrix \d+/.test(pt) && !/Not read/.test(pt),
      'PJ9 control, read: the person sheet lists the skills (' + show(pt.slice(0, 60)) + ')');
+}
+
+/* ================================================================== */
+section('PJ10  The report\'s skills table scrolls inside its own box on screen, not the page');
+/* ================================================================== */
+{
+  const rt = fresh();
+  const html = report(rt, 'Priya Okafor');
+  const css = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
+  // rulesFor reads rules, not declarations: the @page block (declarations only) is left out first.
+  const wrap = rulesFor('<style>' + css.replace(/@page\s*\{[^}]*\}/g, ''), '.table-wrap');
+  ok(wrap.some(r => /^@media\s+screen\b/.test(r.cond) && /overflow-x\s*:\s*auto/.test(r.body)),
+     'PJ10 on screen, .table-wrap scrolls the table inside it (' + show(wrap.map(r => r.cond + ' {' + r.body + '}')) + ')');
+  ok(!wrap.some(r => /overflow/.test(r.body) && !/^@media\s+screen\b/.test(r.cond)),
+     'PJ10 and only on screen: no overflow rule for print or every medium');
+  const box = (html.match(/<div class="table-wrap"[^>]*>/) || [''])[0];
+  ok(/tabindex="0"/.test(box) && /role="region"/.test(box) && /aria-label="[^"]+"/.test(box),
+     'PJ10 the scrolling box can be reached and scrolled from the keyboard, and is named (' + show(box) + ')');
+  const print = (css.match(/@media print\{[\s\S]*?\n\}/) || [''])[0];
+  ok(!/table/.test(print), 'PJ10 the print rules are as before (nothing about the table)');
 }
 
 /* ================================================================== */

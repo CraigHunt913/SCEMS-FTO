@@ -182,7 +182,13 @@ async function main() {
           const r = b.getBoundingClientRect();
           return { t: b.innerText.trim(), h: Math.round(r.height * 10) / 10, w: Math.round(r.width) };
         })).catch(() => []);
-        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file, controls });
+        // Joint review UI-PRE-2: does the report window scroll sideways (a phone: the skills table)?
+        // Measured against the device's own width: on a phone the browser widens the layout to fit
+        // what overflows (innerWidth grows with it), so innerWidth alone cannot see it.
+        const width = await pop.evaluate(() => ({ sw: document.documentElement.scrollWidth, vw: window.innerWidth,
+          tables: [...document.querySelectorAll('table')].map(t => Math.round(t.getBoundingClientRect().width)) })).catch(() => null);
+        if (width) width.device = (pop.viewportSize() || {}).width || null;
+        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file, controls, width });
         report.screenshots.push(file);
         await pop.close();
       } catch (e) { note('popup error ' + e.message); }
@@ -908,6 +914,9 @@ async function main() {
       const pc = (report.popups[report.popups.length - 1] || {}).controls || [];
       check('report-print-button-at-least-44px', report.popups.length > np && pc.length === 1 && pc[0].h >= 44,
             JSON.stringify(pc));
+      const pw = (report.popups[report.popups.length - 1] || {}).width;
+      check('report-no-sideways-scroll', report.popups.length > np && !!pw && !!pw.device &&
+            pw.sw <= Math.min(pw.vw, pw.device) + 1, JSON.stringify(pw));
       // Owner decision D-2: Priya is an Advanced EMT in Phase 4, released on
       // the Training Division key alone - the release is offered, with no
       // two-key panel. (Walked to the end in 'aemt-one-key-release'.)

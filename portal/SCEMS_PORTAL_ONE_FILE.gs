@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 22eea336
+ * Build ec22a3b7
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -8235,6 +8235,10 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('  .mast,.title-block{margin-left:0;margin-right:0;padding-left:16px;padding-right:16px}');
   bits.push('  h2,.facts,.table-wrap,.sec,.foot{margin-left:16px;margin-right:16px}');
   bits.push('}');
+  // Joint review UI-PRE-2: on a phone the skills table (425 px in 390) scrolled
+  // the whole page sideways. On screen it scrolls inside its own box; print is
+  // as before (this rule is screen only).
+  bits.push('@media screen{.table-wrap{overflow-x:auto}}');
   bits.push('</style></head><body><div class="sheet">');
 
   bits.push('<div class="noprint"><button type="button" onclick="window.print()">Print / Save as PDF</button>');
@@ -8290,7 +8294,7 @@ function traineeReportHtmlV1(traineeName) {
 
   if (skills.length) {
     bits.push('<h2>Skills matrix <span class="n">' + esc(String(skills.length)) + '</span></h2>');
-    bits.push('<div class="table-wrap"><table><thead><tr>');
+    bits.push('<div class="table-wrap" tabindex="0" role="region" aria-label="Skills matrix"><table><thead><tr>');
     bits.push('<th>Skill</th><th>Readiness</th><th>Successful</th><th>Independent</th>');
     bits.push('<th>Dates</th><th>FTOs</th></tr></thead><tbody>');
     skills.forEach(function (s) {
@@ -19070,7 +19074,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '22eea336';
+var PORTAL_BUILD = 'ec22a3b7';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
