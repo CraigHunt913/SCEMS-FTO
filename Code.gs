@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build da18188f
+ * Build 88dd8d92
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1154,6 +1154,8 @@ function armLivenessStartV20_8_(source, recheck) {
     // TR21: this build is armed when its current window has a start row (or,
     // as scheduledJobLivenessV20_8_ reads it, a completion row). A start row of
     // another build newer than all of this build's closes the old window.
+    // TR29: after such an interruption only a start row of this build counts;
+    // the scan drops this build's completions below it, so earliestDone is null.
     var sc = livenessScanV20_8_(sh, stamp);
     var have = !!(sc.startedAt || sc.earliestDone);
     if (!have) {
@@ -1241,7 +1243,15 @@ function livenessWindowsTextV20_8_() {
  *  scheduled job's name through google.script.run. Such a row is passed over,
  *  and this build's window, and every completion in it, still counts. Once
  *  this build's window start is found, any other build's start row ends the
- *  scan, as before. */
+ *  scan, as before.
+ *  v20.8 (round 5 TR29). The window starts only at a start row of this build
+ *  written after the latest interruption. When the scan ends at an
+ *  interruption with no such row (startedAt null), the completions of this
+ *  build collected below it are dropped (lastByJob, earliestDone): such a
+ *  row comes from a run of this build that was still going when the other
+ *  build took over (Apps Script finishes a run with the code it started
+ *  with). It neither starts nor fills a window, so this build's next
+ *  execution writes the new start row (armLivenessStartV20_8_). */
 function livenessScanV20_8_(sh, stamp) {
   var out = { startedAt: null, lastByJob: Object.create(null), earliestDone: null, refusedByJob: Object.create(null),
               interruptedAt: null, restartedAt: null };
@@ -1289,6 +1299,10 @@ function livenessScanV20_8_(sh, stamp) {
     }
     if (out.startedAt) break;
     end = start - 1;
+  }
+  if (out.interruptedAt && !out.startedAt) {                                     // TR29
+    out.lastByJob = Object.create(null);
+    out.earliestDone = null;
   }
   return out;
 }
@@ -19820,4 +19834,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'da18188f';
+var SCEMS_BUILD = '88dd8d92';

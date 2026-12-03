@@ -609,6 +609,42 @@ const otherStarts28 = () => startRows().filter(r => String(r[3]).split(' | ')[0]
 });
 SCEMS_BUILD = THIS_BUILD21;
 
+section('TR29 after an interruption, only a start row of this build starts its window');
+// ---------------------------------------------------------------- //
+// Round 5 (RV3BTR4-LIVE-2). A run of this build still going when a later build is pasted finishes with this build's
+// code, so its "by its trigger | <this build>" row lands below the later build's start row. When the later build is
+// rolled back to this one, that stale row used to count as this build's window: no new start row was written, and
+// every job was measured from it (a false BLOCKER, with the advice to roll back).
+/** This build live 30 days; a later build pasted (its first execution writes its start row) while this build's
+ *  `job` run is still going; that run then finishes; the later build runs its jobs by their triggers for 7 days;
+ *  then it is rolled back to this build. */
+function straddle29(job) {
+  world(); day21 = 0;
+  onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  SCEMS_BUILD = OTHER28; advance(HOUR); onOpen({});
+  advance(2 * 60000);
+  logAt(0, 'INFO', 'SCHEDULED JOB COMPLETED', job + ' | by its trigger | ' + stamp);   // this build's run finishes
+  CLOCK.forEach(j => genuine(j)); days21(7);
+  SCEMS_BUILD = THIS_BUILD21; advance(HOUR);
+}
+['supervisorDigest', 'dailyChecks'].forEach(job => {
+  straddle29(job);
+  const t = health();                                   // the first execution after the rollback
+  ok(blockerLines(t).length === 0 && curStarts().length === 2 &&
+     /\| first run of this Code\.gs since another build started .*\(the health check\)\. Rows of this build from before that do not count\./.test(newestStart21()),
+     'this build\'s ' + job + ' row below the later build\'s start row: at the rollback, no BLOCKER, and the first execution writes a new start row');
+  homeStatusLineV20_8_();
+  const seen = Object.keys(watch21(40));
+  ok(!/^BLOCKER/.test(h3()) && seen.length === 0, 'then 40 days of runs by their triggers: no BLOCKER at any check' + (seen.length ? ' (' + seen.join(', ') + ')' : ''));
+});
+straddle29('supervisorDigest');
+health();
+advance(29 * HOUR);
+ok(!healthBlocker(health(), 'dailyChecks'), 'after the straddle, dailyChecks dead: 29 h after the rollback, no BLOCKER yet');
+advance(2 * HOUR); homeStatusLineV20_8_();
+ok(healthBlocker(health(), 'dailyChecks') && homeBlocker(), 'after the straddle, dailyChecks dead: 31 h after the rollback, the BLOCKER (health check and HOME)');
+SCEMS_BUILD = THIS_BUILD21;
+
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');
 // ---------------------------------------------------------------- //
