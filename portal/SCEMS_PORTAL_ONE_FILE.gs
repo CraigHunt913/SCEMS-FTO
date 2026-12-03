@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 229fd718
+ * Build 75443abb
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7900,6 +7900,18 @@ function overrideMarkerSpansV1_(s) {
 function overrideMarkedV1_(why) {
   return overrideMarkerSpansV1_(why).length > 0;
 }
+/** For the I6 refusal only (review S3): does a plain approval's reason carry
+ *  the bracketed marker, read as typed OR with every format character
+ *  (\p{Cf}), every non-spacing mark (\p{Mn}) and the reason normaliser's set
+ *  removed? A marker with U+2063, U+200E, U+034F or U+180E inside it shows
+ *  on the log as the marker, but the override recogniser above does not see
+ *  it, so a plain approval would store it as typed. The recogniser and the
+ *  stored canonical text (overrideCanonicalV1_) are unchanged. */
+function plainReasonMarkedV1_(why) {
+  var s = String(why == null ? '' : why);
+  return overrideMarkedV1_(s) ||
+    overrideMarkedV1_(s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, ''));
+}
 /** The reason with every override marker taken out, with the spaces or tabs
  *  that directly follow each one; nothing else is touched. Repeated until no
  *  marker is left (a marker typed around another one is a marker too). */
@@ -7974,8 +7986,11 @@ var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. N
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
 /* Verifier v4 I6: a plain approval (expect.gate 'ready', the gate open) whose
  * reason carries the bracketed marker would be stored as typed and read on
- * the log like an override that never happened. It is refused instead; the
- * page says the same before it sends. Bare words stay ordinary text. */
+ * the log like an override that never happened. It is refused instead (and
+ * the marker is also looked for with format characters and non-spacing marks
+ * removed: review S3, plainReasonMarkedV1_). The page sends the reason and
+ * shows this answer, or the rule V refusal if the skill is no longer READY
+ * (review I6R1-a). Bare words stay ordinary text. */
 var PORTAL_PLAIN_MARKED_V1 = 'This skill is ready for validation, so this is not an override. Remove ' +
   PORTAL_OVERRIDE_MARKER + ' from the reason and try again. Nothing was written.';
 
@@ -8001,8 +8016,10 @@ function signoffGateIntentV1_(expect) {
 /** Re-review R1: for a plain approval (expect.gate 'ready'), the rule V
  *  refusal when the gate no longer opens for the request the page showed,
  *  read BEFORE the reason is checked, so it is the answer whatever the reason
- *  says. '' while the gate opens, and '' where the row cannot be read as that
- *  request here: the full path refuses those in its own words. */
+ *  says. The same for a row that now holds another request (review S4: the
+ *  full path's own words) or was decided since (the R1 follow-up). '' while
+ *  the gate opens, and '' where the queue or the row cannot be read here: the
+ *  full path refuses those in its own words. */
 function signoffReadyGateStaleV1_(row, requestId, expect) {
   var t = readTabV1_(PORTAL.TAB.QUEUE);
   if (!t.ok || t.col['TRAINEE'] === undefined || t.col['SKILL'] === undefined) return '';
@@ -8011,7 +8028,12 @@ function signoffReadyGateStaleV1_(row, requestId, expect) {
   var live = t.rows[r - t.firstDataRow] || [];
   var want = String(expect.requestId == null || expect.requestId === '' ?
     (requestId == null ? '' : requestId) : expect.requestId).trim();
-  if (signoffExpectMismatchV1_(t, live, expect, want)) return '';
+  // Review S4: the row now holds another request. The full rule V refusal,
+  // in the full path's own words, ahead of the reason (as R1 is).
+  var changed = signoffExpectMismatchV1_(t, live, expect, want);
+  if (changed) {
+    return PORTAL_SIGNOFF_CHANGED_V1 + ' Row ' + r + ' on ' + PORTAL.TAB.QUEUE + ' now holds ' + changed + '.';
+  }
   // R1 follow-up: a row decided since the page read it (a second tab) is
   // refused in the full path's own words, which say exactly that, ahead of
   // the gate, whose reading of the matrix would only imply it.
@@ -8184,7 +8206,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
 
   var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
-  if (intent === 'ready' && overrideMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6
+  if (intent === 'ready' && plainReasonMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6, S3
 
   if (!ensureSignoffLogV1_()) {
     throw new Error('Could not open or create ' + PORTAL.TAB.SIGNOFF +
@@ -8299,6 +8321,12 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
   try { skills = skillsForV1_(normNameV1_(trainee)); } catch (eS) { skills = []; }
   // The row the gate reads (an exact SKILL ID first).
   var hit = portalGateSkillRowV1_(skills, skill, sid);
+  // Review S2: a skill already SIGNED OFF on the matrix (Accept repeated from
+  // a second tab, or after the desk approved it) is refused in its own words
+  // first, ahead of the gate below, whose reading would only imply it.
+  if (hit && hit.signed) {
+    throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
+  }
   // Re-review R1: Accept on tracker ('ready') on a skill the gate no longer
   // opens is the rule V refusal, whatever the reason says.
   if (intent === 'ready') {
@@ -8309,15 +8337,12 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are accepting this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
-  if (hit && hit.signed) {
-    throw new Error('That skill is already SIGNED OFF on the matrix. Nothing was written.');
-  }
   if (!skill && hit) skill = hit.skill;
   if (!sid && hit) sid = hit.skillId || '';
 
   var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
-  if (intent === 'ready' && overrideMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6
+  if (intent === 'ready' && plainReasonMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6, S3
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
@@ -16177,8 +16202,7 @@ var PORTAL_PAGE_HTML = [
   "  var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();\n",
   "  if (!reasonOwnOk_(why)) { alert('Type why you are accepting this, in your own words.'); ",
   "return; }\n",
-  "  if (!c.acceptOverride && overrideMarkerSpans_(why).length) { alert(PLAIN_MARKED_); retur",
-  "n; }\n",
+  "  // A marked reason is sent as typed; the server decides (review I6R1-a).\n",
   "  if (c.acceptOverride) why = withOverride_(why);\n",
   "  var w = beginWrite_();\n",
   "  var b = el('acceptGo');\n",
@@ -16460,12 +16484,6 @@ var PORTAL_PAGE_HTML = [
   "   override: the typed reason is stamped [THRESHOLD OVERRIDE] in front, as the\n",
   "   tracker's own menu stamps it (approvalRationalePromptV20_2_). */\n",
   "var OVERRIDE_MARKER_ = '[THRESHOLD OVERRIDE]';\n",
-  "/* Verifier v4 I6, as the server words it (PORTAL_PLAIN_MARKED_V1): a plain\n",
-  "   approval of a READY skill whose reason carries the bracketed marker is not\n",
-  "   sent. Bare words stay ordinary text. */\n",
-  "var PLAIN_MARKED_ = 'This skill is ready for validation, so this is not an override. Remov",
-  "e ' +\n",
-  "  OVERRIDE_MARKER_ + ' from the reason and try again. Nothing was written.';\n",
   "function gateReady_(x){ return !!x && x.gateReady === true; }\n",
   "function gateWords_(v){\n",
   "  return String(v == null ? '' : v).replace(/[\\u200B-\\u200D\\u2060\\uFEFF\\u00C2\\u00AD]/g, ''",
@@ -16612,8 +16630,10 @@ var PORTAL_PAGE_HTML = [
   "  // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).\n",
   "  // Either way the server is told which (expect.gate, review F1).\n",
   "  var gate = gateReady_(S.ctx) ? 'ready' : 'override';\n",
-  "  if (gate === 'ready' && overrideMarkerSpans_(why).length) { alert(PLAIN_MARKED_); return",
-  "; }\n",
+  "  // A reason that carries the bracketed marker is sent as typed: the server\n",
+  "  // decides (review I6R1-a) and its answer is shown - its I6 refusal while\n",
+  "  // the skill is still READY, the rule V refusal (the desk read again) once\n",
+  "  // it is not. The page cannot know which, so it says neither itself.\n",
   "  if (gate === 'override') why = withOverride_(why);\n",
   "  var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';\n",
   "  if (el('ret')) el('ret').disabled = true;\n",
@@ -17571,7 +17591,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '229fd718';
+var PORTAL_BUILD = '75443abb';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

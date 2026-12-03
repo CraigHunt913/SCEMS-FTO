@@ -27,7 +27,11 @@
  * refused as changed when the matrix stops calling the skill READY (nothing
  * written, the desk read again); an override's words kept verbatim after the
  * one marker; and a READY skill whose SIGN-OFF reads EXPIRED offered and
- * recorded as a plain approval (a revalidation). Checks that depend on the server side
+ * recorded as a plain approval (a revalidation). P11+ round 2 (I6R1-a): a
+ * plain approval whose reason carries the [THRESHOLD OVERRIDE] marker is sent
+ * and the server's answer shown: I6 while the skill is READY (the screen and
+ * the reason kept), the rule V refusal once the matrix stops calling it READY
+ * under the page (the desk read again). Checks that depend on the server side
  * of CONTRACT.md fail against a server that predates it; the report says
  * what the screen showed.
  *
@@ -1706,6 +1710,51 @@ async function main() {
               /Not marked ready for validation/.test(tIn) && /approval only as an override/.test(tIn), tIn.slice(0, 140));
         check('gate-phrase-no-sideways-scroll', await noSideways(page), '');
         await shot(page, 'gate-phrase-refused', true);
+      });
+      /* Review I6R1-a (P11+ round 2): the page no longer answers a marked
+         reason itself. It sends it; while the skill is READY the server's I6
+         refusal is shown on the same screen with the reason kept, and once
+         the matrix stops calling it READY under the open page the server's
+         rule V refusal is shown and the desk read again. No alert says the
+         skill is ready for validation when it is not. */
+      await step('gate-marker-server-decides', async () => {
+        const I6 = 'This skill is ready for validation, so this is not an override. Remove ' + MARK +
+          ' from the reason and try again. Nothing was written.';
+        const why = MARK + ' Staging test: observed on two separate shifts.';
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override'] });
+        await as(ctx, page, 'division');
+        await F(page).locator('#view button.card.act', { hasText: 'Intubation' }).first().click();
+        await page.waitForTimeout(250);
+        const ap = await F(page).locator('#ap').innerText();
+        await F(page).locator('#why').fill(why);
+        const n0 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        let nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d1 = said(nd);
+        const kept = (await F(page).locator('#why').count()) ? await F(page).locator('#why').inputValue() : '';
+        check('gate-marker-ready-server-i6', ap === 'Approve sign-off' && d1.length === 1 && d1[0] === I6,
+              ap + ' | ' + JSON.stringify(d1).slice(0, 200));
+        check('gate-marker-ready-screen-and-reason-kept', kept === why && (await F(page).locator('#ap').count()) === 1,
+              JSON.stringify(kept).slice(0, 80));
+        check('gate-marker-ready-wrote-nothing', (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length === n0, '');
+        await shot(page, 'gate-marker-i6');
+        // The matrix stops calling Intubation READY under the open page.
+        await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: ['gate-override', 'gate-not-ready-now'] });
+        const n1 = (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length;
+        nd = report.dialogs.length;
+        await F(page).locator('#ap').click();
+        await idle(page); await idle(page);
+        const d2 = said(nd);
+        check('gate-marker-not-ready-server-rule-v', d2.length === 1 && d2[0].indexOf(CHANGED) === 0 && /IN PROGRESS/.test(d2[0]),
+              JSON.stringify(d2).slice(0, 200));
+        check('gate-marker-never-claims-ready', !d2.some(m => /ready for validation, so this is not an override/.test(m)),
+              JSON.stringify(d2).slice(0, 200));
+        check('gate-marker-not-ready-wrote-nothing', (await rowsIn('21 SKILL SIGN-OFF LOG')).rows.length === n1, '');
+        const tIn = await cardText(page, 'Intubation');
+        check('gate-marker-desk-read-again', (await F(page).locator('#ap').count()) === 0 &&
+              /Not marked ready for validation/.test(tIn) && /approval only as an override/.test(tIn), tIn.slice(0, 140));
+        await shot(page, 'gate-marker-rule-v', true);
       });
       /* Review F1: an override keeps the person's words; the marker goes in front once. */
       await step('gate-override-words-kept', async () => {
