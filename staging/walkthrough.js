@@ -182,7 +182,13 @@ async function main() {
           const r = b.getBoundingClientRect();
           return { t: b.innerText.trim(), h: Math.round(r.height * 10) / 10, w: Math.round(r.width) };
         })).catch(() => []);
-        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file, controls });
+        // Joint review UI-PRE-2: does the report window scroll sideways (a phone: the skills table)?
+        // Measured against the device's own width: on a phone the browser widens the layout to fit
+        // what overflows (innerWidth grows with it), so innerWidth alone cannot see it.
+        const width = await pop.evaluate(() => ({ sw: document.documentElement.scrollWidth, vw: window.innerWidth,
+          tables: [...document.querySelectorAll('table')].map(t => Math.round(t.getBoundingClientRect().width)) })).catch(() => null);
+        if (width) width.device = (pop.viewportSize() || {}).width || null;
+        report.popups.push({ device: CUR.device, role: CUR.role, step: CUR.step, title: await pop.title(), file, controls, width });
         report.screenshots.push(file);
         await pop.close();
       } catch (e) { note('popup error ' + e.message); }
@@ -257,10 +263,14 @@ async function main() {
      scrollWidth alone could not see past 700 px wide, where .app clips its
      own overflow: content wider than the screen was cut off, not scrolled,
      and the check still passed. Now every rendered element inside .app must
-     end at or before .app's right edge and the screen's. A box that clips or
-     scrolls its own content (overflow-x not visible: a card, the tab strip)
-     is measured itself, not what it holds; a fixed box against the screen.
-     The first offender goes in the notes. */
+     end at or before .app's right edge and the screen's; a fixed box is
+     measured against the screen. Joint review UI-PR4-2: every text run too
+     (its Range rects), and a box that clips its content (overflow-x hidden or
+     clip: a card) must not cut any of it off (scrollWidth past clientWidth),
+     and what it holds is measured against its own inner edge. Only a box
+     that scrolls its content on purpose (overflow-x auto or scroll: the tab
+     strip, a wide table) is measured itself, not what it holds. The first
+     offender goes in the notes. */
   async function noSideways(page) {
     const bad = await sidewaysOffender(page);
     if (bad) note('sideways: ' + bad);
@@ -276,16 +286,36 @@ async function main() {
       if (ar.right > vw + 1) return '.app ends at ' + Math.round(ar.right) + ', past the screen (' + vw + ')';
       const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
         (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+      const words = t => { const w = t.replace(/\s+/g, ' ').trim(); return w.length > 24 ? w.slice(0, 24) + '...' : w; };
       const walk = (el, limit) => {
-        for (const c of el.children) {
+        const visible = getComputedStyle(el).visibility !== 'hidden';
+        for (const c of el.childNodes) {
+          if (c.nodeType === 3) {                                  // a text run
+            if (!visible || !c.textContent.trim()) continue;
+            const rg = document.createRange();
+            rg.selectNodeContents(c);
+            for (const rr of rg.getClientRects()) {
+              if (rr.width > 0 && rr.right > limit)
+                return 'text "' + words(c.textContent) + '" in ' + name(el) + ' ends at ' + Math.round(rr.right) +
+                  ', past ' + Math.round(limit - 1);
+            }
+            continue;
+          }
+          if (c.nodeType !== 1) continue;
           const cs = getComputedStyle(c);
           if (cs.display === 'none') continue;
           const lim = cs.position === 'fixed' ? vw + 1 : limit;
           const r = c.getBoundingClientRect();
           if ((r.width > 0 || r.height > 0) && cs.visibility !== 'hidden' && r.right > lim)
             return name(c) + ' ends at ' + Math.round(r.right) + ', past ' + Math.round(lim - 1);
-          if (cs.overflowX !== 'visible') continue;
-          const bad = walk(c, lim);
+          if (cs.overflowX === 'auto' || cs.overflowX === 'scroll') continue;   // scrolls on purpose
+          let inner = lim;
+          if (cs.overflowX !== 'visible') {                         // hidden or clip: cuts off what it holds
+            if (c.scrollWidth > c.clientWidth + 1 && c.clientWidth > 0)
+              return name(c) + ' cuts off its content (scrollWidth ' + c.scrollWidth + ' > clientWidth ' + c.clientWidth + ')';
+            inner = Math.min(lim, r.right - (parseFloat(cs.borderRightWidth) || 0) + 1);
+          }
+          const bad = walk(c, inner);
           if (bad) return bad;
         }
         return '';
@@ -884,6 +914,9 @@ async function main() {
       const pc = (report.popups[report.popups.length - 1] || {}).controls || [];
       check('report-print-button-at-least-44px', report.popups.length > np && pc.length === 1 && pc[0].h >= 44,
             JSON.stringify(pc));
+      const pw = (report.popups[report.popups.length - 1] || {}).width;
+      check('report-no-sideways-scroll', report.popups.length > np && !!pw && !!pw.device &&
+            pw.sw <= Math.min(pw.vw, pw.device) + 1, JSON.stringify(pw));
       // Owner decision D-2: Priya is an Advanced EMT in Phase 4, released on
       // the Training Division key alone - the release is offered, with no
       // two-key panel. (Walked to the end in 'aemt-one-key-release'.)
@@ -1195,6 +1228,29 @@ async function main() {
       await appFrame(page).evaluate(() => { const d = document.getElementById('stg-wide-probe'); if (d) d.remove(); });
       check('no-sideways-check-catches-content-wider-than-the-screen', !!caught, caught || 'not seen');
       check('no-sideways-check-passes-once-the-probe-is-gone', !(await sidewaysOffender(page)), '');
+      // Joint review UI-PR4-2: text runs, and content cut off inside a box that clips. An unbroken token,
+      // first in a new line of #view (past .app's edge, which clips from 700 px), then inside the first card.
+      const TOKEN = 'STAGINGUNBROKENTOKEN'.repeat(12);
+      await appFrame(page).evaluate(t => {
+        const p = document.createElement('p');
+        p.id = 'stg-text-probe'; p.className = 'sub'; p.textContent = t;
+        document.getElementById('view').appendChild(p);
+      }, TOKEN);
+      const caughtText = await sidewaysOffender(page);
+      await appFrame(page).evaluate(() => { const p = document.getElementById('stg-text-probe'); if (p) p.remove(); });
+      check('no-sideways-check-catches-unbroken-text-past-the-edge', !!caughtText, caughtText || 'not seen');
+      const inCard = await appFrame(page).evaluate(t => {
+        const m = document.querySelector('#view .card .m');
+        if (!m) return false;
+        const s = document.createElement('span');
+        s.id = 'stg-card-probe'; s.textContent = ' ' + t;
+        m.appendChild(s);
+        return true;
+      }, TOKEN);
+      const caughtCard = inCard ? await sidewaysOffender(page) : '';
+      await appFrame(page).evaluate(() => { const s = document.getElementById('stg-card-probe'); if (s) s.remove(); });
+      check('no-sideways-check-catches-text-cut-off-inside-a-card', inCard && !!caughtCard, inCard ? (caughtCard || 'not seen') : 'no card');
+      check('no-sideways-check-passes-once-the-text-probes-are-gone', !(await sidewaysOffender(page)), '');
       // The top bar (brand and the STAGING / LIVE mode) stays on screen while a long page scrolls.
       const st = await appFrame(page).evaluate(() => {
         const bar = document.querySelector('.bar');
@@ -1208,6 +1264,31 @@ async function main() {
       });
       check('top-bar-stays-on-screen-when-scrolled', st.scrolledBy >= 300 && st.after >= -1 && st.after <= 1 &&
             st.modeTop !== null && st.modeTop >= 0, JSON.stringify(st));
+      // Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11, Focus Not Obscured): Tab down the desk, then Shift+Tab back
+      // up it; the sticky bar never covers the control that has keyboard focus. Each stop is measured against
+      // the bar's bottom edge: wholly under it, or partly under it.
+      const fr = appFrame(page);
+      await fr.evaluate(() => { window.scrollTo(0, 0); if (document.activeElement) document.activeElement.blur(); });
+      await page.locator('#stg-app').click({ position: { x: 5, y: 5 } }).catch(() => {});
+      const focusStop = () => fr.evaluate(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body || !a.closest('.app') || a.closest('.bar')) return null;
+        const bar = document.querySelector('.bar').getBoundingClientRect(), r = a.getBoundingClientRect();
+        const name = a.tagName.toLowerCase() + (typeof a.className === 'string' && a.className.trim()
+          ? '.' + a.className.trim().split(/\s+/).join('.') : '');
+        return { el: name, top: Math.round(r.top), bottom: Math.round(r.bottom), barBottom: Math.round(bar.bottom),
+                 wholly: r.bottom <= bar.bottom + 0.5, partly: r.top < bar.bottom - 0.5 && r.bottom > bar.bottom + 0.5 };
+      });
+      const down = [], up = [];
+      for (let i = 0; i < 40; i++) { await page.keyboard.press('Tab'); const f = await focusStop(); if (f) down.push(f); }
+      for (let i = 0; i < 40; i++) { await page.keyboard.press('Shift+Tab'); const f = await focusStop(); if (f) up.push(f); }
+      const hid = a => a.filter(x => x.wholly || x.partly);
+      const sumUp = { stopsDown: down.length, stopsUp: up.length, whollyUnder: up.filter(x => x.wholly).length + down.filter(x => x.wholly).length,
+                      partlyUnder: up.filter(x => x.partly).length + down.filter(x => x.partly).length,
+                      first: hid(up)[0] || hid(down)[0] || null };
+      check('keyboard-focus-never-under-the-top-bar', down.length >= 10 && up.length >= 10 && !hid(down).length && !hid(up).length,
+            JSON.stringify(sumUp));
+      await fr.evaluate(() => { if (document.activeElement) document.activeElement.blur(); window.scrollTo(0, 0); });
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

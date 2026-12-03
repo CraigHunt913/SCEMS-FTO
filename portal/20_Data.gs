@@ -243,6 +243,23 @@ function catalogMinimumsV1_() {
   return out;
 }
 
+/** Joint review UI-PRE-1 (acceptance check 1: no zeros for unreadable
+ *  data): why skillsForV1_ had no rows to give, when 05 SKILLS PROGRESS was
+ *  never read: the tab could not be read, or it has no TRAINEE column, so no
+ *  row could be matched to anyone. '' when it was read (no rows is then a
+ *  real answer). The words the printable report uses (U1-a); the read is the
+ *  one skillsForV1_ makes (cached). */
+function skillsUnreadV1_() {
+  var why = '';
+  try {
+    var t = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!t.ok) why = 'could not be read';
+    else if (t.col['TRAINEE'] === undefined) why = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  } catch (e) { why = 'could not be read'; }
+  return why ? PORTAL.TAB.SKILLS + ' ' + why + '. No skill is counted or listed here; this is not a finding that ' +
+    'none are signed off.' : '';
+}
+
 function skillsForV1_(norm) {
   if (!norm) return [];                      // no name matches nobody's rows, not the blank ones
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
@@ -1457,8 +1474,12 @@ function divisionPayloadV1_() {
     warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
     decisions: dd.decisions.slice(0, 25),
     decisionsTotal: dd.total,
+    decisionsOwnTotal: dd.own || 0,
+    decisionsMedicalTotal: dd.medical || 0,
     decisionsUnnamed: dd.unnamed,
     decisionsRead: dd.read,
+    // Joint review UI-PR3-1: why it could not be read, for the Decide tab's headline.
+    decisionsWhy: dd.read ? '' : (dd.warnings[0] || ''),
     incomplete: incomplete.map(function (t) {
       var missing = [];
       if (!t.level) missing.push('level');
@@ -1653,6 +1674,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     name: rec.name,
     ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
+    skillsUnread: skillsUnreadV1_(),          // UI-PRE-1: 'Not read', not an empty list
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
         return traineeFormsForV1_(PORTAL.ROLE.FTO, rec,
@@ -1988,8 +2010,10 @@ function decisionQueueOpenV1_() {
       ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
     var dueCell = r[DQ_POS_V1.due];
     // The tracker's own formula is =A+3; when the cell has no date, that.
-    var due = dueCell instanceof Date && !isNaN(dueCell.getTime()) ? dueCell
-            : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
+    // dueEstimated (joint review PR3-BREACHED-NONDATE-DUE): the due time was
+    // worked out here, not read from E, so it is never called "breached".
+    var dueReal = dueCell instanceof Date && !isNaN(dueCell.getTime());
+    var due = dueReal ? dueCell : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
     var ms = due ? due.getTime() - now.getTime() : null;
     out.items.push({
       row: realRowV1_(t, i),
@@ -2001,6 +2025,7 @@ function decisionQueueOpenV1_() {
       status: status,
       raisedAt: raised,
       dueAt: due,
+      dueEstimated: !!due && !dueReal,
       hoursLeft: ms === null ? null : Math.floor(ms / 3600000),
       overdue: ms !== null && ms < 0
     });
@@ -2060,12 +2085,20 @@ var EVAL_FLAG_HEADERS_V1 = {
 var EVAL_FLAG_WORDS_V1 = { clinical: 'Clinical disagreement', advancement: 'Advancement review',
                            nrt: 'NRT designation' };
 
+/** Joint review (PR3-K1-NRT-EVIDENCE): what an evidence line says in place of
+ *  its written text when the item's name is on more than one active row. */
+var K1_EVIDENCE_HELD_V1 = 'Its written text is not shown: more than one active row on 01 TRAINEE MASTER ' +
+  'shares this name, so it may belong to the other enrolment.';
+
 /** The record(s) that raised an item. For a clinical disagreement, an
  *  advancement request or an NRT outcome: the shift evaluation that ticked
  *  that box, at or before the item was raised. For an advancement awaiting the Medical
  *  Director: the Division Chief's decision record filed since. Nothing is
- *  guessed at: when no row fits, the list is empty. */
-function decisionEvidenceV1_(item) {
+ *  guessed at: when no row fits, the list is empty. ambiguous (rule K1, the
+ *  name is on more than one active master row): each record keeps its label,
+ *  its date and what was ticked or decided, and its written text (Strength,
+ *  Improve, Rationale) is withheld, since it may be the other enrolment's. */
+function decisionEvidenceV1_(item, ambiguous) {
   var out = [];
   if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
@@ -2096,8 +2129,12 @@ function decisionEvidenceV1_(item) {
         hits.slice(0, 1).forEach(function (h) {
           var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
           var parts = [EVAL_FLAG_WORDS_V1[kind] + ' marked Yes.'];
-          if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
-          if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          if (ambiguous) {
+            if (atV1_(h.r, iStr) || atV1_(h.r, iImp)) parts.push(K1_EVIDENCE_HELD_V1);
+          } else {
+            if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
+            if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          }
           out.push({
             label: 'Shift evaluation' + (atV1_(h.r, iFto) ? ' by ' + atV1_(h.r, iFto) : ''),
             when: shift ? shift.toDateString() : (h.ts ? h.ts.toDateString() : 'no date on the row'),
@@ -2129,7 +2166,8 @@ function decisionEvidenceV1_(item) {
               (atV1_(r, dBy) ? ' filed by ' + atV1_(r, dBy) : ''),
             when: ts ? ts.toDateString() : 'no date on the row',
             summary: 'Decision: ' + (atV1_(r, dWhat) || '(blank)') +
-              (atV1_(r, dWhy) ? '. Rationale: ' + atV1_(r, dWhy).slice(0, 240) : '')
+              (!atV1_(r, dWhy) ? '' : (ambiguous ? '. ' + K1_EVIDENCE_HELD_V1
+                                                  : '. Rationale: ' + atV1_(r, dWhy).slice(0, 240)))
           });
         });
       }
@@ -2175,9 +2213,13 @@ function decisionRecordUrlV1_(entry, links, trainee, filedBy) {
 }
 
 /** One open 12 item as a decider's screen shows it, display strings only: the
- *  Medical Director's list and the Division's "Decisions due" (PR3) both. */
+ *  Medical Director's list and the Division's "Decisions due" (PR3) both.
+ *  Rule K1 (joint review PR3-K1-NRT-EVIDENCE): a name on more than one active
+ *  master row carries the caution and the ambiguous flag on either list, and
+ *  its evidence is withheld to labels (decisionEvidenceV1_). */
 function decisionCardV1_(it, url) {
   var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+  var caution = it.norm ? k1CautionV1_(traineeK1V1_(it.trainee)) : '';
   return {
     trainee: it.trainee,
     item: it.item,
@@ -2186,10 +2228,13 @@ function decisionCardV1_(it, url) {
     hoursLeft: it.hoursLeft,
     overdue: !!it.overdue,
     deadline: decisionDeadlineV1_(it),
+    dueEstimated: !!it.dueEstimated,
     status: awaiting || it.status || 'OPEN',
     owner: it.owner,
-    evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
-    decisionFormUrl: url || ''
+    evidence: decisionEvidenceV1_(it, !!caution).concat(releaseKeysEvidenceV1_(it)),
+    decisionFormUrl: url || '',
+    ambiguous: !!caution,
+    caution: caution
   };
 }
 
@@ -2197,10 +2242,13 @@ function decisionCardV1_(it, url) {
  *  passed (the tracker's STATUS formula and HOME's DUE list read BREACHED from
  *  then); 'breached' when it was due before today, the rule of the tracker's
  *  daily check (dailyChecks), which mails it as a missed 72-hour window;
- *  'none' when the row has no date to count from. */
+ *  'none' when the row has no date to count from. A due time estimated from
+ *  the raised date (column E holds no Date) is never 'breached': the daily
+ *  check reads only a Date in E (joint review PR3-BREACHED-NONDATE-DUE). */
 function decisionDeadlineV1_(it) {
   if (!it.dueAt) return 'none';
   if (!it.overdue) return 'due';
+  if (it.dueEstimated) return 'overdue';
   var today = new Date(); today.setHours(0, 0, 0, 0);
   return it.dueAt.getTime() < today.getTime() ? 'breached' : 'overdue';
 }
@@ -2215,14 +2263,79 @@ function divisionDecisionsV1_() {
   var q = decisionQueueRoutedV1_();
   var entry = formByKeyV1_('DECISION_RECORD');
   var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  // Joint review UI-PR3-2: the home load stays sheet-only. The link is made
+  // only from the cached form URL and field ids (no FormApp, no write); when
+  // they are not cached, the card offers it on request (decisionRecordLinkV1).
+  var cached = null;
+  if (links && entry) { try { cached = cachedFormEntryV1_(entry, ['trainee']); } catch (eC) { cached = null; } }
   var list = q.items.map(function (it) {
     // FILED BY is not prefilled: nobody on the Division is guessed at.
-    var card = decisionCardV1_(it, it.medical ? '' : decisionRecordUrlV1_(entry, links, it.trainee, ''));
+    var own = !it.medical;
+    var card = decisionCardV1_(it, own && cached ? decisionRecordUrlV1_(cached, links, it.trainee, '') : '');
     card.waitingOn = it.medical ? 'MEDICAL_DIRECTOR' : '';
+    card.linkOnRequest = own && links && !!entry && !cached;
     return card;
   });
+  // Joint review UI-PR3-3: the Division's and the Medical Director's totals
+  // over every open item, for the breakdown line and the badge (the page
+  // lists only the first 25).
+  var md = list.filter(function (c) { return c.waitingOn === 'MEDICAL_DIRECTOR'; }).length;
   return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
-           total: list.length + (q.unnamed || 0), warnings: q.warnings };
+           total: list.length + (q.unnamed || 0), own: list.length - md, medical: md, warnings: q.warnings };
+}
+
+/** Joint review UI-PR3-2: the form entry narrowed to the given prefill
+ *  fields, when the form's published URL and those fields' ids are already
+ *  cached in script properties; null when they are not. With it,
+ *  prefilledUrlV1_ answers from the cache alone (formUrlV1_ and formFieldsV1_
+ *  return their hits for these fields): no FormApp, no write. Only reads
+ *  properties. */
+function cachedFormEntryV1_(entry, fields) {
+  if (!entry) return null;
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PORTAL_FORM_URL_' + entry.key)) return null;
+  var raw = props.getProperty('PORTAL_FORM_FIELDS_' + entry.key), ids = null;
+  try { ids = raw ? JSON.parse(raw) : null; } catch (e) { ids = null; }
+  if (!ids || typeof ids !== 'object') return null;
+  var prefill = {};
+  for (var i = 0; i < fields.length; i++) {
+    if (!entry.prefill || !entry.prefill[fields[i]]) continue;
+    if (!Object.prototype.hasOwnProperty.call(ids, fields[i])) return null;
+    prefill[fields[i]] = entry.prefill[fields[i]];
+  }
+  return { key: entry.key, id: entry.id, title: entry.title, prefill: prefill };
+}
+
+/** Joint review UI-PR3-2: the prefilled Training Decision Record for one of
+ *  the Division's own open 12 DECISION QUEUE items, made when the Division
+ *  asks for it (the home load does not open FormApp). TRAINEE only; FILED BY
+ *  is never prefilled. Refused for anyone but the Training Division, for a
+ *  name with no open item of the Division's (an item waiting on the Medical
+ *  Director included), and while form links are off. Writes no sheet; the
+ *  form lookups cache what they read, as on the Medical Director's screen.
+ *  { trainee, url } */
+function decisionRecordLinkV1(trainee) {
+  var viewer = resolveViewerV1_(whoIsVisitingV1_());
+  if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
+    throw new Error(viewer.why || 'Only the Training Division may open the Training Decision Record from here.');
+  }
+  var entry = formByKeyV1_('DECISION_RECORD');
+  if (!entry || !safeBoolV1_(function () { return formLinksLiveV1_(); })) {
+    throw new Error('Form links are switched off in this mode, so this page cannot open the Training Decision ' +
+      'Record. Nothing was looked up.');
+  }
+  var norm = normNameV1_(trainee);
+  var it = null;
+  if (norm) {
+    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+  }
+  if (!it) {
+    throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
+      'to decide, so no link was made.');
+  }
+  var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
+  if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
+  return { trainee: it.trainee, url: url };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release

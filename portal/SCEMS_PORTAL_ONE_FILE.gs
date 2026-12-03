@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build d28842d1
+ * Build fbc9fcb7
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1973,6 +1973,23 @@ function catalogMinimumsV1_() {
   return out;
 }
 
+/** Joint review UI-PRE-1 (acceptance check 1: no zeros for unreadable
+ *  data): why skillsForV1_ had no rows to give, when 05 SKILLS PROGRESS was
+ *  never read: the tab could not be read, or it has no TRAINEE column, so no
+ *  row could be matched to anyone. '' when it was read (no rows is then a
+ *  real answer). The words the printable report uses (U1-a); the read is the
+ *  one skillsForV1_ makes (cached). */
+function skillsUnreadV1_() {
+  var why = '';
+  try {
+    var t = readTabAllV1_(PORTAL.TAB.SKILLS);
+    if (!t.ok) why = 'could not be read';
+    else if (t.col['TRAINEE'] === undefined) why = 'has no TRAINEE column, so no row on it could be matched to this trainee';
+  } catch (e) { why = 'could not be read'; }
+  return why ? PORTAL.TAB.SKILLS + ' ' + why + '. No skill is counted or listed here; this is not a finding that ' +
+    'none are signed off.' : '';
+}
+
 function skillsForV1_(norm) {
   if (!norm) return [];                      // no name matches nobody's rows, not the blank ones
   var t = readTabAllV1_(PORTAL.TAB.SKILLS);
@@ -3187,8 +3204,12 @@ function divisionPayloadV1_() {
     warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
     decisions: dd.decisions.slice(0, 25),
     decisionsTotal: dd.total,
+    decisionsOwnTotal: dd.own || 0,
+    decisionsMedicalTotal: dd.medical || 0,
     decisionsUnnamed: dd.unnamed,
     decisionsRead: dd.read,
+    // Joint review UI-PR3-1: why it could not be read, for the Decide tab's headline.
+    decisionsWhy: dd.read ? '' : (dd.warnings[0] || ''),
     incomplete: incomplete.map(function (t) {
       var missing = [];
       if (!t.level) missing.push('level');
@@ -3383,6 +3404,7 @@ function personDetailV1(traineeName, masterRow, masterFrom) {
     name: rec.name,
     ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
+    skillsUnread: skillsUnreadV1_(),          // UI-PRE-1: 'Not read', not an empty list
     forms: safeFormsV1_(function () {
       if (viewer.role === PORTAL.ROLE.FTO) {
         return traineeFormsForV1_(PORTAL.ROLE.FTO, rec,
@@ -3718,8 +3740,10 @@ function decisionQueueOpenV1_() {
       ? r[DQ_POS_V1.raised] : asDateV1_(r[DQ_POS_V1.raised]);
     var dueCell = r[DQ_POS_V1.due];
     // The tracker's own formula is =A+3; when the cell has no date, that.
-    var due = dueCell instanceof Date && !isNaN(dueCell.getTime()) ? dueCell
-            : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
+    // dueEstimated (joint review PR3-BREACHED-NONDATE-DUE): the due time was
+    // worked out here, not read from E, so it is never called "breached".
+    var dueReal = dueCell instanceof Date && !isNaN(dueCell.getTime());
+    var due = dueReal ? dueCell : (raised ? new Date(raised.getTime() + 72 * 3600000) : null);
     var ms = due ? due.getTime() - now.getTime() : null;
     out.items.push({
       row: realRowV1_(t, i),
@@ -3731,6 +3755,7 @@ function decisionQueueOpenV1_() {
       status: status,
       raisedAt: raised,
       dueAt: due,
+      dueEstimated: !!due && !dueReal,
       hoursLeft: ms === null ? null : Math.floor(ms / 3600000),
       overdue: ms !== null && ms < 0
     });
@@ -3790,12 +3815,20 @@ var EVAL_FLAG_HEADERS_V1 = {
 var EVAL_FLAG_WORDS_V1 = { clinical: 'Clinical disagreement', advancement: 'Advancement review',
                            nrt: 'NRT designation' };
 
+/** Joint review (PR3-K1-NRT-EVIDENCE): what an evidence line says in place of
+ *  its written text when the item's name is on more than one active row. */
+var K1_EVIDENCE_HELD_V1 = 'Its written text is not shown: more than one active row on 01 TRAINEE MASTER ' +
+  'shares this name, so it may belong to the other enrolment.';
+
 /** The record(s) that raised an item. For a clinical disagreement, an
  *  advancement request or an NRT outcome: the shift evaluation that ticked
  *  that box, at or before the item was raised. For an advancement awaiting the Medical
  *  Director: the Division Chief's decision record filed since. Nothing is
- *  guessed at: when no row fits, the list is empty. */
-function decisionEvidenceV1_(item) {
+ *  guessed at: when no row fits, the list is empty. ambiguous (rule K1, the
+ *  name is on more than one active master row): each record keeps its label,
+ *  its date and what was ticked or decided, and its written text (Strength,
+ *  Improve, Rationale) is withheld, since it may be the other enrolment's. */
+function decisionEvidenceV1_(item, ambiguous) {
   var out = [];
   if (!item.norm) return out;                // an item for no name joins no row (not the blank ones)
   var kind = /clinical|medical director/i.test(item.item) ? 'clinical'
@@ -3826,8 +3859,12 @@ function decisionEvidenceV1_(item) {
         hits.slice(0, 1).forEach(function (h) {
           var shift = iShift >= 0 ? asDateV1_(h.r[iShift]) : null;
           var parts = [EVAL_FLAG_WORDS_V1[kind] + ' marked Yes.'];
-          if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
-          if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          if (ambiguous) {
+            if (atV1_(h.r, iStr) || atV1_(h.r, iImp)) parts.push(K1_EVIDENCE_HELD_V1);
+          } else {
+            if (atV1_(h.r, iStr)) parts.push('Strength: ' + atV1_(h.r, iStr).slice(0, 240));
+            if (atV1_(h.r, iImp)) parts.push('Improve: ' + atV1_(h.r, iImp).slice(0, 240));
+          }
           out.push({
             label: 'Shift evaluation' + (atV1_(h.r, iFto) ? ' by ' + atV1_(h.r, iFto) : ''),
             when: shift ? shift.toDateString() : (h.ts ? h.ts.toDateString() : 'no date on the row'),
@@ -3859,7 +3896,8 @@ function decisionEvidenceV1_(item) {
               (atV1_(r, dBy) ? ' filed by ' + atV1_(r, dBy) : ''),
             when: ts ? ts.toDateString() : 'no date on the row',
             summary: 'Decision: ' + (atV1_(r, dWhat) || '(blank)') +
-              (atV1_(r, dWhy) ? '. Rationale: ' + atV1_(r, dWhy).slice(0, 240) : '')
+              (!atV1_(r, dWhy) ? '' : (ambiguous ? '. ' + K1_EVIDENCE_HELD_V1
+                                                  : '. Rationale: ' + atV1_(r, dWhy).slice(0, 240)))
           });
         });
       }
@@ -3905,9 +3943,13 @@ function decisionRecordUrlV1_(entry, links, trainee, filedBy) {
 }
 
 /** One open 12 item as a decider's screen shows it, display strings only: the
- *  Medical Director's list and the Division's "Decisions due" (PR3) both. */
+ *  Medical Director's list and the Division's "Decisions due" (PR3) both.
+ *  Rule K1 (joint review PR3-K1-NRT-EVIDENCE): a name on more than one active
+ *  master row carries the caution and the ambiguous flag on either list, and
+ *  its evidence is withheld to labels (decisionEvidenceV1_). */
 function decisionCardV1_(it, url) {
   var awaiting = /AWAITING/i.test(it.decidedBy) ? it.decidedBy : '';
+  var caution = it.norm ? k1CautionV1_(traineeK1V1_(it.trainee)) : '';
   return {
     trainee: it.trainee,
     item: it.item,
@@ -3916,10 +3958,13 @@ function decisionCardV1_(it, url) {
     hoursLeft: it.hoursLeft,
     overdue: !!it.overdue,
     deadline: decisionDeadlineV1_(it),
+    dueEstimated: !!it.dueEstimated,
     status: awaiting || it.status || 'OPEN',
     owner: it.owner,
-    evidence: decisionEvidenceV1_(it).concat(releaseKeysEvidenceV1_(it)),
-    decisionFormUrl: url || ''
+    evidence: decisionEvidenceV1_(it, !!caution).concat(releaseKeysEvidenceV1_(it)),
+    decisionFormUrl: url || '',
+    ambiguous: !!caution,
+    caution: caution
   };
 }
 
@@ -3927,10 +3972,13 @@ function decisionCardV1_(it, url) {
  *  passed (the tracker's STATUS formula and HOME's DUE list read BREACHED from
  *  then); 'breached' when it was due before today, the rule of the tracker's
  *  daily check (dailyChecks), which mails it as a missed 72-hour window;
- *  'none' when the row has no date to count from. */
+ *  'none' when the row has no date to count from. A due time estimated from
+ *  the raised date (column E holds no Date) is never 'breached': the daily
+ *  check reads only a Date in E (joint review PR3-BREACHED-NONDATE-DUE). */
 function decisionDeadlineV1_(it) {
   if (!it.dueAt) return 'none';
   if (!it.overdue) return 'due';
+  if (it.dueEstimated) return 'overdue';
   var today = new Date(); today.setHours(0, 0, 0, 0);
   return it.dueAt.getTime() < today.getTime() ? 'breached' : 'overdue';
 }
@@ -3945,14 +3993,79 @@ function divisionDecisionsV1_() {
   var q = decisionQueueRoutedV1_();
   var entry = formByKeyV1_('DECISION_RECORD');
   var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
+  // Joint review UI-PR3-2: the home load stays sheet-only. The link is made
+  // only from the cached form URL and field ids (no FormApp, no write); when
+  // they are not cached, the card offers it on request (decisionRecordLinkV1).
+  var cached = null;
+  if (links && entry) { try { cached = cachedFormEntryV1_(entry, ['trainee']); } catch (eC) { cached = null; } }
   var list = q.items.map(function (it) {
     // FILED BY is not prefilled: nobody on the Division is guessed at.
-    var card = decisionCardV1_(it, it.medical ? '' : decisionRecordUrlV1_(entry, links, it.trainee, ''));
+    var own = !it.medical;
+    var card = decisionCardV1_(it, own && cached ? decisionRecordUrlV1_(cached, links, it.trainee, '') : '');
     card.waitingOn = it.medical ? 'MEDICAL_DIRECTOR' : '';
+    card.linkOnRequest = own && links && !!entry && !cached;
     return card;
   });
+  // Joint review UI-PR3-3: the Division's and the Medical Director's totals
+  // over every open item, for the breakdown line and the badge (the page
+  // lists only the first 25).
+  var md = list.filter(function (c) { return c.waitingOn === 'MEDICAL_DIRECTOR'; }).length;
   return { read: !!q.ok, decisions: list, unnamed: q.unnamed || 0,
-           total: list.length + (q.unnamed || 0), warnings: q.warnings };
+           total: list.length + (q.unnamed || 0), own: list.length - md, medical: md, warnings: q.warnings };
+}
+
+/** Joint review UI-PR3-2: the form entry narrowed to the given prefill
+ *  fields, when the form's published URL and those fields' ids are already
+ *  cached in script properties; null when they are not. With it,
+ *  prefilledUrlV1_ answers from the cache alone (formUrlV1_ and formFieldsV1_
+ *  return their hits for these fields): no FormApp, no write. Only reads
+ *  properties. */
+function cachedFormEntryV1_(entry, fields) {
+  if (!entry) return null;
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PORTAL_FORM_URL_' + entry.key)) return null;
+  var raw = props.getProperty('PORTAL_FORM_FIELDS_' + entry.key), ids = null;
+  try { ids = raw ? JSON.parse(raw) : null; } catch (e) { ids = null; }
+  if (!ids || typeof ids !== 'object') return null;
+  var prefill = {};
+  for (var i = 0; i < fields.length; i++) {
+    if (!entry.prefill || !entry.prefill[fields[i]]) continue;
+    if (!Object.prototype.hasOwnProperty.call(ids, fields[i])) return null;
+    prefill[fields[i]] = entry.prefill[fields[i]];
+  }
+  return { key: entry.key, id: entry.id, title: entry.title, prefill: prefill };
+}
+
+/** Joint review UI-PR3-2: the prefilled Training Decision Record for one of
+ *  the Division's own open 12 DECISION QUEUE items, made when the Division
+ *  asks for it (the home load does not open FormApp). TRAINEE only; FILED BY
+ *  is never prefilled. Refused for anyone but the Training Division, for a
+ *  name with no open item of the Division's (an item waiting on the Medical
+ *  Director included), and while form links are off. Writes no sheet; the
+ *  form lookups cache what they read, as on the Medical Director's screen.
+ *  { trainee, url } */
+function decisionRecordLinkV1(trainee) {
+  var viewer = resolveViewerV1_(whoIsVisitingV1_());
+  if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
+    throw new Error(viewer.why || 'Only the Training Division may open the Training Decision Record from here.');
+  }
+  var entry = formByKeyV1_('DECISION_RECORD');
+  if (!entry || !safeBoolV1_(function () { return formLinksLiveV1_(); })) {
+    throw new Error('Form links are switched off in this mode, so this page cannot open the Training Decision ' +
+      'Record. Nothing was looked up.');
+  }
+  var norm = normNameV1_(trainee);
+  var it = null;
+  if (norm) {
+    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+  }
+  if (!it) {
+    throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
+      'to decide, so no link was made.');
+  }
+  var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
+  if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
+  return { trainee: it.trainee, url: url };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release
@@ -4081,9 +4194,16 @@ function portalTemplateV1_() {
   return HtmlService.createTemplateFromFile('Index');
 }
 
+/** Joint review UI-PRE-1: the trainee home says "Not read" for its skills,
+ *  with the reason, when 05 SKILLS PROGRESS was not read (skillsUnreadV1_),
+ *  instead of counting none signed off. */
+function withSkillsUnreadV1_(p) {
+  if (p && typeof p === 'object' && !p.error && !p.ambiguous) p.skillsUnread = skillsUnreadV1_();
+  return p;
+}
 function payloadForV1_(viewer) {
   switch (viewer.role) {
-    case PORTAL.ROLE.TRAINEE:    return traineePayloadV1_(viewer);
+    case PORTAL.ROLE.TRAINEE:    return withSkillsUnreadV1_(traineePayloadV1_(viewer));
     case PORTAL.ROLE.FTO:        return ftoPayloadV1_(viewer);
     case PORTAL.ROLE.DIVISION:   return divisionPayloadV1_();
     case PORTAL.ROLE.SUPERVISOR: return supervisorPayloadV1_(viewer);
@@ -8273,6 +8393,10 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('  .mast,.title-block{margin-left:0;margin-right:0;padding-left:16px;padding-right:16px}');
   bits.push('  h2,.facts,.table-wrap,.sec,.foot{margin-left:16px;margin-right:16px}');
   bits.push('}');
+  // Joint review UI-PRE-2: on a phone the skills table (425 px in 390) scrolled
+  // the whole page sideways. On screen it scrolls inside its own box; print is
+  // as before (this rule is screen only).
+  bits.push('@media screen{.table-wrap{overflow-x:auto}}');
   bits.push('</style></head><body><div class="sheet">');
 
   bits.push('<div class="noprint"><button type="button" onclick="window.print()">Print / Save as PDF</button>');
@@ -8328,7 +8452,7 @@ function traineeReportHtmlV1(traineeName) {
 
   if (skills.length) {
     bits.push('<h2>Skills matrix <span class="n">' + esc(String(skills.length)) + '</span></h2>');
-    bits.push('<div class="table-wrap"><table><thead><tr>');
+    bits.push('<div class="table-wrap" tabindex="0" role="region" aria-label="Skills matrix"><table><thead><tr>');
     bits.push('<th>Skill</th><th>Readiness</th><th>Successful</th><th>Independent</th>');
     bits.push('<th>Dates</th><th>FTOs</th></tr></thead><tbody>');
     skills.forEach(function (s) {
@@ -8853,17 +8977,35 @@ function overrideMarkerSpansV1_(s) {
 function overrideMarkedV1_(why) {
   return overrideMarkerSpansV1_(why).length > 0;
 }
+/* Joint review S3-LOOKALIKE-MARKER, for the I6 refusal only: letters that
+ * show as a blank (Hangul fillers U+3164, U+115F, U+1160, U+FFA0; Braille
+ * blank U+2800) are read as nothing, and the Cyrillic and Greek capitals that
+ * look like Latin letters are read as those letters. The stored reason is
+ * never folded: it stays exactly as typed. */
+var PORTAL_REASON_BLANK_LETTERS_V1 = /[\u3164\u115F\u1160\uFFA0\u2800]/g;
+var PORTAL_REASON_LOOKALIKE_V1 = {
+  '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041A': 'K', '\u041C': 'M', '\u041D': 'H',
+  '\u041E': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T', '\u0425': 'X',                  // Cyrillic
+  '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0397': 'H', '\u0399': 'I', '\u039A': 'K', '\u039C': 'M',
+  '\u039D': 'N', '\u039F': 'O', '\u03A1': 'P', '\u03A4': 'T', '\u03A7': 'X', '\u03A5': 'Y', '\u0396': 'Z'   // Greek
+};
+var PORTAL_REASON_LOOKALIKE_RE_V1 = new RegExp('[' +
+  '\\u0410\\u0412\\u0415\\u041A\\u041C\\u041D\\u041E\\u0420\\u0421\\u0422\\u0425' +
+  '\\u0391\\u0392\\u0395\\u0397\\u0399\\u039A\\u039C\\u039D\\u039F\\u03A1\\u03A4\\u03A7\\u03A5\\u0396]', 'g');
 /** For the I6 refusal only (review S3): does a plain approval's reason carry
  *  the bracketed marker, read as typed OR with every format character
  *  (\p{Cf}), every non-spacing mark (\p{Mn}) and the reason normaliser's set
  *  removed? A marker with U+2063, U+200E, U+034F or U+180E inside it shows
  *  on the log as the marker, but the override recogniser above does not see
  *  it, so a plain approval would store it as typed. The recogniser and the
- *  stored canonical text (overrideCanonicalV1_) are unchanged. */
+ *  stored canonical text (overrideCanonicalV1_) are unchanged. Also read
+ *  with blank-looking letters out and look-alike capitals folded (above). */
 function plainReasonMarkedV1_(why) {
   var s = String(why == null ? '' : why);
-  return overrideMarkedV1_(s) ||
-    overrideMarkedV1_(s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, ''));
+  var bare = s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, '');
+  var folded = bare.replace(PORTAL_REASON_BLANK_LETTERS_V1, '')
+    .replace(PORTAL_REASON_LOOKALIKE_RE_V1, function (c) { return PORTAL_REASON_LOOKALIKE_V1[c]; });
+  return overrideMarkedV1_(s) || overrideMarkedV1_(bare) || overrideMarkedV1_(folded);
 }
 /** The reason with every override marker taken out, with the spaces or tabs
  *  that directly follow each one; nothing else is touched. Repeated until no
@@ -14952,6 +15094,11 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "*{box-sizing:border-box;}\n",
   "html{-webkit-text-size-adjust:100%;}\n",
+  "/* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a\n",
+  "   control that keyboard focus scrolls to the top edge would sit under it.\n",
+  "   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px\n",
+  "   wide) plus a margin clear above whatever it brings into view. */\n",
+  "html{scroll-padding-top:104px;}\n",
   "html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);\n",
   "  font-family:\"IBM Plex Sans\",system-ui,-apple-system,sans-serif;font-size:16px;line-heigh",
   "t:1.5;\n",
@@ -14960,6 +15107,7 @@ var PORTAL_PAGE_HTML = [
   ".app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;\n",
   "  box-shadow:none;}\n",
   "@media(min-width:700px){\n",
+  "  html{scroll-padding-top:96px;}\n",
   "  body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100",
   "%);\n",
   "    background-attachment:fixed;padding:28px 24px 48px;}\n",
@@ -15913,9 +16061,15 @@ var PORTAL_PAGE_HTML = [
   "luated</div></div>'+\n",
   "       '<div><div class=\"n\">'+(d.evalAvg!=null?esc(String(d.evalAvg)):'—')+'</div><div cla",
   "ss=\"l\">average</div></div>'+\n",
-  "       '<div><div class=\"n\" style=\"color:var(--ok)\">'+esc(String(d.signed))+'</div><div cl",
-  "ass=\"l\">skills signed off</div></div>'+\n",
+  "       // Joint review UI-PRE-1: 05 SKILLS PROGRESS not read is \"Not read\", never 0.\n",
+  "       (d.skillsUnread\n",
+  "         ? '<div><div class=\"n\" style=\"font-size:1.1rem;color:var(--warn)\">Not read</div><",
+  "div class=\"l\">skills signed off</div></div>'\n",
+  "         : '<div><div class=\"n\" style=\"color:var(--ok)\">'+esc(String(d.signed))+'</div><di",
+  "v class=\"l\">skills signed off</div></div>')+\n",
   "       '</div></div>';\n",
+  "  if (d.skillsUnread) h += '<div class=\"note n-warn\"><b>Skills not read</b>'+esc(d.skillsU",
+  "nread)+'</div>';\n",
   "\n",
   "  var moves = d.nextMoves || [];\n",
   "  var ackOffered = {};\n",
@@ -16276,6 +16430,7 @@ var PORTAL_PAGE_HTML = [
   "      }\n",
   "      targets(d.name).forEach(function(p){\n",
   "        p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;\n",
+  "        p.skillsUnread = d.skillsUnread || '';\n",
   "        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];\n",
   "        if (d.clearance) p.clearance = d.clearance;\n",
   "        if (d.caution != null) p.caution = d.caution;\n",
@@ -16538,7 +16693,7 @@ var PORTAL_PAGE_HTML = [
   "  h += warningsHtml_(d.warnings);\n",
   "\n",
   "  h += '<div class=\"tabs\" role=\"tablist\">'+\n",
-  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+\n",
+  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUnnamedDecisions_(d))+\n",
   "    tabBtn('moves','Moves', flagged.length + seen.length)+\n",
   "    tabBtn('people','People', (d.people||[]).length)+\n",
   "    tabBtn('inbox','Inbox', inboxN)+\n",
@@ -16606,9 +16761,7 @@ var PORTAL_PAGE_HTML = [
   "function paintDivWaiting_(d, q, ready, showReady){\n",
   "  var h = '';\n",
   "  if (!q.length){\n",
-  "    h += '<div class=\"note n-ok\"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Noth",
-  "ing waiting')+\n",
-  "         '</b>When a skill needs your call, it shows here first.</div>';\n",
+  "    h += divWaitingHeadline_(d);\n",
   "  } else {\n",
   "    var lead = q[0];\n",
   "    h += decisionLeadHtml(lead);\n",
@@ -16642,6 +16795,23 @@ var PORTAL_PAGE_HTML = [
   "  }\n",
   "  return h;\n",
   "}\n",
+  "/* Joint review UI-PR3-1: the Decide tab's headline when no sign-off waits.\n",
+  "   \"Nothing waiting\" only when 12 DECISION QUEUE was read and nothing open on\n",
+  "   it is the Division's: not when the tab could not be read (\"Not known\", and\n",
+  "   why), and not while a row naming no trainee is open (the Division must\n",
+  "   correct it; the section counts it). Items waiting on the Medical Director\n",
+  "   alone are not the Division's to decide. */\n",
+  "function divWaitingHeadline_(d){\n",
+  "  if (d.decisionsRead === false)\n",
+  "    return '<div class=\"note n-warn\"><b>Not known</b>No sign-off is waiting, and it is not",
+  " known whether a decision '+\n",
+  "           'is due: '+esc(d.decisionsWhy || '12 DECISION QUEUE could not be read.')+'</div",
+  ">';\n",
+  "  var due = divOwnDecisions_(d) + divUnnamedDecisions_(d);\n",
+  "  return '<div class=\"note n-ok\"><b>'+(due ? 'No sign-off waiting' : 'Nothing waiting')+\n",
+  "         '</b>When a skill needs your call, it shows here first.'+(due ? ' The decisions d",
+  "ue are below.' : '')+'</div>';\n",
+  "}\n",
   "/* PR3 (check 7): the open 12 DECISION QUEUE items on the Decide tab, on the\n",
   "   Medical Director's card (mdDecisionCard). The count is the tracker's open\n",
   "   decisions (HOME); an item routed to the Medical Director is listed, read\n",
@@ -16655,12 +16825,14 @@ var PORTAL_PAGE_HTML = [
   "N QUEUE could not be read '+\n",
   "           '(see above), so it is not known whether a decision is due.</div>';\n",
   "  if (!total) return '';\n",
-  "  var md = list.length - divOwnDecisions_(d), unnamed = d.decisionsUnnamed || 0;\n",
+  "  var own = divOwnDecisions_(d), md = divMedicalDecisions_(d), unnamed = d.decisionsUnname",
+  "d || 0;\n",
   "  var h = sec('Decisions due', total)+\n",
   "    '<p class=\"sub\" style=\"margin-bottom:9px\">Open on 12 DECISION QUEUE, each with its 72-",
   "hour clock: '+\n",
-  "    (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director",
-  " (read only here)' : '')+\n",
+  "    own+' for the Division'+(md ? ', '+md+' waiting on the Medical Director (read only her",
+  "e)' : '')+\n",
+  "    (unnamed ? ', '+unnamed+' naming no trainee' : '')+\n",
   "    '. A decision is recorded on the Training Decision Record form, not on this page; the ",
   "item closes when '+\n",
   "    'the tracker processes it.</p>';\n",
@@ -16676,9 +16848,23 @@ var PORTAL_PAGE_HTML = [
   ": 'them')+'.</p>';\n",
   "  return h;\n",
   "}\n",
-  "/* The Division's own open decisions: the ones not waiting on the Medical Director. */\n",
+  "/* Open rows on 12 DECISION QUEUE that name no trainee: counted, not listed (UI-PR3-1). */",
+  "\n",
+  "function divUnnamedDecisions_(d){\n",
+  "  return d.decisionsRead === false ? 0 : (Number(d.decisionsUnnamed) || 0);\n",
+  "}\n",
+  "/* The Division's own open decisions: the ones not waiting on the Medical\n",
+  "   Director. Over every open item when the server sends the total (UI-PR3-3:\n",
+  "   only 25 are listed); an older server: the listed ones. */\n",
   "function divOwnDecisions_(d){\n",
+  "  if (typeof d.decisionsOwnTotal === 'number') return d.decisionsOwnTotal;\n",
   "  return (d.decisions || []).filter(function(x){ return x && x.waitingOn !== 'MEDICAL_DIRE",
+  "CTOR'; }).length;\n",
+  "}\n",
+  "/* The open items waiting on the Medical Director, counted the same way. */\n",
+  "function divMedicalDecisions_(d){\n",
+  "  if (typeof d.decisionsMedicalTotal === 'number') return d.decisionsMedicalTotal;\n",
+  "  return (d.decisions || []).filter(function(x){ return x && x.waitingOn === 'MEDICAL_DIRE",
   "CTOR'; }).length;\n",
   "}\n",
   "/* The two-key status for one releaseReady entry: the entry's own, else the\n",
@@ -17218,6 +17404,11 @@ var PORTAL_PAGE_HTML = [
   "tr(t.name)+')\">'+\n",
   "       'Print / save PDF report</button>';\n",
   "\n",
+  "  if (t.detailLoaded && t.skillsUnread){\n",
+  "    // Joint review UI-PRE-1: not read is said, never an empty list.\n",
+  "    h += sec('Skills on the matrix')+\n",
+  "         '<div class=\"note n-warn\"><b>Not read</b>'+esc(t.skillsUnread)+'</div>';\n",
+  "  }\n",
   "  if (t.skills && t.skills.length){\n",
   "    /* Rule G (R8): 'Ready to accept' and Accept only where the server's own\n",
   "       gate opens with no override (s.gateReady, sent with the row). A skill\n",
@@ -18346,7 +18537,12 @@ var PORTAL_PAGE_HTML = [
   "    '<div class=\"m\" style=\"color:var(--ink);font-weight:600;margin-top:5px\">'+esc(x.item)+",
   "'</div>'+\n",
   "    '<div class=\"m\">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no ",
-  "date')+'</div>';\n",
+  "date')+'</div>'+\n",
+  "    // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is rais",
+  "ed + 72 hours.\n",
+  "    (x.dueEstimated ? '<div class=\"m\">Due date estimated from the raised date: this row on",
+  " 12 DECISION QUEUE '+\n",
+  "                      'has no due date.</div>' : '');\n",
   "  if (over) h += '<div class=\"flag\" style=\"--accent:var(--stop)\">OVERDUE: the 72-hour wind",
   "ow has passed.'+\n",
   "    (dl === 'breached' ? ' It was due before today, so the tracker\\u2019s daily check repo",
@@ -18367,13 +18563,19 @@ var PORTAL_PAGE_HTML = [
   "           (e.summary ? '<div class=\"v\">'+esc(e.summary)+'</div>' : '')+'</div>';\n",
   "    });\n",
   "  }\n",
+  "  // Joint review UI-PR3-2: on the desk, a link the home load did not make\n",
+  "  // (not cached) is fetched when asked for (decisionLinkHtml_).\n",
+  "  var asked = (desk && x.linkOnRequest && S.decisionLinks) ? S.decisionLinks[x.trainee] : ",
+  "null;\n",
+  "  var url = x.decisionFormUrl || (asked && asked.url) || '';\n",
   "  if (theirs){\n",
   "    h += '<div class=\"m\" style=\"margin-top:12px\">Read only here: the Medical Director reco",
   "rds this decision on the '+\n",
   "         'Training Decision Record form. It closes when the tracker processes it.</div>';\n",
-  "  } else if (x.decisionFormUrl){\n",
-  "    h += '<a class=\"btn\" href=\"'+esc(x.decisionFormUrl)+'\" target=\"_blank\" rel=\"noopener\">",
-  "'+\n",
+  "  } else if (!url && desk && x.linkOnRequest){\n",
+  "    h += decisionLinkHtml_(x.trainee, asked);\n",
+  "  } else if (url){\n",
+  "    h += '<a class=\"btn\" href=\"'+esc(url)+'\" target=\"_blank\" rel=\"noopener\">'+\n",
   "         (desk ? 'Record the decision' : 'Record your decision')+'</a>'+\n",
   "         '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form in",
   " a new tab.</div>';\n",
@@ -18385,6 +18587,42 @@ var PORTAL_PAGE_HTML = [
   "         (desk ? '.' : ', or ask the Training Division for it.')+'</div>';\n",
   "  }\n",
   "  return h + '</div>';\n",
+  "}\n",
+  "\n",
+  "/* Joint review UI-PR3-2: the Division's home load makes the Training Decision\n",
+  "   Record link only from the cache, so the server never opens a form while the\n",
+  "   desk loads. When it is not cached, the card offers it: one call for that\n",
+  "   trainee (decisionRecordLinkV1), \"Preparing\" while it runs, the link once it\n",
+  "   is back, and the server's words with Try again if it fails. */\n",
+  "function decisionLinkHtml_(trainee, asked){\n",
+  "  if (asked && asked.busy)\n",
+  "    return '<div class=\"m\" style=\"margin-top:12px\" role=\"status\">Preparing the Training De",
+  "cision Record link\\u2026</div>';\n",
+  "  return (asked && asked.error ? '<div class=\"note n-warn\" style=\"margin-top:12px\"><b>No l",
+  "ink yet</b>'+esc(asked.error)+'</div>' : '')+\n",
+  "    '<button type=\"button\" class=\"btn ghost\" style=\"margin-top:12px\" onclick=\"getDecisionL",
+  "ink_('+jsStr(trainee)+')\">'+\n",
+  "    (asked && asked.error ? 'Try again' : 'Get the Decision Record link')+'</button>'+\n",
+  "    '<div class=\"m\" style=\"margin-top:6px\">Opens the Training Decision Record form, with t",
+  "he trainee filled in, once it is ready.</div>';\n",
+  "}\n",
+  "function getDecisionLink_(trainee){\n",
+  "  S.decisionLinks = S.decisionLinks || {};\n",
+  "  var cur = S.decisionLinks[trainee];\n",
+  "  if (cur && (cur.busy || cur.url)) return;\n",
+  "  S.decisionLinks[trainee] = { busy: true };\n",
+  "  render();\n",
+  "  google.script.run\n",
+  "    .withSuccessHandler(function(r){\n",
+  "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }\n",
+  "        : { error: 'The server answered without a link. Try again.' };\n",
+  "      if (S.screen === 'main') render();\n",
+  "    })\n",
+  "    .withFailureHandler(function(e){\n",
+  "      S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };\n",
+  "      if (S.screen === 'main') render();\n",
+  "    })\n",
+  "    .decisionRecordLinkV1(trainee);\n",
   "}\n",
   "\n",
   "/* A column this screen depends on is missing. Doctrine: that is a defect to\n",
@@ -19139,7 +19377,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'd28842d1';
+var PORTAL_BUILD = 'fbc9fcb7';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

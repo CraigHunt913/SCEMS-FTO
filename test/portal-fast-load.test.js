@@ -151,6 +151,32 @@ section('Division home stays off FormApp');
   ok(d.queue.length === 1 && d.queue[0].skill === 'IV access', 'Decide queue still present');
 }
 
+section('Division home with an open decision and form links live: FormApp calls counted, not thrown (joint review UI-PR3-2)');
+{
+  world();
+  tab(PORTAL.TAB.DECISION_QUEUE,
+    ['Raised', 'TRAINEE', 'What it is', 'Owner', 'Due', 'Decision', 'Decided by', 'Decided on', 'Status'],
+    [[new Date(Date.now() - 3600000), 'Jamie Rivers', 'NRT outcome : extend / reassign / release', 'Division Chief of Training',
+      new Date(Date.now() + 48 * 3600000), '', '', '', 'OPEN']]);
+  PROPS['PORTAL_FORM_LINKS'] = 'ON';
+  const opened = [], thrower = global.FormApp.openById;
+  // A tripwire that records and answers like a readable form: a swallowed throw cannot hide a call.
+  global.FormApp.openById = function (id) {
+    opened.push(String(id));
+    return { getPublishedUrl: () => 'https://docs.google.com/forms/d/e/X/viewform', getItems: () => [], getTitle: () => 'f',
+             createResponse: () => ({ withItemResponse() { return this; }, toPrefilledUrl: () => '' }) };
+  };
+  const before = JSON.stringify(PROPS);
+  const d = divisionPayloadV1_();
+  global.FormApp.openById = thrower;
+  ok(d.decisions.length === 1 && d.decisions[0].waitingOn === '', 'the open decision is the Division\'s and is listed');
+  ok(opened.length === 0, 'FormApp.openById is called 0 times on the home load (' + opened.length + ')');
+  ok(JSON.stringify(PROPS) === before, 'and no script property is written (' +
+     Object.keys(PROPS).filter(k => /^PORTAL_FORM_(URL|FIELDS)_/.test(k)).join(', ') + ')');
+  ok(d.decisions[0].decisionFormUrl === '' && d.decisions[0].linkOnRequest === true,
+     'the card offers the link on request instead');
+}
+
 section('personDetail loads the heavy bits once');
 {
   world();

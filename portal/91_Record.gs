@@ -102,17 +102,35 @@ function overrideMarkerSpansV1_(s) {
 function overrideMarkedV1_(why) {
   return overrideMarkerSpansV1_(why).length > 0;
 }
+/* Joint review S3-LOOKALIKE-MARKER, for the I6 refusal only: letters that
+ * show as a blank (Hangul fillers U+3164, U+115F, U+1160, U+FFA0; Braille
+ * blank U+2800) are read as nothing, and the Cyrillic and Greek capitals that
+ * look like Latin letters are read as those letters. The stored reason is
+ * never folded: it stays exactly as typed. */
+var PORTAL_REASON_BLANK_LETTERS_V1 = /[\u3164\u115F\u1160\uFFA0\u2800]/g;
+var PORTAL_REASON_LOOKALIKE_V1 = {
+  '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041A': 'K', '\u041C': 'M', '\u041D': 'H',
+  '\u041E': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T', '\u0425': 'X',                  // Cyrillic
+  '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0397': 'H', '\u0399': 'I', '\u039A': 'K', '\u039C': 'M',
+  '\u039D': 'N', '\u039F': 'O', '\u03A1': 'P', '\u03A4': 'T', '\u03A7': 'X', '\u03A5': 'Y', '\u0396': 'Z'   // Greek
+};
+var PORTAL_REASON_LOOKALIKE_RE_V1 = new RegExp('[' +
+  '\\u0410\\u0412\\u0415\\u041A\\u041C\\u041D\\u041E\\u0420\\u0421\\u0422\\u0425' +
+  '\\u0391\\u0392\\u0395\\u0397\\u0399\\u039A\\u039C\\u039D\\u039F\\u03A1\\u03A4\\u03A7\\u03A5\\u0396]', 'g');
 /** For the I6 refusal only (review S3): does a plain approval's reason carry
  *  the bracketed marker, read as typed OR with every format character
  *  (\p{Cf}), every non-spacing mark (\p{Mn}) and the reason normaliser's set
  *  removed? A marker with U+2063, U+200E, U+034F or U+180E inside it shows
  *  on the log as the marker, but the override recogniser above does not see
  *  it, so a plain approval would store it as typed. The recogniser and the
- *  stored canonical text (overrideCanonicalV1_) are unchanged. */
+ *  stored canonical text (overrideCanonicalV1_) are unchanged. Also read
+ *  with blank-looking letters out and look-alike capitals folded (above). */
 function plainReasonMarkedV1_(why) {
   var s = String(why == null ? '' : why);
-  return overrideMarkedV1_(s) ||
-    overrideMarkedV1_(s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, ''));
+  var bare = s.replace(/[\p{Cf}\p{Mn}]/gu, '').replace(PORTAL_REASON_INVISIBLE_V1, '');
+  var folded = bare.replace(PORTAL_REASON_BLANK_LETTERS_V1, '')
+    .replace(PORTAL_REASON_LOOKALIKE_RE_V1, function (c) { return PORTAL_REASON_LOOKALIKE_V1[c]; });
+  return overrideMarkedV1_(s) || overrideMarkedV1_(bare) || overrideMarkedV1_(folded);
 }
 /** The reason with every override marker taken out, with the spaces or tabs
  *  that directly follow each one; nothing else is touched. Repeated until no
