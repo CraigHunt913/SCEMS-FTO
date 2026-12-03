@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 449fe4bb
+ * Build 33978ebb
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -5380,11 +5380,15 @@ function formSyncSentenceV1_(sync, who) {
 
 /** Joint review PJ20: the words added wherever a person is told the forms
  *  were refreshed, when the sync left the Training Decision Record's Trainee
- *  list as it was (sync.decisionRecordLeft); otherwise ''. */
+ *  list as it was (sync.decisionRecordLeft); otherwise ''.
+ *  Joint review PJ29 (PJ20-SENTENCE-BLAMES-12-ON-ARCHIVE-READ): the list is
+ *  left on any failure while the kept names are worked out, a failed read of
+ *  17 TRAINEE ARCHIVE as well as of 12 DECISION QUEUE, so the words name no
+ *  tab; the sync's own note carries the error itself. */
 function formSyncDecisionRecordLeftV1_(sync) {
   return sync && sync.decisionRecordLeft
-    ? ' The Training Decision Record\'s Trainee list was left as it was: the open clinical-disagreement items on ' +
-      PORTAL.TAB.DECISION_QUEUE + ' could not be read just now.'
+    ? ' The Training Decision Record\'s Trainee list was left as it was: the names to keep for open ' +
+      'clinical-disagreement items could not be worked out just now.'
     : '';
 }
 
@@ -19447,7 +19451,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '449fe4bb';
+var PORTAL_BUILD = '33978ebb';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
