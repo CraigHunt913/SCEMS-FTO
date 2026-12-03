@@ -921,6 +921,37 @@ function pageSlots(rt, email) {
        show(p.active() ? p.active().name : 'the page') + ')');
   }
 }
+{
+  // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): the slot's live status line says how the call
+  // ended, so it is announced to someone whose focus moved on while it ran (the answer then takes no focus).
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read';
+  const away = { name: 'the next card' };
+  const run = settle => {
+    const p = pageSlots(rt, DIV);
+    const s = p.mount().find(x => x.trainee === 'Sam Ledger');
+    p.press(s);
+    p.focusOn(away);                                   // Tab: focus moves on, out of the slot
+    settle(p.last('decisionRecordLinkV1'));
+    return { p, s, said: unhtml(s.status.innerHTML) };
+  };
+  let r = run(c => c && c.fail(new Error('Synthetic failure (test).')));
+  ok(/No link yet: the Training Decision Record link could not be made\./.test(r.said) && /No link yet/.test(r.s.bodyEl.innerHTML) &&
+     r.p.active() === away,
+     'PJ24: the call fails while focus is elsewhere: the live status line says there is no link (' + show(r.said) + '), ' +
+     'and focus stays where it went');
+  r = run(c => c && c.ok({ url: 'https://example.invalid/synthetic-decision-record', prefilled: true }));
+  ok(r.said === 'The Training Decision Record link is ready.' && /Record the decision<\/a>/.test(r.s.bodyEl.innerHTML) && r.p.active() === away,
+     'PJ24: the filled-in link comes back while focus is elsewhere: the live status line says it is ready (' + show(r.said) + ')');
+  r = run(c => c && c.ok({ url: 'https://example.invalid/synthetic-decision-record', prefilled: false }));
+  ok(/^The Training Decision Record link is ready\. The trainee is not filled in; choose them on the form\.$/.test(r.said),
+     'PJ24: the plain link: ready, and the trainee not filled in (' + show(r.said) + ')');
+  r = run(() => {});
+  ok(/^Preparing the Training Decision Record link/.test(r.said), 'PJ24 control: while it runs the line still says Preparing (' + show(r.said) + ')');
+}
 FORM_MODE = '';
 
 /* ================================================================== */

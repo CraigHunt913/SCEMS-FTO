@@ -1573,6 +1573,29 @@ async function main() {
       const back2 = await late();
       check('decision-link-late-answer-after-tab-and-back-stays-put', !back.link && /Decide/.test(back.tab) && back2.link &&
             /Decide/.test(back2.tab) && Math.abs(back2.y - back.y) <= 2 && !back2.focusOnLink, JSON.stringify({ back, answered: back2 }));
+      // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): Enter on the button, then Tab on while the
+      // server is slow (4 s). The answer takes no focus, so the slot's live status line says how it ended:
+      // for a failure, and for the link.
+      for (const fail of [true, false]) {
+        await api(ctx, '/__staging/reset', FIX);
+        await as(ctx, page, 'division');
+        await centre();
+        await setLatency(page, 4000);
+        if (fail) await api(ctx, '/__staging/failnext', { n: 1 });
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(150);
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(100);
+        await idle(page);
+        await setLatency(page, 0);
+        const said = await fr().evaluate(sel => { const sl = document.querySelector(sel), st = sl && sl.querySelector('[role=status][aria-live]');
+          return { live: st ? st.textContent.trim() : null, focusInSlot: !!sl && sl.contains(document.activeElement),
+                   note: !!sl && !!sl.querySelector('.note'), link: !!sl && !!sl.querySelector('a.btn') }; }, SLOT);
+        check(fail ? 'decision-link-failure-announced-when-away' : 'decision-link-ready-announced-when-away',
+              !said.focusInSlot && (fail ? said.note : said.link) &&
+              (fail ? /^No link yet: the Training Decision Record link could not be made\.$/ : /^The Training Decision Record link is ready\./)
+                .test(said.live || ''), JSON.stringify(said));
+      }
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

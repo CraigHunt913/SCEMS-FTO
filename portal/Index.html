@@ -3114,10 +3114,17 @@ function decisionLinkHtml_(trainee, asked){
 }
 /* The slot's live status line: "Preparing" while the call runs; and, joint
    review PJ14, under a link the server could not fill in (prefilled false:
-   FormApp could not read the form), that the trainee is not filled in. */
+   FormApp could not read the form), that the trainee is not filled in.
+   Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): it also says how
+   the call ended, the link ready or no link, so the outcome is announced to
+   someone whose focus has moved on while it ran (the answer then takes no
+   focus); the server's words stay in the note above it. */
 function decisionLinkStatusHtml_(asked){
   if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';
-  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not filled in;</b> choose them on the form.';
+  if (asked && asked.url && asked.prefilled === false)
+    return 'The Training Decision Record link is ready. <b>The trainee is not filled in;</b> choose them on the form.';
+  if (asked && asked.url) return 'The Training Decision Record link is ready.';
+  if (asked && asked.error) return 'No link yet: the Training Decision Record link could not be made.';
   return '';
 }
 /* Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): while the call runs, the

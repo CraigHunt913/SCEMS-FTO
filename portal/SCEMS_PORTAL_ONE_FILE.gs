@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 3f15d59f
+ * Build 9a7bc616
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -18516,11 +18516,19 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "/* The slot's live status line: \"Preparing\" while the call runs; and, joint\n",
   "   review PJ14, under a link the server could not fill in (prefilled false:\n",
-  "   FormApp could not read the form), that the trainee is not filled in. */\n",
+  "   FormApp could not read the form), that the trainee is not filled in.\n",
+  "   Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): it also says how\n",
+  "   the call ended, the link ready or no link, so the outcome is announced to\n",
+  "   someone whose focus has moved on while it ran (the answer then takes no\n",
+  "   focus); the server's words stay in the note above it. */\n",
   "function decisionLinkStatusHtml_(asked){\n",
   "  if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';\n",
-  "  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not fille",
-  "d in;</b> choose them on the form.';\n",
+  "  if (asked && asked.url && asked.prefilled === false)\n",
+  "    return 'The Training Decision Record link is ready. <b>The trainee is not filled in;</",
+  "b> choose them on the form.';\n",
+  "  if (asked && asked.url) return 'The Training Decision Record link is ready.';\n",
+  "  if (asked && asked.error) return 'No link yet: the Training Decision Record link could n",
+  "ot be made.';\n",
   "  return '';\n",
   "}\n",
   "/* Joint review PJ21 (PJ13-TRY-AGAIN-DOUBLE-PRESS): while the call runs, the\n",
@@ -19381,7 +19389,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '3f15d59f';
+var PORTAL_BUILD = '9a7bc616';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
