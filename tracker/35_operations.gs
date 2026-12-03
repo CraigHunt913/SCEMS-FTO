@@ -1109,8 +1109,9 @@ function handoverSkillsV19_(name) {
   var out = { signed: [], progress: [], ready: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
+  var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (String(r[0]).trim() !== String(name).trim()) return;
+    if (normalizeNameV20_1_(r[0]) !== key) return;
     var skill = String(r[1] || '');
     if (!skill) return;
     var readiness = String(r[6] || '');

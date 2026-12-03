@@ -4648,8 +4648,9 @@ function handoverSkillsV19_(name) {
   var out = { signed: [], progress: [], ready: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
+  var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
   m.getRange(5, 1, m.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (String(r[0]).trim() !== String(name).trim()) return;
+    if (normalizeNameV20_1_(r[0]) !== key) return;
     var skill = String(r[1] || '');
     if (!skill) return;
     var readiness = String(r[6] || '');
@@ -8445,6 +8446,10 @@ function handoverCardBodyV19_(traineeName) {
   var name = String(traineeName || '').trim();
   var rec = traineeRecordV19_(name);
   if (!rec) return null;
+  // v20.8 (review6 finding 1): the joins below compare normalizeNameV20_1_ on
+  // both sides. A caller may pass the cleaned master name, which has lost a
+  // zero-width character the engine, view and matrix rows still hold.
+  var key = normalizeNameV20_1_(name);
 
   var L = [];
   L.push('TRAINEE HANDOVER CARD');
@@ -8457,7 +8462,7 @@ function handoverCardBodyV19_(traineeName) {
   var e = null;
   var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
+    if (normalizeNameV20_1_(rows[i][0]) === key) { e = rows[i]; break; }
   }
   L.push('WHERE THEY ARE');
   L.push('  Phase        : ' + (rec.phase || 'not set') +
@@ -8478,7 +8483,7 @@ function handoverCardBodyV19_(traineeName) {
     if (v9) {
       var vr = viewRowsV20_8_(v9, 9);           // v20.8 (C5): every row, not 40
       for (var j = 0; j < vr.length; j++) {
-        if (String(vr[j][0]).trim() === name) { focus = String(vr[j][8] || ''); break; }
+        if (normalizeNameV20_1_(vr[j][0]) === key) { focus = String(vr[j][8] || ''); break; }
       }
     }
   } catch (err) {}
@@ -8491,7 +8496,7 @@ function handoverCardBodyV19_(traineeName) {
   var signed = [], progress = [], ready = [];
   if (matrix && matrix.getLastRow() >= 5) {
     matrix.getRange(5, 1, matrix.getLastRow() - 4, 20).getValues().forEach(function (r) {
-      if (String(r[0]).trim() !== name) return;
+      if (normalizeNameV20_1_(r[0]) !== key) return;
       var skill = String(r[1] || '');
       var readiness = String(r[6] || '');
       var signoff = String(r[7] || '');
@@ -8549,15 +8554,18 @@ function traineeStatusCards(e) {
   var S = ss();
   var emailByTrainee = {};
   var skipped = [];
+  // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_. r.name is the
+  // cleaned master name; the view row holds the raw text.
   activeTraineesV20_1_().forEach(function (r) {
     if (String(r.name).indexOf('EXAMPLE') === 0) return;
-    if (r.email) emailByTrainee[r.name] = r.email;
+    if (r.email) emailByTrainee[r.norm] = r.email;
     else skipped.push(r.name);
   });
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
   var sentN = 0, unsent = [];
   view.forEach(function (r) {
-    if (!r[0] || !emailByTrainee[r[0]] || String(r[0]).indexOf('EXAMPLE') === 0) return;
+    var email = r[0] ? emailByTrainee[normalizeNameV20_1_(r[0])] : '';
+    if (!r[0] || !email || String(r[0]).indexOf('EXAMPLE') === 0) return;
     if (!mailBudgetOkV20_2_('Trainee status cards', sentN + 1)) { unsent.push(String(r[0])); return; }
     var due = r[10] instanceof Date ? Utilities.formatDate(r[10], 'America/New_York', 'yyyy-MM-dd') : 'none scheduled';
     var body =
@@ -8571,7 +8579,7 @@ function traineeStatusCards(e) {
       'Next decision due: ' + due + '\n' +
       'Note: ' + (r[11] || '') + '\n\n' +
       'Questions about your status go to your FTO or the Training and Compliance Officer.';
-    sendMail_(emailByTrainee[r[0]], 'Your Field Training Status : Week of ' +
+    sendMail_(email, 'Your Field Training Status : Week of ' +
       Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd'), body);
     sentN++;
   });
@@ -8615,13 +8623,15 @@ function supervisorDigest(e) {
   }
 
   var activeNames = {};
-  activeTraineesV20_1_().forEach(function (t) { activeNames[t.name] = true; });
+  // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_; t.name is the
+  // cleaned master name and the engine row holds the raw text.
+  activeTraineesV20_1_().forEach(function (t) { activeNames[t.norm] = true; });
 
   var byShift = {};
   engineRows_().forEach(function (r) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
-    if (!activeNames[name]) return; // Cleared / Closed stay off the Monday digest
+    if (!activeNames[normalizeNameV20_1_(name)]) return; // Cleared / Closed stay off the Monday digest
     var shift = shiftByFto[String(r[3] || '')] || 'UNASSIGNED';
     (byShift[shift] = byShift[shift] || []).push(r);
   });
@@ -9024,8 +9034,11 @@ function snapshotFactsV19_(name) {
   var rec = traineeRecordV19_(name) || {};
   var e = null;
   var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  // v20.8 (review6 finding 1): weeklyRollup passes the cleaned master name; the
+  // engine row holds the raw text, so both sides are normalised.
+  var key = normalizeNameV20_1_(name);
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === name) { e = rows[i]; break; }
+    if (normalizeNameV20_1_(rows[i][0]) === key) { e = rows[i]; break; }
   }
   var days = e && e[8] !== '' && e[8] !== null ? Number(e[8]) : null;
   var dayInPhase = e ? Number(e[20]) || 0 : 0;
@@ -9438,10 +9451,14 @@ function signaturesOnFileV19_(trainee, sinceMs) {
           '), which does not read as ' + DUAL_SIGNOFF_PHASE_V19 + ' (the stamp is CURRENT PHASE as it stood on ' +
           TAB.MASTER + ' when the filing arrived)'
         : 'has a blank PHASE AT DECISION (' + TAB.DECISIONS + ' row ' + f.row + '), so it cannot be shown to be a ' +
-          DUAL_SIGNOFF_PHASE_V19 + ' decision (the stamp is left blank when the trainee name on the filing matched no ' +
+          DUAL_SIGNOFF_PHASE_V19 + ' decision (the common causes of a blank stamp are: the trainee name on the filing matched no ' +
           // review5 finding 3: a blank CURRENT PHASE is stamped '' and writes no log row
           'row on ' + TAB.MASTER + ', or CURRENT PHASE was blank on ' + TAB.MASTER + ' when the filing arrived, ' +
-          'or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ')');
+          'or the stamp failed: see DECISION PHASE NOT STAMPED on ' + TAB.LOG + ', ' +
+          // review6 finding 2: decisionAlerts_ threw before the stamp, or the run died
+          // after the mirror. No DECISION PHASE NOT STAMPED row is written then.
+          'or the routing step did not run for that filing (FORM ROUTING FAILED AFTER MIRROR on ' + TAB.LOG +
+          ', or its ' + TAB.LEDGER + ' row))');
       fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
     if (!f.byNorm) {
@@ -9468,8 +9485,9 @@ function latestFocusV19_(traineeName) {
     var v9 = ss().getSheetByName('09 TRAINEE VIEW');
     if (!v9) return '';
     var rows = viewRowsV20_8_(v9, 9);             // v20.8 (C5): every row, not 40
+    var key = normalizeNameV20_1_(traineeName);   // v20.8 (review6 finding 1): both sides normalised
     for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i][0]).trim() === String(traineeName).trim()) {
+      if (normalizeNameV20_1_(rows[i][0]) === key) {
         return String(rows[i][8] || '').trim();
       }
     }
@@ -9481,8 +9499,9 @@ function latestStrengthV19_(traineeName) {
   var ev = ss().getSheetByName(TAB.EVAL);
   if (!ev || ev.getLastRow() < 5) return '';
   var rows = ev.getRange(5, 1, ev.getLastRow() - 4, 24).getValues();
+  var key = normalizeNameV20_1_(traineeName);     // v20.8 (review6 finding 1): both sides normalised
   for (var i = rows.length - 1; i >= 0; i--) {
-    if (String(rows[i][2]).trim() !== String(traineeName).trim()) continue;
+    if (normalizeNameV20_1_(rows[i][2]) !== key) continue;
     var s = String(rows[i][21] || '').trim();
     if (s) return s;
   }
@@ -9501,8 +9520,9 @@ function shiftProgressV19_(name) {
 
   var evals = 0, phaseProgress = '';
   var rows = engineValuesV20_8_(22);     // v20.8 (D-11): every engine row
+  var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === name) {
+    if (normalizeNameV20_1_(rows[i][0]) === key) {
       evals = Number(rows[i][6]) || 0;
       phaseProgress = String(rows[i][19] || '').trim();
       break;
@@ -9524,8 +9544,9 @@ function traineeEventsV19_(name) {
   var out = [];
   var ev = ss().getSheetByName(TAB.SKILL_EVIDENCE);
   if (!ev || ev.getLastRow() < 5) return out;
+  var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
   ev.getRange(5, 1, ev.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (String(r[3]).trim() !== String(name).trim()) return;
+    if (normalizeNameV20_1_(r[3]) !== key) return;
     out.push({
       date: r[2], phase: String(r[5] || ''), fto: String(r[6] || ''),
       domain: String(r[7] || ''), skill: String(r[9] || ''),
