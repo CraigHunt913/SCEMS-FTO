@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 43ecd026
+ * Build b0da1aec
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -15509,8 +15509,7 @@ var PORTAL_PAGE_HTML = [
   ") === (pick.masterFrom || ''));\n",
   "    });\n",
   "  };\n",
-  "  var run = google.script.run\n",
-  "    .withSuccessHandler(function(d){\n",
+  "  var onDetail = function(d){\n",
   "      delete S.detailPending[key];\n",
   "      if (!d || !d.name) {\n",
   "        targets(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'",
@@ -15531,15 +15530,18 @@ var PORTAL_PAGE_HTML = [
   "        p.detailLoaded = true;\n",
   "      });\n",
   "      if (onSheetFor_(d.name)) render();\n",
-  "    })\n",
-  "    .withFailureHandler(function(e){\n",
+  "  };\n",
+  "  var onDetailFailed = function(e){\n",
   "      delete S.detailPending[key];\n",
   "      var msg = (e && e.message) || String(e);\n",
   "      targets(name).forEach(function(p){ p.detailError = msg; });\n",
   "      if (onSheetFor_(name)) render();\n",
-  "    });\n",
-  "  if (pick) run.personDetailV1(name, pick.masterRow, pick.masterFrom || '');\n",
-  "  else run.personDetailV1(name);\n",
+  "  };\n",
+  "  if (pick) google.script.run.withSuccessHandler(onDetail).withFailureHandler(onDetailFail",
+  "ed)\n",
+  "    .personDetailV1(name, pick.masterRow, pick.masterFrom || '');\n",
+  "  else google.script.run.withSuccessHandler(onDetail).withFailureHandler(onDetailFailed)\n",
+  "    .personDetailV1(name);\n",
   "}\n",
   "function retryDetail(){\n",
   "  var t = S.ctx;\n",
@@ -18272,7 +18274,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '43ecd026';
+var PORTAL_BUILD = 'b0da1aec';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

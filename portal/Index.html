@@ -1145,8 +1145,7 @@ function loadPersonDetail_(name, screen, entry){
       return !pick || p === pick || (p.masterRow === pick.masterRow && (p.masterFrom || '') === (pick.masterFrom || ''));
     });
   };
-  var run = google.script.run
-    .withSuccessHandler(function(d){
+  var onDetail = function(d){
       delete S.detailPending[key];
       if (!d || !d.name) {
         targets(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'; });
@@ -1166,15 +1165,17 @@ function loadPersonDetail_(name, screen, entry){
         p.detailLoaded = true;
       });
       if (onSheetFor_(d.name)) render();
-    })
-    .withFailureHandler(function(e){
+  };
+  var onDetailFailed = function(e){
       delete S.detailPending[key];
       var msg = (e && e.message) || String(e);
       targets(name).forEach(function(p){ p.detailError = msg; });
       if (onSheetFor_(name)) render();
-    });
-  if (pick) run.personDetailV1(name, pick.masterRow, pick.masterFrom || '');
-  else run.personDetailV1(name);
+  };
+  if (pick) google.script.run.withSuccessHandler(onDetail).withFailureHandler(onDetailFailed)
+    .personDetailV1(name, pick.masterRow, pick.masterFrom || '');
+  else google.script.run.withSuccessHandler(onDetail).withFailureHandler(onDetailFailed)
+    .personDetailV1(name);
 }
 function retryDetail(){
   var t = S.ctx;
