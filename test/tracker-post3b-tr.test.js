@@ -3,6 +3,9 @@
 //   TR2  "Record a skill I witnessed" (and the other menu deciders): a blank
 //        rationale is refused, not filled in; when Google names nobody the
 //        action is refused, never credited to a default person
+//   TR3  a new 21 SKILL SIGN-OFF LOG row names the verified actor (ACTIVE tier),
+//        not the self-typed DECIDED BY cell; a typed name that is someone else
+//        is kept as " (typed: ...)"; attested tiers are unchanged
 // Synthetic people and addresses only (@example.invalid). The authorised
 // decider used below is the configured Training Division address, read from
 // CONFIG by reference and never printed.
@@ -49,8 +52,12 @@ function skillWorld() {
   tab(TAB.CATALOG, CAT_H, [['SYN-A', 'Assessment', 'Synthetic Skill A', 'Y', 'Y', 'Y', 'Y', '', 3, 1, 2, 1, '', '', '', '', 'APPROVED']]);
   prodTab(TAB.SKILL_VALIDATION, []);
   prodTab(TAB.SKILL_SIGNOFF, []);
+  prodTab(TAB.SKILL_EVIDENCE, []);
   tab(TAB.SKILLS, SKILLS_H, [['Syn Trainee Ok', 'Synthetic Skill A', 'Assessment', 'EMT', 3, 3, 'READY FOR VALIDATION', '', '',
     'SYN-A', 1, '', 3, 2]]);
+  // the fakes have no gridline control; the matrix rebuild calls it after writing
+  const proto = Object.getPrototypeOf(S.SHEETS[TAB.SKILLS]);
+  if (!proto.setHiddenGridlines) proto.setHiddenGridlines = function () { return this; };
 }
 
 // ================================================================= //
@@ -132,5 +139,62 @@ workMyQueueV20_1();
 SpreadsheetApp.getUi = realGetUi;
 ok(String(dataRows(TAB.SKILL_VALIDATION)[0][col(TAB.SKILL_VALIDATION, 'DECIDED BY')] || '').toLowerCase().indexOf(LEADER()) === 0,
    'control: "Work my queue" named by Google decides the item in that person\'s name');
+
+// ================================================================= //
+section('TR3  the permanent DECIDED BY is the verified actor, with what was typed when it differs');
+// ================================================================= //
+const QCOL = h => col(TAB.SKILL_VALIDATION, h);
+function decisionWorld(typed, registryRows) {
+  skillWorld();
+  prodTab(TAB.REGISTRY, registryRows === undefined
+    ? [{ 'PERSON ID': 'P-SYN-L1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Lee', 'EMAIL': String(CONFIG.TCO_EMAIL), 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' }]
+    : registryRows);
+  prodTab(TAB.SKILL_VALIDATION, [{ 'Ready since': daysAgo(9), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-A', 'SKILL': 'Synthetic Skill A',
+    'DECISION': 'Approve sign-off', 'DECIDED BY': typed, 'DECISION DATE': daysAgo(1), 'Reason for the decision': 'Synthetic: thresholds reviewed',
+    'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-TR3' }]);
+}
+const signedBy = () => { const r = dataRows(TAB.SKILL_SIGNOFF); return r.length === 1 ? String(r[0][col(TAB.SKILL_SIGNOFF, 'DECIDED BY')]) : '(' + r.length + ' rows)'; };
+const signedPid = () => String((dataRows(TAB.SKILL_SIGNOFF)[0] || [])[col(TAB.SKILL_SIGNOFF, 'DECIDED BY PERSON ID')] || '');
+const matrixSignedBy = () => { const m = S.SHEETS[TAB.SKILLS].g.slice(4).filter(r => r && r[0]); const i = SKILL_MATRIX_HEADERS_V19.indexOf('SIGNED BY');
+  return m.length === 1 && i >= 0 ? String(m[0][i]) : '(no matrix row)'; };
+const record = () => String(recordDecisionForRowV20_1_(5));
+[['Syn Somebody Else', 'Syn Leader Lee (typed: Syn Somebody Else)', 'a typed name of someone else'],
+ ['Dr. Syn Leader Lee', 'Syn Leader Lee', 'the actor\'s registry name with one leading "Dr." title'],
+ ['  syn  LEADER lee ', 'Syn Leader Lee', 'the actor\'s registry name in other case and spacing'],
+ ['Dr. Dr. Syn Leader Lee', 'Syn Leader Lee (typed: Dr. Dr. Syn Leader Lee)', 'two titles (only one is ignored)'],
+ ['Syn Leader', 'Syn Leader Lee (typed: Syn Leader)', 'a partial name']].forEach(([typed, want, what]) => {
+  decisionWorld(typed); asLeader();
+  const out = record();
+  ok(/^Recorded SD-/.test(out) && signedBy() === want, 'ACTIVE tier, ' + what + ': 21 DECIDED BY reads "' + want + '" (got "' + signedBy() + '")');
+});
+decisionWorld('Syn Somebody Else'); asLeader(); record();
+ok(matrixSignedBy() === 'Syn Leader Lee (typed: Syn Somebody Else)' && signedPid() === 'P-SYN-L1',
+   'the matrix SIGNED BY follows the permanent row, and DECIDED BY PERSON ID is still the registry PERSON ID');
+ok(String(dataRows(TAB.SKILL_VALIDATION)[0][QCOL('DECIDED BY')]) === 'Syn Somebody Else', 'the queue cell itself is left as typed');
+decisionWorld(String(CONFIG.TCO_EMAIL).toUpperCase()); asLeader(); record();
+ok(signedBy() === 'Syn Leader Lee', 'ACTIVE tier, the acting email typed (any case): the registry name, no "typed" note');
+// No single active registry row for the email: the email itself.
+const emailRow = { 'PERSON ID': 'P-SYN-L1', 'TYPE': 'LEADER', 'DISPLAY NAME': 'Syn Leader Lee', 'EMAIL': String(CONFIG.TCO_EMAIL), 'ROLE': 'TRAINING_DIVISION', 'ACTIVE': 'Y' };
+[[[], 'no registry row'],
+ [[emailRow, Object.assign({}, emailRow, { 'PERSON ID': 'P-SYN-L2', 'DISPLAY NAME': 'Syn Leader Two' })], 'two active registry rows'],
+ [[Object.assign({}, emailRow, { 'ACTIVE': 'N' })], 'only an inactive registry row']].forEach(([rows, what]) => {
+  decisionWorld('Syn Somebody Else', rows); asLeader(); record();
+  ok(signedBy() === LEADER() + ' (typed: Syn Somebody Else)', 'ACTIVE tier, ' + what + ': the acting email, with the typed name kept');
+  decisionWorld(String(CONFIG.TCO_EMAIL), rows); asLeader(); record();
+  ok(signedBy() === LEADER(), 'ACTIVE tier, ' + what + ', the email typed: the email alone');
+});
+// Attested tiers keep the stamp on the typed text.
+decisionWorld('Syn Somebody Else'); asUnnamed(); record();
+ok(signedBy() === 'Syn Somebody Else [IDENTITY EFFECTIVE, ATTESTED]', 'EFFECTIVE tier: the typed text with the attested stamp, as before');
+// Existing rows are never rewritten.
+decisionWorld('Syn Somebody Else'); asLeader();
+const oldRow = F.prodRow(TAB.SKILL_SIGNOFF, { 'DECISION ID': 'SD-SYN-OLD', 'TIMESTAMP': daysAgo(40), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-B',
+  'SKILL': 'Synthetic Skill B', 'DECISION': 'Approve sign-off', 'DECIDED BY': 'Syn Old Typed Name', 'REQUEST ID': 'REQ-SYN-OLD' });
+S.SHEETS[TAB.SKILL_SIGNOFF].g.push(oldRow.slice());
+record();
+const after = dataRows(TAB.SKILL_SIGNOFF);
+ok(after.length === 2 && JSON.stringify(after[0]) === JSON.stringify(oldRow) &&
+   String(after[1][col(TAB.SKILL_SIGNOFF, 'DECIDED BY')]) === 'Syn Leader Lee (typed: Syn Somebody Else)',
+   'an existing 21 row is left exactly as it was; only the new row names the verified actor');
 
 F.done();

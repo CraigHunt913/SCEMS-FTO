@@ -562,15 +562,58 @@ function onSheetEdit(e) {
  *  PERSON ID: ''. The shared table of cases is PERSONID_TABLE in
  *  test/tracker-cleanup-round8b.test.js. READ-ONLY. */
 function registryPersonIdForEmailV20_8_(email) {
+  var one = registryRowForEmailV20_8_(email);
+  if (!one || one.col['PERSON ID'] === undefined) return '';
+  var v = one.row[one.col['PERSON ID']];
+  return String(v == null ? '' : v).trim();
+}
+
+/** v20.8 (Phase 3b TR3). The single active 90 PERSON REGISTRY row whose EMAIL
+ *  is `email`, as { row, col }, or null: the rule registryPersonIdForEmailV20_8_
+ *  documents above (no registry or no EMAIL column, no such row, or more than
+ *  one: null). READ-ONLY. */
+function registryRowForEmailV20_8_(email) {
   var e = String(email || '').trim().toLowerCase();
-  if (!e) return '';
+  if (!e) return null;
   var t = readTableV20_1_(TAB.REGISTRY, 4);
-  if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
+  if (!t.ok || t.col['EMAIL'] === undefined) return null;
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
     return t.col['ACTIVE'] === undefined || !activeCellIsNoV20_8_(r[t.col['ACTIVE']]);
   });
-  return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
+  return hits.length === 1 ? { row: hits[0], col: t.col } : null;
+}
+
+/** v20.8 (Phase 3b TR3). What a NEW 21 SKILL SIGN-OFF LOG row says in DECIDED BY
+ *  (and so what the matrix shows as SIGNED BY).
+ *
+ *  The queue's DECIDED BY cell is typed by whoever is at the keyboard (or
+ *  pre-filled and then typed over), so it is not evidence of who decided. When
+ *  Google names the acting account (ACTIVE tier, verified), the permanent
+ *  record names that account: the DISPLAY NAME of the single active registry
+ *  row with that email, otherwise the email itself. If the typed cell was not
+ *  blank and does not name that actor, it is kept beside it as
+ *  " (typed: <typed text>)". The typed text names the actor when it equals the
+ *  acting email, or when it equals the registry name once both are normalised
+ *  and one leading title is removed (releaseFilerKeyV20_8_: 'Dr. Syn Lee' and
+ *  'syn lee' are the same).
+ *
+ *  EFFECTIVE and OPERATOR tiers (Google named nobody) keep the attested stamp
+ *  on the typed text, as before. Only new rows are written this way; existing
+ *  rows are never rewritten. */
+function permanentDecidedByV20_8_(typed, authority) {
+  var text = String(typed == null ? '' : typed).trim();
+  if (!authority || authority.tier !== 'ACTIVE' || !authority.verified || !authority.email) {
+    return text + identityStampV20_2_(authority);
+  }
+  var email = String(authority.email).trim().toLowerCase();
+  var one = registryRowForEmailV20_8_(email);
+  var name = one && one.col['DISPLAY NAME'] !== undefined ? cleanNameV20_1_(one.row[one.col['DISPLAY NAME']]) : '';
+  var actor = name || email;
+  if (!text) return actor;
+  var named = text.toLowerCase() === email ||
+    (name && releaseFilerKeyV20_8_(text) !== '' && releaseFilerKeyV20_8_(text) === releaseFilerKeyV20_8_(name));
+  return named ? actor : actor + ' (typed: ' + text + ')';
 }
 
 /** Records the decision on one queue row. Validates everything, writes
@@ -668,7 +711,8 @@ function recordDecisionForRowV20_1_(row) {
     var record = {
       'DECISION ID': decisionId, 'TIMESTAMP': new Date(), 'TRAINEE': trainee,
       'SKILL ID': skillId, 'SKILL': skill, 'DECISION': decision,
-      'DECIDED BY': decidedBy + identityStampV20_2_(authority),
+      // v20.8 (Phase 3b TR3): the verified actor, not the self-typed cell (ACTIVE tier).
+      'DECIDED BY': permanentDecidedByV20_8_(decidedBy, authority),
       'DECISION DATE': decisionDate, 'EXPIRATION': expiration || '',
       'RATIONALE': rationale, 'SOURCE QUEUE ROW': row,
       'STANDARD / CATALOG VERSION': String(CONFIG.SKILL_STANDARD || ''),
