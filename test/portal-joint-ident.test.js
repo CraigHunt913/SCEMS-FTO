@@ -101,6 +101,8 @@
 //         'STATUS (old)', 'Program status (mirror)') are pinned as left out:
 //         it fails closed, and the advice never gives the column this book's
 //         status label.
+//   JI21  the Division desk gives its own reason when 04 has no trainee
+//         column or is missing; the Medical Director's warning is unchanged.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1545,7 +1547,8 @@ section('JI18  the urgent list says when the archive, or the 04 trainee column, 
   {
     const v = deskAfter(rt => { const U = tab(rt, UTAB), wi = hdr(U).indexOf('TRAINEE INVOLVED'); U.grid[3][wi] = 'PERSON'; });
     const why = '04 URGENT CONCERNS RAW has no column naming the trainee, so nothing on this screen can be attributed to a person.';
-    ok(v.u.read === false && (v.u.why || '').indexOf(why) === 0 && /Not listed here/.test(v.sect) && v.sect.indexOf(why) >= 0,
+    const whyDiv = '04 URGENT CONCERNS RAW has no column naming the trainee, so it is not known whether an open urgent concern names someone on no trainee master.';
+    ok(v.u.read === false && (v.u.why || '').indexOf(whyDiv) === 0 && /Not listed here/.test(v.sect) && v.sect.indexOf(whyDiv) >= 0,
        'with no trainee column on 04, the section says "Not listed here" and why (' + J({ read: v.u.read, why: String(v.u.why || '').slice(0, 60) }) + ')');
     const md = val(call(v.rt, MDE18, 'refreshV1'), 'medical').data;
     ok((md.warnings || []).some(w => w.indexOf(why) === 0) && md.total >= 3 && v.unchanged,
@@ -1696,6 +1699,42 @@ section('JI20b  the label-only limit fails closed: the four worlds stay left out
        'pinned, ' + what + ': left out, said, and the advice never gives the column this book\'s status label "' + hereLabel + '" (' +
        J({ people: v.people, tail: v.warn.map(x => x.slice(-120)) }) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI21  the Division desk says why 04 could not be listed in its own words; the Medical Director\'s warning is unchanged');
+/* ================================================================== */
+{
+  const UTAB = '04 URGENT CONCERNS RAW', TITLE = 'Open urgent concern for a name on no trainee master';
+  const MDE21 = PR.identityByKey('medical').email;
+  const MD_WHO = '04 URGENT CONCERNS RAW has no column naming the trainee, so nothing on this screen can be attributed to a person. Nothing is being guessed at.';
+  const DIV_WHO = '04 URGENT CONCERNS RAW has no column naming the trainee, so it is not known whether an open urgent concern names someone on no trainee master.';
+  const DIV_GONE = '04 URGENT CONCERNS RAW is not in this spreadsheet, so it could not be read.';
+  function desk21(edit) {
+    const { rt } = masterWorld({ here: 'pretty', other: h => PRETTY_M[h] || h });
+    ['20 SKILL VALIDATION QUEUE', '12 DECISION QUEUE'].forEach(n => { const q = tab(rt, n); if (q) q.grid = q.grid.slice(0, 4); });
+    edit(rt);
+    const b0 = bookSnap(rt);
+    const desk = val(call(rt, DIV, 'refreshV1'), 'division');
+    const html = bootPage(desk).html(), pane = html.slice(html.indexOf('<div class="pane">'));
+    const md = val(call(rt, MDE21, 'refreshV1'), 'medical').data;
+    return { u: desk.data.urgentNoMaster || {}, pane, sect: pane.slice(pane.indexOf(TITLE)), md, unchanged: bookSnap(rt) === b0 };
+  }
+  {
+    const v = desk21(rt => { const U = tab(rt, UTAB); U.grid[3][hdr(U).indexOf('TRAINEE INVOLVED')] = 'PERSON'; });
+    ok(v.u.read === false && v.u.why === DIV_WHO && v.pane.indexOf('is open: ' + DIV_WHO) >= 0 && v.sect.indexOf(DIV_WHO) >= 0 &&
+       v.pane.indexOf('nothing on this screen can be attributed') < 0 && v.unchanged,
+       'no trainee column on 04: the headline and the section give the Division\'s own reason, not the Medical Director screen\'s (' +
+       J(String(v.u.why || '').slice(0, 70)) + ')');
+    ok((v.md.warnings || []).indexOf(MD_WHO) >= 0, 'and the Medical Director\'s warning is word for word as before');
+  }
+  {
+    const v = desk21(rt => { book(rt).sheets = book(rt).sheets.filter(x => x.name !== UTAB); });
+    ok(v.u.read === false && v.u.why === DIV_GONE && v.pane.indexOf('is open: ' + DIV_GONE) >= 0 && v.pane.indexOf('so nothing can be shown here') < 0,
+       '04 gone: the Division desk says it could not be read, not "nothing can be shown here" (' + J(String(v.u.why || '').slice(0, 70)) + ')');
+    ok((v.md.warnings || []).indexOf('04 URGENT CONCERNS RAW is not in this spreadsheet, so nothing can be shown here.') >= 0,
+       'and the Medical Director\'s warning is as before');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

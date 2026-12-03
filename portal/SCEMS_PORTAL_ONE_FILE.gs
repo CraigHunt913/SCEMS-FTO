@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 23de416f
+ * Build f711ba0e
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -2661,10 +2661,14 @@ function openUrgentConcernsV1_(keepUnnamed) {
   var iRes  = headerIndexV1_(t, URGENT_RESOLUTION_HEADERS_V1);
 
   var warnings = [];
-  // JI18: the same words go back as whoMissing, for a reader that lists by name.
-  var whoMissing = iWho >= 0 ? '' : PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
-    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.';
-  if (whoMissing) warnings.push(whoMissing);
+  // JI18: whoMissing goes back for a reader that lists by name. JI21 (review
+  // JI18-WHO-MISSING-WORDING): that reader is the Division desk, where other
+  // items are attributed to people, so it gets its own sentence; the Medical
+  // Director's screen keeps its warning as it was.
+  var whoMissing = iWho >= 0 ? '' : PORTAL.TAB.URGENT + ' has no column naming the trainee, so it is not ' +
+    'known whether an open urgent concern names someone on no trainee master.';
+  if (whoMissing) warnings.push(PORTAL.TAB.URGENT + ' has no column naming the trainee, ' +
+    'so nothing on this screen can be attributed to a person. Nothing is being guessed at.');
   if (iWhat < 0) warnings.push(PORTAL.TAB.URGENT + ' has no column holding the account ' +
     'of what happened, so these cases are shown without one.');
   if (iRes < 0) warnings.push(PORTAL.TAB.URGENT + ' has no RESOLUTION (TCO) column, so no concern ' +
@@ -2721,7 +2725,9 @@ function urgentOnNoMasterV1_(masterRows, archiveList, archiveNote) {
   (masterRows || []).forEach(function (m) { if (m && m.norm) known[m.norm] = true; });
   (archiveList || []).forEach(function (a) { var n = normNameV1_(a && a.name); if (n) known[n] = true; });
   var open = openUrgentConcernsV1_(false);
-  if (!open.ok) return { read: false, list: [], total: 0, why: open.warnings.join(' ') };
+  // JI21: the Division desk's own words when 04 is missing (the Medical
+  // Director's screen keeps "so nothing can be shown here").
+  if (!open.ok) return { read: false, list: [], total: 0, why: PORTAL.TAB.URGENT + ' is not in this spreadsheet, so it could not be read.' };
   if (open.whoMissing) return { read: false, list: [], total: 0, why: open.whoMissing };
   var list = open.cases.filter(function (c) { return c.named && c.norm && !known[c.norm]; }).map(function (c) {
     return { trainee: c.trainee, when: c.when,
@@ -19476,7 +19482,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '23de416f';
+var PORTAL_BUILD = 'f711ba0e';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
