@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 39eb5ed9
+ * Build 22d56561
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -3778,13 +3778,23 @@ function decisionResponseV20_8_(sheet, vals, formInfo, live) {
            emailSeen: !!raw, emailCollection: collection, notLive: live !== true, unplaced: unplaced, used: used };
 }
 
-/** v20.8 (Phase 3b TR11). True only for the live submit: an event the
+/** v20.8 (Phase 3b TR11). Live only for the live submit: an event the
  *  platform delivered to onHubFormSubmit through one of this project's
  *  installable triggers (its triggerUid is that trigger's id,
  *  triggerEventIsGenuineV20_8_). backfillHubTabV20_1's event, a hand run from
- *  the script editor and any other replay carry no such id. */
+ *  the script editor and any other replay carry no such id.
+ *  v20.8 (round 3 TR20). Returns { live, why }: why is '' when live, else the
+ *  reason, as clockCallRefusalReasonV20_8_ words it for the clock jobs: no
+ *  triggerUid; a triggerUid that matches no trigger of this project (or is
+ *  another handler's trigger); or the project triggers could not be read
+ *  (which counts as not live). Never throws. */
 function onHubFormSubmitIsLiveV20_8_(e) {
-  try { return triggerEventIsGenuineV20_8_('onHubFormSubmit', e); } catch (err) { return false; }
+  try {
+    if (triggerEventIsGenuineV20_8_('onHubFormSubmit', e)) return { live: true, why: '' };
+    return { live: false, why: clockCallRefusalReasonV20_8_('onHubFormSubmit', e) };
+  } catch (err) {
+    return { live: false, why: 'its triggerUid could not be checked (' + String(err && err.message ? err.message : err) + ')' };
+  }
 }
 
 /** v20.8 (Phase 3b T-N2). Appends a Decision Record to 16 DECISIONS RAW by
@@ -3945,11 +3955,14 @@ function onHubFormSubmit(e) {
       } else if (kind === 'decision') {
         // v20.8 (Phase 3b T-N2): read by question title and written to 16 by header
         // v20.8 (Phase 3b TR11): the Email Address counts only on the live submit.
-        var dresp = decisionResponseV20_8_(sheet, vals, formInfo, onHubFormSubmitIsLiveV20_8_(e));
+        // TR20: the reason it is not the live submit goes into the WARN.
+        var live8 = onHubFormSubmitIsLiveV20_8_(e);
+        var dresp = decisionResponseV20_8_(sheet, vals, formInfo, live8.live === true);
         if (dresp.emailSeen && !dresp.email) {
           systemLog_('WARN', 'DECISION EMAIL NOT VERIFIED : NOT USED',
             sheet.getName() + ' | ' + key + ' | ' + (dresp.notLive
-              ? 'this is not the live form submission (backfillHubTabV20_1, a hand run or another replay), and the form\'s ' +
+              ? 'this is not the live form submission: ' + (live8.why || 'not the live submit') + '. backfillHubTabV20_1, ' +
+                'a hand run or another replay is never the live submit, and the form\'s ' +
                 'email collection type today does not show how this response was collected'
               : 'the form\'s email collection is ' +
                 (dresp.emailCollection ? '"' + dresp.emailCollection + '"' : 'unreadable') + ', not VERIFIED') +
@@ -19515,4 +19528,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '39eb5ed9';
+var SCEMS_BUILD = '22d56561';

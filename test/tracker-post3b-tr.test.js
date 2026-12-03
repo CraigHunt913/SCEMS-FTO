@@ -684,6 +684,26 @@ ok(rows16().length === 1 && email16(rows16()[0]) === '' && open11(), 'backfill o
   ok(rows16().length === 1 && open11() && email16(rows16()[0]) === '(no column)' && warn11().length === 1,
      what + ': not the live submit, so the address is neither used nor written');
 });
+// TR20 (round 3): the WARN names why the event is not the live submit (no address is logged).
+[['a hand run (no triggerUid)', '', [['onHubFormSubmit', HUB11]], 'no triggerUid'],
+ ['another handler\'s trigger', 'SYN-OTHER', [['onHubFormSubmit', HUB11], ['dailyChecks', 'SYN-OTHER']], 'its triggerUid is the trigger of dailyChecks, not of onHubFormSubmit'],
+ ['no trigger of this project', 'SYN-NONE', [['onHubFormSubmit', HUB11]], 'its triggerUid matches no trigger of this project'],
+ ['the triggers cannot be read', HUB11, 'THROW', 'its triggerUid could not be checked (the project triggers could not be read)']].forEach(([what, uid, trg, why]) => {
+  resp11 = world11();
+  resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
+  S.UI = true; S.ACTIVE = 'owner@example.invalid';
+  let threw20 = '';
+  if (trg === 'THROW') {
+    const real = ScriptApp.getProjectTriggers;
+    ScriptApp.getProjectTriggers = () => { throw new Error('synthetic: triggers unreadable'); };
+    const ev = { range: resp11.getRange(2, 1, 1, RESP11_H.length), values: resp11.getRange(2, 1, 1, RESP11_H.length).getDisplayValues()[0], triggerUid: uid };
+    try { onHubFormSubmit(ev); } catch (e) { threw20 = String(e.message || e); } finally { ScriptApp.getProjectTriggers = real; }
+  } else threw20 = deliver11(resp11, 2, uid, trg);
+  const w20 = warn11();
+  ok(!threw20 && w20.length === 1 && w20[0].detail.indexOf('this is not the live form submission: ' + why + '.') >= 0 && w20[0].detail.indexOf('@') < 0 &&
+     open11() && email16(rows16()[0]) === '(no column)',
+     'TR20, ' + what + ': the WARN names the reason ("' + why + '"), the address is not used' + (threw20 ? ' (threw ' + threw20.slice(0, 50) + ')' : ''));
+});
 // Control: on the live submit a RESPONDER_INPUT form still gets the WARN naming the collection type.
 resp11 = world11(); coll11 = 'RESPONDER_INPUT';
 resp11.g.push(filing11(MDE11, 'Syn Not The MD'));
