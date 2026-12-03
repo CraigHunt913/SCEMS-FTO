@@ -391,17 +391,30 @@ function sessionEmailV20_1_() {
   catch (e) { return ''; }
 }
 
+/** v20.8 (Phase 3b A1). The 93 ACCESS LOG KIND of the decision-recording
+ *  authority check below. */
+var RECORD_DECISION_ACCESS_KIND_V20_8 = 'RECORD SIGN-OFF DECISION';
+
 /** Validates decision-recording authority. Hard-enforced when a session
  *  email is available; when the platform cannot reveal it, the decision
  *  is recorded only if DECIDED BY matches an authorized leader, and the
- *  record is flagged IDENTITY UNVERIFIED for the audit trail. */
-function deciderAuthorityV20_1_(decidedByText) {
+ *  record is flagged IDENTITY UNVERIFIED for the audit trail.
+ *  v20.8 (Phase 3b A1, R2): every grant and every denial here is also one
+ *  row on 93 ACCESS LOG (KIND RECORD_DECISION_ACCESS_KIND_V20_8), with the
+ *  roles held and the identity tier, as the role gate writes its rows.
+ *  `context` (optional) leads the row's DETAIL: the queue row and request.
+ *  Who may record is unchanged. */
+function deciderAuthorityV20_1_(decidedByText, context) {
   var id = identityV20_2_();
+  var where = context ? String(context) + ' | ' : '';
   if (id.email) {
     var actor = resolveAuthorizedActorV20_1_(id.email);
     var authorized = actor.ok && (actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
       actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
       actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0 || actor.roles.indexOf('COMMAND') >= 0);
+    accessLogRowV20_8_(RECORD_DECISION_ACCESS_KIND_V20_8, id.email, authorized,
+      where + (authorized ? 'roles [' : 'held [') + actor.roles.join(',') + '] | identity ' + id.tier +
+      (id.verified ? ' (verified)' : ' (attested: ' + id.note + ')'));
     return { allowed: authorized, verified: id.verified, email: id.email, tier: id.tier,
              note: authorized ? '' :
                'the account acting (' + id.email + ', ' + id.tier +
@@ -411,6 +424,8 @@ function deciderAuthorityV20_1_(decidedByText) {
   // to anyone who typed "Medical Director" into DECIDED BY, which is how a
   // permanent record ends up credited to someone who never made the decision.
   // decidedByText is now display data only; it is deliberately not consulted.
+  accessLogRowV20_8_(RECORD_DECISION_ACCESS_KIND_V20_8, '', false,
+    where + 'no identity at any tier' + (id.note ? ' | ' + id.note : ''));
   return { allowed: false, verified: false, email: '', tier: '',
     note: 'nothing identifies who is acting. Run setOperatorAccountV20_2() once, or ' +
           'move the program to Workspace accounts. v20.2 will not attribute a ' +
@@ -592,7 +607,7 @@ function recordDecisionForRowV20_1_(row) {
         ? String(again.sheet.getRange(row, again.col['REQUEST ID'] + 1).getValue() || '').trim() : '';
       if (!requestId) problems.push('no REQUEST ID column — run applyMigrationV20_1() first');
     }
-    var authority = deciderAuthorityV20_1_(decidedBy);
+    var authority = deciderAuthorityV20_1_(decidedBy, 'queue row ' + row + (requestId ? ' | ' + requestId : ''));
     if (!authority.allowed) problems.push('authority check failed: ' + authority.note);
     // Round 8b cleanup (F1): the write guard, here at the single writer to the
     // permanent sign-off log, so every path that records (the RECORD checkbox,
