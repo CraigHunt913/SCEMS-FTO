@@ -119,6 +119,10 @@
 //         bracket that is the whole label does not make it a qualifier:
 //         '"(Status)"' is a status, so the real statuses under it beside an
 //         empty 'Program status' leave the master out.
+//   JI27  two columns of the other book that line up with the same status
+//         column here and both hold values ('Program status' with 'PROGRAM
+//         STATUS', '(Program status)' or 'Program status:'): its master is
+//         left out, the line names both, and the owner keeps one.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1942,6 +1946,41 @@ section('JI26  a mark or an invisible character before a whole-label bracket doe
        'the real statuses under ' + J(label) + ' beside an empty \'Program status\': left out, and said, as at fc00ba5 (' +
        J({ people: v.people, warn: v.warn.length }) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI27  two columns of the other book lined up with one status column here, both holding values: left out, and the owner keeps one');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const KEEP = 'The owner keeps the one that is that book\'s programme status and removes the other from row 4, or renames it to a ' +
+    'label that is not a status, so the book has one status column, or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  // The reviewer's dup.js: the real 'Program status', then a second column that lines up with it, holding other values.
+  [['PROGRAM STATUS', ['Full time', 'Full time']], ['(Program status)', ['Full time', 'Full time']], ['Program status:', ['Active', 'Active']]].forEach(([label, vals], n) => {
+    const { rt, otherId } = masterWorldFilled({ here: 'pretty', other: pretty }, { [label]: vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    const sup = val(call(rt, MW_SUPA, 'refreshV1'), 'supervisor').data.trainees.map(t => t.name);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && /left out\./.test(w) && w.endsWith(KEEP) &&
+       w.indexOf('has two columns, "Program status" and "' + label + '", that both line up with this spreadsheet\'s "Program status" column') >= 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active|Full time/.test(w) && sup.indexOf('Morgan Tally') < 0 && !v.archivedOnMaster,
+       'the real \'Program status\', then ' + J(label) + ' holding other values: left out, both named, the owner keeps one; ' +
+       'the cleared trainee is on no desk (' + J({ people: v.people, warn: v.warn.map(x => x.replace(/^.*?has two/, 'has two').slice(0, 110)) }) + ')');
+    if (n === 0) {
+      const b0 = bookSnap(rt);
+      const co = call(rt, DIV, 'createCoachingV1', ['Morgan Tally', 'Synthetic probe: a coaching note for the cleared trainee.']);
+      ok(!co.ok && /No active trainee named "Morgan Tally"/.test(co.error.message) && bookSnap(rt) === b0,
+         'and a coaching note filed to the cleared trainee\'s name is refused, nothing written (' + J(co.ok ? 'accepted' : co.error.message.slice(0, 60)) + ')');
+    }
+  });
+  // Controls, the same before and after: the second column empty; two columns lined up with two different status columns here (JI13).
+  {
+    const v = lookM(masterWorldFilled({ here: 'pretty', other: pretty }, { 'PROGRAM STATUS': ['', ''] }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'control, the real \'Program status\' and an empty \'PROGRAM STATUS\': read as before, nothing said (' + J(v) + ')');
+    const b = lookM(masterWorldFilled({ here: 'both', other: pretty }, { 'SET STATUS': ['Cleared to Independent Practice', 'Active'] }).rt);
+    ok(J(b.people) === J(['Indigo Marsh:Active']) && b.warn.length === 0,
+       'control, this book has both; the other\'s \'Program status\' and \'SET STATUS\' each line up with one: read, nothing said (' + J(b) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 761e7eb5
+ * Build 4ac9a895
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7362,14 +7362,22 @@ function otherBookReadFailedV1_(id, tabName, e) {
  *  An empty one, or one only JI17's rule calls a status ('Status' holding
  *  employment values, 'STATUS (old)'), may not be the programme status, so
  *  the line names it and gives both cases. The label is a header, not a
- *  cell value. */
+ *  cell value.
+ *  JI27 (review DUP-LINED-STATUS-LAST-WINS): two columns of that book that
+ *  both line up with one status column here and both hold values (gap.dup,
+ *  their labels; gap.dupTarget, the label here): which one is the status
+ *  cannot be told, so the line names both and the owner keeps one. */
 function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
   var st = otherBookStateV1_(id);
   var stray = (gap && gap.stray && statusH) ? gap.stray : '';
+  var dup = (gap && gap.dup && statusH) ? gap.dup : null;
   var out = ', or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
   var remedy = !statusH
     ? 'The owner restores this spreadsheet\'s status column in row 4 of ' + tabName + ', or takes the book out ' +
       'of ' + PORTAL_OTHER_IDS_PROPERTY + '.'
+    : dup
+      ? 'The owner keeps the one that is that book\'s programme status and removes the other from row 4, or renames ' +
+        'it to a label that is not a status, so the book has one status column' + out
     : (stray && gap.strayEmpty)
       ? 'The owner removes that book\'s empty column "' + stray + '" from row 4, or renames it to a label that is ' +
         'not a status, so the book has one status column' + out
@@ -7384,7 +7392,11 @@ function otherBookMasterStatusUnreadV1_(id, tabName, statusH, gap) {
           statusH + '"; otherwise the owner adds a status column headed "' + statusH + '", filled in for every row' + out
         : 'The owner renames that book\'s existing status column in row 4 to "' + statusH + '" (do not add a new ' +
           'column), or takes the book out of ' + PORTAL_OTHER_IDS_PROPERTY + '.';
-  var line = stray
+  var line = dup
+    ? st.label + ' opened, but its tab ' + tabName + ' has two columns, "' + dup[0] + '" and "' + dup[1] + '", that ' +
+      'both line up with this spreadsheet\'s "' + gap.dupTarget + '" column and both hold values, so which one says ' +
+      'whether its trainees are still in training cannot be told, and rows from that tab are left out. ' + remedy
+    : stray
     ? st.label + ' opened, but its tab ' + tabName + ' has a status column "' + stray + '" that lines up with ' +
       'no status column here (this spreadsheet\'s is "' + statusH + '"), so whether its trainees are still in ' +
       'training cannot be told, and rows from that tab are left out. ' + remedy
@@ -7466,10 +7478,16 @@ function masterStatusLikeLabelV1_(h) {
  *  (masterStatusLabelV1_), not only JI17's rule.
  *  JI23: when nothing lines up, like is that book's first status-like label,
  *  likeKnown whether the portal knows it, and likeEmpty (with srcRows)
- *  whether its column holds nothing in any row. */
+ *  whether its column holds nothing in any row.
+ *  JI27 (review DUP-LINED-STATUS-LAST-WINS): when no stray is found, two of
+ *  that book's columns that line up with the same status column here and
+ *  both hold values give { stray: '', dup: [label, label], dupTarget }:
+ *  readTabAllV1_ would take, row by row, the later one that holds a value,
+ *  and say nothing. This book's own master is read as before. */
 function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
   var like = '', likeAt = -1, likeKnown = false;
+  var linedAt = Object.create(null);   // JI27: a status label here -> that book's columns lined up with it
   function emptyAt(ci) {
     return !!srcRows && (srcRows || []).every(function (r) {
       var v = r ? r[ci] : '';
@@ -7484,7 +7502,7 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
       statusLike = true;
       if (!like) { like = String(h).trim(); likeAt = ci; likeKnown = masterStatusLabelV1_(h); }
     }
-    if (target && (statusCols || []).indexOf(target) >= 0) lined = true;
+    if (target && (statusCols || []).indexOf(target) >= 0) { lined = true; (linedAt[target] = linedAt[target] || []).push(ci); }
     else if (!stray && (masterStatusLabelV1_(h) || (!target && masterStatusLikeLabelV1_(h)))) {
       stray = String(h).trim(); strayAt = ci; strayKnown = masterStatusLabelV1_(h);
     }
@@ -7492,7 +7510,15 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   if (!lined) {
     return { stray: '', statusLike: statusLike, like: like, likeKnown: likeKnown, likeEmpty: likeAt >= 0 && emptyAt(likeAt) };
   }
-  if (!stray) return null;
+  if (!stray) {
+    var dup = null;
+    (statusCols || []).some(function (t) {
+      var held = (linedAt[t] || []).filter(function (ci) { return !emptyAt(ci); });
+      if (held.length > 1) dup = { stray: '', dup: [String(srcHeaders[held[0]]).trim(), String(srcHeaders[held[1]]).trim()], dupTarget: t };
+      return !!dup;
+    });
+    return dup;
+  }
   var strayEmpty = emptyAt(strayAt);
   return { stray: stray, strayEmpty: strayEmpty, strayKnown: strayKnown };
 }
@@ -19530,7 +19556,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '761e7eb5';
+var PORTAL_BUILD = '4ac9a895';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
