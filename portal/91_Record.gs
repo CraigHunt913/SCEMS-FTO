@@ -985,7 +985,7 @@ function appendSignoffLogV1_(f) {
     if (H === 'SOURCE QUEUE ROW') return f.sourceRow || '';
     if (H === 'REQUEST ID') return f.requestId || '';
     if (H === 'SUPERSEDES') return '';
-    if (H === 'STANDARD / CATALOG VERSION') return '';
+    if (H === 'STANDARD / CATALOG VERSION') return trackerSkillStandardV1_(t);   // PR5 (20_Data.gs)
     // The registry PERSON ID when the signed-in account maps to exactly one
     // active 90 PERSON REGISTRY row; otherwise the verified email, which is
     // what the tracker's own writer puts here (recordDecisionForRowV20_1_,

@@ -2106,3 +2106,25 @@ function safeFormsV1_(fn) {
 function safeBoolV1_(fn) {
   try { return !!fn(); } catch (e) { return false; }
 }
+
+/** Phase 3b PR5. The skill standard for a 21 SKILL SIGN-OFF LOG row
+ *  ("Standard used", STANDARD / CATALOG VERSION). The tracker stamps
+ *  CONFIG.SKILL_STANDARD on every row it writes (recordDecisionForRowV20_1_);
+ *  portal rows were left blank. The portal holds no copy of the tracker's
+ *  config, and the value is nowhere else in the workbook (15 SKILL CATALOG's
+ *  STANDARD / SOURCE is a different thing; the control tab does not hold it),
+ *  so it is read back from the newest row the tracker itself wrote (WRITER
+ *  VERSION "SCEMS ...") that carries one. With no such row it is '' - a
+ *  standard is never guessed, and older unversioned rows are not used (they
+ *  hold earlier standards). `t` is the sign-off log as readTabV1_ reads it. */
+function trackerSkillStandardV1_(t) {
+  if (!t || !t.ok) return '';
+  var cs = t.col['STANDARD / CATALOG VERSION'], cw = t.col['WRITER VERSION'];
+  if (cs === undefined || cw === undefined) return '';
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    if (!/^SCEMS\b/.test(String(t.rows[i][cw] == null ? '' : t.rows[i][cw]).trim())) continue;
+    var v = String(t.rows[i][cs] == null ? '' : t.rows[i][cs]).trim();
+    if (v) return clean_(v);
+  }
+  return '';
+}

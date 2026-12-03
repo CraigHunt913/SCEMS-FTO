@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build a9adc023
+ * Build 726dea48
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3704,6 +3704,28 @@ function safeFormsV1_(fn) {
 }
 function safeBoolV1_(fn) {
   try { return !!fn(); } catch (e) { return false; }
+}
+
+/** Phase 3b PR5. The skill standard for a 21 SKILL SIGN-OFF LOG row
+ *  ("Standard used", STANDARD / CATALOG VERSION). The tracker stamps
+ *  CONFIG.SKILL_STANDARD on every row it writes (recordDecisionForRowV20_1_);
+ *  portal rows were left blank. The portal holds no copy of the tracker's
+ *  config, and the value is nowhere else in the workbook (15 SKILL CATALOG's
+ *  STANDARD / SOURCE is a different thing; the control tab does not hold it),
+ *  so it is read back from the newest row the tracker itself wrote (WRITER
+ *  VERSION "SCEMS ...") that carries one. With no such row it is '' - a
+ *  standard is never guessed, and older unversioned rows are not used (they
+ *  hold earlier standards). `t` is the sign-off log as readTabV1_ reads it. */
+function trackerSkillStandardV1_(t) {
+  if (!t || !t.ok) return '';
+  var cs = t.col['STANDARD / CATALOG VERSION'], cw = t.col['WRITER VERSION'];
+  if (cs === undefined || cw === undefined) return '';
+  for (var i = t.rows.length - 1; i >= 0; i--) {
+    if (!/^SCEMS\b/.test(String(t.rows[i][cw] == null ? '' : t.rows[i][cw]).trim())) continue;
+    var v = String(t.rows[i][cs] == null ? '' : t.rows[i][cs]).trim();
+    if (v) return clean_(v);
+  }
+  return '';
 }
 
 
@@ -9096,7 +9118,7 @@ function appendSignoffLogV1_(f) {
     if (H === 'SOURCE QUEUE ROW') return f.sourceRow || '';
     if (H === 'REQUEST ID') return f.requestId || '';
     if (H === 'SUPERSEDES') return '';
-    if (H === 'STANDARD / CATALOG VERSION') return '';
+    if (H === 'STANDARD / CATALOG VERSION') return trackerSkillStandardV1_(t);   // PR5 (20_Data.gs)
     // The registry PERSON ID when the signed-in account maps to exactly one
     // active 90 PERSON REGISTRY row; otherwise the verified email, which is
     // what the tracker's own writer puts here (recordDecisionForRowV20_1_,
@@ -18083,7 +18105,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'a9adc023';
+var PORTAL_BUILD = '726dea48';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
