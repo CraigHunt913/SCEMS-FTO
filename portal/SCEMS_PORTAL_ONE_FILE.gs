@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 305c916e
+ * Build 69a50201
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -9393,11 +9393,12 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   // lock of another Apps Script project does not exclude this one, so row r
   // may hold another request by now. The request is found again here, just
   // before the write (signoffQueueRowAgainV1_), its five cells are written on
-  // that row and read back (signoffQueueCloseV1_). When it cannot be found
+  // that row, and the request is found again to see them (signoffQueueCloseV1_,
+  // joint review PJ34). When it cannot be found
   // again, is no longer OPEN with a blank DECISION, or the read-back does not
   // show it, no other row is written, and the answer says the queue row was
   // not closed (notClosed).
-  var qRow = r, notClosed = '', wroteRow = 0, decidedMeanwhile = false;
+  var qRow = r, notClosed = '', wroteRow = 0, wroteHolds = '', decidedMeanwhile = false;
   var again = signoffQueueRowAgainV1_(rid, r, trainee, skillId, skill);
   if (again.row) qRow = again.row;
   if (again.why) {
@@ -9405,10 +9406,11 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     decidedMeanwhile = !!again.other;
   } else {
     try {
-      notClosed = signoffQueueCloseV1_(again.t, again.row, [['DECISION', decision], ['DECIDED BY', viewer.email],
+      var shut = signoffQueueCloseV1_(again.t, again.row, [['DECISION', decision], ['DECIDED BY', viewer.email],
         ['DECISION DATE', today], ['RATIONALE', clean_(why)], ['RECORD STATUS', recordStatus]],
         rid, trainee, skillId, skill);
-      if (notClosed) wroteRow = again.row;
+      notClosed = shut.why || '';
+      if (notClosed) { wroteRow = again.row; wroteHolds = shut.there; }
     } catch (eQ) {
       forgetTabsV1_();
       throw new Error('The permanent sign-off ' + decisionId + ' WAS written to ' + PORTAL.TAB.SIGNOFF +
@@ -9445,7 +9447,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
     msg += decision === 'Return for more evidence' ? ', matrix updated.' : ', matrix SIGNED OFF.';
   }
   if (notClosed) {
-    msg += ' ' + signoffNotClosedV1_(notClosed, rid, r, recordStatus, wroteRow, decision, decisionId, decidedMeanwhile);
+    msg += ' ' + signoffNotClosedV1_(notClosed, rid, r, recordStatus, wroteRow, decision, decisionId, decidedMeanwhile,
+      wroteHolds);
   }
 
   // The identity tier (R2): the portal acts only for the account Google names
@@ -9534,9 +9537,17 @@ function signoffQueueRowIsV1_(t, live, rid, trainee, skillId, skill) {
 /** Joint review PJ31: writes the decision's cells on queue row `row` of the
  *  table just read (each run of adjacent cells with one setValues, so only
  *  those cells are written: on the tracker's layout EXPIRATION sits between
- *  DECISION DATE and the reason, and is not touched), then reads the row
- *  back. '' when the row shows the request with the decision on it, else why
- *  not. cells: [[header, value], ...]. */
+ *  DECISION DATE and the reason, and is not touched), then checks the request
+ *  shows the decision. cells: [[header, value], ...].
+ *  Joint review PJ34 (RVPJ31-5): with a REQUEST ID, that is decided by the
+ *  request, found again by its REQUEST ID on a fresh read (exactly one row,
+ *  the same trainee and skill, as signoffQueueRowAgainV1_ finds it), not by
+ *  the row number, which the tracker's sort may have moved since the write.
+ *  Row `row` is read back only to say which request it holds now (there), so
+ *  the answer can name another request's row that may carry this decision.
+ *  With no REQUEST ID, row `row` itself must show the request with the
+ *  decision (round 6 TR40). { row } (the row the request was closed on), or
+ *  { why, there }. */
 function signoffQueueCloseV1_(t, row, cells, rid, trainee, skillId, skill) {
   var byCol = cells.map(function (c) { return { col: t.col[c[0]], v: c[1] }; })
     .sort(function (a, b) { return a.col - b.col; });
@@ -9549,24 +9560,37 @@ function signoffQueueCloseV1_(t, row, cells, rid, trainee, skillId, skill) {
   }
   flushPortalWritesV1_();
   var back = t.sheet.getRange(row, 1, 1, Math.max(t.headers.length, 1)).getValues()[0] || [];
-  var text = function (h) { return String(back[t.col[h]] == null ? '' : back[t.col[h]]).trim(); };
+  var text = function (tt, live, h) {
+    return tt.col[h] === undefined ? '' : String(live[tt.col[h]] == null ? '' : live[tt.col[h]]).trim();
+  };
   var wanted = function (h) {
     for (var k = 0; k < cells.length; k++) if (cells[k][0] === h) return String(cells[k][1]).trim();
     return '';
   };
-  if (!signoffQueueRowIsV1_(t, back, rid, trainee, skillId, skill) ||
-      text('DECISION') !== wanted('DECISION') || text('DECIDED BY') !== wanted('DECIDED BY') ||
-      text('RECORD STATUS') !== wanted('RECORD STATUS')) {
-    return 'it was written to row ' + row + ', but read back that row does not show ' +
-      (rid ? 'request ' + rid : 'this request') + ' with this decision (the queue may have moved as it was written)';
+  var shows = function (tt, live) {
+    return signoffQueueRowIsV1_(tt, live, rid, trainee, skillId, skill) &&
+      text(tt, live, 'DECISION') === wanted('DECISION') && text(tt, live, 'DECIDED BY') === wanted('DECIDED BY') &&
+      text(tt, live, 'RECORD STATUS') === wanted('RECORD STATUS');
+  };
+  var there = text(t, back, 'REQUEST ID');
+  if (!rid) {
+    return shows(t, back) ? { row: row } : { there: there, why: 'it was written to row ' + row + ', but read back that ' +
+      'row does not show this request with this decision (the queue may have moved as it was written)' };
   }
-  return '';
+  var t2 = readTabUncachedV1_(PORTAL.TAB.QUEUE), hits = [];
+  if (t2.ok) t2.rows.forEach(function (live, k) { if (text(t2, live || [], 'REQUEST ID') === rid) hits.push(k); });
+  if (hits.length === 1 && shows(t2, t2.rows[hits[0]])) return { row: t2.firstDataRow + hits[0] };
+  return { there: there, why: 'it was written to row ' + row + ', but ' + (!t2.ok ? PORTAL.TAB.QUEUE +
+    ' could not be read back' : 'read back ' + (hits.length === 1 ? 'request ' + rid + ' (row ' +
+    (t2.firstDataRow + hits[0]) + ') does not show this decision' : 'request ' + rid + ' is on ' +
+    (hits.length || 'no') + ' rows of ' + PORTAL.TAB.QUEUE)) + ' (the queue may have moved as it was written)' };
 }
 
 /** Joint review PJ31: the words added when the queue row was not closed.
- *  row: the row as first read; written: the row written, when the read-back
- *  did not show the request there (it may then hold another request's row
- *  with this decision on it).
+ *  row: the row as first read; written: the row written, when the request
+ *  was not found again with the decision on it; holds: the REQUEST ID that
+ *  row holds now, read back (PJ34: when it is not this request's, the answer
+ *  names it, as that request's row may now carry this decision).
  *  Joint review PJ32 (RVPJ31-1, RVPJ31-2): what the Training Division does
  *  depends on the row. other: the request's row was decided or cancelled
  *  meanwhile (it holds a DECISION, or is no longer OPEN), so 21 now also
@@ -9590,11 +9614,13 @@ function signoffQueueCloseV1_(t, row, cells, rid, trainee, skillId, skill) {
  *  would cancel past its limit (as when it is the only OPEN request), refuses
  *  the sweep and mails a 'queue sweep refused' alert on every rebuild. A row
  *  with a DECISION typed on it is left alone by the sweep. */
-function signoffNotClosedV1_(why, rid, row, recordStatus, written, decision, decisionId, other) {
+function signoffNotClosedV1_(why, rid, row, recordStatus, written, decision, decisionId, other, holds) {
   var head = 'The queue row was not closed: ' + why + '. Do not decide it again. ';
   var check = 'The Training Division should check ' +
     (rid ? 'request ' + rid : 'the ' + (other ? '' : 'OPEN ') + 'row of this trainee and skill') +
-    (written ? ' and row ' + written + ' (written)' : ' (row ' + row + ' when it was read)') + ' on ' + PORTAL.TAB.QUEUE;
+    (written ? ' and row ' + written + ' (written' + (String(holds || '') === String(rid || '') ? '' : '; it now holds ' +
+    (holds ? 'request ' + holds : 'a row with no REQUEST ID')) + ')' : ' (row ' + row + ' when it was read)') +
+    ' on ' + PORTAL.TAB.QUEUE;
   if (other) {
     return head + (rid ? 'Request ' + rid : 'This request') + ' was decided or cancelled on ' + PORTAL.TAB.QUEUE +
       ' meanwhile, so ' + PORTAL.TAB.SIGNOFF + ' now also holds this decision (' + decisionId + '). ' + check +
@@ -19643,7 +19669,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '305c916e';
+var PORTAL_BUILD = '69a50201';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

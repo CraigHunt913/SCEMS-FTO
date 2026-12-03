@@ -816,9 +816,9 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
      out.slice(0, 120) + ')');
 
   // 5. The queue moves after the portal writes the row and before it reads it back (a skills submission adds an
-  //    OPEN request for Abe Synthetic, which the tracker's sort puts at row 6, above Ben Early): the read-back of
-  //    row 6 does not show the request, so the answer does not claim the queue was closed, and no other row is
-  //    written to put it right.
+  //    OPEN request for Abe Synthetic, which the tracker's sort puts at row 6, above Ben Early). Joint review PJ34
+  //    (RVPJ31-5): the request is found again by its REQUEST ID to decide whether it was closed, so the answer says
+  //    the queue was closed, which it was (QR-1, now row 7), and no other row is written.
   twoRows(true);
   as('chief@example.invalid');
   let g5 = null;
@@ -830,11 +830,13 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
   };
   out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
   delete global.SpreadsheetApp.flush;
-  ok(!/queue closed/.test(out) && /NOT closed/.test(out) && /read back/.test(out) &&
+  ok(out === 'Accepted on the tracker: queue closed, permanent sign-off log written, matrix SIGNED OFF.' &&
+     JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['Approve sign-off', 'chief@example.invalid', WHY, 'RECORDED']) &&
+     G()[HR + 2] === rowOf('Ben Early') &&
      JSON.stringify(five(rowOf('Aaa Synthetic'))) === JSON.stringify(['Approve sign-off', OTHER, OTHER_WHY, 'OPEN']) &&
      JSON.stringify(five(rowOf('Abe Synthetic'))) === JSON.stringify(['', '', '', 'OPEN']),
-     'PJ31 moved after the write: the read-back does not show the request where it was written, so the answer says the ' +
-     'queue row was not closed, and nothing else is written (' + out.slice(0, 300) + ')');
+     'PJ31 moved after the write (PJ34): QR-1 is found again on row 7 with the decision on it, so the answer says the ' +
+     'queue was closed, and nothing else is written (' + out.slice(0, 300) + ')');
 
   // 6. Control: the normal path is unchanged (one OPEN row, nothing moves).
   world(PORTAL.MODE_LIVE);
@@ -928,6 +930,33 @@ section('PJ31  The queue row is found again before it is closed (RVTR6-LOCKS-3)'
        !rowsOf('PROD-BOOK', PORTAL.TAB.AUDIT).some(r => r[1] === 'SIGN-OFF RECORDED'),
        'PJ33 ' + label + ', QR-1 on rows 5 and 6: refused in the tracker\'s words, nothing on 21, both rows as they were, no ' +
        'SIGN-OFF RECORDED audit (' + out.slice(0, 160) + ', 21 rows ' + log21().length + ')');
+  }
+
+  // Joint review PJ34 (RVPJ31-5; the reviewer's W1). The tracker sorts 20 between the re-find's fresh read and the
+  // write: QR-0 (row 5) was just recorded by its decider, and the sort puts Ben Early's OPEN QR-1 on row 5, so the
+  // cells land on row 6, now QR-0's. Found again by its REQUEST ID, QR-1 is still OPEN, so the answer says the queue
+  // row was not closed; the read-back of row 6 is used only to name the request that row now holds.
+  section('PJ34  Whether the request was closed is decided by finding it again by its REQUEST ID');
+  {
+    twoRows(true);
+    const g34 = G();
+    g34[HR][ci('RECORD STATUS')] = 'RECORDED';
+    as('chief@example.invalid');
+    const realUnc = readTabUncachedV1_;
+    readTabUncachedV1_ = function (name) {
+      const o = realUnc.apply(this, arguments);
+      if (name === QT && log21().length) { readTabUncachedV1_ = realUnc; const x = g34[HR]; g34[HR] = g34[HR + 1]; g34[HR + 1] = x; }
+      return o;
+    };
+    out = run(() => approveSignoffV1(6, WHY, 'QR-1', BEN6));
+    readTabUncachedV1_ = realUnc;
+    ok(/NOT closed/.test(out) && !/queue closed/.test(out) &&
+       out.includes(' The queue row was not closed: it was written to row 6, but read back request QR-1 (row 5) does not show ' +
+       'this decision (the queue may have moved as it was written). ') &&
+       out.includes(' The Training Division should check request QR-1 and row 6 (written; it now holds request QR-0) on ' + QT + '.') &&
+       G()[HR] === rowOf('Ben Early') && JSON.stringify(five(rowOf('Ben Early'))) === JSON.stringify(['', '', '', 'OPEN']),
+       'PJ34 sort between the re-find and the write: QR-1, found again on row 5, is still OPEN, so the answer says the queue ' +
+       'row was not closed and names QR-0 as the request row 6 now holds (' + out.slice(0, 600) + ')');
   }
 }
 
