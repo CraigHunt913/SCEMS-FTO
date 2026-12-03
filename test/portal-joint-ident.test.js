@@ -31,6 +31,11 @@
 //         waiting count and listed on its own line, each response paired with
 //         a 93 ACCESS LOG HANDOVER CARD row by the tracker's rule (1 minute
 //         before to 15 after, nearest first, one to one).
+//   JI7   two writes a little over a second apart, each spread over a few
+//         milliseconds, chain into one time cluster: "This one stands" is
+//         refused when a skill's rows in the marked cluster count as more
+//         than one write (responseWritesV1_), never recording the other
+//         write's row.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -706,6 +711,67 @@ section('JI6  Trainee Handover Card responses are not waiting; each is looked up
     ok(/Inbox clear/.test(a) && /1 Trainee Handover Card response is not counted here/.test(a) && /\(1 of 1 found there\)/.test(a) &&
        /2 Trainee Handover Card responses are not counted here/.test(b) && /check 93 ACCESS LOG for the rest/.test(b) &&
        !/Handover Card/.test(c), 'the Inbox says it on its own line, and nothing when there is none');
+  }
+}
+
+/* ================================================================== */
+section('JI7  writes that chain into one time cluster: "This one stands" is refused, never mixed');
+/* ================================================================== */
+{
+  const CANNOT7 = /^These writes cannot be told apart\. Pick Both stand or Not a conflict\./;
+  const SK2 = [['SK-1', 'IV access'], ['SK-2', 'Intubation'], ['SK-3', 'Tourniquet']];
+  /** n skills; write A at 21:00:00 spread `spread` ms per skill; write B starts `gap` ms after A starts. */
+  function twoWrites(rt, rid, n, spread, gap) {
+    const A = SK2.slice(0, n).map((k, i) => write19(rt, { 'EVENT ID': 'STG-' + rid + '-A' + i, 'TIMESTAMP': AT(21, 0, 0, i * spread), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': rid }));
+    const B = SK2.slice(0, n).map((k, i) => write19(rt, { 'EVENT ID': 'STG-' + rid + '-B' + i, 'TIMESTAMP': AT(21, 0, 0, gap + i * spread), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': rid }));
+    return { A, B };
+  }
+  // The reviewer's ji1-more shape: 20 ms spread, write B 1.010 s after write A.
+  {
+    const rt = evWorld();
+    const { A, B } = twoWrites(rt, 'R-PL', 2, 20, 1010);
+    const it = ofRid(evItems(rt), 'R-PL')[0] || {};
+    ok(it.dupKey === 'RESP:R-PL' && it.count === 4, 'two writes 1.010 s apart, 20 ms spread: one Settle item, four rows (' + J([it.dupKey, it.rows]) + ')');
+    A.concat(B).forEach(r => {
+      const b0 = bookSnap(rt);
+      const st = settle(rt, 'RESP:R-PL', 'KEEP_ROW', r);
+      ok(!st.ok && CANNOT7.test(st.error.message) && bookSnap(rt) === b0,
+         'marking row ' + r + ': refused, nothing written (' + errOf(st).slice(0, 80) + ')');
+    });
+    ok(settlements(rt).length === 0 && ofRid(evItems(rt), 'R-PL').length === 1, 'no settlement row, and the item stays on Settle');
+    const both = settle(rt, 'RESP:R-PL', 'BOTH_STAND');
+    ok(both.ok && settlements(rt).length === 2, 'Both stand still settles it (' + errOf(both).slice(0, 60) + ')');
+  }
+  // Three skills, B 1.015 s later; and a 700 ms spread with B 1.5 s later (ji1-interleave).
+  [[3, 20, 1015, 'R-P3'], [2, 700, 1500, 'R-P7']].forEach(([n, spread, gap, rid]) => {
+    const rt = evWorld();
+    const { A, B } = twoWrites(rt, rid, n, spread, gap);
+    const b0 = bookSnap(rt);
+    const st = settle(rt, 'RESP:' + rid, 'KEEP_ROW', B[n - 1]);
+    const st2 = settle(rt, 'RESP:' + rid, 'KEEP_ROW', A[0]);
+    ok(!st.ok && CANNOT7.test(st.error.message) && !st2.ok && CANNOT7.test(st2.error.message) && bookSnap(rt) === b0,
+       n + ' skills, ' + spread + ' ms spread, B ' + gap + ' ms later: a row of either write is refused, nothing written (' + errOf(st).slice(0, 60) + ')');
+  });
+  // Controls: B 1.025 s later with a 20 ms spread is its own cluster - exactly the marked write is recorded.
+  [['B', 1], ['A', 0]].forEach(([which, pick]) => {
+    const rt = evWorld();
+    const ws = twoWrites(rt, 'R-PC', 2, 20, 1025);
+    const W = pick ? ws.B : ws.A;
+    const st = settle(rt, 'RESP:R-PC', 'KEEP_ROW', W[0]);
+    ok(st.ok && J(keepRows(rt)) === J([['ID:R-PC|sk-1', String(W[0])], ['ID:R-PC|sk-2', String(W[1])]]),
+       'control: writes 1.025 s apart, a row of write ' + which + ' marked - exactly its rows recorded (' + J(keepRows(rt)) + ')');
+  });
+  {
+    // Control: reps in one write (three rows of one skill, ms apart) are one write; the marked row stands.
+    const rt = evWorld();
+    const A = [write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RQ' }),
+               write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 3), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RQ' }),
+               write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 6), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-RQ' })];
+    const B = [write19(rt, { 'TIMESTAMP': AT(21, 0, 30, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RQ' }),
+               write19(rt, { 'TIMESTAMP': AT(21, 0, 30, 3), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-RQ' })];
+    const st = settle(rt, 'RESP:R-RQ', 'KEEP_ROW', A[1]);
+    ok(st.ok && J(keepRows(rt)) === J([['ID:R-RQ|sk-1', String(A[1])], ['ID:R-RQ|sk-2', String(A[2])]]),
+       'control: reps of a skill in the marked write are one write - accepted, the marked row and its write\'s other skill (' + J([keepRows(rt), B]) + ')');
   }
 }
 

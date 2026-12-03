@@ -211,7 +211,9 @@ function responseWriteIndexV1_(rows) {
  *  PORTAL SETTLEMENTS row per skill key (the record format as before), all
  *  written in one step under the lock. "This one stands" (KEEP_ROW) keeps
  *  the write the marked row belongs to: each skill's row is its first row in
- *  that write; refused when the writes cannot be told apart. */
+ *  that write; refused when the writes cannot be told apart - a repeated or
+ *  blank EVENT ID in the marked write (JI1), or a skill whose rows in it
+ *  count as more than one write by responseWritesV1_ (JI7). */
 function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle, shownKeys) {
   // JI3 (review RV3BI2-S3): the judgment covers the skills the page showed.
   // A page that sends none predates this and cannot say what it showed.
@@ -261,6 +263,17 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
       seenEv[e] = true;
     });
     Object.keys(perKey).forEach(function (k) { if (perKey[k].n > 1 && perKey[k].blank) mixed = true; });
+    // JI7 (review JI1-TIME): the cluster chains rows whenever consecutive rows
+    // of the response are no more than a second apart, so two writes a little
+    // over a second apart, each spread over a few milliseconds, fall in one
+    // cluster. responseWritesV1_, which raised the item, counts each skill's
+    // rows on their own. A skill whose rows in the marked cluster count as
+    // more than one write there means the cluster holds rows of another write.
+    g.openKeys.forEach(function (k) {
+      var inW = idx.filter(function (x) { return x.write === w && x.s.dupKey === k; })
+        .map(function (x) { return x.s; });
+      if (inW.length > 1 && responseWritesV1_(inW) > 1) mixed = true;
+    });
     if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict.');
     var missing = [];
     g.openKeys.forEach(function (k) {
