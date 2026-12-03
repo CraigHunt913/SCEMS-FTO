@@ -90,6 +90,13 @@
 //         filled in for every row; an empty stray status column - remove or
 //         rename it, so the book has one status column; still no file id or
 //         value.
+//   JI20  a label is a stray status column (JI17) only when it is a status
+//         and nothing more: NFKC, one trailing bracketed qualifier and
+//         trailing punctuation dropped, letters and digits exactly STATUS,
+//         PROGRAMSTATUS or SETSTATUS. A clean other book with 'Program status
+//         date' or 'Set Status By' beside its lined-up status is read as
+//         before JI17; the same rule decides JI19's "adds"; a JI17-only stray
+//         holding values is never told to take this book's status label.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1571,6 +1578,90 @@ section('JI19  the owner\'s remedy fits the book: add a status column when it ha
     const { w } = lineOf(o);
     ok(w.length === 1 && w[0].endsWith(RENAME), 'unchanged, ' + label + ': rename that book\'s status column (' + J(w.map(x => x.slice(-60))) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI20  only a label that is a status and nothing more is a stray status column; a clean book\'s other columns are not');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, canon = h => h;
+  const FTOE20 = PR.identityByKey('fto').email;
+  const D1 = nyDM(2026, 6, 1), D2 = nyDM(2026, 8, 1), CHIEF = 'Staging Division Chief';
+  const OUT = ', or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  /** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order); hereExtra adds
+   *  empty columns to this book's row 4. */
+  function world20(o, fills, hereExtra) {
+    const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+    const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+    Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+    (hereExtra || []).forEach(label => { const M = tab(w.rt, '01 TRAINEE MASTER'); M.grid[3] = M.grid[3].concat([label]);
+      for (let i = 4; i < M.grid.length; i++) if (M.grid[i]) M.grid[i] = M.grid[i].concat(['']); });
+    return w;
+  }
+  const openOf = rt => { const r = rt.editorRun(PR.OWNER, 'traineesV1_', []); if (r.error) throw new Error('traineesV1_: ' + (r.error.message || r.error));
+    return r.result.filter(t => !t.closed).map(t => t.name); };
+  const namesIn = (rt, who, role) => [...new Set(J(val(call(rt, who, 'refreshV1'), role).data).match(/Morgan Tally|Indigo Marsh/g) || [])];
+  // The reviewer's atk17 worlds (plain-English books) and atk17d worlds (canonical books): the other book's status column
+  // lines up and holds the values (Morgan Tally cleared, Indigo Marsh active), plus one more column. Read as at 75b1a7a.
+  const KEPT = [
+    ['Program status date', [D1, D2]], ['Program status notes', ['Signed by chief', '']], ['Previous program status', ['Active', '']],
+    ['Program status set by', [CHIEF, CHIEF]], ['Set Status By', [CHIEF, '']], ['Reset status', ['', '']], ['Asset status', ['Issued', 'Issued']],
+    ['Onset status', ['n/a', 'n/a']], ['Status Notes', ['Cleared early', 'On track']], ['Skill Status', ['Complete', 'In progress']],
+    ['Status Date', [D1, D2]], ['Last status change', [D1, D2]], ['Employment Status', ['Full time', 'Part time']]];
+  KEPT.forEach(([label, vals]) => {
+    const v = lookM(world20({ here: 'pretty', other: pretty }, { [label]: vals }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'kept, a clean book with an extra ' + J(label) + ' column: read as before JI17, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  });
+  [['SET STATUS DATE', [D1, D2]], ['SET STATUS BY', [CHIEF, '']], ['Status Notes', ['x', 'y']], ['Status Date', [D1, D2]]].forEach(([label, vals]) => {
+    const v = lookM(world20({ here: 'canonical', other: canon }, { [label]: vals }).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'kept, canonical books, an extra ' + J(label) + ' column: read as before JI17, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  });
+  {
+    const v = lookM(world20({ here: 'canonical', other: canon }, { 'Program status date': [D1, ''] }, ['Program status date']).rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'kept, both books with a \'Program status date\' column (it lines up): nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  }
+  // What the false left-out cost (atk17b): sign-in, the desks and the form-choice input are as before JI17.
+  ['Program status date', 'Set Status By'].forEach(label => {
+    const { rt } = world20({ here: 'pretty', other: pretty }, { [label]: label === 'Set Status By' ? [CHIEF, CHIEF] : [D1, D2] });
+    const signIn = ['morgan.tally@example.invalid', 'indigo.marsh@example.invalid'].map(e => val(call(rt, e, 'refreshV1'), 'sign-in').viewer.role);
+    const fto = namesIn(rt, FTOE20, 'fto'), supA = namesIn(rt, MW_SUPA, 'supervisor'), open = openOf(rt);
+    ok(J(signIn) === J(['TRAINEE', 'TRAINEE']) && J(fto) === J(['Indigo Marsh']) && J(supA) === J(['Indigo Marsh']) &&
+       open.indexOf('Indigo Marsh') >= 0 && open.indexOf('Morgan Tally') < 0,
+       'an extra ' + J(label) + ' column: both still sign in, the active trainee is on the FTO and supervisor desks and in the ' +
+       'form-choice input, the cleared one is not (' + J({ signIn, fto, supA, open: open.filter(n => /Morgan|Indigo/.test(n)) }) + ')');
+  });
+  // JI19 by the same rule: no status column in that book, only a 'Program status date': add one (atk ji19.js noStatusCol_butStatusDateCol).
+  {
+    const { rt, otherId } = world20({ here: 'pretty', other: h => h === 'SET STATUS' ? '' : pretty(h) }, { 'Program status date': [D1, D2] });
+    const w = lookM(rt).warn;
+    const ADD = 'The owner adds a status column headed "Program status" to row 4 of that book\'s 01 TRAINEE MASTER, filled in for every row' + OUT;
+    ok(w.length === 1 && w[0].endsWith(ADD) && w[0].indexOf('renames') < 0 && w[0].indexOf(otherId) < 0,
+       'no status column, only a \'Program status date\': the owner adds one, not "renames" (' + J(w.map(x => x.slice(-110))) + ')');
+  }
+  // A JI17-only stray holding values beside a lined-up status column: never told to take this book's status label.
+  [['case a, the values under \'Status\' beside an empty \'Program status\'', 'Status',
+    { here: 'pretty', other: h => h === 'SET STATUS' ? 'Status' : pretty(h) }, { 'Program status': ['', ''] }],
+   ['\'Status\' holding other values beside the lined-up \'Program status\'', 'Status', { here: 'pretty', other: pretty }, { 'Status': ['Full time', 'Full time'] }],
+   ['\'STATUS (old)\' holding values beside the lined-up \'Program status\'', 'STATUS (old)', { here: 'pretty', other: pretty }, { 'STATUS (old)': ['Active', 'Active'] }]
+  ].forEach(([label, stray, o, fills]) => {
+    const { rt, otherId } = world20(o, fills);
+    const v = lookM(rt);
+    const IFNOT = 'If "' + stray + '" is not that book\'s programme status, the owner renames it in row 4 to a label that is not a status; ' +
+      'if it is, the owner takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && v.warn[0].endsWith(IFNOT) && v.warn[0].indexOf('to "Program status"') < 0 &&
+       v.warn[0].indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active|Full time/.test(v.warn[0]),
+       label + ': left out; rename it away from a status, or stop listing the book; not "rename to Program status" (' +
+       J({ people: v.people, tail: v.warn.map(x => x.slice(-120)) }) + ')');
+  });
+  // A residual label the narrowed rule now catches: the values under 'Status (current)' beside an empty 'Program status'.
+  {
+    const v = lookM(world20({ here: 'pretty', other: h => h === 'SET STATUS' ? 'Status (current)' : pretty(h) }, { 'Program status': ['', ''] }).rt);
+    ok(J(v.people) === J([]) && v.warn.length === 1 && v.warn[0].indexOf('has a status column "Status (current)"') >= 0,
+       'the values under \'Status (current)\' beside an empty \'Program status\': left out, and said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
