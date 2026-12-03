@@ -110,6 +110,8 @@
 //         new column)" only for a known status label that holds values;
 //         otherwise the line names the column and says what to do if it is,
 //         or is not, that book's programme status, filled in for every row.
+//   JI24  the status-label rule reads a label in one pass: a 50,000-character
+//         header gives the right answer and the desk still reads the book.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1828,6 +1830,30 @@ section('JI23  with no status column lined up, "renames" only for a known status
     const w = lookM(masterWorld(o).rt).warn;
     ok(w.length === 1 && w[0].endsWith(RENAME), 'control, ' + what + ': still "renames" (' + J(w.map(x => x.slice(-60))) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI24  a very long row-4 label: the status-label rule gives the right answer, and the desk reads the book as before');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, N = 50000;
+  const rtL = masterWorld({ here: 'pretty' }).rt;
+  const like = l => { const r = rtL.editorRun(PR.OWNER, 'masterStatusLikeLabelV1_', [l]);
+    if (r.error) throw new Error('masterStatusLikeLabelV1_: ' + (r.error.message || r.error)); return r.result; };
+  // The reviewer's shapes (pred.js, longlbl.js): a long run that does not reach the end, and long qualifiers.
+  const L = [['\'-\' x 50,000 then \'x\'', '-'.repeat(N) + 'x', false], ['\'!\' x 50,000 then \'a\'', '!'.repeat(N) + 'a', false],
+             ['NBSP x 50,000 then \'a\'', ' '.repeat(N) + 'a', false], ['25,000 spaces, \'(\', 25,000 letters', ' '.repeat(N / 2) + '(' + 'x'.repeat(N / 2), false],
+             ['\'Status\' then 50,000 \'!\'', 'Status' + '!'.repeat(N), true], ['\'Status (\' + 50,000 letters + \')\'', 'Status (' + 'x'.repeat(N) + ')', true],
+             ['\'Status\' + 50,000 spaces + \'(old)\'', 'Status' + ' '.repeat(N) + '(old)', true], ['\'(\' + 50,000 spaces + \'Status)\'', '(' + ' '.repeat(N) + 'Status)', true]];
+  const got = L.map(([what, l, want]) => [what, like(l), want]);
+  ok(got.every(([, g, w]) => g === w), 'each 50,000-character label gets the right answer (' + J(got.filter(([, g, w]) => g !== w)) + ')');
+  // End to end (longlbl.js punctThenLetter): one such header on the listed book's master; the desk reads it as before.
+  {
+    const w = masterWorld({ here: 'pretty', other: pretty, extra: [['-'.repeat(N) + 'x']] });
+    const v = lookM(w.rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'a 50,000-character header on the other book\'s master: read as before, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
