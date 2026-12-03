@@ -1134,9 +1134,12 @@ function closeTraineeV20_1() {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
+    // TR18: the name stays a choice on the Decision Record while the item is
+    // open (refreshDropdownsV20_8_ above), and the note says what to do if
+    // the Medical Director on record cannot file it.
     var mdNote = leftForMd.length
       ? leftForMd.length + ' clinical-disagreement item(s) left OPEN for the Medical Director on record (' +
-        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') : '';
+        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') + '. ' + CLINICAL_LEFT_OPEN_IF_NOT_V20_8 : '';
     systemLog_('INFO', 'TRAINEE CLOSED',
       rec.name + ' | full row archived and cleared | ' + closedQ + ' decision item(s) closed | ' +
       (mdNote ? mdNote + ' | ' : '') + cancelled + ' skill request(s) cancelled');

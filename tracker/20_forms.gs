@@ -132,11 +132,20 @@ function refreshDropdowns() {
 /** v20.8 (Phase 3b A2). The body of refreshDropdowns without its editor-only
  *  guard, for the edit trigger's roster sync (syncNewTraineeV19_) and the
  *  TRAINEES release tick (closeTraineeV20_1). A trigger path does not go
- *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG. */
+ *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG.
+ *  v20.8 (round 3 TR18). On the Training Decision Record only, the Trainee
+ *  choices also keep every name with an open clinical-disagreement item on
+ *  12 DECISION QUEUE (openClinicalItemTraineesV20_8_): CLOSE TRAINEE leaves
+ *  that item open for the Medical Director on record, whose filing on this
+ *  form is the one way it closes, so the name must stay a choice until it
+ *  does. Every other form keeps the active trainees only. */
 function refreshDropdownsV20_8_() {
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
+  var mdOpen = [];
+  try { mdOpen = openClinicalItemTraineesV20_8_().filter(function (n) { return trainees.indexOf(n) < 0; }); } catch (eQ) { mdOpen = []; }
+  var decisionTrainees = trainees.concat(mdOpen).sort();
   var ftos = ftoList_().sort();
   var levelTitles = SKILL_LEVELS_V20.map(levelFormTitleV20_);
   var skipTitles = levelTitles.concat([FORM_TITLES.HANDOVER]);
@@ -146,18 +155,22 @@ function refreshDropdownsV20_8_() {
     try { f = FormApp.openById(id); } catch (e) { notes.push(id + ' unreadable'); return; }
     var title = String(f.getTitle() || '').trim();
     if (skipTitles.indexOf(title) >= 0) return; // scoped forms are synced separately
+    var isDecision = title === FORM_TITLES.DECISION;
+    var traineeChoices = isDecision ? decisionTrainees : trainees;
     f.getItems(FormApp.ItemType.LIST).forEach(function (it) {
       var li = it.asListItem();
       var t = String(li.getTitle() || '').trim();
-      if ((t === 'Trainee' || t === 'Trainee involved') && trainees.length) li.setChoiceValues(trainees);
+      if ((t === 'Trainee' || t === 'Trainee involved') && traineeChoices.length) li.setChoiceValues(traineeChoices);
       if (t === 'FTO name' && ftos.length) li.setChoiceValues(ftos);
       if (t === 'Trainee you are covering') li.setChoiceValues(trainees.length ? trainees : ['none']);
     });
-    notes.push(title + ' refreshed');
+    notes.push(title + ' refreshed' + (isDecision && mdOpen.length
+      ? ' (' + mdOpen.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
   });
   var levelReport = syncLevelFormChoicesV20_1_();
   var msg = 'Hub forms: ' + notes.join('; ') + '\nLevel forms:\n' + levelReport;
-  systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length);
+  systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length +
+    (mdOpen.length ? ', kept on the Training Decision Record for an open clinical-disagreement item ' + mdOpen.length : ''));
   Logger.log(msg);
   return msg;
 }

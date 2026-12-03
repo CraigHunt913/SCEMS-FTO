@@ -766,4 +766,64 @@ ok(applied17 && applied17.name === 'Syn Trainee Ok' && applied17.rationale === '
    'advanceTraineeNow with a typed rationale: applied with it, as before');
 applyAdvancementV20_1 = realApply17;
 
+// ================================================================= //
+section('TR18 the Decision Record keeps a closed trainee\'s name while a clinical-disagreement item is open');
+// ================================================================= //
+function listItem18(title, choices) {
+  let c = choices.slice();
+  return { asListItem: () => ({ getTitle: () => title, setChoiceValues: v => { c = v.slice(); }, getChoices: () => c.map(x => ({ getValue: () => x })) }),
+           choices: () => c.slice() };
+}
+const hadItemType18 = 'ItemType' in FormApp;
+if (!hadItemType18) FormApp.ItemType = { LIST: 'LIST' };
+function world18() {
+  closeWorld6([Q6('Clinical disagreement : Medical Director review', 'Medical Director'),       // row 5: left open by the close
+               Q6('Advancement review', 'Division Chief of Training')]);                       // row 6: closed by the close
+  prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MD11, 'NORMALIZED NAME': 'syn medical director',
+    'EMAIL': MDE11, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
+  prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
+  const resp = tab('Form Responses 29', RESP11_H, [], 1);
+  resp.getFormUrl = () => 'https://forms.example.invalid/d/SYN-11/edit';
+  FormApp.openByUrl = () => ({ getId: () => 'SYN-11', getTitle: () => FORM_TITLES.DECISION, getEmailCollectionType: () => 'VERIFIED' });
+  const dec = listItem18('Trainee', ['Syn Trainee Alpha', 'Syn Trainee Bravo']);
+  const evl = listItem18('Trainee', ['Syn Trainee Alpha', 'Syn Trainee Bravo']);
+  S.FORMS.DECFORM = { getId: () => 'DECFORM', getTitle: () => FORM_TITLES.DECISION, getItems: () => [dec] };
+  S.FORMS.EVALFORM = { getId: () => 'EVALFORM', getTitle: () => FORM_TITLES.EVAL, getItems: () => [evl] };
+  S.PROPS.FORM_IDS = JSON.stringify(['DECFORM', 'EVALFORM']);
+  return { resp, dec, evl };
+}
+let w18 = world18();
+S.SYSLOG = [];
+const c18 = close6('Syn Trainee Alpha');
+ok(!decisionQueueRowClosedV20_8_(qRow6(5)) && decisionQueueRowClosedV20_8_(qRow6(6)), 'the close leaves the clinical item open and closes the other');
+ok(JSON.stringify(w18.dec.choices()) === '["Syn Trainee Alpha","Syn Trainee Bravo"]',
+   'the Decision Record keeps the closed trainee as a Trainee choice while the item is open: ' + JSON.stringify(w18.dec.choices().length));
+ok(JSON.stringify(w18.evl.choices()) === '["Syn Trainee Bravo"]', 'every other form drops the closed trainee, as before');
+ok(S.SYSLOG.some(l => l.kind === 'ROSTER SYNC' && /kept on the Training Decision Record for an open clinical-disagreement item 1$/.test(l.detail)),
+   'the roster sync log counts the name kept (a count, no name)');
+ok(/12 DECISION QUEUE row 5: Clinical disagreement : Medical Director review\. If the Medical Director on record cannot file it, tell the Training Division\. How such an item is settled is an owner decision \(policy question\)\. A closure by hand is listed by the reconciliation preview\. /.test(c18.out),
+   'the close result says what to do if the Medical Director on record cannot file it, that settling it is an owner decision, and where a closure by hand shows');
+ok(S.SYSLOG.some(l => l.kind === 'TRAINEE CLOSED : CLINICAL DISAGREEMENT LEFT OPEN' && /If the Medical Director on record cannot file it, tell the Training Division\./.test(l.detail)),
+   'and so does the WARN on 18 SYSTEM LOG');
+refreshDropdownsV20_8_();
+ok(w18.dec.choices().indexOf('Syn Trainee Alpha') >= 0, 'a later roster sync keeps it while the item is still open');
+// The Medical Director on record files it on the form: a real onHubFormSubmit event, live (its own trigger).
+S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+w18.resp.g.push(filing11(MDE11, MD11));
+const t18 = deliver11(w18.resp, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+ok(!t18 && decisionQueueRowClosedV20_8_(qRow6(5)) && rows16().length === 1,
+   'the live onHubFormSubmit by the Medical Director on record (rule K2) closes the item' + (t18 ? ' (threw ' + t18.slice(0, 60) + ')' : ''));
+refreshDropdownsV20_8_();
+ok(JSON.stringify(w18.dec.choices()) === '["Syn Trainee Bravo"]', 'the next roster sync drops the name from the Decision Record');
+// A filing by someone else does not close it, and the name stays.
+w18 = world18(); close6('Syn Trainee Alpha');
+S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
+w18.resp.g.push(filing11('someone.else@example.invalid', 'Syn Not The MD'));
+deliver11(w18.resp, 2, HUB11, [['onHubFormSubmit', HUB11]]);
+refreshDropdownsV20_8_();
+ok(!decisionQueueRowClosedV20_8_(qRow6(5)) && w18.dec.choices().indexOf('Syn Trainee Alpha') >= 0,
+   'a filing by anyone else leaves the item open (no new closing route), and the name stays a choice');
+FormApp.openByUrl = openByUrl11;
+if (!hadItemType18) delete FormApp.ItemType;
+
 F.done();

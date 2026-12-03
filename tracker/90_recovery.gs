@@ -671,6 +671,27 @@ function clinicalDisagreementItemV20_8_(r) {
  *  TRAINEE gets settled, in the words of the close result and the log. */
 var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
   'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
+/** v20.8 (round 3 TR18). What follows the list of items left open, in the close
+ *  result and the log. There is no other closing route. */
+var CLINICAL_LEFT_OPEN_IF_NOT_V20_8 = 'If the Medical Director on record cannot file it, tell the Training ' +
+  'Division. How such an item is settled is an owner decision (policy question). A closure by hand is listed ' +
+  'by the reconciliation preview';
+
+/** v20.8 (round 3 TR18). READ-ONLY. The trainee names (cleaned, each once) with
+ *  an open clinical-disagreement item on 12 DECISION QUEUE
+ *  (clinicalDisagreementItemV20_8_, not closed by decisionQueueRowClosedV20_8_).
+ *  refreshDropdownsV20_8_ keeps them on the Training Decision Record. */
+function openClinicalItemTraineesV20_8_() {
+  var out = [], seen = Object.create(null);
+  var q = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!q || q.getLastRow() < 5) return out;
+  q.getRange(5, 1, q.getLastRow() - 4, 9).getValues().forEach(function (r) {
+    var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
+    if (!name || !clinicalDisagreementItemV20_8_(r) || decisionQueueRowClosedV20_8_(r)) return;
+    if (!seen[name]) { seen[name] = true; out.push(name); }
+  });
+  return out;
+}
 
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula

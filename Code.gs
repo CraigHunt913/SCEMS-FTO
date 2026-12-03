@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 141cbbca
+ * Build 1269d68a
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -3210,11 +3210,20 @@ function refreshDropdowns() {
 /** v20.8 (Phase 3b A2). The body of refreshDropdowns without its editor-only
  *  guard, for the edit trigger's roster sync (syncNewTraineeV19_) and the
  *  TRAINEES release tick (closeTraineeV20_1). A trigger path does not go
- *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG. */
+ *  through editorOnlyV20_8_, whose grant writes a row to 93 ACCESS LOG.
+ *  v20.8 (round 3 TR18). On the Training Decision Record only, the Trainee
+ *  choices also keep every name with an open clinical-disagreement item on
+ *  12 DECISION QUEUE (openClinicalItemTraineesV20_8_): CLOSE TRAINEE leaves
+ *  that item open for the Medical Director on record, whose filing on this
+ *  form is the one way it closes, so the name must stay a choice until it
+ *  does. Every other form keeps the active trainees only. */
 function refreshDropdownsV20_8_() {
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
+  var mdOpen = [];
+  try { mdOpen = openClinicalItemTraineesV20_8_().filter(function (n) { return trainees.indexOf(n) < 0; }); } catch (eQ) { mdOpen = []; }
+  var decisionTrainees = trainees.concat(mdOpen).sort();
   var ftos = ftoList_().sort();
   var levelTitles = SKILL_LEVELS_V20.map(levelFormTitleV20_);
   var skipTitles = levelTitles.concat([FORM_TITLES.HANDOVER]);
@@ -3224,18 +3233,22 @@ function refreshDropdownsV20_8_() {
     try { f = FormApp.openById(id); } catch (e) { notes.push(id + ' unreadable'); return; }
     var title = String(f.getTitle() || '').trim();
     if (skipTitles.indexOf(title) >= 0) return; // scoped forms are synced separately
+    var isDecision = title === FORM_TITLES.DECISION;
+    var traineeChoices = isDecision ? decisionTrainees : trainees;
     f.getItems(FormApp.ItemType.LIST).forEach(function (it) {
       var li = it.asListItem();
       var t = String(li.getTitle() || '').trim();
-      if ((t === 'Trainee' || t === 'Trainee involved') && trainees.length) li.setChoiceValues(trainees);
+      if ((t === 'Trainee' || t === 'Trainee involved') && traineeChoices.length) li.setChoiceValues(traineeChoices);
       if (t === 'FTO name' && ftos.length) li.setChoiceValues(ftos);
       if (t === 'Trainee you are covering') li.setChoiceValues(trainees.length ? trainees : ['none']);
     });
-    notes.push(title + ' refreshed');
+    notes.push(title + ' refreshed' + (isDecision && mdOpen.length
+      ? ' (' + mdOpen.length + ' closed trainee name(s) kept for an open clinical-disagreement item)' : ''));
   });
   var levelReport = syncLevelFormChoicesV20_1_();
   var msg = 'Hub forms: ' + notes.join('; ') + '\nLevel forms:\n' + levelReport;
-  systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length);
+  systemLog_('INFO', 'ROSTER SYNC', 'active trainees ' + trainees.length + ', FTOs ' + ftos.length +
+    (mdOpen.length ? ', kept on the Training Decision Record for an open clinical-disagreement item ' + mdOpen.length : ''));
   Logger.log(msg);
   return msg;
 }
@@ -9944,9 +9957,12 @@ function closeTraineeV20_1() {
       systemLog_('WARN', 'FORM SYNC AFTER CLOSE FAILED', String(e3));
     }
     try { rebuildSkillMatrixV19_(); } catch (e4) {}
+    // TR18: the name stays a choice on the Decision Record while the item is
+    // open (refreshDropdownsV20_8_ above), and the note says what to do if
+    // the Medical Director on record cannot file it.
     var mdNote = leftForMd.length
       ? leftForMd.length + ' clinical-disagreement item(s) left OPEN for the Medical Director on record (' +
-        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') : '';
+        CLINICAL_LEFT_OPEN_HOW_V20_8 + '): ' + leftForMd.join('; ') + '. ' + CLINICAL_LEFT_OPEN_IF_NOT_V20_8 : '';
     systemLog_('INFO', 'TRAINEE CLOSED',
       rec.name + ' | full row archived and cleared | ' + closedQ + ' decision item(s) closed | ' +
       (mdNote ? mdNote + ' | ' : '') + cancelled + ' skill request(s) cancelled');
@@ -17506,6 +17522,27 @@ function clinicalDisagreementItemV20_8_(r) {
  *  TRAINEE gets settled, in the words of the close result and the log. */
 var CLINICAL_LEFT_OPEN_HOW_V20_8 = 'it closes when the Medical Director on record files the Training Decision ' +
   'Record, Item type Clinical disagreement, role Medical Director; a filing by anyone else leaves it open';
+/** v20.8 (round 3 TR18). What follows the list of items left open, in the close
+ *  result and the log. There is no other closing route. */
+var CLINICAL_LEFT_OPEN_IF_NOT_V20_8 = 'If the Medical Director on record cannot file it, tell the Training ' +
+  'Division. How such an item is settled is an owner decision (policy question). A closure by hand is listed ' +
+  'by the reconciliation preview';
+
+/** v20.8 (round 3 TR18). READ-ONLY. The trainee names (cleaned, each once) with
+ *  an open clinical-disagreement item on 12 DECISION QUEUE
+ *  (clinicalDisagreementItemV20_8_, not closed by decisionQueueRowClosedV20_8_).
+ *  refreshDropdownsV20_8_ keeps them on the Training Decision Record. */
+function openClinicalItemTraineesV20_8_() {
+  var out = [], seen = Object.create(null);
+  var q = getSheetOrNullV20_1_(TAB.QUEUE);
+  if (!q || q.getLastRow() < 5) return out;
+  q.getRange(5, 1, q.getLastRow() - 4, 9).getValues().forEach(function (r) {
+    var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
+    if (!name || !clinicalDisagreementItemV20_8_(r) || decisionQueueRowClosedV20_8_(r)) return;
+    if (!seen[name]) { seen[name] = true; out.push(name); }
+  });
+  return out;
+}
 
 /** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
  *  (a date by its instant). One exception: STATUS is the sheet's own formula
@@ -19463,4 +19500,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '141cbbca';
+var SCEMS_BUILD = '1269d68a';
