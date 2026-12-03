@@ -299,6 +299,27 @@ replayResponseV20_1('FORMCOMB', 'R-HIST-LOST');
 ok(evFor('R-HIST-LOST') > 0, 'the documented one-by-one recovery after approval, replayResponseV20_1, still records it');
 const rec4b = String(reconcileIngestionV20_1());
 ok(!line(rec4b, 'R-HIST-LOST'), 'and once it has evidence (and a handler ledger row) it is no longer listed');
+// TR16 (round 3): the historical check runs before the cutoff, so the listing does not depend on it.
+histWorld();
+const rm16 = String(replayMissingSinceV20_1_('8/5/2026'));
+ok(onlyLost(rm16) && rm16.indexOf('Not replayed, ' + PHRASE + ' : 2') >= 0 &&
+   /Skipped, submitted before the cutoff \(their data survived inside the restored sheets\) : 3/.test(rm16) &&
+   evFor('R-HIST-LOST') === 0 && evFor('R-NEVER-SEEN') === 0,
+   'TR16: with the cutoff 8/5/2026 they are still listed (not counted as "submitted before the cutoff"), and nothing is replayed');
+histWorld();
+const logged16 = []; const realLog16 = Logger.log; Logger.log = m => logged16.push(String(m));
+stepE_replayLostResponses();
+Logger.log = realLog16;
+ok(logged16.some(m => onlyLost(m) && m.indexOf('Not replayed, ' + PHRASE + ' : 2') >= 0) && evFor('R-HIST-LOST') === 0,
+   'TR16: stepE_replayLostResponses (which always passes 8/5/2026) lists them too');
+histWorld();
+const rm16b = String(replayMissingSinceV20_1_('6/1/2026'));
+ok(onlyLost(rm16b) && /Skipped, submitted before the cutoff[^:]*: 0/.test(rm16b) && evFor('R-NEVER-SEEN') > 0,
+   'TR16: a cutoff before them changes nothing: listed, and the never-ledgered response is replayed as before');
+const item7 = F.code().slice(F.code().indexOf("L.push('7. SKILLS QUICK LOG RESPONSES WITH NO EVIDENCE"), F.code().indexOf('sg.tabs.forEach(function (t) {'));
+ok(/The read-only listings reconcileIngestionV20_1 and catchUpUnprocessedPreview\(\) list, by response ID/.test(item7) &&
+   /they replay nothing/.test(item7) && item7.indexOf('recoverLostSubmissionsV20_2') < 0,
+   'TR16: reconciliationPreviewV20_8 item 7 points at the read-only listings only, not at recoverLostSubmissionsV20_2');
 // The handover form is not judged by this rule.
 histWorld();
 ok(typeof historicalAckGapsV20_8_ === 'function' &&

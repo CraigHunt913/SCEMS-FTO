@@ -229,15 +229,18 @@ function replayMissingSinceV20_1_(cutoffText) {
     f.getResponses().forEach(function (resp) {
       var rid = resp.getId();
       var when = resp.getTimestamp();
-      if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
+      // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
+      // no evidence: listed for a person, never replayed from here.
+      // TR16 (round 3): checked before the cutoff, so it is listed whatever the
+      // cutoff. The HIST- rows were written for responses before 8/5/2026, the
+      // very cutoff stepE_replayLostResponses passes, and "their data survived
+      // inside the restored sheets" is exactly what TR4 found false for them.
       if (inLedger[rid]) {
-        // v20.8 (Phase 3b TR4): held only as a historical acknowledgement, with
-        // no evidence: listed for a person, never replayed from here.
         var hk = hist8.kind(resp, title);
-        if (hk) histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk });
-        else skippedLedger++;
-        return;
+        if (hk) { histItems.push({ formId: id, title: title, rid: String(rid), when: when, kind: hk }); return; }
       }
+      if (cutoff && when && when.getTime() < cutoff.getTime()) { skippedOld++; return; }
+      if (inLedger[rid]) { skippedLedger++; return; }
       if (inEvidence[rid]) {
         skippedEvidence++;
         out.push('SKIP ' + title + ' ' + (when ? dateKeyV20_1_(when) : '(no date)') +
@@ -1326,8 +1329,9 @@ function reconciliationPreviewV20_8() {
     ' (' + sg.byResponseId + ' joined by response ID).');
   if (sg.none) L.push('      The ' + sg.none + ' with none, by ingestion ledger: ' + Object.keys(sg.noneLedger).map(function (k) {
     return k + ' ' + sg.noneLedger[k]; }).join(', ') + '. A replay skips a response the ledger already holds.' +
-    ' reconcileIngestionV20_1, catchUpUnprocessedPreview() and recoverLostSubmissionsV20_2 list, by response ID, those the' +
-    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review.');
+    ' The read-only listings reconcileIngestionV20_1 and catchUpUnprocessedPreview() list, by response ID, those the' +
+    ' ledger holds only as a historical acknowledgement (HIST-, RECONCILED) with no evidence, for a person to review;' +
+    ' they replay nothing.');
   sg.tabs.forEach(function (t) {
     L.push('      ' + t.name + ' (' + (t.title || 'form link not readable') + ') : ' + t.rows + ' response(s), ' +
       t.withEvidence + ' with evidence, ' + t.none + ' with none' +
