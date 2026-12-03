@@ -103,6 +103,18 @@
 //         status label.
 //   JI21  the Division desk gives its own reason when 04 has no trainee
 //         column or is missing; the Medical Director's warning is unchanged.
+//   JI22  a bracket that is the whole label is not a qualifier: '(Status)'
+//         and '[Status]' are a status and nothing more, so the real statuses
+//         under them beside an empty 'Program status' leave the master out.
+//   JI23  when no status column lines up (JI10), "renames ... (do not add a
+//         new column)" only for a known status label that holds values;
+//         otherwise the line names the column and says what to do if it is,
+//         or is not, that book's programme status, filled in for every row.
+//   JI24  the status-label rule reads a label in one pass: a 50,000-character
+//         header gives the right answer and the desk still reads the book.
+//   JI25  with no trainee column on 04 but no urgent concern open at all, it
+//         is known that none is open: the Division reads the list as empty
+//         ("Nothing waiting"), the same 0 as the Medical Director's total.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1580,7 +1592,7 @@ section('JI19  the owner\'s remedy fits the book: add a status column when it ha
   }
   // Unchanged: a status column under a label that does not line up ('Set Status'; JI17's 'Status') is renamed; the JI12
   // shape, where the stray column holds the values, keeps the rename remedy (JI14 asserts it word for word).
-  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }], ['a lone \'Status\'', { here: 'pretty', other: h => h === 'SET STATUS' ? 'Status' : pretty(h) }],
+  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }],
    ['\'Set Status\' holding the values beside an empty \'Program status\'', { here: 'pretty', other: twin, extra: [['Program status']] }]].forEach(([label, o]) => {
     const { w } = lineOf(o);
     ok(w.length === 1 && w[0].endsWith(RENAME), 'unchanged, ' + label + ': rename that book\'s status column (' + J(w.map(x => x.slice(-60))) + ')');
@@ -1734,6 +1746,160 @@ section('JI21  the Division desk says why 04 could not be listed in its own word
        '04 gone: the Division desk says it could not be read, not "nothing can be shown here" (' + J(String(v.u.why || '').slice(0, 70)) + ')');
     ok((v.md.warnings || []).indexOf('04 URGENT CONCERNS RAW is not in this spreadsheet, so nothing can be shown here.') >= 0,
        'and the Medical Director\'s warning is as before');
+  }
+}
+
+/* ================================================================== */
+section('JI22  a bracket around the whole label is not a qualifier: \'(Status)\' and \'[Status]\' are still a status');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h;
+  const rtL = masterWorld({ here: 'pretty' }).rt;
+  const like = l => { const r = rtL.editorRun(PR.OWNER, 'masterStatusLikeLabelV1_', [l]);
+    if (r.error) throw new Error('masterStatusLikeLabelV1_: ' + (r.error.message || r.error)); return r.result; };
+  /** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order). */
+  function world22(o, fills) {
+    const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+    const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+    Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+    return w;
+  }
+  const got = ['(Status)', '[Status]', '( Status )', '(Status) (current)', '()', 'Status', 'STATUS (old)', 'Program status date'].map(l => [l, like(l)]);
+  ok(J(got.map(x => x[1])) === J([true, true, true, true, false, true, true, false]),
+     'the rule: \'(Status)\', \'[Status]\', \'( Status )\' and \'(Status) (current)\' are a status; \'()\' and \'Program status date\' are not; ' +
+     '\'Status\' and \'STATUS (old)\' as JI20 and JI20b (' + J(got) + ')');
+  // The reviewer's K1 and K2 (rem.js): the real statuses under '(Status)' or '[Status]', an empty 'Program status' that lines up.
+  ['(Status)', '[Status]'].forEach(label => {
+    const { rt, otherId } = world22({ here: 'pretty', other: h => h === 'SET STATUS' ? label : pretty(h) }, { 'Program status': ['', ''] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('has a status column "' + label + '"') >= 0 && /left out\./.test(w) &&
+       w.indexOf('to "Program status"') < 0 && w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active/.test(w),
+       'the real statuses under ' + J(label) + ' beside an empty \'Program status\': left out, and said, as at fc00ba5 (' +
+       J({ people: v.people, warn: v.warn.length }) + ')');
+  });
+  // S1 and S2 (rem.js): '(Status)' or '[Status]' holding other values beside the lined-up 'Program status' fails closed,
+  // like the pinned 'Status' world (JI20b): left out, and never told to take this book's status label.
+  ['(Status)', '[Status]'].forEach(label => {
+    const { rt } = world22({ here: 'pretty', other: pretty }, { [label]: ['Full time', 'Full time'] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.indexOf('to "Program status"') < 0 && w.indexOf('existing status column') < 0,
+       J(label) + ' holding other values beside the lined-up status: left out like \'Status\', never told to take the status label (' +
+       J({ people: v.people, tail: v.warn.map(x => x.slice(-90)) }) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI23  with no status column lined up, "renames" only for a known status label that holds values; otherwise the condition is said');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, twin = h => TWIN_M[h] || h;
+  const none = h => h === 'SET STATUS' ? '' : pretty(h);   // that book's own status column has a blank row-4 label
+  const RENAME = 'The owner renames that book\'s existing status column in row 4 to "Program status" (do not add a new column), ' +
+    'or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  const IFIS = l => 'If "' + l + '" is that book\'s programme status, filled in for every row, the owner renames it to "Program status"; ' +
+    'otherwise the owner adds a status column headed "Program status", filled in for every row, or takes the book out of ' +
+    'PORTAL_OTHER_SPREADSHEET_IDS.';
+  /** masterWorld, then the other book's extra columns filled (one value per person, PEOPLE_M order). */
+  function world23(o, fills) {
+    const w = masterWorld(Object.assign({}, o, { extra: Object.keys(fills).map(k => [k]) }));
+    const sh = w.rt.state().books[w.otherId].sheets.filter(s => s.name === '01 TRAINEE MASTER').pop();
+    Object.keys(fills).forEach(label => { const ci = sh.grid[3].indexOf(label); fills[label].forEach((v, i) => { sh.grid[4 + i][ci] = v; }); });
+    return w;
+  }
+  // The reviewer's rem.js J1-J4: following "renames ... (do not add a new column)" here made a cleared trainee read as active.
+  [['J1, \'Status\' holding employment values', 'Status', ['Full time', 'Full time']],
+   ['J2, an empty \'Program status (mirror)\'', 'Program status (mirror)', ['', '']],
+   ['J3, \'STATUS (old)\' holding values', 'STATUS (old)', ['Active', 'Active']],
+   ['J4, an empty \'Set Status\'', 'Set Status', ['', '']]].forEach(([what, label, vals]) => {
+    const { rt, otherId } = world23({ here: 'pretty', other: none }, { [label]: vals });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && /has no column that lines up with this spreadsheet's "Program status" column/.test(w) &&
+       w.endsWith(IFIS(label)) && w.indexOf('(do not add a new column)') < 0 && w.indexOf('existing status column') < 0 &&
+       w.indexOf(otherId) < 0 && !/Morgan|Indigo|Cleared|Active|Full time/.test(w),
+       what + ': left out; the line names the column and the condition, never "(do not add a new column)" (' + J(w.slice(-150)) + ')');
+  });
+  // JI19's lone 'Status' holding the real values (declared change: JI19 expected the rename text for it).
+  {
+    const { rt } = masterWorld({ here: 'pretty', other: h => h === 'SET STATUS' ? 'Status' : pretty(h) });
+    const w = lookM(rt).warn;
+    ok(w.length === 1 && w[0].endsWith(IFIS('Status')) && w[0].indexOf('(do not add a new column)') < 0,
+       'a lone \'Status\' holding the values: the condition is said, not "renames ... (do not add a new column)" (' + J(w.map(x => x.slice(-120))) + ')');
+  }
+  // Controls, unchanged: a known status label holding values is still renamed (the twin's 'Set Status', as in production;
+  // 'Set-Status'; a canonical 'SET STATUS' beside this book's plain English).
+  [['the twin\'s \'Set Status\'', { here: 'pretty', other: twin }],
+   ['\'Set-Status\' holding the values', { here: 'pretty', other: h => h === 'SET STATUS' ? 'Set-Status' : pretty(h) }],
+   ['\'SET STATUS\' holding the values', { here: 'pretty', other: h => h === 'SET STATUS' ? 'SET STATUS' : pretty(h) }]].forEach(([what, o]) => {
+    const w = lookM(masterWorld(o).rt).warn;
+    ok(w.length === 1 && w[0].endsWith(RENAME), 'control, ' + what + ': still "renames" (' + J(w.map(x => x.slice(-60))) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI24  a very long row-4 label: the status-label rule gives the right answer, and the desk reads the book as before');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, N = 50000;
+  const rtL = masterWorld({ here: 'pretty' }).rt;
+  const like = l => { const r = rtL.editorRun(PR.OWNER, 'masterStatusLikeLabelV1_', [l]);
+    if (r.error) throw new Error('masterStatusLikeLabelV1_: ' + (r.error.message || r.error)); return r.result; };
+  // The reviewer's shapes (pred.js, longlbl.js): a long run that does not reach the end, and long qualifiers.
+  const L = [['\'-\' x 50,000 then \'x\'', '-'.repeat(N) + 'x', false], ['\'!\' x 50,000 then \'a\'', '!'.repeat(N) + 'a', false],
+             ['NBSP x 50,000 then \'a\'', ' '.repeat(N) + 'a', false], ['25,000 spaces, \'(\', 25,000 letters', ' '.repeat(N / 2) + '(' + 'x'.repeat(N / 2), false],
+             ['\'Status\' then 50,000 \'!\'', 'Status' + '!'.repeat(N), true], ['\'Status (\' + 50,000 letters + \')\'', 'Status (' + 'x'.repeat(N) + ')', true],
+             ['\'Status\' + 50,000 spaces + \'(old)\'', 'Status' + ' '.repeat(N) + '(old)', true], ['\'(\' + 50,000 spaces + \'Status)\'', '(' + ' '.repeat(N) + 'Status)', true]];
+  const got = L.map(([what, l, want]) => [what, like(l), want]);
+  ok(got.every(([, g, w]) => g === w), 'each 50,000-character label gets the right answer (' + J(got.filter(([, g, w]) => g !== w)) + ')');
+  // End to end (longlbl.js punctThenLetter): one such header on the listed book's master; the desk reads it as before.
+  {
+    const w = masterWorld({ here: 'pretty', other: pretty, extra: [['-'.repeat(N) + 'x']] });
+    const v = lookM(w.rt);
+    ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0,
+       'a 50,000-character header on the other book\'s master: read as before, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI25  no trainee column on 04 and nothing open: known to be none, so "Nothing waiting", as the Medical Director\'s 0');
+/* ================================================================== */
+{
+  const UTAB = '04 URGENT CONCERNS RAW', TITLE = 'Open urgent concern for a name on no trainee master';
+  const MDE25 = PR.identityByKey('medical').email;
+  const MD_WHO = '04 URGENT CONCERNS RAW has no column naming the trainee, so nothing on this screen can be attributed to a person. Nothing is being guessed at.';
+  const DIV_WHO = '04 URGENT CONCERNS RAW has no column naming the trainee, so it is not known whether an open urgent concern names someone on no trainee master.';
+  const UBASE = { 'CALLED?': 'Yes', 'YOUR NAME': 'Dana Whitlock', 'WHAT HAPPENED': 'STAGING (invented): JI25 urgent concern probe.',
+                  'OWNER': 'Division Chief of Training' };
+  /** No sign-off or decision waiting; 04's trainee column relabelled and its rows replaced by `rows`; the desk and the MD. */
+  function desk25(rows) {
+    const { rt } = masterWorld({ here: 'pretty', other: h => PRETTY_M[h] || h });
+    ['20 SKILL VALIDATION QUEUE', '12 DECISION QUEUE'].forEach(n => { const q = tab(rt, n); if (q) q.grid = q.grid.slice(0, 4); });
+    const U = tab(rt, UTAB), H = hdr(U);
+    U.grid = U.grid.slice(0, 4);
+    rows.forEach(o => U.grid.push(H.map(h => o[h] === undefined ? '' : o[h])));
+    U.grid[3][H.indexOf('TRAINEE INVOLVED')] = 'PERSON';
+    const b0 = bookSnap(rt);
+    const desk = val(call(rt, DIV, 'refreshV1'), 'division');
+    const html = bootPage(desk).html(), pane = html.slice(html.indexOf('<div class="pane">'));
+    const tabM = html.match(/role="tab"[^>]*>Decide(<span class="ct">(\d+)<\/span>)?/);
+    const md = val(call(rt, MDE25, 'refreshV1'), 'medical').data;
+    return { u: desk.data.urgentNoMaster || {}, pane, badge: tabM ? Number(tabM[2] || 0) : -1,
+             headline: (pane.match(/<b>(Nothing waiting|No sign-off waiting|Not known)<\/b>/) || [])[1] || '', md, unchanged: bookSnap(rt) === b0 };
+  }
+  const row = (o) => Object.assign({ 'TIMESTAMP': nyDM(2026, 8, 12), 'TRAINEE INVOLVED': 'Alex Bramblee' }, UBASE, o);
+  // The reviewer's ji21empty.js: no rows at all; and a row whose resolution is recorded (closed), so nothing is open.
+  [['no rows on 04', []], ['one row, its resolution recorded', [row({ 'RESOLUTION (TCO)': 'Resolved: STAGING (invented).' })]]].forEach(([what, rows]) => {
+    const v = desk25(rows);
+    ok(v.u.read === true && v.u.total === 0 && !v.u.why && v.headline === 'Nothing waiting' && v.pane.indexOf(TITLE) < 0 && v.badge === 0 &&
+       v.pane.indexOf('Not known') < 0 && v.md.total === 0 && (v.md.warnings || []).indexOf(MD_WHO) >= 0 && v.unchanged,
+       'no trainee column, ' + what + ': none is open, so "Nothing waiting", no section, 0, as the Medical Director\'s 0 (whose warning stands) (' +
+       J({ read: v.u.read, total: v.u.total, headline: v.headline, badge: v.badge, mdTotal: v.md.total }) + ')');
+  });
+  // Control: one open row. It cannot be matched to a name, so "Not known", with the Division's sentence (JI21).
+  {
+    const v = desk25([row({})]);
+    ok(v.u.read === false && v.u.why === DIV_WHO && v.headline === 'Not known' && v.badge === 0 && v.md.total === 1,
+       'control, one open row: "Not known", with the Division\'s reason; the Medical Director\'s total is 1 (' +
+       J({ read: v.u.read, headline: v.headline, mdTotal: v.md.total }) + ')');
   }
 }
 
