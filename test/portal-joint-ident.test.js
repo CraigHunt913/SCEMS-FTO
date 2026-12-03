@@ -40,6 +40,10 @@
 //         SKILL ID blank on one side: already here by the skill's name (the
 //         rule the record keys the skill by), so it is shown once, unflagged,
 //         off Settle, and the merge plan calls it present.
+//   JI9   after "This item has changed since you opened it" (or the old-page
+//         "Reload the page" refusal) the Settle screen reads the pair again,
+//         keeping the typed reason, so the next press covers what it shows;
+//         the JI1 refusal ends "Nothing was written."
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -175,7 +179,7 @@ const settle = (rt, key, dec, keep, keys) => call(rt, DIV, 'settleDuplicateV1',
 section('JI1  "This one stands" records exactly the marked write, or is refused');
 /* ================================================================== */
 {
-  const CANNOT = 'These writes cannot be told apart. Pick Both stand or Not a conflict.';
+  const CANNOT = 'These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.';   // JI9: ends as the house wording
   /** Response R-CP (IV access SK-1, Intubation SK-2) and a copy pasted by
    *  hand: the same EVENT IDs and TIMESTAMPs, OUTCOME corrected. */
   function pasted(rt) {
@@ -845,6 +849,90 @@ section('JI8  a twin row with a blank SKILL ID on one side is the same evidence;
     ok(r.got.length === 2 && r.where.some(x => x[1] === 'other') && J(r.plan) === J([1, 0, 1]),
        'control, ' + label + ': not the same evidence - shown from both books, the plan adds it (' + J({ where: r.where, plan: r.plan }) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI9  after a "changed" refusal the Settle page reads the pair again and keeps the reason');
+/* ================================================================== */
+{
+  const SK9 = [['SK-1', 'IV access'], ['SK-2', 'Intubation'], ['SK-3', 'Tourniquet']];
+  function pg9() {
+    const rt = evWorld(), rows = [];
+    SK9.forEach((k, i) => rows.push(write19(rt, { 'TIMESTAMP': AT(21, 0, 0, i * 4), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': 'R-PG' })));
+    SK9.slice(0, 2).forEach((k, i) => rows.push(write19(rt, { 'TIMESTAMP': AT(22, 0, 0, i * 4), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': 'R-PG' })));
+    return { rt, rows };
+  }
+  function openPair(rt) {
+    const subs = val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || [];
+    const i = subs.findIndex(d => d.dupKey === 'RESP:R-PG');
+    const p = bootPage(val(call(rt, DIV, 'refreshV1'), 'refresh'));
+    p.api.run('BOOT.data.duplicateSubs = ' + J(subs) + '; BOOT.data.inboxLoaded = true; S.divTab = "inbox"; render();');
+    p.api.run('openSettle(' + i + ')');
+    answer(p, rt, DIV, 'duplicatePairDetailV1');
+    p.nodes.settleWhy = Object.assign(p.nodes.settleWhy || {}, { value: REASON });
+    p.api.run('syncSettleBtns()');
+    return p;
+  }
+  const fns = (p, from) => p.calls.slice(from).map(c => c.fn);
+  {
+    const { rt, rows } = pg9();
+    const p = openPair(rt);
+    ok(J(p.api.run('S.ctx.settle.keys').slice().sort()) === J(['ID:R-PG|sk-1', 'ID:R-PG|sk-2']), 'the pair opens with the two doubled skills');
+    p.api.run('S.ctx.keepRow = ' + J(String(rows[3])) + '; render(); syncSettleBtns();');
+    // A third skill is doubled while the screen is open.
+    write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-3', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-PG' });
+    const b0 = bookSnap(rt);
+    p.api.run('doSettle("BOTH_STAND")');
+    const n0 = p.calls.length;
+    const r1 = answer(p, rt, DIV, 'settleDuplicateV1');
+    ok(!r1.ok && /This item has changed since you opened it\. Nothing was written\./.test(r1.error.message) && bookSnap(rt) === b0,
+       'the server refuses the old pair, nothing written');
+    const after = fns(p, n0);
+    ok(J(after) === J(['duplicatePairDetailV1']) && p.api.run('S.screen') === 'settle',
+       'the page reads the pair again at once, on the Settle screen (' + J(after) + ')');
+    ok(/This item has changed since you opened it/.test(p.alerts.slice(-1)[0] || '') && /read again/.test(p.alerts.slice(-1)[0] || ''),
+       'and says so (' + J((p.alerts.slice(-1)[0] || '').slice(0, 90)) + ')');
+    ok(p.api.run('S.ctx.whyText') === REASON && p.api.run('S.ctx.keepRow') === '', 'the typed reason is kept; the marked row is cleared');
+    answer(p, rt, DIV, 'duplicatePairDetailV1');
+    const keys = p.api.run('S.ctx.settle.keys');
+    ok(J(keys.slice().sort()) === J(['ID:R-PG|sk-1', 'ID:R-PG|sk-2', 'ID:R-PG|sk-3']) && p.html().indexOf(REASON) >= 0 && /One response, 3 skills/.test(p.html()),
+       'the re-read pair shows all three skills, with the reason still in the box (' + J(keys) + ')');
+    p.api.run('syncSettleBtns(); doSettle("BOTH_STAND")');
+    const c2 = p.last('settleDuplicateV1');
+    ok(J(c2.args[7]) === J(keys), 'the next press sends the three skills it now shows');
+    const r2 = answer(p, rt, DIV, 'settleDuplicateV1');
+    ok(r2.ok && settlements(rt).length === 3, 'and settles all three (' + errOf(r2).slice(0, 70) + ')');
+  }
+  {
+    // The old-page refusal is read the same way; another refusal (JI1's) is not a re-read.
+    const { rt } = pg9();
+    const p = openPair(rt);
+    p.api.run('doSettle("NOT_A_CONFLICT")');
+    const c = p.last('settleDuplicateV1'), n0 = p.calls.length;
+    c.fail({ message: 'Reload the page and try again.' });
+    ok(J(fns(p, n0)) === J(['duplicatePairDetailV1']) && p.api.run('S.ctx.whyText') === REASON,
+       'the old-page "Reload the page and try again." refusal reads the pair again too, reason kept');
+    answer(p, rt, DIV, 'duplicatePairDetailV1');
+    p.api.run('syncSettleBtns(); doSettle("BOTH_STAND")');
+    const c3 = p.last('settleDuplicateV1'), n1 = p.calls.length;
+    c3.fail({ message: 'These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.' });
+    ok(fns(p, n1).length === 0 && p.api.run('S.screen') === 'settle' && p.api.run('S.ctx.settle') !== null,
+       'control: the JI1 refusal is shown and the pair stays as it is (nothing re-read)');
+  }
+  {
+    // Moved on while the press was in flight: nothing is re-read over the screen now up.
+    const { rt } = pg9();
+    const p = openPair(rt);
+    write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-3', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-PG' });
+    p.api.run('doSettle("BOTH_STAND")');
+    const c = p.last('settleDuplicateV1');
+    p.api.run('S.screen = "main"; S.ctx = null; render();');
+    const n0 = p.calls.length;
+    const r = call(rt, DIV, 'settleDuplicateV1', JSON.parse(JSON.stringify(c.args)));
+    c.fail({ message: r.ok ? 'unexpected' : r.error.message });
+    ok(!r.ok && fns(p, n0).indexOf('duplicatePairDetailV1') < 0 && p.api.run('S.screen') === 'main',
+       'control: after leaving the screen, the refusal is shown and nothing is re-read over the new screen');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

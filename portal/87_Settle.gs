@@ -274,7 +274,7 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
         .map(function (x) { return x.s; });
       if (inW.length > 1 && responseWritesV1_(inW) > 1) mixed = true;
     });
-    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict.');
+    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.');
     var missing = [];
     g.openKeys.forEach(function (k) {
       var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })

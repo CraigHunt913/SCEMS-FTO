@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build a552ad23
+ * Build c5c0c7b9
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7996,7 +7996,7 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
         .map(function (x) { return x.s; });
       if (inW.length > 1 && responseWritesV1_(inW) > 1) mixed = true;
     });
-    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict.');
+    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.');
     var missing = [];
     g.openKeys.forEach(function (k) {
       var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })
@@ -18809,7 +18809,19 @@ var PORTAL_PAGE_HTML = [
   "    })\n",
   "    .withFailureHandler(function(e){\n",
   "      endWrite_(); syncSettleBtns();\n",
-  "      alert(e.message || e);\n",
+  "      var msg = (e && e.message) || String(e);\n",
+  "      // JI9 (review JI3-PAGE-STALE): the item changed since this screen read\n",
+  "      // it (or this page is older than the server): the pair is read again,\n",
+  "      // so every skill it covers now is shown before any judgment. Pressing\n",
+  "      // again on the old pair would only be refused again.\n",
+  "      if (SETTLE_CHANGED_.test(String(msg).replace(/^(?:Error|Exception):\\s*/, '')) && S.s",
+  "creen === 'settle' && S.ctx === c){\n",
+  "        alert(msg + '\\n\\nThe pair will be read again, so you see what it covers now. Your ",
+  "reason is kept; mark a row again if one stands.');\n",
+  "        rereadSettle_(c);\n",
+  "        return;\n",
+  "      }\n",
+  "      alert(msg);\n",
   "    })\n",
   "    .settleDuplicateV1(p.trainee, p.tab, p.dupKey, decision, why,\n",
   "                       c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) ",
@@ -18817,6 +18829,29 @@ var PORTAL_PAGE_HTML = [
   "                       // JI3: the skills this screen showed; the server refuses if more a",
   "re open now.\n",
   "                       (p.keys || []).slice());\n",
+  "}\n",
+  "\n",
+  "/* JI9 (review JI3-PAGE-STALE): the settle refusals that mean this screen's\n",
+  "   pair is out of date (portal/87_Settle.gs, settleResponseGroupUnlockedV1_). */\n",
+  "var SETTLE_CHANGED_ = /This item has changed since you opened it\\.|^Reload the page and tr",
+  "y again\\./;\n",
+  "/* The open Settle pair read again: the typed reason stays (c.whyText); the\n",
+  "   marked row is cleared, since the item may now cover more skills. */\n",
+  "function rereadSettle_(c){\n",
+  "  var item = c.settleMeta || c.settle || {};\n",
+  "  c.settle = null; c.err = ''; c.keepRow = '';\n",
+  "  var req = (S.settleReq = (S.settleReq || 0) + 1);\n",
+  "  render();\n",
+  "  google.script.run\n",
+  "    .withSuccessHandler(function(r){\n",
+  "      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;\n",
+  "      c.settle = r; render();\n",
+  "    })\n",
+  "    .withFailureHandler(function(e){\n",
+  "      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;\n",
+  "      c.err = (e && e.message) || String(e); render();\n",
+  "    })\n",
+  "    .duplicatePairDetailV1(item.trainee, item.tab, item.dupKey);\n",
   "}\n",
   "\n",
   "/* The record is its own screen with its own context. The screen it was opened\n",
@@ -19170,7 +19205,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'a552ad23';
+var PORTAL_BUILD = 'c5c0c7b9';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
