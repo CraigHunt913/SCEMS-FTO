@@ -179,12 +179,36 @@ function classifySheetEventV20_1_(sheet) {
   var headers = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getDisplayValues()[0]
     .map(function (h) { return String(h || '').trim(); });
   var h2 = headers[1] || '';
-  if (headers.indexOf('Skill') >= 0 && headers.indexOf('Attestation') >= 0) return 'skill-combined';
+  if (skillsResponseHeadersV20_8_(headers)) return 'skill-combined';
   if (h2 === 'FTO name') return 'eval';
   if (h2 === 'Trainee') return 'reflect';
   if (h2.indexOf('Have you called') === 0) return 'urgent';
   if (h2 === 'Filed by') return 'decision';
   return '';
+}
+
+/** v20.8 (round 8, D4). True for a Skills Quick Log response tab (the combined
+ *  form or a per-level one). Every version of those forms ends with the
+ *  'Attestation' checkbox; the shift evaluation, reflection, urgent and decision
+ *  forms have none. It must also carry a skills question: the v19 'Skill'
+ *  column, or (v20 grid forms) a 'Category [Skill]' grid column, a
+ *  '... : repetitions' answer or the unsafe-outcome question.
+ *
+ *  It used to require a 'Skill' column. The v20 combined form has none (its
+ *  skills are grid rows) but its column 2 is 'FTO name', so the production tab
+ *  (Form Responses 30) read as a shift evaluation: an unlinked submission was
+ *  mirrored onto 02 FTO SHIFT EVAL RAW 92 columns wide, and reconcile kept
+ *  listing those responses as missing evaluations. Skills are owned by
+ *  onSkillsGridSubmitV20 (formBoundTriggerPlanV20_2_); the hub never mirrors them. */
+function skillsResponseHeadersV20_8_(headers) {
+  var hs = (headers || []).map(function (h) { return String(h == null ? '' : h).trim(); });
+  if (hs.indexOf('Attestation') < 0) return false;
+  return hs.some(function (h) {
+    return h === 'Skill' || h === 'Any skill above unsuccessful or unsafe' ||
+      h.indexOf(LAB_GRID_TITLE_V20 + ' [') === 0 ||
+      (h.length > REPS_SUFFIX_V20.length && h.slice(-REPS_SUFFIX_V20.length) === REPS_SUFFIX_V20) ||
+      /^[^\[\]]+ \[[^\[\]]+\]$/.test(h);
+  });
 }
 
 /** PUBLIC HANDLER — name preserved; existing installable trigger keeps
@@ -277,10 +301,17 @@ function onHubFormSubmit(e) {
       // Do NOT erase the record that the mirror already happened; that is what
       // made a retry duplicate the row. See LEDGER_WROTE_ALREADY_V20_2.
       var wrote = alreadyMirrored || mirroredThisAttempt;
+      // v20.8 (round 8): a refused (too wide) urgent row still raises its alert,
+      // as the LOCK BUSY path does: a safety report never waits for a replay.
+      var alertNote = '';
+      if (err && err.rawWidthRefused && kind === 'urgent') {
+        try { urgentAlerts_(vals); alertNote = ' [The urgent alert WAS sent; a later replay sends it again.]'; }
+        catch (eUA) { alertNote = ' [The urgent alert also failed: ' + eUA + ']'; }
+      }
       if (haveLedger) {
         ledgerSetV20_1_(ledgerRow, wrote ? 'FAILED_AFTER_WRITE' : 'FAILED',
           (wrote ? '[' + kind + ' IS mirrored; the routing/alert step failed. Do not replay ' +
-                   'blind — the row is already on the RAW tab.] ' : '') + String(err));
+                   'blind — the row is already on the RAW tab.] ' : '') + String(err) + alertNote);
       }
       systemLog_('ERROR', wrote ? 'FORM ROUTING FAILED AFTER MIRROR' : 'FORM PROCESSING FAILED',
         key + ' | ' + err);
@@ -383,7 +414,37 @@ function hubLockBusyV20_8_(e, key, err) {
  *  Values are sanitized against formula injection. */
 function mirror_(tabName, vals) {
   var sh = requireSheetV20_1_(tabName);
-  sh.appendRow((vals || []).map(sanitizeCellV20_1_));
+  sh.appendRow(rawRowWithinHeaderV20_8_(sh, tabName, vals).map(sanitizeCellV20_1_));
+}
+
+/** v20.8 (round 8, D4). No ingestion path appends a row wider than the RAW
+ *  tab's header (row 4). Blank cells past the header are not data and are
+ *  dropped; a non-blank value past it means the response is not the kind the
+ *  tab holds (a skills response read as an evaluation widened 02 FTO SHIFT
+ *  EVAL RAW from 35 to 92 columns). That is refused: nothing is appended, an
+ *  18 SYSTEM LOG row says why, and the thrown error carries the reason to the
+ *  caller's ledger row (state FAILED). Returns the row to append. */
+function rawRowWithinHeaderV20_8_(sh, tabName, vals) {
+  var v = (vals || []).slice();
+  var width = 0;
+  try {
+    var hdr = sh.getRange(4, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0];
+    for (var i = hdr.length - 1; i >= 0; i--) {
+      if (String(hdr[i] == null ? '' : hdr[i]).trim()) { width = i + 1; break; }
+    }
+  } catch (eH) {}
+  var used = v.length;
+  while (used > 0 && String(v[used - 1] == null ? '' : v[used - 1]).trim() === '') used--;
+  if (used > width) {
+    systemLog_('ERROR', 'RAW ROW WIDER THAN HEADER : REFUSED',
+      tabName + ' | ' + used + ' values, header ' + width + ' columns | nothing appended');
+    var err = new Error('RAW ROW REFUSED : this response has ' + used + ' values, wider than the ' + width +
+      '-column header of "' + tabName + '" (row 4). Nothing was appended and the tab was not widened. ' +
+      'Check which form this response tab belongs to before any replay.');
+    err.rawWidthRefused = true;
+    throw err;
+  }
+  return v.length > width ? v.slice(0, width) : v;
 }
 
 /* ---------------------------------------------------------------- *
@@ -627,6 +688,135 @@ function hubFormGapsV20_8_(ledger) {
   }
   tabLines.forEach(function (x) { lines.push(x); });
   return { total: total, lines: lines, unrouted: unrouted };
+}
+
+/** v20.8 (round 8, D4). READ-ONLY. Skills Quick Log responses that have no
+ *  row on 19 SKILL EVIDENCE LOG. When a tab's form can be opened, a response
+ *  is joined to its evidence by response ID (SOURCE RESPONSE ID), which is
+ *  exact. Otherwise, and for evidence written before response IDs were
+ *  stored, it is matched by name and time as below. A form keeps every earlier version's columns
+ *  on its first response tab (Trainee, Trainee 2, Trainee 3 ...), and a form
+ *  moved to a new tab copies its old responses there with only the current
+ *  questions' columns, so one response can sit on two tabs and name its
+ *  trainee on only one. Rows are therefore taken together per response (the
+ *  same submit time), identity is the first non-blank Trainee / FTO name /
+ *  Shift date column of any version, and a response counts once. Sheet rows
+ *  carry no response ID, so a response has evidence when an evidence row from
+ *  a Skills Quick Log form (the tab's own form when its link can be read)
+ *  names the same trainee and FTO (normalised) and was written from 2 minutes
+ *  before to 60 minutes after the response, or holds the same shift day.
+ *  Writes nothing, sends nothing. Returns { responses, withEvidence, accepted,
+ *  none, noneWithAnswers, noneNoAnswers, tabs: [...], ledger, nothingRecorded }. */
+function skillsEvidenceGapsV20_8_() {
+  var out = { tabs: [], responses: 0, withEvidence: 0, accepted: 0, none: 0, noneWithAnswers: 0, noneNoAnswers: 0,
+              byResponseId: 0, noneLedger: {}, ledger: {}, nothingRecorded: 0 };
+  var evByRid = {};
+  var ev = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  var evRows = [];
+  if (ev.ok) {
+    var c = ev.col;
+    var at = function (r, h) { return c[h] !== undefined ? r[c[h]] : ''; };
+    ev.rows.forEach(function (r) {
+      var src = String(at(r, 'SOURCE FORM') || '').trim();
+      if (src.indexOf(FORM_TITLES.SKILLS_COMBINED) !== 0) return;
+      var ts = parseDateSafeV20_1_(at(r, 'TIMESTAMP'));
+      var acc = String(at(r, 'VALIDATION RESULT') || '').trim() === 'ACCEPTED';
+      evRows.push({ who: normalizeNameV20_1_(at(r, 'TRAINEE')), fto: normalizeNameV20_1_(at(r, 'FTO')), src: src,
+        ts: ts ? ts.getTime() : 0, day: shiftDayKeyV20_8_(at(r, 'SHIFT DATE')), accepted: acc });
+      var rid = String(at(r, 'SOURCE RESPONSE ID') || '').trim();
+      if (rid) evByRid[rid] = (evByRid[rid] || false) || acc;
+    });
+  }
+  var blank = function (v) { return String(v == null ? '' : v).trim() === ''; };
+  var byKey = {}, order = [];
+  ss().getSheets().forEach(function (sh) {
+    var kind = '';
+    try { kind = classifySheetEventV20_1_(sh); } catch (eC) { return; }
+    if (kind !== 'skill-combined') return;
+    var last = sh.getLastRow(), lastCol = Math.max(sh.getLastColumn(), 1);
+    var hdr = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h || '').trim(); });
+    var cols = function (re) { var o = []; hdr.forEach(function (h, i) { if (re.test(h)) o.push(i); }); return o; };
+    var cT = cols(/^Trainee( \d+)?$/), cF = cols(/^FTO name( \d+)?$/), cS = cols(/^Shift date( \d+)?$/);
+    var answerCols = cols(/^(Skill|Skill \d+|[^\[\]]+ \[[^\[\]]+\]( \d+)?)$/);
+    var first = function (r, list) { for (var i = 0; i < list.length; i++) if (!blank(r[list[i]])) return r[list[i]]; return ''; };
+    var link = { formId: '', title: '' };
+    try { link = formForDestinationSheetV20_1_(sh); } catch (eF) {}
+    var title = link.title || '';
+    var ridBySec = {};                      // the form's own response ids, by submit second
+    if (link.formId) {
+      try {
+        FormApp.openById(link.formId).getResponses().forEach(function (fr) {
+          ridBySec[String(Math.floor(fr.getTimestamp().getTime() / 1000))] = String(fr.getId());
+        });
+      } catch (eR) {}
+    }
+    var t = { name: sh.getName(), title: title, rows: 0, keys: [], withEvidence: 0, none: 0, alsoElsewhere: 0 };
+    if (last >= 2) sh.getRange(2, 1, last - 1, lastCol).getValues().forEach(function (r) {
+      var when = parseDateSafeV20_1_(r[0]);
+      if (!when) return;
+      t.rows++;
+      var key = String(Math.floor(when.getTime() / 1000));
+      var rec = byKey[key];
+      if (!rec) { rec = byKey[key] = { ms: when.getTime(), who: '', fto: '', day: '', answered: false, titles: {}, tabs: 0, rid: '' }; order.push(key); }
+      rec.tabs++;
+      if (!rec.rid && ridBySec[key]) rec.rid = ridBySec[key];
+      if (!rec.who) rec.who = normalizeNameV20_1_(first(r, cT));
+      if (!rec.fto) rec.fto = normalizeNameV20_1_(first(r, cF));
+      if (!rec.day) rec.day = shiftDayKeyV20_8_(first(r, cS));
+      if (answerCols.some(function (i) { return !blank(r[i]); })) rec.answered = true;
+      if (title) rec.titles[title] = true;
+      t.keys.push(key);
+    });
+    out.tabs.push(t);
+  });
+  var lg = readTableV20_1_(TAB.LEDGER, 4);
+  var ledgerByRid = {};
+  if (lg.ok && lg.col['RESPONSE ID'] !== undefined && lg.col['STATE'] !== undefined) {
+    lg.rows.forEach(function (r) {
+      var rid = String(r[lg.col['RESPONSE ID']] || '').trim();
+      if (rid) ledgerByRid[rid] = String(r[lg.col['STATE']] || '').trim() || '(blank)';
+    });
+  }
+  order.forEach(function (key) {
+    var rec = byKey[key];
+    if (rec.rid && rec.rid in evByRid) {
+      rec.has = true; out.responses++; out.withEvidence++; out.byResponseId++;
+      if (evByRid[rec.rid]) out.accepted++;
+      return;
+    }
+    var hits = evRows.filter(function (e) {
+      if (e.who !== rec.who || e.fto !== rec.fto) return false;
+      if (Object.keys(rec.titles).length && !rec.titles[e.src]) return false;
+      return (e.ts && e.ts >= rec.ms - 120000 && e.ts <= rec.ms + 3600000) || (rec.day && e.day === rec.day);
+    });
+    rec.has = hits.length > 0;
+    out.responses++;
+    if (rec.has) {
+      out.withEvidence++;
+      if (hits.some(function (e) { return e.accepted; })) out.accepted++;
+    } else {
+      out.none++;
+      if (rec.answered) out.noneWithAnswers++; else out.noneNoAnswers++;
+      var ls = !rec.rid ? 'response id not readable' : (ledgerByRid[rec.rid] ? 'ledger ' + ledgerByRid[rec.rid] : 'no ledger row');
+      out.noneLedger[ls] = (out.noneLedger[ls] || 0) + 1;
+    }
+  });
+  out.tabs.forEach(function (t) {
+    t.keys.forEach(function (k) {
+      if (byKey[k].has) t.withEvidence++; else t.none++;
+      if (byKey[k].tabs > 1) t.alsoElsewhere++;
+    });
+    delete t.keys;
+  });
+  if (lg.ok && lg.col['FORM TITLE'] !== undefined && lg.col['STATE'] !== undefined) {
+    lg.rows.forEach(function (r) {
+      if (String(r[lg.col['FORM TITLE']] || '').trim().indexOf(FORM_TITLES.SKILLS_COMBINED) !== 0) return;
+      var st = String(r[lg.col['STATE']] || '').trim() || '(blank)';
+      out.ledger[st] = (out.ledger[st] || 0) + 1;
+      if (lg.col['DETAIL'] !== undefined && /nothing recorded/.test(String(r[lg.col['DETAIL']] || ''))) out.nothingRecorded++;
+    });
+  }
+  return out;
 }
 
 /** Replays one form response through its owning handler. Idempotent:

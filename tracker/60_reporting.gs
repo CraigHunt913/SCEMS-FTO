@@ -175,6 +175,50 @@ function traineeStatusCards(e) {
   }
 }
 
+/* ---------------------------------------------------------------- *
+ *  v20.8 round 8 (D10) : shared rule S. A trainee's shift.
+ *
+ *  01 TRAINEE MASTER SHIFT when that column exists and is non-blank;
+ *  otherwise the SHIFT of the trainee's training officer on 22 FTO ROSTER,
+ *  matched with normalizeNameV20_1_; otherwise unknown ('shift not
+ *  recorded'). Two roster rows for one officer that disagree read as
+ *  unknown: a digest is never sent to a guessed supervisor.
+ * ---------------------------------------------------------------- */
+function shiftKeyV20_8_(v) { return normaliseUrgentTextV20_8_(v).toUpperCase(); }
+
+/** Returns lookup(norm, fallbackFto) -> { shift, why }. Read-only. */
+function traineeShiftsV20_8_() {
+  var ftoShift = {};
+  rosterFtoRecordsV20_1_().forEach(function (f) {
+    if (!f.norm) return;
+    var sh = normaliseUrgentTextV20_8_(f.shift);
+    if (!(f.norm in ftoShift)) ftoShift[f.norm] = sh;
+    else if (shiftKeyV20_8_(ftoShift[f.norm]) !== shiftKeyV20_8_(sh)) ftoShift[f.norm] = null;   // conflicting rows
+  });
+  var master = {};
+  var t = readTableV20_1_(TAB.MASTER, 4);
+  if (t.ok) {
+    var cT = t.col['TRAINEE'], cF = t.col['ASSIGNED FTO'], cS = t.col['SHIFT'];
+    t.rows.forEach(function (r) {
+      var norm = normalizeNameV20_1_(cT === undefined ? '' : r[cT]);
+      if (!norm || master[norm]) return;
+      master[norm] = { shift: cS === undefined ? '' : normaliseUrgentTextV20_8_(r[cS]),
+                       fto: cF === undefined ? '' : cleanNameV20_1_(r[cF]) };
+    });
+  }
+  return function (norm, fallbackFto) {
+    var m = master[norm] || { shift: '', fto: '' };
+    if (m.shift) return { shift: m.shift, why: '' };
+    var fto = m.fto || cleanNameV20_1_(fallbackFto || '');
+    if (!fto) return { shift: '', why: 'no training officer recorded' };
+    var fs = ftoShift[normalizeNameV20_1_(fto)];
+    if (fs) return { shift: fs, why: '' };
+    if (fs === null) return { shift: '', why: 'their training officer has two 22 FTO ROSTER rows with different shifts' };
+    if (fs === '') return { shift: '', why: 'their training officer has no SHIFT on 22 FTO ROSTER' };
+    return { shift: '', why: 'their training officer is not on 22 FTO ROSTER' };
+  };
+}
+
 /* ---- ported from master (effective winner) ---- */
 /** v3: branded HTML snapshot. */
 function supervisorDigest(e) {
@@ -183,13 +227,15 @@ function supervisorDigest(e) {
   var ctl = S.getSheetByName(TAB.CONTROL);
   var threshold = ctl.getRange('B5').getValue();
 
-  var roster = ctl.getRange(5, 6, 25, 2).getValues();
-  var shiftByFto = {};
-  roster.forEach(function (r) { if (r[0]) shiftByFto[String(r[0])] = String(r[1]); });
+  // v20.8 round 8 (D10): rule S. The shift comes from 01 TRAINEE MASTER SHIFT,
+  // else the trainee's training officer on 22 FTO ROSTER. It came from the
+  // control tab's F5:G29 FTO list, which nobody keeps, so every trainee
+  // landed in an UNASSIGNED copy and no supervisor got a digest.
+  var shiftOf = traineeShiftsV20_8_();
 
   var sup = ctl.getRange(5, 13, 4, 3).getValues();
   var supByShift = {};
-  sup.forEach(function (r) { if (r[0]) supByShift[String(r[0])] = { name: r[1], email: r[2] }; });
+  sup.forEach(function (r) { if (r[0]) supByShift[shiftKeyV20_8_(r[0])] = { name: r[1], email: r[2] }; });
 
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 9);    // v20.8 (C5): every row, not 40
   var extras = {};
@@ -210,13 +256,24 @@ function supervisorDigest(e) {
   // cleaned master name and the engine row holds the raw text.
   activeTraineesV20_1_().forEach(function (t) { activeNames[t.norm] = true; });
 
-  var byShift = {};
+  // Trainees with no recorded shift, and trainees on a shift with no
+  // supervisor on the control tab, go to the Training Division only, in one
+  // copy, each labelled; a shift supervisor is told how many, never who.
+  var TCO_COPY = 'TRAINING DIVISION COPY';
+  var byShift = {}, tcoLabel = {}, notRecorded = 0, noSupervisor = 0;
   engineRows_().forEach(function (r) {
     var name = r[0];
     if (!name || String(name).indexOf(TEST_PREFIX) === 0) return;
-    if (!activeNames[normalizeNameV20_1_(name)]) return; // Cleared / Closed stay off the Monday digest
-    var shift = shiftByFto[String(r[3] || '')] || 'UNASSIGNED';
-    (byShift[shift] = byShift[shift] || []).push(r);
+    var norm = normalizeNameV20_1_(name);
+    if (!activeNames[norm]) return; // Cleared / Closed stay off the Monday digest
+    var s8 = shiftOf(norm, r[3]);
+    var key = s8.shift;
+    if (!s8.shift) {
+      notRecorded++; key = TCO_COPY; tcoLabel[name] = 'shift not recorded (' + s8.why + ')';
+    } else if (!supByShift[shiftKeyV20_8_(s8.shift)]) {
+      noSupervisor++; key = TCO_COPY; tcoLabel[name] = s8.shift + ' shift, no supervisor for it on 00 README - CONTROL';
+    }
+    (byShift[key] = byShift[key] || []).push(r);
   });
 
   var now = new Date();
@@ -250,31 +307,45 @@ function supervisorDigest(e) {
         fto: fto, ftoText: ftoText, ftoOverdue: overdue,
         daysSince: daysSince, status: status
       };
-      cards.push(traineeCard_(o));
-      textBlocks.push(name + ' (' + level + ', ' + phase + '): ' + evals + ' shifts, avg ' +
+      cards.push((shift === TCO_COPY ? '<div style="margin:0 16px 4px 16px;color:#8a1c1c;font-size:12px;font-weight:bold;">' +
+        escHtmlV19_(name + ' : ' + tcoLabel[name]) + '</div>' : '') + traineeCard_(o));
+      textBlocks.push(name + ' (' + level + ', ' + phase + '): ' +
+        (shift === TCO_COPY ? tcoLabel[name] + '. ' : '') +
+        evals + ' shifts, avg ' +
         (avg || 'n/a') + ', ' + (trendWord || 'no trend') + '. ' + ftoText + '. ' +
         statusMeta_(status, daysSince, fto).line);
     });
+    var unknownLine = (shift !== TCO_COPY && notRecorded)
+      ? notRecorded + ' active trainee(s) have no recorded shift; the Division Chief of Training has the list.' : '';
+    var heading = shift === TCO_COPY ? TCO_COPY : shift + ' SHIFT';
+    var tcoParts = [];
+    if (notRecorded) tcoParts.push(notRecorded + ' active trainee(s) with shift not recorded (no SHIFT on 01 TRAINEE MASTER or on their training officer\'s 22 FTO ROSTER row)');
+    if (noSupervisor) tcoParts.push(noSupervisor + ' on a shift with no supervisor on 00 README - CONTROL (M5:O8)');
 
     var html = '' +
     '<div style="max-width:640px;margin:0 auto;background:#f4f1ea;font-family:Arial,Helvetica,sans-serif;padding-bottom:8px;">' +
       '<div style="background:#1d1b18;padding:22px 22px 18px 22px;border-bottom:4px solid #c9a227;">' +
         '<div style="color:#c9a227;font-size:12px;font-weight:bold;letter-spacing:2px;">SUMTER COUNTY EMS</div>' +
-        '<div style="color:#f7f3ea;font-size:22px;font-weight:bold;margin-top:4px;">' + shift + ' SHIFT; FIELD TRAINING SNAPSHOT</div>' +
-        '<div style="color:#b4ac9c;font-size:12px;margin-top:4px;">Week of ' + week + ' &nbsp;&middot;&nbsp; ' + byShift[shift].length + ' trainee(s) on your shift</div>' +
+        '<div style="color:#f7f3ea;font-size:22px;font-weight:bold;margin-top:4px;">' + heading + '; FIELD TRAINING SNAPSHOT</div>' +
+        '<div style="color:#b4ac9c;font-size:12px;margin-top:4px;">Week of ' + week + ' &nbsp;&middot;&nbsp; ' +
+          (shift === TCO_COPY ? tcoParts.join('; ') : byShift[shift].length + ' trainee(s) on your shift') + '</div>' +
       '</div>' +
       '<div style="height:16px;"></div>' +
       cards.join('') +
+      (unknownLine ? '<div style="margin:4px 16px 12px 16px;color:#5a5346;font-size:12px;">' + unknownLine + '</div>' : '') +
       '<div style="margin:4px 16px 16px 16px;padding:12px 16px;background:#1d1b18;border-radius:8px;color:#b4ac9c;font-size:11px;line-height:1.5;">' +
         'Questions or concerns about a trainee or an FTO go to the <b style="color:#c9a227;">Division Chief of Training</b>. ' +
         'A safety concern is a same-shift call or text, then the Urgent Concern form on the Hub.' +
       '</div>' +
     '</div>';
 
-    var text = shift + ' SHIFT; FIELD TRAINING SNAPSHOT : Week of ' + week + '\n\n' + textBlocks.join('\n\n');
-    var target = supByShift[shift];
-    if (shift === 'UNASSIGNED' || !target) {
-      sendHtmlMail_(CONFIG.TCO_EMAIL, 'Supervisor Snapshot : trainees with no shift mapping', text, html);
+    var text = heading + '; FIELD TRAINING SNAPSHOT : Week of ' + week + '\n\n' +
+      (shift === TCO_COPY ? tcoParts.join('\n') + '\n\n' : '') + textBlocks.join('\n\n') +
+      (unknownLine ? '\n\n' + unknownLine : '');
+    var target = shift === TCO_COPY ? null : supByShift[shiftKeyV20_8_(shift)];
+    if (!target) {
+      sendHtmlMail_(CONFIG.TCO_EMAIL, 'Supervisor Snapshot : ' + [notRecorded ? notRecorded + ' with shift not recorded' : '',
+        noSupervisor ? noSupervisor + ' on a shift with no supervisor' : ''].filter(String).join(', '), text, html);
     } else {
       sendHtmlMail_(String(target.email), shift + ' Shift; Field Training Snapshot : ' + week, text, html);
     }
@@ -380,6 +451,20 @@ function monthlySnapshot(e) {
   Logger.log('Backup saved: ' + file.getUrl());
 }
 
+/** v20.8 round 8 (D15). Rows 5..n of 13 AUDIT - EXCEPTION LOG (A..G) whose
+ *  trainee is not marked inactive on 01 TRAINEE MASTER, under the one
+ *  active-trainee definition (closedTraineeNormsV20_8_). The matrix keeps a
+ *  row for a Cleared or Closed trainee, so HOME NEEDS ACTION and the daily
+ *  flag count listed people already out of training. A name not on the
+ *  master is kept: a FLAG is never hidden for want of a match. */
+function activeAuditRowsV20_8_(au) {
+  if (!au) return [];
+  var closed = closedTraineeNormsV20_8_();
+  return viewRowsV20_8_(au, 7).filter(function (r) {
+    return !closed[normalizeNameV20_1_(r[0])];
+  });
+}
+
 /* ---- ported round 2 : HOME panel, rollup, trainee-skills views, consts ---- */
 
 function collectActionItemsV19_() {
@@ -459,7 +544,8 @@ function collectActionItemsV19_() {
     var labels = ['advancement vs score', 'reflection vs score',
                   'extreme score without narrative', 'silent record',
                   'FTO scope', 'phase mismatch'];
-    viewRowsV20_8_(au, 7).forEach(function (r) {      // v20.8 (C5): every matrix row, not 40
+    // v20.8 (C5): every matrix row, not 40. Round 8 (D15): active trainees only.
+    activeAuditRowsV20_8_(au).forEach(function (r) {
       var who = String(r[0] || '').trim();
       if (!who) return;
       var lit = [];
@@ -1288,6 +1374,55 @@ function computeAnalyticsV20_1_() {
   return { ok: problems.length === 0, values: out, problems: problems, activeCount: active.length };
 }
 
+/* ---------------------------------------------------------------- *
+ *  v20.8 round 8 (D9) : shared rule U. When is an urgent concern open?
+ *
+ *  A row on 04 URGENT CONCERNS RAW is RESOLVED only when its
+ *  'RESOLUTION (TCO)' cell (header alias 'RESOLUTION') holds text after
+ *  Normalise: no-break space read as a space, the zero-width characters
+ *  U+200B..U+200D and U+FEFF and a stray U+00C2 removed, then trimmed.
+ *  Otherwise it is OPEN, whatever STATUS or DATE CLOSED say. HOME counted a
+ *  closed STATUS or a close date as resolved, and the 7-day sweep counted a
+ *  cell holding only a no-break space as resolved: three answers to one
+ *  question. When STATUS reads a closing word or DATE CLOSED is filled but
+ *  no resolution is recorded, the row stays OPEN and the lists that show it
+ *  carry URGENT_MARKED_CLOSED_NOTE_V20_8.
+ * ---------------------------------------------------------------- */
+var URGENT_MARKED_CLOSED_NOTE_V20_8 = 'Marked closed, but no resolution is recorded';
+/** STATUS words that read as "closed". They only add the note; they never close a row. */
+var URGENT_CLOSING_WORD_RE_V20_8 = /\b(closed?|resolved|complete|completed|no action|done)\b/i;
+
+/** Normalise (rule U). */
+function normaliseUrgentTextV20_8_(v) {
+  return String(v == null ? '' : v).replace(/\u00A0/g, ' ')
+    .replace(/[\u200B\u200C\u200D\uFEFF\u00C2]/g, '').trim();
+}
+
+/** Rule U: true while the concern has no recorded resolution. */
+function urgentConcernOpenV20_8_(resolution) {
+  return normaliseUrgentTextV20_8_(resolution) === '';
+}
+
+/** Column indexes rule U reads, from a readTableV20_1_(TAB.URGENT, 4) result.
+ *  A missing RESOLUTION column leaves every concern open. */
+function urgentColsV20_8_(t) {
+  var c = (t && t.col) || {};
+  return {
+    resolution: c['RESOLUTION (TCO)'] !== undefined ? c['RESOLUTION (TCO)'] : c['RESOLUTION'],
+    status: c['STATUS'], dateClosed: c['DATE CLOSED'],
+    trainee: c['TRAINEE'] !== undefined ? c['TRAINEE'] : 4,
+    category: c['CATEGORY'] !== undefined ? c['CATEGORY'] : 7
+  };
+}
+
+/** Rule U for one row: { open, note }. */
+function urgentConcernStateV20_8_(r, cols) {
+  var open = urgentConcernOpenV20_8_(cols.resolution === undefined ? '' : r[cols.resolution]);
+  var marked = (cols.status !== undefined && URGENT_CLOSING_WORD_RE_V20_8.test(normaliseUrgentTextV20_8_(r[cols.status]))) ||
+    (cols.dateClosed !== undefined && normaliseUrgentTextV20_8_(r[cols.dateClosed]) !== '');
+  return { open: open, note: open && marked ? URGENT_MARKED_CLOSED_NOTE_V20_8 : '' };
+}
+
 /** Open-work totals used by HOME reconciliation. */
 function openWorkTotalsV20_1_() {
   var out = { skillDecisionsOpen: 0, generalDecisionsOpen: 0, urgentOpen: 0, total: 0 };
@@ -1306,19 +1441,14 @@ function openWorkTotalsV20_1_() {
       if (!decisionQueueRowClosedV20_8_(r)) out.generalDecisionsOpen++;   // v20.8: the one closure rule
     });
   }
-  // v20.8: an urgent concern is open until it has a resolution, a close date
-  // or a closed/resolved STATUS. A blank STATUS used to count as NOT open, so
-  // a concern nobody had touched (the most urgent kind) vanished from HOME.
+  // v20.8 round 8 (D9): rule U. Open until a resolution is recorded; a closed
+  // STATUS or a close date alone no longer hides the concern from HOME.
   var uc = readTableV20_1_(TAB.URGENT, 4);
   if (uc.ok) {
-    var cS = uc.col['STATUS'], cR = uc.col['RESOLUTION (TCO)'], cD = uc.col['DATE CLOSED'];
+    var ucols = urgentColsV20_8_(uc);
     uc.rows.forEach(function (r) {
       if (!r[0]) return;
-      var s = cS !== undefined ? String(r[cS] || '').trim() : '';
-      if (/closed|resolved/i.test(s)) return;
-      if (cR !== undefined && String(r[cR] || '').trim()) return;
-      if (cD !== undefined && String(r[cD] || '').trim()) return;
-      out.urgentOpen++;
+      if (urgentConcernStateV20_8_(r, ucols).open) out.urgentOpen++;
     });
   }
   out.total = out.skillDecisionsOpen + out.generalDecisionsOpen + out.urgentOpen;
