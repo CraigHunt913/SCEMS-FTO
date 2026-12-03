@@ -199,4 +199,133 @@ section('TR34 fixPhantomsNowV20_1 finds the phantom rows again under the lock');
      'the rows move before the reopen gets the lock: the phantom is reopened, and the recorded row that moved into its old place is not');
 }
 
+section('TR41 a busy lock in the stranded migration fails that row only; the run ends with its summary and its 18 row');
+// Round 6b (RVTR6-LOCKS-2). TR34 put the stranded migration's rationale tag under the script lock, outside the per-row
+// try that wraps the record. When another execution held the lock for 30 s, the error left the whole run: no summary,
+// no STRANDED DECISIONS MIGRATED row, the remaining rows not tried, and from fixPhantomsNowV20_1 no completion message
+// and no HOME refresh. A busy lock now fails that row ("row N FAILED: ... (nothing written)"), as a busy record always
+// did, and the run goes on. The lock is made busy once, for the label given; the real lock helper then throws.
+function busyOnce41(label) {
+  const w = withScriptLockV20_1_; let fired = false;
+  withScriptLockV20_1_ = function (l, ms, fn) {
+    if (l !== label || fired) return w(l, ms, fn);
+    fired = true;
+    const gs = LockService.getScriptLock;
+    LockService.getScriptLock = () => ({ tryLock: () => false, waitLock: () => { throw new Error('busy'); }, releaseLock: () => {} });
+    try { return w(l, ms, fn); } finally { LockService.getScriptLock = gs; }
+  };
+  return () => { withScriptLockV20_1_ = w; return fired; };
+}
+const rows21of41 = () => S.SHEETS[TAB.SKILL_SIGNOFF].g.slice(4).filter(r => r && r.some(v => v !== '' && v != null));
+const BUSY41 = l => 'Error: Could not obtain the script lock for "' + l + '" within 30000 ms.';
+{
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  q[6][qc('REQUEST ID')] = 'REQ-AMY';
+  drafted(q[5], 'Synthetic: stranded reason for Bob'); drafted(q[6], 'Synthetic: stranded reason for Amy');
+  const undo = busyOnce41('strandedTag');
+  let out = '', err = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } catch (e) { err = String(e); } finally { undo(); }
+  ok(err === '' && out.indexOf('row 6 FAILED: ' + BUSY41('strandedTag') + ' (nothing written)') >= 0 && /Recorded SD-.*Syn Amy/.test(out) &&
+     /^STRANDED DECISION MIGRATION\n\nRecorded\/attempted:\n/.test(out) &&
+     S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED' && l.detail === '2 processed, 0 skipped'),
+     'the tag lock is busy for row 6: that row fails, row 7 is still recorded, and the summary and the 18 row are written (before TR41 the run threw)' + (err ? ' -- ' + err : ''));
+  ok(q[5][qc('RECORD STATUS')] === 'OPEN' && String(q[5][qc('Reason for the decision')]) === 'Synthetic: stranded reason for Bob' &&
+     rows21of41().length === 1 && rows21of41()[0].indexOf('Syn Amy') >= 0,
+     'row 6 is left as it was (OPEN, no "[migrated v20.1]" tag) and 21 holds only the row that was recorded');
+}
+{ // the lock for the REQUEST IDs at the start is busy: nothing is written, and the run still says so and logs it
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  drafted(q[5], 'Synthetic: stranded reason for Bob'); drafted(q[6], 'Synthetic: stranded reason for Amy');
+  const before = JSON.stringify(q);
+  const undo = busyOnce41('queueRequestIds');
+  let out = '', err = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } catch (e) { err = String(e); } finally { undo(); }
+  ok(err === '' && out === 'STRANDED DECISION MIGRATION\n\nNothing recorded: ' + BUSY41('queueRequestIds') + ' (nothing written). Run this again in a minute.' &&
+     JSON.stringify(q) === before && rows21of41().length === 0 &&
+     S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED' && l.detail === '0 processed, 0 skipped | ' + BUSY41('queueRequestIds')),
+     'the REQUEST ID lock at the start is busy: nothing written, the summary says so and the 18 row is written (before TR41 the run threw)' + (err ? ' -- ' + err : ''));
+}
+{ // from fixPhantomsNowV20_1: the phantoms are reopened, a tag lock is busy, and the repair still completes
+  world(); HELD = false;
+  const q = S.SHEETS[Q].g;
+  q.length = 4;
+  q.push(queueRow({ 'TRAINEE': 'Syn Bob', 'RECORD STATUS': 'RECORDED', 'REQUEST ID': 'REQ-PH1' })); drafted(q[4], 'Synthetic: phantom reason for Bob');
+  q.push(queueRow({ 'TRAINEE': 'Syn Amy', 'RECORD STATUS': 'RECORDED', 'REQUEST ID': 'REQ-PH2' })); drafted(q[5], 'Synthetic: phantom reason for Amy');
+  const undo = busyOnce41('strandedTag');
+  let out = '', err = '';
+  try { out = String(fixPhantomsNowV20_1('FIX PHANTOMS')); } catch (e) { err = String(e); } finally { undo(); }
+  ok(err === '' && /^PHANTOM REPAIR COMPLETE\n\nReopened : 2/.test(out) && out.indexOf('row 5 FAILED: ' + BUSY41('strandedTag') + ' (nothing written)') >= 0 &&
+     /Recorded SD-.*Syn Amy/.test(out) && S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED'),
+     'fixPhantomsNowV20_1 with a busy tag lock: PHANTOM REPAIR COMPLETE, the failed row named, the other recorded (before TR41 it threw after reopening both)' + (err ? ' -- ' + err : ''));
+}
+
+section('TR46 the entries TR34 locked show their alerts after the lock; a busy REQUEST ID lock in a guided loop writes nothing');
+// ================================================================= //
+// Round 6b (RVTR6-LOCKS-1, hardening). Ui.alert waits for the person; Google documents that a script lock does not
+// last across that wait, but the entries TR34 newly locked asked for their alerts while they held it: the rebuild's
+// "SKILL AUDIT COMPLETE" (runSkillAuditV20_, at the end of refreshSkillValidationQueueV19_) and "CANCELLED QUEUE
+// REPAIR". They are now kept while the lock is held and shown once it is let go, in the same order, with the same text.
+// Every getUi().alert below records whether this execution held the lock at that moment.
+let ALERTS46 = [];
+const recUi46 = () => { const u = realGetUi(), a = u.alert;
+  u.alert = function () { ALERTS46.push({ first: String(arguments[0]).split('\n')[0].slice(0, 40), locked: HELD || LOCK_HELD_V20_1_.held }); return a.apply(u, arguments); };
+  return u; };
+const CHANGED46 = ['rebuildSkillMatrix', 'seedTraineeSkills', 'organizeSkills', 'runSkillAuditV20', 'repairCancelledQueueRowsV20_2',
+  'ELITE_ESTATE_FINISH', 'FIX_MY_SHEETS', 'goLiveChecklistV20_2'];
+const WANT46 = { rebuildSkillMatrix: ['SKILL AUDIT COMPLETE', 'Skill matrix rebuilt from the evidence a'], seedTraineeSkills: ['SKILL AUDIT COMPLETE'], organizeSkills: ['SKILL AUDIT COMPLETE'],
+  runSkillAuditV20: ['SKILL AUDIT COMPLETE'], repairCancelledQueueRowsV20_2: ['CANCELLED QUEUE REPAIR'], ELITE_ESTATE_FINISH: ['SKILL AUDIT COMPLETE'],
+  FIX_MY_SHEETS: ['SKILL AUDIT COMPLETE', 'CANCELLED QUEUE REPAIR'], goLiveChecklistV20_2: ['SKILL AUDIT COMPLETE'] };
+// The matrix layout (applySkillsLayoutV19_, formatting only) is a no-op here: the fakes have no BorderStyle, and the
+// menu rebuild, which catches nothing, would stop before its own "Skill matrix rebuilt" alert.
+const realLayout46 = applySkillsLayoutV19_;
+ENTRIES.filter(([name]) => CHANGED46.indexOf(name) >= 0).forEach(([name, via, run]) => {
+  world(); WRITES = []; NEST = []; HELD = false; ALERTS46 = [];
+  SpreadsheetApp.getUi = recUi46; applySkillsLayoutV19_ = () => {};
+  let err = '';
+  try { run(); } catch (e) { err = String(e); }
+  SpreadsheetApp.getUi = realGetUi; applySkillsLayoutV19_ = realLayout46; LEADER_ON();
+  const firsts = ALERTS46.map(a => a.first), under = ALERTS46.filter(a => a.locked).map(a => a.first);
+  const wanted = WANT46[name].every(w => firsts.indexOf(w) >= 0) &&
+    WANT46[name].map(w => firsts.indexOf(w)).every((x, i, xs) => i === 0 || x > xs[i - 1]);
+  ok(err === '' && ALERTS46.length > 0 && under.length === 0 && wanted && NEST.length === 0 && !HELD,
+     'TR46 ' + name + ': no alert while the lock is held, and the person still sees ' + WANT46[name].join(', then ') +
+     ' (alerts in order: ' + firsts.join(' / ') + ')' + (under.length ? ' -- UNDER THE LOCK: ' + under.join(', ') : '') + (err ? ' -- ' + err : ''));
+});
+{ // a rebuild that throws after the audit asked for its alert: the alert still comes, after the lock, and the error goes on
+  world(); ALERTS46 = []; SpreadsheetApp.getUi = recUi46;
+  const realLayout = applySkillsLayoutV19_; applySkillsLayoutV19_ = () => { throw new Error('synthetic layout failure'); };
+  let err = '';
+  try { withScriptLockAlertsAfterV20_8_('rebuildSkillMatrix', 30000, function () { rebuildSkillMatrixV19_(); }); } catch (e) { err = String(e); }
+  applySkillsLayoutV19_ = realLayout; SpreadsheetApp.getUi = realGetUi; LEADER_ON();
+  ok(/synthetic layout failure/.test(err) && ALERTS46.length === 1 && ALERTS46[0].first === 'SKILL AUDIT COMPLETE' && !ALERTS46[0].locked &&
+     UI_ALERTS_DEFERRED_V20_8_ === null && !HELD,
+     'TR46: the rebuild throws after the audit: SKILL AUDIT COMPLETE is still shown, after the lock, and the error is passed on');
+}
+{ // the daily job and the guided sessions are unchanged: runSkillAuditV20_ outside an entry that defers alerts at once
+  world(); ALERTS46 = []; SpreadsheetApp.getUi = recUi46;
+  runSkillAuditV20_();
+  SpreadsheetApp.getUi = realGetUi; LEADER_ON();
+  ok(ALERTS46.length === 1 && ALERTS46[0].first === 'SKILL AUDIT COMPLETE' && !ALERTS46[0].locked,
+     'TR46: runSkillAuditV20_ called on its own (the daily job, a guided session\'s rebuild) alerts at once, as before');
+}
+// A busy lock as the guided loops give the queue its REQUEST IDs (row 7, Syn Amy, has none): before TR46 the raw
+// "Could not obtain the script lock" error left the menu entry.
+const saidUi46 = said => { const u = SpreadsheetApp.getUi;
+  SpreadsheetApp.getUi = () => { const x = u(); x.alert = function (m) { said.push(String(m)); return 'OK'; }; return x; }; };
+[['workMyQueueV20_1', said => { ui(['S', 'S']); saidUi46(said); return workMyQueueV20_1(); }],
+ ['approveTraineeOnViewV20_1', said => { tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Amy']; ui(['S']); saidUi46(said);
+   return approveTraineeOnViewV20_1(); }]
+].forEach(([name, run]) => {
+  world(); WRITES = []; HELD = false;
+  const said = [], undo = busyOnce41('queueRequestIds');
+  let err = '', out;
+  try { out = run(said); } catch (e) { err = String(e); }
+  const fired = undo(); SpreadsheetApp.getUi = realGetUi; LEADER_ON();
+  ok(fired && err === '' && out === 'Someone else is saving; nothing was written. Try again in a minute.' &&
+     said.length === 1 && said[0] === out && WRITES.length === 0 && S.SHEETS[Q].g[6][qc('REQUEST ID')] === '',
+     'TR46 ' + name + ' with a busy REQUEST ID lock: "' + said[0] + '" and nothing written (before TR46 the raw lock error was thrown)' + (err ? ' -- ' + err : ''));
+});
+
 F.done();

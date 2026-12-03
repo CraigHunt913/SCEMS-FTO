@@ -282,11 +282,28 @@ function clockTriggerOnlyV20_8_(handler, e) {
  *  this build's own trigger row is the newest, when every start row of this
  *  build is newer than the other build's row (a fresh paste whose runs are
  *  refused still refreshes HOME), when there is no such row, or when 18
- *  cannot be read. Reads from the bottom up, 500 rows at a time. */
+ *  cannot be read. Reads from the bottom up, 500 rows at a time.
+ *
+ *  v20.8 (round 6b TR42): another build's "SCHEDULED JOB COMPLETED <job> |
+ *  run by hand, not by its trigger ... | <build>" row counts as that build's
+ *  completion too, as it does in livenessScanV20_8_ (TR37): only the owner's
+ *  session runs a job without its trigger, and it runs the saved Code.gs. A
+ *  pinned build that took such a row as a rollback and started a fresh count
+ *  of its own must not write HOME from it. This build's own run-by-hand rows
+ *  are passed over (the owner's own run through the pinned web app).
+ *
+ *  v20.8 (round 6b TR43): "a start row of this build older than that row" is
+ *  not enough. A run of an earlier build that was still going when this build
+ *  was pasted finishes with that build's code, so its completion row lands
+ *  after this build's start row (the straddle livenessScanV20_8_ drops, TR29).
+ *  True only when that other build has a start row older than its completion
+ *  row and newer than a start row of this build: it started after this build
+ *  had started, then completed a job. A fresh paste over a build whose last
+ *  run straddled the paste is then false, and its refused runs refresh HOME. */
 function triggersRunAnotherBuildV20_8_(stamp) {
   try {
     var sh = getSheetOrNullV20_1_(TAB.LOG);
-    var end = sh ? sh.getLastRow() : 0, other = false;
+    var end = sh ? sh.getLastRow() : 0, other = '', otherStarted = false;
     while (sh && end >= 5) {
       var start = Math.max(5, end - 499);
       var rows = sh.getRange(start, 1, end - start + 1, 4).getValues();
@@ -294,8 +311,13 @@ function triggersRunAnotherBuildV20_8_(stamp) {
         var ev = String(rows[i][2] || '').trim(), parts = String(rows[i][3] || '').split(' | ');
         if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim() === SCHEDULED_JOB_BY_TRIGGER_V20_8) {
           if (String(parts[2] || '').trim() === stamp) return false;
-          other = true;
-        } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
+          other = String(parts[2] || '').trim();
+        } else if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim().indexOf(SCHEDULED_JOB_BY_HAND_V20_8) === 0 &&
+                   String(parts[2] || '').trim() !== stamp) {
+          other = String(parts[2] || '').trim();   // round 6b TR42: another build's run by hand
+        } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === other) {
+          otherStarted = true;   // round 6b TR43: that build started before that row
+        } else if (otherStarted && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
           return true;
         }
       }

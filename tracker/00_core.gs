@@ -334,6 +334,34 @@ function withScriptLockV20_1_(label, timeoutMs, fn) {
   }
 }
 
+/** v20.8 (round 6b TR46). While not null, the alerts that code which can run
+ *  under the script lock asks for (alertOrDeferV20_8_) are kept here, to be
+ *  shown once the lock is let go (withScriptLockAlertsAfterV20_8_). */
+var UI_ALERTS_DEFERRED_V20_8_ = null;
+
+/** v20.8 (round 6b TR46). Shows `text` in an alert, as
+ *  `try { SpreadsheetApp.getUi().alert(text); } catch (e) {}` did; or, inside
+ *  withScriptLockAlertsAfterV20_8_, keeps it to be shown after the lock. */
+function alertOrDeferV20_8_(text) {
+  if (UI_ALERTS_DEFERRED_V20_8_) { UI_ALERTS_DEFERRED_V20_8_.push(String(text)); return; }
+  try { SpreadsheetApp.getUi().alert(text); } catch (e) {}
+}
+
+/** v20.8 (round 6b TR46). withScriptLockV20_1_(label, timeoutMs, fn), but the
+ *  alerts fn asks for through alertOrDeferV20_8_ are shown after the lock is
+ *  let go, in the order asked, whether fn returned or threw: a modal alert
+ *  never waits for the person while this execution holds the lock. */
+function withScriptLockAlertsAfterV20_8_(label, timeoutMs, fn) {
+  var outer = UI_ALERTS_DEFERRED_V20_8_, mine = [];
+  UI_ALERTS_DEFERRED_V20_8_ = mine;
+  try {
+    return withScriptLockV20_1_(label, timeoutMs, fn);
+  } finally {
+    UI_ALERTS_DEFERRED_V20_8_ = outer;
+    mine.forEach(function (m) { alertOrDeferV20_8_(m); });
+  }
+}
+
 /* ---------------------------------------------------------------- *
  *  Header-verified reading and batch writing
  * ---------------------------------------------------------------- */
