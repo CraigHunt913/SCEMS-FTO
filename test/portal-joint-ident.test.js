@@ -82,6 +82,10 @@
 //         lines up with nothing here reads as a status (NFKC letters and
 //         digits STATUS, or holding PROGRAMSTATUS or SETSTATUS): 'Status',
 //         'Program Status (current)', a fullwidth 'Program status'.
+//   JI18  the JI15 list says when it could not be complete: 17 TRAINEE
+//         ARCHIVE not read (listed anyway, and the page says so instead of
+//         "not the archive"); no trainee column on 04 ("Not listed here",
+//         with openUrgentConcernsV1_'s own warning).
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1483,6 +1487,55 @@ section('JI17  a status kept under a label the portal does not know, beside an e
     ok(J(v.people) === J(['Indigo Marsh:Active']) && v.warn.length === 0 && openOf(rt).indexOf('Morgan Tally') < 0,
        'control, an extra ' + J(label) + ' column: read as before, nothing said (' + J({ people: v.people, warn: v.warn.length }) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI18  the urgent list says when the archive, or the 04 trainee column, could not be read');
+/* ================================================================== */
+{
+  const UTAB = '04 URGENT CONCERNS RAW', ATAB = '17 TRAINEE ARCHIVE', TITLE = 'Open urgent concern for a name on no trainee master';
+  const MDE18 = PR.identityByKey('medical').email;
+  const UBASE = { 'CALLED?': 'Yes', 'YOUR NAME': 'Dana Whitlock', 'WHAT HAPPENED': 'STAGING (invented): JI18 urgent concern probe.',
+                  'OWNER': 'Division Chief of Training' };
+  const addU = (sd, o) => { const H = hdr(sd); sd.grid.push(H.map(h => o[h] === undefined ? '' : o[h])); };
+  /** Two open concerns (a misspelt name; Morgan Tally, who is on 17 TRAINEE ARCHIVE and on no master: the other book has
+   *  none here), then `edit`; the desk as the page paints it. */
+  function deskAfter(edit) {
+    const { rt } = masterWorld({ here: 'pretty' });
+    addU(tab(rt, UTAB), Object.assign({ 'TIMESTAMP': nyDM(2026, 8, 12), 'TRAINEE INVOLVED': 'Alex Bramblee' }, UBASE));
+    addU(tab(rt, UTAB), Object.assign({ 'TIMESTAMP': nyDM(2026, 8, 11), 'TRAINEE INVOLVED': 'Morgan Tally' }, UBASE));
+    edit(rt);
+    const b0 = bookSnap(rt);
+    const desk = val(call(rt, DIV, 'refreshV1'), 'division');
+    const html = bootPage(desk).html();
+    const i = html.indexOf(TITLE);
+    return { rt, u: desk.data.urgentNoMaster || {}, sect: i < 0 ? '' : html.slice(i, i + 4000), html, unchanged: bookSnap(rt) === b0 };
+  }
+  const names = u => (u.list || []).map(c => c.trainee);
+  // (a) 17 TRAINEE ARCHIVE gone: the archived name is listed too (more, not less), and the text says the archive was not read.
+  {
+    const v = deskAfter(rt => { book(rt).sheets = book(rt).sheets.filter(x => x.name !== ATAB); });
+    ok(v.u.read === true && J(names(v.u)) === J(['Alex Bramblee', 'Morgan Tally']) && /^17 TRAINEE ARCHIVE is not in this spreadsheet/.test(v.u.archiveNote || ''),
+       'with 17 TRAINEE ARCHIVE gone, the list still holds both and carries the archive note (' + J({ listed: names(v.u), archiveNote: String(v.u.archiveNote || '').slice(0, 50) }) + ')');
+    ok(v.sect.indexOf('not the archive') < 0 && v.sect.indexOf('The archive was not read') >= 0 && v.sect.indexOf('17 TRAINEE ARCHIVE is not in this spreadsheet') >= 0 &&
+       v.sect.indexOf('only on 17 TRAINEE ARCHIVE is listed here too') >= 0 && v.unchanged,
+       'and the page does not say "not the archive": it says the archive was not read, and why; nothing written');
+  }
+  {
+    const v = deskAfter(() => {});
+    ok(J(names(v.u)) === J(['Alex Bramblee']) && !v.u.archiveNote && v.sect.indexOf('not the archive') >= 0 && v.sect.indexOf('The archive was not read') < 0,
+       'control, the archive read: the archived name is not listed, and the text is as before (' + J(names(v.u)) + ')');
+  }
+  // (b) 04 has no column naming the trainee (u15w.js noWho): "Not listed here" with the reader's own warning.
+  {
+    const v = deskAfter(rt => { const U = tab(rt, UTAB), wi = hdr(U).indexOf('TRAINEE INVOLVED'); U.grid[3][wi] = 'PERSON'; });
+    const why = '04 URGENT CONCERNS RAW has no column naming the trainee, so nothing on this screen can be attributed to a person.';
+    ok(v.u.read === false && (v.u.why || '').indexOf(why) === 0 && /Not listed here/.test(v.sect) && v.sect.indexOf(why) >= 0,
+       'with no trainee column on 04, the section says "Not listed here" and why (' + J({ read: v.u.read, why: String(v.u.why || '').slice(0, 60) }) + ')');
+    const md = val(call(v.rt, MDE18, 'refreshV1'), 'medical').data;
+    ok((md.warnings || []).some(w => w.indexOf(why) === 0) && md.total >= 3 && v.unchanged,
+       'the Medical Director still sees every open row, with the same warning; nothing written (' + J({ mdTotal: md.total }) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

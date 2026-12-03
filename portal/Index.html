@@ -1544,10 +1544,14 @@ function divUrgentNoMasterHtml_(d){
   var list = u.list || [];
   var total = (u.total === undefined) ? list.length : u.total;
   if (!total) return '';
+  // JI18: 17 TRAINEE ARCHIVE could not be read (archiveNote): a name only on
+  // the archive is listed too, and the text says so instead of "not the archive".
   var h = sec(title, total)+
     '<p class="sub" style="margin-bottom:9px">Open on 04 URGENT CONCERNS RAW (no resolution recorded), for a name '+
-    'that is on no trainee master: not this spreadsheet&rsquo;s, not the archive, not a listed spreadsheet that was '+
-    'read. No person card shows it. Read only: nothing here changes the row.</p>';
+    'that is on no trainee master: not this spreadsheet&rsquo;s, '+(u.archiveNote ? '' : 'not the archive, ')+
+    'not a listed spreadsheet that was read. No person card shows it. Read only: nothing here changes the row.</p>'+
+    (u.archiveNote ? '<div class="note n-warn"><b>The archive was not read</b>'+esc(u.archiveNote)+' A name that is '+
+      'only on 17 TRAINEE ARCHIVE is listed here too.</div>' : '');
   list.forEach(function(c){
     h += '<div class="card"'+spine('due')+' data-urgent-nomaster="1"><span class="bd">'+
       '<span class="hd"><span class="h">'+esc(c.trainee)+'</span></span>'+
