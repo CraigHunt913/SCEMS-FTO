@@ -34,6 +34,12 @@
 //       name keeps its label, and its Strength / Improve (and a Decision
 //       Record's Rationale) are withheld, since they may be the other
 //       enrolment's.
+//   D8  The Decide tab's headline and badge when no sign-off waits (joint
+//       review UI-PR3-1): 12 DECISION QUEUE unreadable -> "Not known", with
+//       the reason, never "Nothing waiting"; an open row naming no trainee ->
+//       not "Nothing waiting", and the badge counts it as the section does;
+//       "Nothing waiting" only when nothing is open, or only items waiting on
+//       the Medical Director.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -456,6 +462,49 @@ const narrative = e => /Strength:|Improve:|Rationale:|ZQK1/.test(e.summary || ''
   const dj = find(d, 'Jamie Rivers');
   ok(!!dj && !!mj && dj.caution === mj.caution && JSON.stringify(dj.evidence) === JSON.stringify(mj.evidence),
      'the Division\'s read-only copy of that item shows the same caution and evidence as the Medical Director\'s');
+}
+
+/* ================================================================== */
+section('D8  The Decide tab\'s headline and badge when no sign-off is waiting');
+/* ================================================================== */
+const noSignoffs = b => { b.data.queue = []; b.data.queueCount = 0; };
+const badgeOf = h => Number((h.match(/onclick="setDivTab\(&quot;waiting&quot;\)">Decide(?:<span class="ct">(\d+)<\/span>)?/) || [])[1] || 0);
+const headOf = h => { const m = h.match(/<div class="tabs"[\s\S]*?<div class="pane">([\s\S]*?<\/div>)/); return m ? m[1] : ''; };
+{
+  // A: 12 DECISION QUEUE cannot be read.
+  const rt = fresh(['md-decisions']);
+  sheet(rt, QTAB).name = '12 DECISION QUEUE (old)';
+  const h = pageAs(rt, DIV, noSignoffs).html(), head = unhtml(headOf(h));
+  ok(/^Not known\b/.test(head) && !/Nothing waiting/.test(h) && /12 DECISION QUEUE is not in this spreadsheet/.test(head),
+     'A: the tab cannot be read: the headline says "Not known", with the reason, never "Nothing waiting" (' + show(head.slice(0, 160)) + ')');
+}
+{
+  // B: every named row closed; one open row whose TRAINEE is spaces (the tracker counts it).
+  const rt = fresh(['md-decisions']);
+  const g = sheet(rt, QTAB).grid;
+  g.slice(4).forEach(r => { if (r && r[1]) r[8] = 'CLOSED'; });
+  g.push([ny(8, 18, 12), '   ', 'NRT outcome : extend / reassign / release', 'Division Chief of Training', ny(8, 21, 12), '', '', '', 'OPEN']);
+  const t = tracker(rt);
+  const h = pageAs(rt, DIV, noSignoffs).html(), head = unhtml(headOf(h)), dd = part(h, 'Decisions due');
+  ok(t.open === 1 && /Decisions due<span class="n">1<\/span>/.test(dd), 'B: the tracker and the section count the row naming nobody (' + t.open + ')');
+  ok(!/Nothing waiting/.test(h) && /^No sign-off waiting/.test(head),
+     'B: the headline is not "Nothing waiting" (' + show(head.slice(0, 80)) + ')');
+  ok(badgeOf(h) === 1, 'B: the Decide badge counts it, as the section does (' + badgeOf(h) + ')');
+  ok(/0 for the Division/.test(unhtml(dd)) && /1 naming no trainee/.test(unhtml(dd)),
+     'B: the breakdown line adds up to the heading (' + show(unhtml(dd).slice(0, 200)) + ')');
+}
+{
+  // C: nothing open at all. D: only items waiting on the Medical Director.
+  const rt = fresh(['md-decisions']);
+  sheet(rt, QTAB).grid.slice(4).forEach(r => { if (r && r[1]) r[8] = 'CLOSED'; });
+  let h = pageAs(rt, DIV, noSignoffs).html();
+  ok(/^Nothing waiting/.test(unhtml(headOf(h))) && badgeOf(h) === 0 && !part(h, 'Decisions due'),
+     'C: nothing open: "Nothing waiting", no badge, no section');
+  const rd = fresh(['md-decisions']);
+  sheet(rd, QTAB).grid.slice(4).forEach(r => { if (r && r[1] === 'Sam Ledger') r[8] = 'CLOSED'; });
+  h = pageAs(rd, DIV, noSignoffs).html();
+  ok(/^Nothing waiting/.test(unhtml(headOf(h))) && badgeOf(h) === 0 && /Decisions due<span class="n">3<\/span>/.test(part(h, 'Decisions due')),
+     'D: only items waiting on the Medical Director: nothing is the Division\'s, so "Nothing waiting" and no badge; the three are listed');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

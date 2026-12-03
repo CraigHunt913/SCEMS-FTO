@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 1d9ffaa4
+ * Build 706d8e05
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3096,6 +3096,8 @@ function divisionPayloadV1_() {
     decisionsTotal: dd.total,
     decisionsUnnamed: dd.unnamed,
     decisionsRead: dd.read,
+    // Joint review UI-PR3-1: why it could not be read, for the Decide tab's headline.
+    decisionsWhy: dd.read ? '' : (dd.warnings[0] || ''),
     incomplete: incomplete.map(function (t) {
       var missing = [];
       if (!t.level) missing.push('level');
@@ -16275,7 +16277,7 @@ var PORTAL_PAGE_HTML = [
   "  h += warningsHtml_(d.warnings);\n",
   "\n",
   "  h += '<div class=\"tabs\" role=\"tablist\">'+\n",
-  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+\n",
+  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUnnamedDecisions_(d))+\n",
   "    tabBtn('moves','Moves', flagged.length + seen.length)+\n",
   "    tabBtn('people','People', (d.people||[]).length)+\n",
   "    tabBtn('inbox','Inbox', inboxN)+\n",
@@ -16343,9 +16345,7 @@ var PORTAL_PAGE_HTML = [
   "function paintDivWaiting_(d, q, ready, showReady){\n",
   "  var h = '';\n",
   "  if (!q.length){\n",
-  "    h += '<div class=\"note n-ok\"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Noth",
-  "ing waiting')+\n",
-  "         '</b>When a skill needs your call, it shows here first.</div>';\n",
+  "    h += divWaitingHeadline_(d);\n",
   "  } else {\n",
   "    var lead = q[0];\n",
   "    h += decisionLeadHtml(lead);\n",
@@ -16379,6 +16379,23 @@ var PORTAL_PAGE_HTML = [
   "  }\n",
   "  return h;\n",
   "}\n",
+  "/* Joint review UI-PR3-1: the Decide tab's headline when no sign-off waits.\n",
+  "   \"Nothing waiting\" only when 12 DECISION QUEUE was read and nothing open on\n",
+  "   it is the Division's: not when the tab could not be read (\"Not known\", and\n",
+  "   why), and not while a row naming no trainee is open (the Division must\n",
+  "   correct it; the section counts it). Items waiting on the Medical Director\n",
+  "   alone are not the Division's to decide. */\n",
+  "function divWaitingHeadline_(d){\n",
+  "  if (d.decisionsRead === false)\n",
+  "    return '<div class=\"note n-warn\"><b>Not known</b>No sign-off is waiting, and it is not",
+  " known whether a decision '+\n",
+  "           'is due: '+esc(d.decisionsWhy || '12 DECISION QUEUE could not be read.')+'</div",
+  ">';\n",
+  "  var due = divOwnDecisions_(d) + divUnnamedDecisions_(d);\n",
+  "  return '<div class=\"note n-ok\"><b>'+(due ? 'No sign-off waiting' : 'Nothing waiting')+\n",
+  "         '</b>When a skill needs your call, it shows here first.'+(due ? ' The decisions d",
+  "ue are below.' : '')+'</div>';\n",
+  "}\n",
   "/* PR3 (check 7): the open 12 DECISION QUEUE items on the Decide tab, on the\n",
   "   Medical Director's card (mdDecisionCard). The count is the tracker's open\n",
   "   decisions (HOME); an item routed to the Medical Director is listed, read\n",
@@ -16398,6 +16415,7 @@ var PORTAL_PAGE_HTML = [
   "hour clock: '+\n",
   "    (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director",
   " (read only here)' : '')+\n",
+  "    (unnamed ? ', '+unnamed+' naming no trainee' : '')+\n",
   "    '. A decision is recorded on the Training Decision Record form, not on this page; the ",
   "item closes when '+\n",
   "    'the tracker processes it.</p>';\n",
@@ -16412,6 +16430,11 @@ var PORTAL_PAGE_HTML = [
   "         ' counted here but cannot be listed. Open the tab to see '+(unnamed === 1 ? 'it' ",
   ": 'them')+'.</p>';\n",
   "  return h;\n",
+  "}\n",
+  "/* Open rows on 12 DECISION QUEUE that name no trainee: counted, not listed (UI-PR3-1). */",
+  "\n",
+  "function divUnnamedDecisions_(d){\n",
+  "  return d.decisionsRead === false ? 0 : (Number(d.decisionsUnnamed) || 0);\n",
   "}\n",
   "/* The Division's own open decisions: the ones not waiting on the Medical Director. */\n",
   "function divOwnDecisions_(d){\n",
@@ -18861,7 +18884,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '1d9ffaa4';
+var PORTAL_BUILD = '706d8e05';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

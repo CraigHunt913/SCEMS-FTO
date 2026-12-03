@@ -1410,7 +1410,7 @@ function paintDivision(d){
   h += warningsHtml_(d.warnings);
 
   h += '<div class="tabs" role="tablist">'+
-    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+
+    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUnnamedDecisions_(d))+
     tabBtn('moves','Moves', flagged.length + seen.length)+
     tabBtn('people','People', (d.people||[]).length)+
     tabBtn('inbox','Inbox', inboxN)+
@@ -1477,8 +1477,7 @@ function retryInbox(){
 function paintDivWaiting_(d, q, ready, showReady){
   var h = '';
   if (!q.length){
-    h += '<div class="note n-ok"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Nothing waiting')+
-         '</b>When a skill needs your call, it shows here first.</div>';
+    h += divWaitingHeadline_(d);
   } else {
     var lead = q[0];
     h += decisionLeadHtml(lead);
@@ -1508,6 +1507,20 @@ function paintDivWaiting_(d, q, ready, showReady){
   }
   return h;
 }
+/* Joint review UI-PR3-1: the Decide tab's headline when no sign-off waits.
+   "Nothing waiting" only when 12 DECISION QUEUE was read and nothing open on
+   it is the Division's: not when the tab could not be read ("Not known", and
+   why), and not while a row naming no trainee is open (the Division must
+   correct it; the section counts it). Items waiting on the Medical Director
+   alone are not the Division's to decide. */
+function divWaitingHeadline_(d){
+  if (d.decisionsRead === false)
+    return '<div class="note n-warn"><b>Not known</b>No sign-off is waiting, and it is not known whether a decision '+
+           'is due: '+esc(d.decisionsWhy || '12 DECISION QUEUE could not be read.')+'</div>';
+  var due = divOwnDecisions_(d) + divUnnamedDecisions_(d);
+  return '<div class="note n-ok"><b>'+(due ? 'No sign-off waiting' : 'Nothing waiting')+
+         '</b>When a skill needs your call, it shows here first.'+(due ? ' The decisions due are below.' : '')+'</div>';
+}
 /* PR3 (check 7): the open 12 DECISION QUEUE items on the Decide tab, on the
    Medical Director's card (mdDecisionCard). The count is the tracker's open
    decisions (HOME); an item routed to the Medical Director is listed, read
@@ -1524,6 +1537,7 @@ function divDecisionsHtml_(d){
   var h = sec('Decisions due', total)+
     '<p class="sub" style="margin-bottom:9px">Open on 12 DECISION QUEUE, each with its 72-hour clock: '+
     (list.length - md)+' for the Division'+(md ? ', '+md+' waiting on the Medical Director (read only here)' : '')+
+    (unnamed ? ', '+unnamed+' naming no trainee' : '')+
     '. A decision is recorded on the Training Decision Record form, not on this page; the item closes when '+
     'the tracker processes it.</p>';
   list.forEach(function(x){ h += mdDecisionCard(x || {}, true); });
@@ -1533,6 +1547,10 @@ function divDecisionsHtml_(d){
                                                 : ' open rows on 12 DECISION QUEUE name no trainee, so they are')+
          ' counted here but cannot be listed. Open the tab to see '+(unnamed === 1 ? 'it' : 'them')+'.</p>';
   return h;
+}
+/* Open rows on 12 DECISION QUEUE that name no trainee: counted, not listed (UI-PR3-1). */
+function divUnnamedDecisions_(d){
+  return d.decisionsRead === false ? 0 : (Number(d.decisionsUnnamed) || 0);
 }
 /* The Division's own open decisions: the ones not waiting on the Medical Director. */
 function divOwnDecisions_(d){

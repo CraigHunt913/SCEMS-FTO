@@ -1449,6 +1449,8 @@ function divisionPayloadV1_() {
     decisionsTotal: dd.total,
     decisionsUnnamed: dd.unnamed,
     decisionsRead: dd.read,
+    // Joint review UI-PR3-1: why it could not be read, for the Decide tab's headline.
+    decisionsWhy: dd.read ? '' : (dd.warnings[0] || ''),
     incomplete: incomplete.map(function (t) {
       var missing = [];
       if (!t.level) missing.push('level');
