@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build d2af3d54
+ * Build 36d7a6e2
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7495,10 +7495,12 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
   var like = '', likeAt = -1, likeKnown = false;
   var linedAt = Object.create(null);   // JI27: a status label here -> that book's columns lined up with it
+  // JI29 (review JI23-EMPTY-IGNORES-INVISIBLE): for the owner's advice, a
+  // cell holding only U+200B, U+200C, U+200D, U+FEFF, U+00C2 or NBSP is
+  // blank, as rule U's Normalise (urgentCellV1_) reads it.
   function emptyAt(ci) {
     return !!srcRows && (srcRows || []).every(function (r) {
-      var v = r ? r[ci] : '';
-      return String(v == null ? '' : v).trim() === '';
+      return urgentCellV1_(r ? r[ci] : '') === '';
     });
   }
   function takenAt(ci) {   // JI27b: readTabAllV1_ takes every cell but '', null and undefined
@@ -19571,7 +19573,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'd2af3d54';
+var PORTAL_BUILD = '36d7a6e2';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

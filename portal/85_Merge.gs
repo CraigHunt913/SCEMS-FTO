@@ -310,10 +310,12 @@ function otherMasterStatusGapV1_(srcHeaders, hereHeaders, statusCols, srcRows) {
   var lined = false, stray = '', strayAt = -1, statusLike = false, strayKnown = false;
   var like = '', likeAt = -1, likeKnown = false;
   var linedAt = Object.create(null);   // JI27: a status label here -> that book's columns lined up with it
+  // JI29 (review JI23-EMPTY-IGNORES-INVISIBLE): for the owner's advice, a
+  // cell holding only U+200B, U+200C, U+200D, U+FEFF, U+00C2 or NBSP is
+  // blank, as rule U's Normalise (urgentCellV1_) reads it.
   function emptyAt(ci) {
     return !!srcRows && (srcRows || []).every(function (r) {
-      var v = r ? r[ci] : '';
-      return String(v == null ? '' : v).trim() === '';
+      return urgentCellV1_(r ? r[ci] : '') === '';
     });
   }
   function takenAt(ci) {   // JI27b: readTabAllV1_ takes every cell but '', null and undefined

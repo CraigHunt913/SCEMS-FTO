@@ -131,6 +131,10 @@
 //         characters that cannot be seen still replaces the real status
 //         when the rows are read, so it counts as holding values: the master
 //         is left out.
+//   JI29  for the owner's advice, a column whose cells hold only U+200B,
+//         U+200C, U+200D, U+FEFF, U+00C2 or NBSP is empty (rule U's
+//         Normalise): a known 'Set Status' of zero-width spaces gets the
+//         conditional line, and such a stray is to be removed.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -2026,6 +2030,33 @@ section('JI27b  a second lined-up status column holding only spaces or invisible
        'the real \'Program status\', then \'PROGRAM STATUS\' holding ' + what + ': left out, both named; the cleared trainee is on no desk (' +
        J({ people: v.people.map(p => p.replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16))), warn: v.warn.length }) + ')');
   });
+}
+
+/* ================================================================== */
+section('JI29  for the advice, a column holding only characters that cannot be seen is empty, as rule U reads a cell');
+/* ================================================================== */
+{
+  const pretty = h => PRETTY_M[h] || h, none = h => h === 'SET STATUS' ? '' : pretty(h);
+  const IFIS = l => 'If "' + l + '" is that book\'s programme status, filled in for every row, the owner renames it to "Program status"; ' +
+    'otherwise the owner adds a status column headed "Program status", filled in for every row, or takes the book out of ' +
+    'PORTAL_OTHER_SPREADSHEET_IDS.';
+  const REMOVE = 'The owner removes that book\'s empty column "Set Status" from row 4, or renames it to a label that is not a status, ' +
+    'so the book has one status column, or takes the book out of PORTAL_OTHER_SPREADSHEET_IDS.';
+  // The reviewer's W9 (ji23.js): nothing lines up; a known 'Set Status' whose cells hold only zero-width spaces. And the rest of rule U's set.
+  [['U+200B', '\u200B'], ['U+200C', '\u200C'], ['U+200D', '\u200D'], ['U+00C2', '\u00C2'], ['U+200B and a space', '\u200B '],
+   ['NBSP (W8, the same before)', '\u00A0']].forEach(([what, c]) => {
+    const { rt } = masterWorldFilled({ here: 'pretty', other: none }, { 'Set Status': [c, c] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(IFIS('Set Status')) && w.indexOf('(do not add a new column)') < 0,
+       'nothing lined up; a known \'Set Status\' holding only ' + what + ': left out, and the condition is said (' + J(w.slice(-100)) + ')');
+  });
+  // JI19's strayEmpty: the lined-up 'Program status' holds the values; a known 'Set Status' beside it holds only U+200B.
+  {
+    const { rt } = masterWorldFilled({ here: 'pretty', other: pretty }, { 'Set Status': ['\u200B', '\u200B'] });
+    const v = lookM(rt), w = v.warn[0] || '';
+    ok(J(v.people) === J([]) && v.warn.length === 1 && w.endsWith(REMOVE),
+       'a known \'Set Status\' of zero-width spaces beside the lined-up status: left out, and the owner removes that empty column (' + J(w.slice(-100)) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
