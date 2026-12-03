@@ -742,12 +742,12 @@ function paintBookError(){
   } else if (kind === 'NOT_A_TRACKER'){
     title = 'The portal is not pointed at the tracker';
     what = 'The spreadsheet this portal reads opened, but it is missing a tab every screen starts from '+
-      '(01 TRAINEE MASTER or 22 FTO ROSTER). Either it is a different spreadsheet, or that tab was '+
-      'renamed or deleted. Showing an empty programme would be wrong, so nothing is shown and nothing '+
-      'can be saved.';
-    fix = 'Tell the owner of this portal. They put the tab back under its exact name '+
-      '(File &gt; Version history can restore it) or point the portal at the tracker, as the details '+
-      'below say, then press Try again.';
+      '(01 TRAINEE MASTER or 22 FTO ROSTER), or the column names on row 4 of that tab cannot be read. '+
+      'Either it is a different spreadsheet, or that tab was renamed, deleted or rearranged. Showing an '+
+      'empty programme would be wrong, so nothing is shown and nothing can be saved.';
+    fix = 'Tell the owner of this portal. They put the tab back under its exact name, or its title and '+
+      'header rows back where they were (File &gt; Version history can restore them), or point the portal '+
+      'at the tracker, as the details below say, then press Try again.';
   } else if (kind === 'NOT_CONFIGURED'){
     title = 'Field Training is not connected to a tracker';
     what = 'This portal has not been pointed at a tracker spreadsheet, so there is nothing it can show.';

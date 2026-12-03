@@ -19,6 +19,13 @@
 //         desk entry carries that row's number in its own book (not -1), the
 //         person sheet and its row note are that row's, and the page keeps
 //         each answer on its own entry; the printable report names the row.
+//   JI5   01 TRAINEE MASTER or 22 FTO ROSTER present but with no name header
+//         on row 4 (the title rows deleted so the header moved to row 1, or
+//         the tab cleared): NOT_A_TRACKER for every role, naming the tab and
+//         the row, no payload, mayWrite false, every write refused with
+//         nothing changed; pointAtProductionReadOnly refuses it, START and
+//         productionReadinessCheck say so. A header-only master is still
+//         read (an empty list), and so is a header in other case and spacing.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -476,6 +483,117 @@ section('JI4  two active rows of one name in another book: each entry is its own
   const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Wren Probe']);
   const html = rep.ok ? String(rep.value.html || rep.value) : '';
   ok(rep.ok && /below are row 6 \(in /.test(html) && !/row -1/.test(html), 'the printable report names the source row and book (' + errOf(rep).slice(0, 60) + ')');
+}
+
+/* ================================================================== */
+section('JI5  a core tab whose header row cannot be read is not the tracker');
+/* ================================================================== */
+{
+  const ROLES5 = ['trainee', 'fto', 'division', 'supervisor', 'medical'];
+  const EM = k => PR.identityByKey(k).email;
+  const world5 = () => { const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } }); PR.seedStaging(rt, { clock: T0, fixtures: [] }); return rt; };
+  const allSnap = rt => JSON.stringify([rt.state().books, rt.state().scriptProperties], (k, v) => (v instanceof Date ? v.toISOString() : v));
+  const NAMEHDR = { '01 TRAINEE MASTER': /01 TRAINEE MASTER tab cannot be read: its row 4 has no TRAINEE \/ TRAINEE NAME \/ NAME column/,
+                    '22 FTO ROSTER': /22 FTO ROSTER tab cannot be read: its row 4 has no FTO NAME \/ FTO \/ NAME \/ TRAINING OFFICER column/ };
+  const CASES5 = [
+    ['01 TRAINEE MASTER', 'shift', sh => { sh.grid = sh.grid.slice(3); }],
+    ['01 TRAINEE MASTER', 'blank', sh => { sh.grid = []; }],
+    ['22 FTO ROSTER', 'shift', sh => { sh.grid = sh.grid.slice(3); }],
+    ['22 FTO ROSTER', 'blank', sh => { sh.grid = []; }]
+  ];
+  const WRITES5 = [
+    ['fto', 'createCoachingV1', ['Jamie Rivers', 'Synthetic coaching note.', 'ji5-w1']],
+    ['division', 'assignFtoV1', ['Jamie Rivers', 'Marcus Vane']],
+    ['division', 'addTraineeV1', [{ name: 'Rowan Test', level: 'EMT', fto: 'Dana Whitlock', email: 'rowan.test@' + PR.DOMAIN }]],
+    ['division', 'addFtoV1', [{ name: 'Quinn Test', email: 'quinn.test@' + PR.DOMAIN, shift: 'A' }]],
+    ['division', 'refreshValidationQueueV1', []],
+    ['division', 'syncMatrixFromEvidenceV1', []]
+  ];
+  let seenMsg = '';
+  CASES5.forEach(function (c) {
+    const label = c[0] + ' ' + c[1];
+    const rt = world5();
+    c[2](tab(rt, c[0]));
+    let allNamed = true, noPayload = true, noWrite = true, noRole = true, codes = [];
+    ROLES5.forEach(function (who) {
+      const r = call(rt, EM(who), 'refreshV1');
+      const v = r.ok ? r.value : {};
+      codes.push(v.errorCode);
+      if (!NAMEHDR[c[0]].test(String(v.error || ''))) allNamed = false;
+      if (!(v.data && Object.keys(v.data).length === 0)) noPayload = false;
+      if (v.mayWrite !== false) noWrite = false;
+      if (!(v.viewer && v.viewer.ok === false && v.viewer.role === 'NONE')) noRole = false;
+      if (who === 'division') seenMsg = String(v.error || '');
+    });
+    ok(codes.every(x => x === 'NOT_A_TRACKER'), label + ': every role gets NOT_A_TRACKER (' + J(codes) + ')');
+    ok(allNamed, label + ': the error names the tab and its row 4 (' + seenMsg.slice(0, 150) + ')');
+    ok(noPayload && noRole, label + ': no payload and no role for anyone (no empty programme, no "not on the roster")');
+    ok(noWrite, label + ': mayWrite is false for every role');
+    const before = allSnap(rt);
+    const refused = WRITES5.filter(function (w) {
+      const r = call(rt, EM(w[0]), w[1], w[2]);
+      const msg = r.ok ? J(r.value) : String(r.error && r.error.message);
+      return (!r.ok || (r.value && (r.value.ok === false || !!r.value.error))) && NAMEHDR[c[0]].test(msg);
+    }).map(w => w[1]);
+    ok(refused.length === WRITES5.length, label + ': every write is refused with that reason (' + refused.length + ' of ' + WRITES5.length + ')');
+    ok(allSnap(rt) === before, label + ': and no cell or property changed');
+  });
+
+  // The owner's tools say the same, and change nothing.
+  {
+    const rt = world5();
+    const sb = rt.state().scriptProperties.PORTAL_TARGET_SPREADSHEET_ID;
+    tab(rt, '01 TRAINEE MASTER').grid = tab(rt, '01 TRAINEE MASTER').grid.slice(3);
+    rt.state().scriptProperties.PORTAL_PRODUCTION_SPREADSHEET_ID = sb;
+    const props = J(rt.state().scriptProperties);
+    const r = rt.editorRun(PR.OWNER, 'pointAtProductionReadOnly', []);
+    const m = String((r.error && (r.error.message || r.error)) || '');
+    ok(!!r.error && /on 01 TRAINEE MASTER its row 4 has no TRAINEE/.test(m) && /Nothing was changed/.test(m) && J(rt.state().scriptProperties) === props,
+       'pointAtProductionReadOnly refuses it and changes nothing (' + (m || 'it pointed the portal there').slice(0, 120) + ')');
+    const s5 = rt.editorRun(PR.OWNER, 'START', []);
+    ok(!s5.error && /THIS IS NOT THE TRACKER/.test(String(s5.result)) && NAMEHDR['01 TRAINEE MASTER'].test(String(s5.result)),
+       'START says it is not the tracker, and why' + (s5.error ? ' (threw ' + String(s5.error.message || s5.error).slice(0, 80) + ')' : ''));
+    const c5 = rt.editorRun(PR.OWNER, 'productionReadinessCheck', []);
+    ok(!c5.error && /NOT READABLE AS THE TRACKER: on 01 TRAINEE MASTER its row 4 has no TRAINEE/.test(String(c5.result)) &&
+       /ok\s+01 TRAINEE MASTER/.test(String(c5.result)),
+       'productionReadinessCheck says which header and lists the tabs, without throwing' + (c5.error ? ' (threw ' + String(c5.error.message || c5.error).slice(0, 80) + ')' : ''));
+  }
+
+  // Controls: read as before.
+  {
+    const rt = world5();
+    const M = tab(rt, '01 TRAINEE MASTER');
+    M.grid = M.grid.slice(0, 4);                       // header-only: an empty list, faithfully
+    const v = val(call(rt, DIV, 'refreshV1'), 'refresh');
+    ok(!v.errorCode && v.viewer.ok && (v.data.people || []).length === 0 && v.mayWrite === true,
+       'control: a master with its header and no rows is read (an empty list, no error)');
+  }
+  {
+    const rt = world5();
+    const M = tab(rt, '01 TRAINEE MASTER'), R = tab(rt, '22 FTO ROSTER');
+    const mi = M.grid[3].findIndex(h => String(h).trim().toUpperCase() === 'TRAINEE');
+    const ri = R.grid[3].findIndex(h => /^FTO( NAME)?$/.test(String(h).trim().toUpperCase()));   // staging's roster says FTO
+    M.grid[3][mi] = ' Trainee ';
+    R.grid[3][ri] = 'Fto   name';
+    const v = val(call(rt, DIV, 'refreshV1'), 'refresh');
+    ok(mi >= 0 && ri >= 0 && !v.errorCode && (v.data.people || []).length > 0,
+       'control: "Trainee" and "Fto   name" on row 4 read as the name headers (' + J([mi, ri, v.errorCode, (v.data.people || []).length]) + ')');
+  }
+  {
+    const rt = world5();
+    const v = val(call(rt, DIV, 'refreshV1'), 'refresh');
+    ok(!v.errorCode && v.mayWrite === true && (v.data.people || []).length > 0, 'control: the seeded sandbox is read for the Division');
+  }
+
+  // The page paints the blocking screen with the server's words.
+  {
+    const p = bootPage({ version: 'portal-test', mode: 'STAGING', viewer: { email: DIV, role: 'NONE', name: '', ok: false, why: seenMsg },
+      data: {}, error: seenMsg, errorCode: 'NOT_A_TRACKER' });
+    const html = p.html();
+    ok(/not pointed at the tracker/i.test(html) && /column names on row 4/.test(html) && /title and header rows/.test(html) &&
+       html.indexOf('22 FTO ROSTER tab cannot be read') >= 0 && !/Division desk|in training|not set up yet/.test(html),
+       'the page: the not-the-tracker screen, saying a header row may be the cause, with the server\'s reason');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
