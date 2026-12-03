@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build bbc0be39
+ * Build 4e6767c7
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -16710,7 +16710,8 @@ var PORTAL_PAGE_HTML = [
   "  h += warningsHtml_(d.warnings);\n",
   "\n",
   "  h += '<div class=\"tabs\" role=\"tablist\">'+\n",
-  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+\n",
+  "    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUrgentNoMasterCount_(d)",
+  ")+\n",
   "    tabBtn('moves','Moves', flagged.length + seen.length)+\n",
   "    tabBtn('people','People', (d.people||[]).length)+\n",
   "    tabBtn('inbox','Inbox', inboxN)+\n",
@@ -16778,7 +16779,8 @@ var PORTAL_PAGE_HTML = [
   "function paintDivWaiting_(d, q, ready, showReady){\n",
   "  var h = '';\n",
   "  if (!q.length){\n",
-  "    h += '<div class=\"note n-ok\"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Noth",
+  "    h += divUrgentNoMasterHeadline_(d) ||\n",
+  "         '<div class=\"note n-ok\"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Noth",
   "ing waiting')+\n",
   "         '</b>When a skill needs your call, it shows here first.</div>';\n",
   "  } else {\n",
@@ -16881,6 +16883,31 @@ var PORTAL_PAGE_HTML = [
   "  if (total > list.length) h += '<p class=\"sub\">Showing '+list.length+' of '+total+'.</p>'",
   ";\n",
   "  return h;\n",
+  "}\n",
+  "/* JI16: the JI15 list on the Decide tab's count and headline. Each concern\n",
+  "   listed is the Division's to correct, like an open 12 row naming no trainee\n",
+  "   (UI-PR3-1), so it is counted; nothing is counted when 04 could not be read. */\n",
+  "function divUrgentNoMasterCount_(d){\n",
+  "  var u = d.urgentNoMaster;\n",
+  "  if (!u || u.read === false) return 0;\n",
+  "  return Number(u.total === undefined ? (u.list || []).length : u.total) || 0;\n",
+  "}\n",
+  "/* JI16: the headline when no sign-off waits, where the JI15 list decides it:\n",
+  "   \"Not known\" when 04 could not be read (as UI-PR3-1 case A says for 12), \"No\n",
+  "   sign-off waiting\" while a concern is listed below. '' otherwise, and the\n",
+  "   desk's own headline stands. */\n",
+  "function divUrgentNoMasterHeadline_(d){\n",
+  "  var u = d.urgentNoMaster;\n",
+  "  if (!u) return '';\n",
+  "  if (u.read === false)\n",
+  "    return '<div class=\"note n-warn\"><b>Not known</b>No sign-off is waiting, and it is not",
+  " known whether an urgent '+\n",
+  "           'concern for a name on no trainee master is open: '+esc(u.why || '04 URGENT CON",
+  "CERNS RAW could not be read.')+'</div>';\n",
+  "  if (!divUrgentNoMasterCount_(d)) return '';\n",
+  "  return '<div class=\"note n-ok\"><b>No sign-off waiting</b>When a skill needs your call, i",
+  "t shows here first. '+\n",
+  "         'What is due is below.</div>';\n",
   "}\n",
   "/* The Division's own open decisions: the ones not waiting on the Medical Director. */\n",
   "function divOwnDecisions_(d){\n",
@@ -19380,7 +19407,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'bbc0be39';
+var PORTAL_BUILD = '4e6767c7';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

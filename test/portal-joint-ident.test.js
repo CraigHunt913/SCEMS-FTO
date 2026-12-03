@@ -75,6 +75,9 @@
 //         not the archive - is listed read only on the Division's Decide tab
 //         with its date and its own row; the Medical Director's list is as
 //         before; nothing is written.
+//   JI16  the Decide tab's count and its "Nothing waiting" headline take
+//         the JI15 list into account: counted when 04 was read, "No sign-off
+//         waiting" over listed concerns, "Not known" when 04 could not be read.
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -1398,6 +1401,52 @@ section('JI15  an open urgent concern for a name on no trainee master is listed 
   const gd = val(call(gone, DIV, 'refreshV1'), 'division');
   ok(gd.data.urgentNoMaster && gd.data.urgentNoMaster.read === false && /Not listed here/.test(bootPage(gd).html().slice(bootPage(gd).html().indexOf(TITLE))),
      'with 04 URGENT CONCERNS RAW gone, the desk says they could not be listed (' + String(J(gd.data.urgentNoMaster && gd.data.urgentNoMaster.why) || '').slice(0, 90) + ')');
+}
+
+/* ================================================================== */
+section('JI16  the Decide tab counts the open urgent concerns it lists, and its headline does not say "Nothing waiting" over them');
+/* ================================================================== */
+{
+  const UTAB = '04 URGENT CONCERNS RAW', TITLE = 'Open urgent concern for a name on no trainee master';
+  const UBASE = { 'CALLED?': 'Yes', 'YOUR NAME': 'Dana Whitlock', 'WHAT HAPPENED': 'STAGING (invented): JI16 urgent concern probe.',
+                  'OWNER': 'Division Chief of Training' };
+  const addU = (sd, o) => { const H = hdr(sd); sd.grid.push(H.map(h => o[h] === undefined ? '' : o[h])); };
+  /** The staging desk with no sign-off and no decision waiting (20 and 12 emptied below row 4), then `edit` applied. */
+  function emptyQueueDesk(edit) {
+    const { rt } = masterWorld({ here: 'pretty', other: h => PRETTY_M[h] || h });
+    ['20 SKILL VALIDATION QUEUE', '12 DECISION QUEUE'].forEach(n => { const q = tab(rt, n); if (q) q.grid = q.grid.slice(0, 4); });
+    edit(rt);
+    const desk = val(call(rt, DIV, 'refreshV1'), 'division');
+    const html = bootPage(desk).html();
+    const tabM = html.match(/role="tab"[^>]*>Decide(<span class="ct">(\d+)<\/span>)?/);
+    const pane = html.slice(html.indexOf('<div class="pane">'));
+    return { d: desk.data, badge: tabM ? Number(tabM[2] || 0) : -1,
+             headline: (pane.match(/<b>(Nothing waiting|No sign-off waiting|Not known)<\/b>/) || [])[1] || '',
+             cards: html.split('data-urgent-nomaster="1"').length - 1, pane };
+  }
+  // The reviewer's shape (u15q.js page1, sk.js urgent1): open concerns for names on no master, the queue empty.
+  {
+    const v = emptyQueueDesk(rt => ['Zed Nomasterly', 'Quill Nomaster', 'Wren Misspelt'].forEach((n, i) =>
+      addU(tab(rt, UTAB), Object.assign({ 'TIMESTAMP': nyDM(2026, 8, 10 + i), 'TRAINEE INVOLVED': n }, UBASE))));
+    ok((v.d.queue || []).length === 0 && v.d.urgentNoMaster.total === 3 && v.cards === 3 && v.badge === 3,
+       'the Decide tab counts the 3 concerns it lists (' + J({ queue: (v.d.queue || []).length, total: v.d.urgentNoMaster.total, cards: v.cards, badge: v.badge }) + ')');
+    ok(v.headline === 'No sign-off waiting' && v.pane.indexOf('Nothing waiting') < 0,
+       'and the headline over them is "No sign-off waiting", not "Nothing waiting" (' + v.headline + ')');
+  }
+  // sk.js no04: 04 URGENT CONCERNS RAW gone.
+  {
+    const v = emptyQueueDesk(rt => { book(rt).sheets = book(rt).sheets.filter(x => x.name !== UTAB); });
+    ok(v.d.urgentNoMaster.read === false && v.headline === 'Not known' && v.pane.indexOf('Nothing waiting') < 0 &&
+       /it is not known whether an urgent concern for a name on no trainee master is open: 04 URGENT CONCERNS RAW is not in this spreadsheet/.test(v.pane) &&
+       /Not listed here/.test(v.pane.slice(v.pane.indexOf(TITLE))) && v.badge === 0,
+       'with 04 gone the headline says "Not known" and why, not "Nothing waiting"; nothing is counted (' + J({ headline: v.headline, badge: v.badge }) + ')');
+  }
+  // Control (sk.js control): nothing open, nothing listed: "Nothing waiting", no count, no section.
+  {
+    const v = emptyQueueDesk(() => {});
+    ok(v.d.urgentNoMaster.read === true && v.d.urgentNoMaster.total === 0 && v.headline === 'Nothing waiting' && v.badge === 0 && v.pane.indexOf(TITLE) < 0,
+       'control: nothing listed - "Nothing waiting", no count (' + J({ headline: v.headline, badge: v.badge }) + ')');
+  }
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

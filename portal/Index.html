@@ -1404,7 +1404,7 @@ function paintDivision(d){
   h += warningsHtml_(d.warnings);
 
   h += '<div class="tabs" role="tablist">'+
-    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d))+
+    tabBtn('waiting','Decide', q.length + divOwnDecisions_(d) + divUrgentNoMasterCount_(d))+
     tabBtn('moves','Moves', flagged.length + seen.length)+
     tabBtn('people','People', (d.people||[]).length)+
     tabBtn('inbox','Inbox', inboxN)+
@@ -1471,7 +1471,8 @@ function retryInbox(){
 function paintDivWaiting_(d, q, ready, showReady){
   var h = '';
   if (!q.length){
-    h += '<div class="note n-ok"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Nothing waiting')+
+    h += divUrgentNoMasterHeadline_(d) ||
+         '<div class="note n-ok"><b>'+(divOwnDecisions_(d) ? 'No sign-off waiting' : 'Nothing waiting')+
          '</b>When a skill needs your call, it shows here first.</div>';
   } else {
     var lead = q[0];
@@ -1556,6 +1557,28 @@ function divUrgentNoMasterHtml_(d){
   });
   if (total > list.length) h += '<p class="sub">Showing '+list.length+' of '+total+'.</p>';
   return h;
+}
+/* JI16: the JI15 list on the Decide tab's count and headline. Each concern
+   listed is the Division's to correct, like an open 12 row naming no trainee
+   (UI-PR3-1), so it is counted; nothing is counted when 04 could not be read. */
+function divUrgentNoMasterCount_(d){
+  var u = d.urgentNoMaster;
+  if (!u || u.read === false) return 0;
+  return Number(u.total === undefined ? (u.list || []).length : u.total) || 0;
+}
+/* JI16: the headline when no sign-off waits, where the JI15 list decides it:
+   "Not known" when 04 could not be read (as UI-PR3-1 case A says for 12), "No
+   sign-off waiting" while a concern is listed below. '' otherwise, and the
+   desk's own headline stands. */
+function divUrgentNoMasterHeadline_(d){
+  var u = d.urgentNoMaster;
+  if (!u) return '';
+  if (u.read === false)
+    return '<div class="note n-warn"><b>Not known</b>No sign-off is waiting, and it is not known whether an urgent '+
+           'concern for a name on no trainee master is open: '+esc(u.why || '04 URGENT CONCERNS RAW could not be read.')+'</div>';
+  if (!divUrgentNoMasterCount_(d)) return '';
+  return '<div class="note n-ok"><b>No sign-off waiting</b>When a skill needs your call, it shows here first. '+
+         'What is due is below.</div>';
 }
 /* The Division's own open decisions: the ones not waiting on the Medical Director. */
 function divOwnDecisions_(d){
