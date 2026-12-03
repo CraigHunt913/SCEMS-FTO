@@ -771,6 +771,38 @@ function homehide38(call) {
   ok(!at24 && homeBlocker() && healthBlocker(health(), 'dailyChecks'),
      'a fresh paste over a build that ran its triggers, every run refused: the refused run at T1 + 48 h still puts the BLOCKER on HOME (as in TR13)');
 }
+// Round 6b TR42 (RVTR6-LIVE-1, probe-byhand-pinned's shape). The owner runs one of this build's jobs by hand before
+// this build's triggers complete one (its dailyChecks is dead). The web app is left on Y. Y's scan takes that row as a
+// rollback (TR37), so Y's next execution, a visitor's refused call, starts a fresh count of its own; the guard counted
+// only "by its trigger" rows, found Y's own as the newest, and let Y write HOME clean from that fresh count.
+/** Y live 30 days; this build pasted Wednesday 14:00 (opened), dailyChecks dead; `byHand` run by the owner as this
+ *  build on Thursday 10:00 (or nothing); Friday 08:00 staff open this build, 08:05 a visitor calls Y's dailyChecks. */
+function byHand42(byHand) {
+  world(); day21 = 0;
+  SCEMS_BUILD = OTHER28; onOpen({}); CLOCK.forEach(j => genuine(j)); days21(30);
+  advance(7 * HOUR); SCEMS_BUILD = THIS_BUILD21; onOpen({});
+  advance(20 * HOUR);
+  if (byHand) { asOwner(); eval(byHand)({}); asClock(); }
+  advance(22 * HOUR); onOpen({});
+  const opened = homeBlocker();
+  advance(5 * 60000); pinned28(() => dailyChecks({ triggerUid: 'forged' }));
+  return { opened, after: homeBlocker() };
+}
+const yStarts42 = () => startRows().filter(r => String(r[3]).split(' | ')[0] === 'build ' + OTHER28);
+{
+  const r = byHand42('systemHeartbeat');
+  const hand = doneRows().filter(x => String(x[3]).indexOf('systemHeartbeat | ' + BYHAND37 + ' | ' + stamp) === 0);
+  ok(hand.length === 1 && yStarts42().length === 2 && r.opened,
+     'setup: the owner ran systemHeartbeat by hand as this build; Y took it as a rollback and started a fresh count at the visitor\'s call; the 08:00 open showed the BLOCKER');
+  ok(r.after, 'TR42: a run by hand of this build, then a visitor\'s refused call to Y: HOME keeps this build\'s dailyChecks BLOCKER (before TR42 Y wrote it clean from its fresh count)');
+  ok(triggersRunAnotherBuildV20_8_('build ' + OTHER28) === true && triggersRunAnotherBuildV20_8_(stamp) === false,
+     'TR42: the guard is true for Y (this build\'s run by hand counts as this build running) and false for this build (its own run by hand is passed over)');
+  SCEMS_BUILD = OTHER28; asOwner(); systemHeartbeat({}); asClock(); SCEMS_BUILD = THIS_BUILD21;
+  ok(doneRows().slice(-1)[0][3].indexOf('build ' + OTHER28) > 0 && triggersRunAnotherBuildV20_8_('build ' + OTHER28) === true,
+     'TR42: the owner then runs a job by hand through Y: Y\'s own run-by-hand row is passed over, and the guard stays true for Y');
+  const c = byHand42('');
+  ok(c.opened && c.after && yStarts42().length === 1, 'control, no run by hand: Y starts no fresh count, and HOME shows the BLOCKER after Y\'s refused call (as TR38)');
+}
 SCEMS_BUILD = THIS_BUILD21;
 
 section('TR39 the restart and the refusal de-dup act only on a row that reached 18 SYSTEM LOG');

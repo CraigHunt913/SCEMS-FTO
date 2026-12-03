@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build c6cd4385
+ * Build ff3d37e9
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1001,7 +1001,15 @@ function clockTriggerOnlyV20_8_(handler, e) {
  *  this build's own trigger row is the newest, when every start row of this
  *  build is newer than the other build's row (a fresh paste whose runs are
  *  refused still refreshes HOME), when there is no such row, or when 18
- *  cannot be read. Reads from the bottom up, 500 rows at a time. */
+ *  cannot be read. Reads from the bottom up, 500 rows at a time.
+ *
+ *  v20.8 (round 6b TR42): another build's "SCHEDULED JOB COMPLETED <job> |
+ *  run by hand, not by its trigger ... | <build>" row counts as that build's
+ *  completion too, as it does in livenessScanV20_8_ (TR37): only the owner's
+ *  session runs a job without its trigger, and it runs the saved Code.gs. A
+ *  pinned build that took such a row as a rollback and started a fresh count
+ *  of its own must not write HOME from it. This build's own run-by-hand rows
+ *  are passed over (the owner's own run through the pinned web app). */
 function triggersRunAnotherBuildV20_8_(stamp) {
   try {
     var sh = getSheetOrNullV20_1_(TAB.LOG);
@@ -1014,6 +1022,9 @@ function triggersRunAnotherBuildV20_8_(stamp) {
         if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim() === SCHEDULED_JOB_BY_TRIGGER_V20_8) {
           if (String(parts[2] || '').trim() === stamp) return false;
           other = true;
+        } else if (!other && ev === SCHEDULED_JOB_DONE_V20_8 && String(parts[1] || '').trim().indexOf(SCHEDULED_JOB_BY_HAND_V20_8) === 0 &&
+                   String(parts[2] || '').trim() !== stamp) {
+          other = true;   // round 6b TR42: another build's run by hand
         } else if (other && ev === SCHEDULED_JOB_LIVENESS_STARTED_V20_8 && String(parts[0] || '').trim() === stamp) {
           return true;
         }
@@ -20200,4 +20211,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'c6cd4385';
+var SCEMS_BUILD = 'ff3d37e9';
