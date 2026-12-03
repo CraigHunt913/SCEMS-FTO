@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build e4086006
+ * Build 449fe4bb
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -18606,8 +18606,9 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "/* Draws the state in place, in every slot of that trainee. focusSlot: the\n",
   "   slot to move focus into (the pressed one, while the person is still\n",
-  "   there), or null to leave focus where it is. */\n",
-  "function showDecisionLink_(trainee, focusSlot){\n",
+  "   there), or null to leave focus where it is. late: the call's answer, not\n",
+  "   the press itself (joint review PJ28, below). */\n",
+  "function showDecisionLink_(trainee, focusSlot, late){\n",
   "  var asked = (S.decisionLinks || {})[trainee] || {};\n",
   "  var slots = decisionLinkSlots_(trainee);\n",
   "  for (var i = 0; i < slots.length; i++){\n",
@@ -18627,7 +18628,29 @@ var PORTAL_PAGE_HTML = [
   "  if (!focusSlot || slots.indexOf(focusSlot) < 0) return;\n",
   "  var f = asked.busy ? focusSlot.querySelector('.dlink-status') : focusSlot.querySelector(",
   "'[data-dlink-focus]');\n",
-  "  if (f && f.focus) f.focus();\n",
+  "  if (!f || !f.focus) return;\n",
+  "  if (!late) { f.focus(); return; }\n",
+  "  var seen = decisionLinkTargetSeen_(f);\n",
+  "  if (seen === null) f.focus();\n",
+  "  else if (seen) f.focus({ preventScroll: true });\n",
+  "}\n",
+  "/* Joint review PJ28 (PJ22-SLIVER-UNDER-BAR-STILL-SCROLLS): a sliver of the\n",
+  "   pressed card on the screen is not enough, since the sticky bar can cover\n",
+  "   it. The answer takes focus only when what takes it (the link, or the note)\n",
+  "   is wholly on the screen, below the bar's bottom and above the bottom edge,\n",
+  "   and then without scrolling; otherwise focus stays where it is, and the\n",
+  "   slot's live status line says how the call ended (PJ24). True or false; null\n",
+  "   only where the target cannot be measured at all, which leaves the test of\n",
+  "   the card on the screen (getDecisionLink_) to stand on its own. */\n",
+  "function decisionLinkTargetSeen_(f){\n",
+  "  if (!f || !f.getBoundingClientRect) return null;\n",
+  "  var r = f.getBoundingClientRect();\n",
+  "  var vh = window.innerHeight || (document.documentElement && document.documentElement.cli",
+  "entHeight) || 0;\n",
+  "  var bar = document.querySelector ? document.querySelector('.bar') : null;\n",
+  "  var b = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;\n",
+  "  var top = b ? Math.max(0, b.bottom) : 0;\n",
+  "  return !!r && vh > 0 && r.top >= top - 1 && r.bottom <= vh + 1;\n",
   "}\n",
   "/* btn: the button pressed (its slot takes focus); without it, the first slot. */\n",
   "function getDecisionLink_(trainee, btn){\n",
@@ -18664,12 +18687,12 @@ var PORTAL_PAGE_HTML = [
   "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== f",
   "alse }\n",
   "        : { error: 'The server answered without a link. Try again.' };\n",
-  "      showDecisionLink_(trainee, here ? pressed : null);\n",
+  "      showDecisionLink_(trainee, here ? pressed : null, true);\n",
   "    })\n",
   "    .withFailureHandler(function(e){\n",
   "      var here = stillHere();\n",
   "      S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };\n",
-  "      showDecisionLink_(trainee, here ? pressed : null);\n",
+  "      showDecisionLink_(trainee, here ? pressed : null, true);\n",
   "    })\n",
   "    .decisionRecordLinkV1(trainee);\n",
   "}\n",
@@ -19424,7 +19447,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'e4086006';
+var PORTAL_BUILD = '449fe4bb';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

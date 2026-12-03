@@ -3158,8 +3158,9 @@ function decisionLinkSlots_(trainee){
 }
 /* Draws the state in place, in every slot of that trainee. focusSlot: the
    slot to move focus into (the pressed one, while the person is still
-   there), or null to leave focus where it is. */
-function showDecisionLink_(trainee, focusSlot){
+   there), or null to leave focus where it is. late: the call's answer, not
+   the press itself (joint review PJ28, below). */
+function showDecisionLink_(trainee, focusSlot, late){
   var asked = (S.decisionLinks || {})[trainee] || {};
   var slots = decisionLinkSlots_(trainee);
   for (var i = 0; i < slots.length; i++){
@@ -3176,7 +3177,28 @@ function showDecisionLink_(trainee, focusSlot){
   }
   if (!focusSlot || slots.indexOf(focusSlot) < 0) return;
   var f = asked.busy ? focusSlot.querySelector('.dlink-status') : focusSlot.querySelector('[data-dlink-focus]');
-  if (f && f.focus) f.focus();
+  if (!f || !f.focus) return;
+  if (!late) { f.focus(); return; }
+  var seen = decisionLinkTargetSeen_(f);
+  if (seen === null) f.focus();
+  else if (seen) f.focus({ preventScroll: true });
+}
+/* Joint review PJ28 (PJ22-SLIVER-UNDER-BAR-STILL-SCROLLS): a sliver of the
+   pressed card on the screen is not enough, since the sticky bar can cover
+   it. The answer takes focus only when what takes it (the link, or the note)
+   is wholly on the screen, below the bar's bottom and above the bottom edge,
+   and then without scrolling; otherwise focus stays where it is, and the
+   slot's live status line says how the call ended (PJ24). True or false; null
+   only where the target cannot be measured at all, which leaves the test of
+   the card on the screen (getDecisionLink_) to stand on its own. */
+function decisionLinkTargetSeen_(f){
+  if (!f || !f.getBoundingClientRect) return null;
+  var r = f.getBoundingClientRect();
+  var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+  var bar = document.querySelector ? document.querySelector('.bar') : null;
+  var b = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
+  var top = b ? Math.max(0, b.bottom) : 0;
+  return !!r && vh > 0 && r.top >= top - 1 && r.bottom <= vh + 1;
 }
 /* btn: the button pressed (its slot takes focus); without it, the first slot. */
 function getDecisionLink_(trainee, btn){
@@ -3208,12 +3230,12 @@ function getDecisionLink_(trainee, btn){
       var here = stillHere();
       S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== false }
         : { error: 'The server answered without a link. Try again.' };
-      showDecisionLink_(trainee, here ? pressed : null);
+      showDecisionLink_(trainee, here ? pressed : null, true);
     })
     .withFailureHandler(function(e){
       var here = stillHere();
       S.decisionLinks[trainee] = { error: (e && e.message) || String(e) };
-      showDecisionLink_(trainee, here ? pressed : null);
+      showDecisionLink_(trainee, here ? pressed : null, true);
     })
     .decisionRecordLinkV1(trainee);
 }

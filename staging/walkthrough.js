@@ -1573,6 +1573,47 @@ async function main() {
       const back2 = await late();
       check('decision-link-late-answer-after-tab-and-back-stays-put', !back.link && /Decide/.test(back.tab) && back2.link &&
             /Decide/.test(back2.tab) && Math.abs(back2.y - back.y) <= 2 && !back2.focusOnLink, JSON.stringify({ back, answered: back2 }));
+      // Joint review PJ28 (PJ22-SLIVER-UNDER-BAR-STILL-SCROLLS): the Division presses, then scrolls on (the mouse
+      // wheel on the desktop, a swipe's scroll on touch devices) until only a sliver of the card is left on the
+      // screen: on the phone, 20 px of it below the sticky bar, or all of it under the bar; on every device, its
+      // top 30 px above the bottom edge. With the server slow (4 s), the answer is drawn on the card and the page is
+      // not scrolled: scrollY stays, or the element at the middle of the screen keeps its place (when the card above
+      // it grows with the answer, the browser's scroll anchoring changes scrollY to hold it there; a scroll to the
+      // card moves both). If the link takes focus at all, it is wholly on the screen below the bar.
+      for (const [name, to] of [['sliver-below-the-bar', 'bar+20'], ['card-under-the-bar', 'bar-20'], ['sliver-at-the-bottom', 'edge-30']]) {
+        if (to !== 'edge-30' && dev !== 'phone') continue;   // the desk ends before the card can reach the bar here
+        await api(ctx, '/__staging/reset', FIX);
+        await as(ctx, page, 'division');
+        await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+        await setLatency(page, 4000);
+        await ask().click();
+        await page.waitForTimeout(200);
+        const d = await fr().evaluate(([sel, to]) => { const r = document.querySelector(sel).getBoundingClientRect();
+          const b = document.querySelector('.bar').getBoundingClientRect().bottom;
+          return Math.round(to === 'bar+20' ? r.bottom - (b + 20) : to === 'bar-20' ? r.bottom - (b - 20) : r.top - (window.innerHeight - 30)); }, [SLOT, to]);
+        if (DEV[dev].hasTouch) await fr().evaluate(d => window.scrollBy(0, d), d); else await page.mouse.wheel(0, d);
+        await page.waitForTimeout(300);
+        const sliver = await fr().evaluate(([sel, to]) => { const r = document.querySelector(sel).getBoundingClientRect();
+          const b = document.querySelector('.bar').getBoundingClientRect().bottom, vh = window.innerHeight;
+          const mid = document.elementFromPoint(window.innerWidth / 2, vh / 2);
+          window.__pj28Mid = mid;
+          return { y: Math.round(window.scrollY), slot: [Math.round(r.top), Math.round(r.bottom)], barBottom: Math.round(b), vh,
+                   midTop: mid ? Math.round(mid.getBoundingClientRect().top) : null,
+                   reached: to === 'bar+20' ? r.top < b && r.bottom > b && r.bottom <= b + 40
+                          : to === 'bar-20' ? r.bottom > 0 && r.bottom <= b : r.top < vh && r.top >= vh - 40 }; }, [SLOT, to]);
+        await idle(page);
+        await setLatency(page, 0);
+        const answered = await fr().evaluate(sel => { const a = document.activeElement, b = document.querySelector('.bar').getBoundingClientRect();
+          const r = a && a !== document.body ? a.getBoundingClientRect() : null, mid = window.__pj28Mid;
+          return { y: Math.round(window.scrollY), link: !!document.querySelector(sel + ' a.btn'),
+                   midTop: mid && mid.isConnected ? Math.round(mid.getBoundingClientRect().top) : null,
+                   focusOnLink: !!a && !!a.matches && a.matches(sel + ' a.btn'),
+                   focusWhollyBelowBar: !!r && r.top >= b.bottom - 1 && r.bottom <= window.innerHeight + 1 }; }, SLOT);
+        const still = Math.abs(answered.y - sliver.y) <= 2 ||
+          (sliver.midTop !== null && answered.midTop !== null && Math.abs(answered.midTop - sliver.midTop) <= 2);
+        check('decision-link-late-answer-' + name + '-stays-put', sliver.reached && answered.link && still &&
+              (!answered.focusOnLink || answered.focusWhollyBelowBar), JSON.stringify({ d, sliver, answered }));
+      }
       // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): Enter on the button, then Tab on while the
       // server is slow (4 s). The answer takes no focus, so the slot's live status line says how it ended:
       // for a failure, and for the link.

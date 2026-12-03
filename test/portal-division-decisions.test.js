@@ -922,6 +922,67 @@ function pageSlots(rt, email) {
   }
 }
 {
+  // Joint review PJ28 (PJ22-SLIVER-UNDER-BAR-STILL-SCROLLS): a sliver of the pressed card on the screen is not
+  // enough, since the sticky bar can cover it. A late answer takes focus only when what takes it (the link, or
+  // the note) is wholly on the screen, below the bar's bottom and above the bottom edge, and then without
+  // scrolling. Otherwise focus stays where it is (here the slot's status line, which says how the call ended,
+  // PJ24) and the page does not move. The bar's bottom is 92 px on a 390 px phone and 114 px at 320 px.
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read';
+  const linkIn = s => !!s && /Record the decision<\/a>/.test(s.bodyEl.innerHTML);
+  const noteIn = s => !!s && /No link yet/.test(s.bodyEl.innerHTML);
+  // Press Sam Ledger's button, then scroll: the card's top and the focus target's top and height on the screen.
+  const scrolled = (bar, slotTop, targetTop, targetHeight) => {
+    const p = pageSlots(rt, DIV);
+    const s = p.mount().find(x => x.trainee === 'Sam Ledger');
+    p.doc.querySelector = sel => (sel === '.bar' ? { getBoundingClientRect: () => ({ top: 0, bottom: bar, height: bar, left: 0, right: 390, width: 390 }) } : null);
+    p.press(s);
+    s.top = slotTop;
+    s.target.getBoundingClientRect = () => ({ top: targetTop, bottom: targetTop + targetHeight, height: targetHeight, left: 16, right: 220, width: 204 });
+    return [p, s];
+  };
+  const linkAnswer = c => { if (c) c.ok({ url: 'https://example.invalid/synthetic-decision-record', prefilled: true }); };
+  const failAnswer = c => { if (c) c.fail(new Error('Synthetic failure (test).')); };
+  for (const [where, bar, slotTop, targetTop, targetHeight] of [
+    ['the card a sliver on the screen, its link wholly under the bar (a 400 px swipe on a phone)', 92, -9, 3, 44],
+    ['the card a sliver on the screen, its link under the bar (a 550 px swipe on a phone)', 92, -52, -40, 44],
+    ['the link half under the bar', 92, 60, 72, 44],
+    ['the link cut off by the bottom edge of the screen', 92, 870, 882, 44],
+    ['the link under a taller bar (a 320 px phone)', 114, 88, 100, 44]]) {
+    const [p, s] = scrolled(bar, slotTop, targetTop, targetHeight);
+    const sc = p.scrolls();
+    linkAnswer(p.last('decisionRecordLinkV1'));
+    ok(linkIn(s) && p.active() === s.status && !s.target.focusOpts && p.scrolls() === sc,
+       'PJ28: ' + where + ': the link is drawn in the slot, and focus stays on its status line, so the page does not ' +
+       'move (focus on ' + show(p.active() && p.active().name) + ')');
+  }
+  {
+    const [p, s] = scrolled(92, -9, 3, 120);
+    failAnswer(p.last('decisionRecordLinkV1'));
+    ok(noteIn(s) && p.active() === s.status && /^No link yet/.test(unhtml(s.status.innerHTML)),
+       'PJ28: a failure, its note under the bar: the note is drawn, focus stays on the status line, and the line says ' +
+       'there is no link (focus on ' + show(p.active() && p.active().name) + ')');
+  }
+  for (const [where, bar, slotTop, targetTop] of [['wholly on the screen', 92, 300, 312],
+                                                  ['just below the bar', 92, 80, 92],
+                                                  ['just above the bottom edge', 92, 800, 856]]) {
+    const [p, s] = scrolled(bar, slotTop, targetTop, 44);
+    linkAnswer(p.last('decisionRecordLinkV1'));
+    ok(linkIn(s) && p.active() === s.target,
+       'PJ28 control: the link ' + where + ': the answer takes focus on it (focus on ' + show(p.active() && p.active().name) + ')');
+    ok(p.active() === s.target && !!s.target.focusOpts && s.target.focusOpts.preventScroll === true,
+       'PJ28: the link ' + where + ': it takes focus without scrolling the page (' + show(s.target.focusOpts) + ')');
+  }
+  {
+    const [p, s] = scrolled(92, -9, 3, 120);
+    ok(p.active() === s.status && !s.status.focusOpts,
+       'PJ28 control: the press itself still moves focus to the slot\'s status line as before (' + show(s.status.focusOpts) + ')');
+  }
+}
+{
   // Joint review PJ24 (PJ13-OUTCOME-NOT-ANNOUNCED-WHEN-AWAY): the slot's live status line says how the call
   // ended, so it is announced to someone whose focus moved on while it ran (the answer then takes no focus).
   const rt = fresh(['md-decisions']);
