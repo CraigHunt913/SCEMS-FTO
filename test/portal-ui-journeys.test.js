@@ -197,7 +197,7 @@ section('Detail loads: a failure is said, and every trainee gets asked for');
   ok(p.api.S.screen === 'trainee' && /Alex Bramble/.test(p.html()), 'the first answer does not take over the screen');
   const alex = p.calls.filter(c => c.fn === 'personDetailV1' && c.args[0] === 'Alex Bramble')[0];
   if (alex) alex.ok(detailFor('Alex Bramble'));
-  ok(/End-of-shift evaluation/.test(p.html()) && !/Loading forms/.test(p.html()), 'and Alex\'s sheet fills when his arrives');
+  ok(/End-of-shift evaluation/.test(p.html()) && !/Loading forms/.test(p.html()), 'and Alex\'s sheet fills when that one arrives');
 }
 
 // ---------------------------------------------------------------- //

@@ -446,7 +446,7 @@ function recordScopeV1_(viewer, name) {
   if (viewer.role === PORTAL.ROLE.MEDICAL) {
     // Urgent concerns always. The shift evaluations too, but only for a
     // trainee with an item open on 12 DECISION QUEUE that is routed to the
-    // Medical Director - she has to see the evaluation that raised it to
+    // Medical Director, who has to see the evaluation that raised it to
     // decide it, and nothing more of routine training detail than that.
     var scope = ['URGENT'];
     if (medicalOpenItemTraineesV1_()[norm]) scope.push('EVAL');

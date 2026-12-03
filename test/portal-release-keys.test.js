@@ -924,7 +924,7 @@ pv = resolveViewerV1_('md@example.invalid');
 pay = payloadForV1_(pv);
 ok(pv.role === PORTAL.ROLE.MEDICAL && (pay.decisions || []).length === 1 && !/entry\.222=/.test(pay.decisions[0].decisionFormUrl || ''),
    'F2 through payloadForV1_: the deputy signed in sees the item and a link without FILED BY');
-// one registry Medical Director row with no EMAIL: nobody can be shown to be her, so no prefill
+// one registry Medical Director row with no EMAIL: nobody can be shown to hold that role, so no prefill
 const noEmail = JSON.parse(JSON.stringify(byId('V61')));
 noEmail.registry = V.registry.map(p => p.role === 'Medical Director' && p.active === 'Y' ? Object.assign({}, p, { email: '' }) : p);
 mdWorld(noEmail);

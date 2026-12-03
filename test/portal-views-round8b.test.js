@@ -275,7 +275,7 @@ ok(recordScopeV1_({ role: PORTAL.ROLE.DIVISION }, '​') === null &&
 ok(ftoProblemV1_({ fto: '​' }) === 'no training officer is named', 'an ASSIGNED FTO cell of invisible characters: "no training officer is named"');
 
 // Medical Director: an urgent concern whose Trainee is invisible-only is unnamed; a queue item for no
-// name keeps its place on her list but joins no evaluation and opens no record.
+// name keeps its place on the Medical Director's list but joins no evaluation and opens no record.
 world(PORTAL.MODE_PRODUCTION, {
   urgent: [urgentRow('​ ', '', '', '', 'Conduct')],
   evalHeaders: H_EVAL_MD,

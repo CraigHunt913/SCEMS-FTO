@@ -66,7 +66,7 @@ book of invented people (six trainees, two FTOs) and points the portal at it
 in STAGING mode. Owner decision D-2 (the two-key release is for a Paramedic
 only) is in the seed: Theo Marsh (Paramedic, Phase 4, every skill signed off)
 has the Division Chief's key on `16 DECISIONS RAW` and an Advancement review
-AWAITING MEDICAL DIRECTOR on `12 DECISION QUEUE`, so he cannot be cleared until
+AWAITING MEDICAL DIRECTOR on `12 DECISION QUEUE`, so Theo cannot be cleared until
 the Medical Director's key is filed; Priya Okafor (Advanced EMT, Phase 4) is
 cleared on the Division key alone. The harness then does three things to that
 synthetic book, and nothing else:
@@ -91,9 +91,9 @@ synthetic book, and nothing else:
      production) and adds SHIFT to `22 FTO ROSTER` (Dana Whitlock A, Marcus
      Vane B). Under rule S (D10) a trainee's shift is then their FTO's: the A
      supervisor sees Jamie Rivers, Alex Bramble and Theo Marsh, the B
-     supervisor Priya Okafor. Sam Ledger has no FTO, so his shift is not
+     supervisor Priya Okafor. Sam Ledger has no FTO, so their shift is not
      recorded: each supervisor sees "1 active trainee has no recorded
-     shift" (no name), and the Training Division's People tab names him
+     shift" (no name), and the Training Division's People tab names them
      under **Shift not recorded**.
    - `archive` writes `17 TRAINEE ARCHIVE` with the header the tracker
      writes (`DATE ARCHIVED, TRAINEE, LEVEL, ENTRY PROFILE, FTO, PHASE AT
@@ -119,7 +119,7 @@ synthetic book, and nothing else:
      Bramble inside its 72 hours, Theo Marsh's Advancement review
      (Paramedic, Phase 4) with the Division Chief's key filed and
      AWAITING MEDICAL DIRECTOR, an NRT outcome for Sam Ledger (a Division
-     item, not hers) and a closed item. `16 DECISIONS RAW` holds the
+     item, not the Medical Director's) and a closed item. `16 DECISIONS RAW` holds the
      decision records those rows imply, plus Priya Okafor's Division key
      (Advanced EMT: nothing for the Medical Director), and `02 FTO SHIFT EVAL
      RAW` gets the production header (the seed's evaluations, Theo's among
@@ -128,7 +128,7 @@ synthetic book, and nothing else:
      own rows there are written again.
    - `dual-keys` files both release authorisations for Theo Marsh (Division
      Chief of Training and Medical Director, two different invented people,
-     after his Advancement review was raised) and closes that review on 12,
+     after Theo's Advancement review was raised) and closes that review on 12,
      so a two-key release can be walked to the end. The walkthrough also
      clears Priya Okafor, an Advanced EMT, on the Division key alone.
    - `dup-names` is a name that picks more than one row of `01 TRAINEE
@@ -264,9 +264,13 @@ walkthrough.js          Playwright walk of every role on three devices.
 - `Date`-in-return → `null` follows Google's documented restriction on legal return types and widely reported
   behaviour; it has not been re-checked against the live runtime from here.
 - The demo runs in the **browser's** time zone; the server and the walkthrough use `America/New_York`. The seed
-  dates each item at noon Eastern and the sandbox clock is a fixed instant, so the Medical Director's summary and
-  hours-left chips read the same in any zone (the walkthrough compares UTC and Eastern time); other local-time
-  sums in the portal code, such as the start of today, still follow the browser's zone.
+  dates each item at noon Eastern and the sandbox clock is a fixed instant, so the hours on the Medical Director's
+  chips are the same in every zone. The Overdue/Breached word, the missed-window sentence and the shown dates
+  still follow the browser's zone, because the start of today and the dates use local time. On a computer set
+  to a US time zone the demo reads as the walkthrough expects (it compares UTC and Eastern time at the sandbox
+  start). Between UTC+5 and UTC+8 the Overdue item can read Breached at once or within the first hour, from
+  UTC+8 eastward every date reads one day late, and in UTC the item turns Breached 6 hours after the clock is
+  set. Production is not affected: the server uses the script's time zone.
 - The demo removes the page's Google Fonts `<link>` tags (system fonts are used instead); the server serves
   the page byte-for-byte and the walkthrough blocks and records the font request.
 - Google's own chrome around a web app (the "created by another user" banner, account chooser, OAuth consent)

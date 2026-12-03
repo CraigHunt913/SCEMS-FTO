@@ -4,8 +4,8 @@ process.env.TZ = 'America/New_York';
 // SCEMS Portal - portal-2.12.0 decisions, clinical review and calculations.
 // Synthetic data only (invented people on example.invalid).
 //
-//   B-09  the Medical Director sees what is routed to her on 12 DECISION QUEUE
-//   D8    an urgent concern with no trainee named still reaches her
+//   B-09  the Medical Director sees what is routed to that role on 12 DECISION QUEUE
+//   D8    an urgent concern with no trainee named still reaches the Medical Director
 //   B-06  sign-off writers map live headers (the typed reason is kept)
 //   B-07  one REQUEST ID, one permanent sign-off; writers take the script lock
 //   B-05  the portal never writes READINESS
@@ -223,7 +223,7 @@ function clinicalWorld(mode) {
 }
 
 /* ================================================================== */
-section('B-09  The Medical Director sees what is routed to her, read only');
+section('B-09  The Medical Director sees what is routed to that role, read only');
 /* ================================================================== */
 clinicalWorld(PORTAL.MODE_LIVE);
 PROPS['PORTAL_FORM_LINKS'] = 'ON';
@@ -261,14 +261,14 @@ ok(md.decisions.every(d => !(d.raised instanceof Date) && !(d.due instanceof Dat
 PROPS['PORTAL_FORM_LINKS'] = 'OFF'; reset(); as('md@example.invalid');
 ok(refreshV1().data.decisions.every(d => d.decisionFormUrl === ''), 'with form links off, decisionFormUrl is empty');
 
-section('B-09  The Medical Director\'s record scope widens only where an item is routed to her');
+section('B-09  The Medical Director\'s record scope widens only where an item is routed to that role');
 clinicalWorld(PORTAL.MODE_LIVE);
 as('md@example.invalid');
 const recPat = recordV1('Pat Medic');
-ok(recPat.sections.some(s => s.key === 'EVAL'), 'with an open MD item, she can open the trainee\'s shift evaluations');
+ok(recPat.sections.some(s => s.key === 'EVAL'), 'with an open MD item, the Medical Director can open the trainee\'s shift evaluations');
 ok(recPat.sections.every(s => s.key === 'EVAL' || s.key === 'URGENT'), 'and nothing else of routine training detail');
 const recBen = recordV1('Ben Early');
-ok(!recBen.sections.some(s => s.key === 'EVAL'), 'a trainee with no item routed to her stays urgent-only');
+ok(!recBen.sections.some(s => s.key === 'EVAL'), 'a trainee with no item routed to the Medical Director stays urgent-only');
 const recAda = recordV1('Ada Emt');
 ok(!recAda.sections.some(s => s.key === 'EVAL'), 'a CLOSED clinical item does not widen it');
 const recPatSpaced = recordV1('  pat   MEDIC ');
@@ -277,8 +277,8 @@ ok(recPatSpaced.sections.some(s => s.key === 'EVAL'), 'the join tolerates case a
 section('B-09  No new Medical Director write action');
 clinicalWorld(PORTAL.MODE_LIVE);
 as('md@example.invalid');
-ok(/Only the Training Division/.test(threw(() => approveSignoffV1(5, 'synthetic reason', 'QR-1'))), 'approveSignoffV1 still refuses her');
-ok(/Only the Training Division/.test(threw(() => releaseTraineeV1('Pat Medic', 'synthetic reason'))), 'releaseTraineeV1 still refuses her');
+ok(/Only the Training Division/.test(threw(() => approveSignoffV1(5, 'synthetic reason', 'QR-1'))), 'approveSignoffV1 still refuses the Medical Director');
+ok(/Only the Training Division/.test(threw(() => releaseTraineeV1('Pat Medic', 'synthetic reason'))), 'releaseTraineeV1 still refuses the Medical Director');
 const dqBefore = JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE].g);
 refreshV1(); recordV1('Pat Medic');
 ok(JSON.stringify(BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE].g) === dqBefore, '12 DECISION QUEUE is never written');
@@ -314,7 +314,7 @@ as('md@example.invalid');
 r = refreshV1();
 ok(r.data.decisionsTotal === 2 && !/Ben Early|Ada Emt/.test(JSON.stringify(r.data.decisions)),
    'a clinical row with a blank DECISION and STATUS CLOSED (any case, spaced) is not routed (got ' + r.data.decisionsTotal + ')');
-ok(!recordV1('Ben Early').sections.some(s => s.key === 'EVAL'), 'and does not widen her record scope');
+ok(!recordV1('Ben Early').sections.some(s => s.key === 'EVAL'), 'and does not widen the Medical Director\'s record scope');
 clinicalWorld(PORTAL.MODE_PRODUCTION);
 BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.DECISION_QUEUE].g.push(
   [hoursFromNow(-80), 'Ben Early', 'Clinical disagreement : Medical Director review', 'Division Chief of Training', hoursFromNow(-8), '', '', '', 'BREACHED']);
@@ -331,7 +331,7 @@ ok(r.data.decisionsTotal === 3 && r.data.decisions.some(x => x.trainee === 'Ben 
    'STATUS that only starts with CLOSED does not close a row with a blank DECISION, as in the tracker (not a prefix match)');
 
 /* ================================================================== */
-section('D8  An open urgent concern with no trainee named still reaches her');
+section('D8  An open urgent concern with no trainee named still reaches the Medical Director');
 /* ================================================================== */
 clinicalWorld(PORTAL.MODE_PRODUCTION);
 BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.URGENT].g.push(
@@ -591,15 +591,15 @@ ok(stgJamie && stgJamie.evidence.length === 1,
 ok(stgMd.decisionsTotal === 2 && stgTheo && /AWAITING MEDICAL DIRECTOR/.test(stgTheo.status) &&
    stgTheo.evidence.some(e => /Division Chief of Training/.test(e.label)) &&
    stgTheo.evidence.some(e => /Advancement review marked Yes/.test(e.summary)),
-   'and the Paramedic release waiting on her, with the Division Chief\'s record and the evaluation that asked for it');
-ok(!/Priya Okafor/.test(JSON.stringify(stgMd.decisions)), 'the Advanced EMT is not routed to her (D-2)');
+   'and the Paramedic release waiting on the Medical Director, with the Division Chief\'s record and the evaluation that asked for it');
+ok(!/Priya Okafor/.test(JSON.stringify(stgMd.decisions)), 'the Advanced EMT is not routed to the Medical Director (D-2)');
 asOwner();   // setUpStaging made the owner the Training Division in the sandbox
 const stgTheoC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Theo Marsh')[0]);
 ok(stgTheoC.canClear && stgTheoC.dualAuth.required && stgTheoC.dualAuth.division && !stgTheoC.dualAuth.medical,
    'sandbox: the Paramedic in Phase 4 can clear, has the Division key and not the Medical Director\'s');
 msg = threw(() => releaseTraineeV1('Theo Marsh', 'synthetic: staging two-key demonstration'));
 ok(/two authorisations/.test(msg) && /Missing: the Medical Director key/.test(msg),
-   'sandbox: so his release is refused, naming the missing key (' + msg.replace(/\n/g, ' ').slice(0, 90) + ')');
+   'sandbox: so the release is refused, naming the missing key (' + msg.replace(/\n/g, ' ').slice(0, 90) + ')');
 const stgPriyaC = clearanceAssessmentV1_(traineesV1_().filter(t => t.name === 'Priya Okafor')[0]);
 ok(stgPriyaC.canClear && stgPriyaC.dualAuth.required === false, 'sandbox: the Advanced EMT in Phase 4 needs one key');
 const stgRel = releaseTraineeV1('Priya Okafor', 'synthetic: staging one-key demonstration');

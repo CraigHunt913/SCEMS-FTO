@@ -627,7 +627,7 @@
      *   Jamie Rivers  Clinical disagreement, raised 08-14 - OVERDUE
      *   Alex Bramble  Clinical disagreement, raised 08-18 - inside the window
      *   Theo Marsh    Advancement review (Paramedic, Phase 4: the two-key
-     *                 release, owner decision D-2) raised by his 08-16
+     *                 release, owner decision D-2) raised by their 08-16
      *                 evaluation, the Division Chief's key filed 08-17,
      *                 AWAITING MEDICAL DIRECTOR - due inside 24 hours
      *   Sam Ledger    NRT outcome - a Division item, not routed to the MD
@@ -717,9 +717,9 @@
     /* Both release authorisations on file for Theo Marsh (Paramedic, Phase 4
      * since 2026-07-20; owner decision D-2: the two-key release is for a
      * Paramedic only): the Division Chief of Training and the Medical
-     * Director, filed by two different (invented) people after his
+     * Director, filed by two different (invented) people after Theo's
      * Advancement review was raised, on a 16 DECISIONS RAW with the
-     * production header, and his review closed on 12 the way the tracker
+     * production header, and that review closed on 12 the way the tracker
      * closes it. Used to walk a two-key release through to the end. Other
      * rows on 16 (Priya Okafor's Division key) stay. */
     'dual-keys': function (book) {
@@ -749,8 +749,8 @@
      * SHIFT column, and 22 FTO ROSTER carries each FTO's SHIFT. A trainee's
      * shift is then their assigned FTO's: Dana Whitlock A (Jamie Rivers,
      * Alex Bramble, Theo Marsh), Marcus Vane B (Priya Okafor). Sam Ledger
-     * has no FTO, so his shift is not recorded anywhere: the supervisors see
-     * a count, the Training Division sees his name. */
+     * has no FTO, so their shift is not recorded anywhere: the supervisors see
+     * a count, the Training Division sees the name. */
     'prod-shift': function (book) {
       var m = sheetByName(book, '01 TRAINEE MASTER');
       if (!m || !dropColumn(m, 'SHIFT')) throw new Error('fixture prod-shift: 01 TRAINEE MASTER has no SHIFT column to take away');

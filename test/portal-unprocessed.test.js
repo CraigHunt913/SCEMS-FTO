@@ -468,9 +468,9 @@ before = snap();
 rep = suggestFtoEmails();
 ok(/NAMED IN THE DIRECTORY, not guessed at/.test(rep), 'named matches get their own section');
 ok(/Odessa Doeville\n         xrd70707@example\.org/.test(rep),
-   'Odessa Doeville gets her own address, not the other Odessa\'s');
+   'Odessa Doeville gets their own address, not the other Odessa\'s');
 ok(rep.indexOf('odessagumbel1') < 0,
-   'and the other Odessa is not offered at all - a shape match would have offered her');
+   'and the other Odessa is not offered at all - a shape match would have offered that one');
 ok(/Stephen Porth\n         oddhandle00064@example\.org/.test(rep),
    'an address with nothing of the name in it is still matched, because the line names them');
 // The staff list calls Rosa Quill "Ledger, Rosa", so no line NAMES her and the
@@ -492,7 +492,7 @@ PROPS[PORTAL_DIRECTORY_PROPERTY] = 'Byrne, Hanna, D, hannawilde0129@example.org'
 rep = suggestFtoEmails();
 ok(/hanna\.byrne@example\.org   \(1 submission\)/.test(rep),
    'an address someone actually submitted from wins over one a list offers');
-ok(rep.indexOf('hannawilde0129') < 0, 'and the directory is not consulted for her at all');
+ok(rep.indexOf('hannawilde0129') < 0, 'and the directory is not consulted for that person at all');
 
 // two lines naming the same person is a question, not an answer
 world({ roster: [['Kinley Ashby','A','Advanced EMT','Y','','','EMS 8']], responses: [] });

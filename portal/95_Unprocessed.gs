@@ -783,7 +783,7 @@ var PORTAL_DIRECTORY_PROPERTY = 'PORTAL_DIRECTORY_EMAILS';
  *  report. Anything on the line that is not the address is taken as the name.
  *
  *  A name is worth far more than an address on its own: matching Ada Robins
- *  to her row is a fact, and matching ada.robins248@ to her by its shape is
+ *  to that row is a fact, and matching ada.robins248@ to it by its shape is
  *  a guess that happens to be right. */
 function directoryEntriesV1_() {
   var raw = String(PropertiesService.getScriptProperties()

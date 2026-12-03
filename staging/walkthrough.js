@@ -994,7 +994,7 @@ async function main() {
       check('md-home', /Clinical review/.test(t), '');
       check('md-sees-open-case', /Alex Bramble/.test(t), '');
       check('md-does-not-see-other-trainees', !/Priya Okafor|Sam Ledger/.test(t), 'trainees with nothing routed to the MD');
-      // D-2: the Paramedic's Advancement review waits for her; the Advanced EMT's does not exist.
+      // D-2: the Paramedic's Advancement review waits for the Medical Director; the Advanced EMT's does not exist.
       check('md-home-lists-paramedic-advancement', /Theo Marsh/.test(t) && /Advancement review/.test(t) &&
             /AWAITING MEDICAL DIRECTOR/.test(t), '');
       check('md-home-has-decisions-section', /Decisions waiting for you/i.test(t), '');
@@ -1153,8 +1153,8 @@ async function main() {
       const decisionsPart = t.slice(lowT.indexOf('decisions waiting for you'), lowT.lastIndexOf('open urgent concerns'));
       check('md-decision-aemt-not-routed', /Theo Marsh/.test(decisionsPart) && !/Priya Okafor/.test(decisionsPart),
             'D-2: an Advanced EMT\'s release needs no Medical Director key');
-      // Sam Ledger's NRT outcome is a Division item. (Since D9 his urgent concern, marked Resolved with no
-      // resolution recorded, is listed under Open urgent concerns, so his name is looked for in the decisions only.)
+      // Sam Ledger's NRT outcome is a Division item. (Since D9 their urgent concern, marked Resolved with no
+      // resolution recorded, is listed under Open urgent concerns, so the name is looked for in the decisions only.)
       check('md-decision-not-routed-items-absent', !/NRT outcome/.test(t) && !/Sam Ledger/.test(decisionsPart), '');
       check('md-decision-closed-item-absent', !/Mon Aug 03 2026/.test(t), '');
       const links = await F(page).locator('a.btn', { hasText: 'Record your decision' }).count();
@@ -1702,7 +1702,7 @@ async function main() {
       const t = await viewText(page);
       check('aemt-release-screen-no-two-key-panel', !/Two authorisations|Cannot be cleared yet/i.test(t) &&
             (await F(page).locator('#rel-why').count()) === 1, t.slice(0, 160).replace(/\n/g, ' '));
-      // Her caution ("Never evaluated") sits above the reason box. (Checked on
+      // Priya's caution ("Never evaluated") sits above the reason box. (Checked on
       // the two-key release screen until D-2; Theo there has no caution.)
       const lower = t.toLowerCase();
       const cautionAt = lower.indexOf('before you clear them'), reasonAt = lower.indexOf('why they are cleared');

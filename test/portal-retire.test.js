@@ -341,10 +341,10 @@ out = retireFto();
 
 ok(activeAt('Remy Testwell') === 'N', 'ACTIVE now says N');
 ok(rosterRowCount() === 5, 'the roster still has all five rows');
-ok(nameStillOnRoster('Remy Testwell'), 'his name is still on it');
+ok(nameStillOnRoster('Remy Testwell'), 'the name is still on it');
 ok(emailOf('Marigold Testwell') === 'mtestwell@example.org', 'nobody else changed');
 ok(JSON.stringify(BOOKS['PROD-BOOK'][PORTAL.TAB.EVAL].g) === evalBefore,
-   'his evaluation of Carys Dummond is exactly as it was');
+   'the evaluation of Carys Dummond is exactly as it was');
 ok(JSON.stringify(BOOKS['PROD-BOOK'][PORTAL.TAB.MASTER].g) === masterBefore,
    'and no trainee row was rewritten');
 ok(onlyDifference(rosterBefore, JSON.stringify(BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g)) === 'Y->N',
@@ -402,14 +402,14 @@ ok(resolveViewerV1_('mtestwell@example.org').role === PORTAL.ROLE.FTO,
 // ---------------------------------------------------------------- //
 section('His trainees are the thing that actually breaks');
 // ---------------------------------------------------------------- //
-// Carys Dummond was already closed, so retiring him strands nobody. Change one
+// Carys Dummond was already closed, so retiring Remy strands nobody. Change one
 // word and it strands somebody, and that has to be impossible to miss.
 rWorld({ master: [['Carys Dummond','Advanced EMT','Remy Testwell','Active','cd@example.org']] });
 as('chief@example.org');
 out = retireBeforeAndAfter();
 ok(/ACTIVE TRAINEE\(S\) ARE ASSIGNED TO THEM/.test(out),
    'the preview shouts about a trainee still assigned to him');
-ok(/Carys Dummond/.test(out), 'and names her');
+ok(/Carys Dummond/.test(out), 'and names Carys Dummond');
 ok(/appear on nobody/.test(out), 'saying what actually goes wrong');
 ok(/not a decision this/.test(out), 'and refusing to choose her next FTO');
 ok(activeAt('Remy Testwell') === 'Y', 'the preview wrote nothing');
@@ -429,7 +429,7 @@ rWorld({ master: [['Linnea Fakeham', 'EMT', '', 'Active', 'lf@example.org'],
 as('chief@example.org');
 out = START();
 ok(/no training officer at all/.test(out), 'START finds a trainee with nobody assigned');
-ok(/Linnea Fakeham/.test(out), 'and names her');
+ok(/Linnea Fakeham/.test(out), 'and names Linnea Fakeham');
 ok(!/Cosima Placeholt/.test(out), 'without dragging in the one who is properly assigned');
 ok(/needs a person/.test(out), 'and does not pretend it can pick her FTO');
 
@@ -452,7 +452,7 @@ ok(/1 cannot sign in: Remy Testwell/.test(out),
    'before: he is the one without an address');
 
 // And the step it puts first has to be one that can actually be taken. Remy
-// Testwell with no address is a question for a person; retiring him is a
+// Testwell with no address is a question for a person; retiring Remy is a
 // function. A next step of "(nothing - this one needs a person)" is the dead
 // end this whole report exists to avoid.
 ok(out.indexOf('Run  retireFto') < out.indexOf('needs a person'),
@@ -467,7 +467,7 @@ ok(!/cannot sign in/.test(out),
    'after: nobody is chased for an address that will never be used');
 ok(/all 4 training officers can sign in/.test(out), 'the four who are here can');
 ok(/1 retired off the roster/.test(out), 'and it says he is not being counted');
-ok(/Remy Testwell/.test(out), 'naming him, so a wrong one is visible immediately');
+ok(/Remy Testwell/.test(out), 'naming Remy, so a wrong one is visible immediately');
 
 // the address suggester leaves him alone too
 rWorld();
@@ -670,9 +670,9 @@ as('chief@example.org');
 const rosterWas = BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g.length;
 out = addFto();
 const quinn = rosterPeopleV1_().filter(x => x.name === 'Quinn Mockridge')[0];
-ok(!!quinn, 'she is on the roster');
+ok(!!quinn, 'Quinn is on the roster');
 ok(quinn.active === true, 'as somebody who works here');
-ok(quinn.email === 'qmockridge@example.org', 'with an address, so she can sign in');
+ok(quinn.email === 'qmockridge@example.org', 'with an address, so Quinn can sign in');
 ok(BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g.length === rosterWas + 1,
    'exactly one row was added');
 ok(resolveViewerV1_('qmockridge@example.org').role === PORTAL.ROLE.FTO,
@@ -718,7 +718,7 @@ as('chief@example.org');
 out = addFto();
 ok(/BELONGS TO SOMEBODY ELSE/.test(out), 'a shared address is refused');
 ok(/Bertram Specimen/.test(out), 'naming who already has it');
-ok(!rosterPeopleV1_().some(x => x.name === 'Quinn Mockridge'), 'and she is not added');
+ok(!rosterPeopleV1_().some(x => x.name === 'Quinn Mockridge'), 'and Quinn is not added');
 
 // empty property
 rWorld({ retire: '' });
@@ -740,7 +740,7 @@ as('chief@example.org');
 const pristineRoster = JSON.stringify(BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g);
 addFto();
 out = undoAddFto();
-ok(!rosterPeopleV1_().some(x => x.name === 'Quinn Mockridge'), 'the undo removes her row');
+ok(!rosterPeopleV1_().some(x => x.name === 'Quinn Mockridge'), 'the undo removes the row');
 ok(JSON.stringify(BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g) === pristineRoster,
    'and the roster is byte-identical to before');
 
@@ -748,8 +748,8 @@ rWorld({ retire: '' });
 PROPS[PORTAL_ADD_FTO_PROPERTY] = 'Quinn Mockridge, qmockridge@example.org';
 as('chief@example.org');
 addFto();
-const her = rosterPeopleV1_().filter(x => x.name === 'Quinn Mockridge')[0];
-BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g[her.row - 1][4] = 'Cleared to precept AEMT 8/21';
+const quinnRow = rosterPeopleV1_().filter(x => x.name === 'Quinn Mockridge')[0];
+BOOKS['PROD-BOOK'][PORTAL.TAB.ROSTER].g[quinnRow.row - 1][4] = 'Cleared to precept AEMT 8/21';
 TAB_CACHE_V1 = {}; ALL_CACHE_V1 = {}; PEOPLE_CACHE_V1 = null;
 out = undoAddFto();
 ok(rosterPeopleV1_().some(x => x.name === 'Quinn Mockridge'),
@@ -856,15 +856,15 @@ ok(/rebuilt from the roster first/.test(aOut),
 ok(/ASSIGNED   Linnea Fakeham   ->   Quinn Mockridge/.test(aOut), 'and writes the assignment');
 ok(!/THE SHEET REFUSED/.test(aOut), 'with nothing refused');
 let lin = traineesV1_().filter(t => t.name === 'Linnea Fakeham')[0];
-ok(lin.fto === 'Quinn Mockridge', 'the cell holds her officer');
-ok(ftoProblemV1_(lin) === '', 'and she is no longer on nobody\'s list');
+ok(lin.fto === 'Quinn Mockridge', 'the cell holds the officer');
+ok(ftoProblemV1_(lin) === '', 'and Linnea is no longer on nobody\'s list');
 
-// she now appears on Quinn's screen, which is the entire point
+// Linnea now appears on Quinn's screen, which is the entire point
 as('qmockridge@example.org');
 const quinnView = resolveViewerV1_(whoIsVisitingV1_());
 ok(quinnView.role === PORTAL.ROLE.FTO, 'Quinn Mockridge signs in as a training officer');
 ok(payloadForV1_(quinnView).trainees.map(t => t.name).indexOf('Linnea Fakeham') >= 0,
-   'and Linnea Fakeham is on her list');
+   'and Linnea Fakeham is on Quinn\'s list');
 
 // a sentence in the cell is replaced like anything else
 dropWorld({ master: [['Linnea Fakeham', 'EMT',

@@ -586,7 +586,7 @@ section('A stale copy must not contradict this book about a person');
 //
 // That happened. A four-month-old copy of the tracker was being read
 // alongside it. In that copy Carys Dummond was still open, Elspeth Sampleton
-// still named an officer who has since resigned, and Hollis had her old
+// still named an officer who has since resigned, and Hollis had their old
 // name. All three came back from START as live problems needing a person,
 // and not one of them was real.
 

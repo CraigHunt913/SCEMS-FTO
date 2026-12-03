@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b3d4a6f4
+ * Build b7fd621a
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3780,7 +3780,7 @@ function medicalPayloadV1_(viewer) {
 /* The tracker routes clinical-disagreement items, and the second key of a
    Paramedic release, to the Medical Director through 12
    DECISION QUEUE, with a 72-hour clock. This screen never read that tab, so
-   she could not see what was waiting on her. Read only: the decision itself
+   the Medical Director could not see what was waiting for a decision. Read only: the decision itself
    is still the Training Decision Record form -> 16 DECISIONS RAW -> the
    tracker closing the queue row. Nothing here writes. */
 
@@ -3865,7 +3865,7 @@ function decisionQueueOpenV1_() {
 }
 
 /** Is this open item one the Medical Director must act on? Items whose type
- *  names her or a clinical matter, and Advancement reviews of a two-key level
+ *  names the Medical Director or a clinical matter, and Advancement reviews of a two-key level
  *  (Paramedic, or a level nobody can read; D-2) that the tracker has marked
  *  AWAITING MEDICAL DIRECTOR. */
 function routedToMedicalDirectorV1_(item, byNorm) {
@@ -6760,7 +6760,7 @@ function recordScopeV1_(viewer, name) {
   if (viewer.role === PORTAL.ROLE.MEDICAL) {
     // Urgent concerns always. The shift evaluations too, but only for a
     // trainee with an item open on 12 DECISION QUEUE that is routed to the
-    // Medical Director - she has to see the evaluation that raised it to
+    // Medical Director, who has to see the evaluation that raised it to
     // decide it, and nothing more of routine training detail than that.
     var scope = ['URGENT'];
     if (medicalOpenItemTraineesV1_()[norm]) scope.push('EVAL');
@@ -9216,8 +9216,8 @@ function setUpStaging(forceNew) {
   // with the item Jamie's 08-18 evaluation would have raised for the Medical
   // Director, and the two-key release (owner decision D-2: Paramedic only).
   // Theo (Paramedic, Phase 4) has every skill signed off and the Division
-  // Chief's key on 16, so the tracker marked his open review AWAITING MEDICAL
-  // DIRECTOR: he cannot be cleared until she files hers. Priya (Advanced EMT,
+  // Chief's key on 16, so the tracker marked Theo's open review AWAITING MEDICAL
+  // DIRECTOR: Theo cannot be cleared until the Medical Director's key is filed. Priya (Advanced EMT,
   // Phase 4) is released on the Division key alone.
   tab(PORTAL.TAB.DECISION_QUEUE,
     ['Raised','TRAINEE','What it is','OWNER','Due','DECISION','DECIDED BY','Decided on','STATUS'],
@@ -9262,7 +9262,7 @@ function setUpStaging(forceNew) {
   tab(PORTAL.TAB.URGENT, ['TIMESTAMP','CALLED?','YOUR NAME','TRAINEE INVOLVED','WHAT HAPPENED','ACTION TAKEN',
                           'RESOLUTION (TCO)','DATE CLOSED','STATUS','OWNER'],
     [[d('2026-08-17'),'Yes','Dana Whitlock','Alex Bramble',
-      'Drew the correct medication at the wrong concentration. Caught on the second check before administration. No patient harm; the trainee identified it himself.',
+      'Drew the correct medication at the wrong concentration. Caught on the second check before administration. No patient harm; the trainee identified it without prompting.',
       'Held from medication administration pending review.','','','','Division Chief of Training']]);
 
   tab(PORTAL.TAB.COACHING, ['DATE','TRAINEE','FROM','NOTE','ACKNOWLEDGED'],
@@ -9284,7 +9284,7 @@ function setUpStaging(forceNew) {
     ['TIMESTAMP','SHIFT DATE','TRAINEE','FTO','SKILL','SKILL ID','STAGE','OUTCOME','NOTE','SOURCE RESPONSE ID','VALIDATION RESULT'],
     [
       ev('2026-08-17','Jamie Rivers','Dana Whitlock','Intubation','SK-2','I','Successful',
-         'First-pass success on a difficult airway. Called for the bougie himself.','STG-R-104','ACCEPTED'),
+         'First-pass success on a difficult airway. Called for the bougie unprompted.','STG-R-104','ACCEPTED'),
       ev('2026-08-12','Jamie Rivers','Marcus Vane','Intubation','SK-2','A','Successful',
          'Second attempt after a failed first pass. Recognised the problem and corrected the angle.','STG-R-098','ACCEPTED'),
       ev('2026-08-18','Jamie Rivers','Dana Whitlock','IV access','SK-1','I','Successful',
@@ -13317,7 +13317,7 @@ var PORTAL_DIRECTORY_PROPERTY = 'PORTAL_DIRECTORY_EMAILS';
  *  report. Anything on the line that is not the address is taken as the name.
  *
  *  A name is worth far more than an address on its own: matching Ada Robins
- *  to her row is a fact, and matching ada.robins248@ to her by its shape is
+ *  to that row is a fact, and matching ada.robins248@ to it by its shape is
  *  a guess that happens to be right. */
 function directoryEntriesV1_() {
   var raw = String(PropertiesService.getScriptProperties()
@@ -19286,10 +19286,10 @@ var PORTAL_PAGE_HTML = [
   "t — not a second Training desk.</div>';\n",
   "  paint(h);\n",
   "}\n",
-  "/* The Medical Director's screen. Read only, in every mode: her decision is\n",
+  "/* The Medical Director's screen. Read only, in every mode: the decision is\n",
   "   recorded on the Training Decision Record form, the tracker files it on\n",
   "   16 DECISIONS RAW and closes the item on its decision queue. This screen\n",
-  "   shows what is waiting for her and what raised it, and hands her the form. */\n",
+  "   shows what is waiting for a decision and what raised it, and links the form. */\n",
   "function paintMedical(d){\n",
   "  var cases = d.cases || [];\n",
   "  var total = (d.total === undefined) ? cases.length : d.total;\n",
@@ -20431,7 +20431,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b3d4a6f4';
+var PORTAL_BUILD = 'b7fd621a';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

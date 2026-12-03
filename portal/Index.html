@@ -3018,10 +3018,10 @@ function paintSupervisor(d){
   h += '<div class="next"><b>Deliberately thin</b>You get situational awareness for tonight — not a second Training desk.</div>';
   paint(h);
 }
-/* The Medical Director's screen. Read only, in every mode: her decision is
+/* The Medical Director's screen. Read only, in every mode: the decision is
    recorded on the Training Decision Record form, the tracker files it on
    16 DECISIONS RAW and closes the item on its decision queue. This screen
-   shows what is waiting for her and what raised it, and hands her the form. */
+   shows what is waiting for a decision and what raised it, and links the form. */
 function paintMedical(d){
   var cases = d.cases || [];
   var total = (d.total === undefined) ? cases.length : d.total;

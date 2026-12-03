@@ -16,7 +16,7 @@
 //
 //   S1  sign-in: an identity string that is a prototype member gets no role
 //   S2  a trainee of that name: listed, not a duplicate, not incomplete, the
-//       Medical Director sees only what her rule allows
+//       Medical Director sees only what that role's rule allows
 //   S3  an FTO of that name: rule S shift for the supervisor and the Division
 //   S4  17 TRAINEE ARCHIVE: listed once, nothing thrown
 //   S5  another spreadsheet: its trainee, its officer, its rows and the merge
@@ -188,7 +188,7 @@ ODD.forEach(function (nm, i) {
     const md = rt.rpc(MD, 'recordV1', [nm]), mdc = rt.rpc(MD, 'recordV1', ['Syn Control']);
     const keys = r => r.ok ? r.value.sections.map(s => s.key).join(',') : '(refused ' + r.error.message.slice(0, 60) + ')';
     ok(md.ok && keys(md) === keys(mdc) && !/EVAL/.test(keys(md)),
-       'S2 ' + show(nm) + ': with no item routed to her, the Medical Director sees no shift evaluations (' + keys(md) + ' | control ' + keys(mdc) + ')');
+       'S2 ' + show(nm) + ': with no item routed to the Medical Director, that role sees no shift evaluations (' + keys(md) + ' | control ' + keys(mdc) + ')');
   });
 });
 

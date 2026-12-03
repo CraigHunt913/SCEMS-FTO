@@ -177,8 +177,8 @@ function setUpStaging(forceNew) {
   // with the item Jamie's 08-18 evaluation would have raised for the Medical
   // Director, and the two-key release (owner decision D-2: Paramedic only).
   // Theo (Paramedic, Phase 4) has every skill signed off and the Division
-  // Chief's key on 16, so the tracker marked his open review AWAITING MEDICAL
-  // DIRECTOR: he cannot be cleared until she files hers. Priya (Advanced EMT,
+  // Chief's key on 16, so the tracker marked Theo's open review AWAITING MEDICAL
+  // DIRECTOR: Theo cannot be cleared until the Medical Director's key is filed. Priya (Advanced EMT,
   // Phase 4) is released on the Division key alone.
   tab(PORTAL.TAB.DECISION_QUEUE,
     ['Raised','TRAINEE','What it is','OWNER','Due','DECISION','DECIDED BY','Decided on','STATUS'],
@@ -223,7 +223,7 @@ function setUpStaging(forceNew) {
   tab(PORTAL.TAB.URGENT, ['TIMESTAMP','CALLED?','YOUR NAME','TRAINEE INVOLVED','WHAT HAPPENED','ACTION TAKEN',
                           'RESOLUTION (TCO)','DATE CLOSED','STATUS','OWNER'],
     [[d('2026-08-17'),'Yes','Dana Whitlock','Alex Bramble',
-      'Drew the correct medication at the wrong concentration. Caught on the second check before administration. No patient harm; the trainee identified it himself.',
+      'Drew the correct medication at the wrong concentration. Caught on the second check before administration. No patient harm; the trainee identified it without prompting.',
       'Held from medication administration pending review.','','','','Division Chief of Training']]);
 
   tab(PORTAL.TAB.COACHING, ['DATE','TRAINEE','FROM','NOTE','ACKNOWLEDGED'],
@@ -245,7 +245,7 @@ function setUpStaging(forceNew) {
     ['TIMESTAMP','SHIFT DATE','TRAINEE','FTO','SKILL','SKILL ID','STAGE','OUTCOME','NOTE','SOURCE RESPONSE ID','VALIDATION RESULT'],
     [
       ev('2026-08-17','Jamie Rivers','Dana Whitlock','Intubation','SK-2','I','Successful',
-         'First-pass success on a difficult airway. Called for the bougie himself.','STG-R-104','ACCEPTED'),
+         'First-pass success on a difficult airway. Called for the bougie unprompted.','STG-R-104','ACCEPTED'),
       ev('2026-08-12','Jamie Rivers','Marcus Vane','Intubation','SK-2','A','Successful',
          'Second attempt after a failed first pass. Recognised the problem and corrected the angle.','STG-R-098','ACCEPTED'),
       ev('2026-08-18','Jamie Rivers','Dana Whitlock','IV access','SK-1','I','Successful',

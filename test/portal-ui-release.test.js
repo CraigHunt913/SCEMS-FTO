@@ -110,7 +110,7 @@ section('The desk counts as ready only those who can be cleared now');
 // ---------------------------------------------------------------- //
 /* Review U5: the card no longer offered Priya (the two-key subject then), but the hero still said
    "Ready to clear for the truck" / "1 ready for the truck" and the blurb above
-   her card said "Clear them as an independent partner". */
+   the card said "Clear them as an independent partner". */
 function heroOf(html) {
   return (html.match(/<div class="hero">[\s\S]*?<\/h1>(?:<p class="sub">[\s\S]*?<\/p>)?<\/div>/) || [''])[0];
 }
@@ -124,12 +124,12 @@ function sectionAfter(html, title) {
   const p = boot(divBoot([THEO]));
   const html = p.html(), h = heroOf(html);
   ok(!/Ready to clear for the truck/.test(h), 'with only Theo (Medical Director key missing) the hero does not say ready to clear');
-  ok(!/ready for the truck/i.test(h), 'and does not count him as ready for the truck');
-  ok(/1 waiting on an authorisation/.test(h), 'it counts him as waiting on an authorisation');
-  ok(!/Clear them as an independent partner/.test(html), 'and nothing tells the reader to clear him');
+  ok(!/ready for the truck/i.test(h), 'and does not count Theo as ready for the truck');
+  ok(/1 waiting on an authorisation/.test(h), 'it counts Theo as waiting on an authorisation');
+  ok(!/Clear them as an independent partner/.test(html), 'and nothing tells the reader to clear Theo');
   const held = sectionAfter(html, 'Waiting on an authorisation');
   ok(/Theo Marsh/.test(held) && /Training Decision Record/.test(held),
-     'his card sits under "Waiting on an authorisation", which says where the key is filed');
+     'Theo\'s card sits under "Waiting on an authorisation", which says where the key is filed');
   ok(!/Theo Marsh/.test(sectionAfter(html, 'Ready for the truck')), 'not under "Ready for the truck"');
 }
 {
@@ -153,7 +153,7 @@ function sectionAfter(html, title) {
   b.data.queueCount = 1;
   const h = heroOf(boot(b).html());
   ok(/1 sign-off waiting/.test(h) && !/ready for the truck/i.test(h) && /1 waiting on an authorisation/.test(h),
-     'with a sign-off waiting, the hero line still does not count him as ready');
+     'with a sign-off waiting, the hero line still does not count Theo as ready');
 }
 
 // ---------------------------------------------------------------- //
@@ -172,7 +172,7 @@ function sheet(who, screen) {
   ok(/Never evaluated/.test(html) && /Open urgent concern/.test(html), 'Theo\'s sheet lists the cautions');
   ok(/Medical Director/.test(html) && /not on file/i.test(html), 'and the missing Medical Director authorisation');
   ok(!/onclick="openRelease\(\)"/.test(html), 'and does not offer a release the server will refuse');
-  ok(/cannot be cleared yet/i.test(html), 'it says he cannot be cleared yet');
+  ok(/cannot be cleared yet/i.test(html), 'it says Theo cannot be cleared yet');
   ok(/Training Decision Record/.test(html), 'and where the authorisation is filed');
 }
 {
@@ -234,14 +234,14 @@ const AEMT = person('Priya Okafor', 'Advanced EMT', 'aemt', {
   const p = boot(divBoot([AEMT, THEO]));
   const html = p.html();
   const ready = sectionAfter(html, 'Ready for the truck'), held = sectionAfter(html, 'Waiting on an authorisation');
-  ok(/Priya Okafor/.test(ready) && !/Priya Okafor/.test(held), 'she is listed as ready for the truck');
+  ok(/Priya Okafor/.test(ready) && !/Priya Okafor/.test(held), 'Priya is listed as ready for the truck');
   ok(/Never evaluated/.test(cardFor(html, 'Priya Okafor')) && !/authorisation/i.test(cardFor(html, 'Priya Okafor')),
-     'her card carries her caution and no key line');
+     'Priya\'s card carries the caution and no key line');
   ok(/1 ready for the truck/.test(heroOf(html)) && /1 waiting on an authorisation/.test(heroOf(html)),
-     'the hero counts her as ready and the Paramedic as waiting');
+     'the hero counts Priya as ready and the Paramedic as waiting');
   p.api.S.ctx = p.api.BOOT.data.people[0]; p.api.S.screen = 'person'; p.api.render();
   ok(/onclick="openRelease\(\)"/.test(p.html()) && !/Two authorisations/.test(p.html()) && !/cannot be cleared yet/i.test(p.html()),
-     'her sheet offers the release, with no two-key panel');
+     'Priya\'s sheet offers the release, with no two-key panel');
   p.api.S.screen = 'release'; p.api.render();
   ok(/id="rel-go"/.test(p.html()) && /id="rel-why"/.test(p.html()) && !/Two authorisations/.test(p.html()),
      'and the release screen has the reason box and the button');

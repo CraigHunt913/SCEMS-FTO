@@ -2003,7 +2003,7 @@ function medicalPayloadV1_(viewer) {
 /* The tracker routes clinical-disagreement items, and the second key of a
    Paramedic release, to the Medical Director through 12
    DECISION QUEUE, with a 72-hour clock. This screen never read that tab, so
-   she could not see what was waiting on her. Read only: the decision itself
+   the Medical Director could not see what was waiting for a decision. Read only: the decision itself
    is still the Training Decision Record form -> 16 DECISIONS RAW -> the
    tracker closing the queue row. Nothing here writes. */
 
@@ -2088,7 +2088,7 @@ function decisionQueueOpenV1_() {
 }
 
 /** Is this open item one the Medical Director must act on? Items whose type
- *  names her or a clinical matter, and Advancement reviews of a two-key level
+ *  names the Medical Director or a clinical matter, and Advancement reviews of a two-key level
  *  (Paramedic, or a level nobody can read; D-2) that the tracker has marked
  *  AWAITING MEDICAL DIRECTOR. */
 function routedToMedicalDirectorV1_(item, byNorm) {

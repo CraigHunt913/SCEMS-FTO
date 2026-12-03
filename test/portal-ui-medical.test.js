@@ -13,10 +13,10 @@
 //     say why instead);
 //   - the screen says plainly that the decision is recorded on that form and
 //     the item closes when the tracker processes it - the portal writes
-//     nothing for her;
+//     nothing for that role;
 //   - the urgent-concern cases stay, and a concern with nobody named opens
 //     nothing;
-//   - no empty state claims an authority or an action she does not have, and
+//   - no empty state claims an authority or an action that role does not have, and
 //     an older server that sends no decisions is not shown as "nothing
 //     waiting".
 //
@@ -92,7 +92,7 @@ const cases = [
 ];
 
 // ---------------------------------------------------------------- //
-section('Decisions routed to the Medical Director are on her screen');
+section('Decisions routed to the Medical Director are on that screen');
 // ---------------------------------------------------------------- //
 {
   const p = boot(mdBoot({ cases: cases, total: 2, warnings: [], decisions: decisions, decisionsTotal: 2 }));
@@ -142,13 +142,13 @@ section('Decisions routed to the Medical Director are on her screen');
 }
 
 // ---------------------------------------------------------------- //
-section('Empty states do not claim an authority she cannot use');
+section('Empty states do not claim an authority that role cannot use');
 // ---------------------------------------------------------------- //
 {
   const p = boot(mdBoot({ cases: [], total: 0, warnings: [], decisions: [], decisionsTotal: 0 }));
   const html = p.html();
   ok(!/requires your authority|your authority/i.test(html), 'no "requires your authority"');
-  ok(/No decision is routed to you/i.test(html), 'says no decision is routed to her');
+  ok(/No decision is routed to you/i.test(html), 'says no decision is routed to the Medical Director');
   ok(/No urgent concern is open/i.test(html), 'and no urgent concern is open');
   ok(!/<button class="btn"/.test(html) && !/<a class="btn"/.test(html), 'and offers no action');
 }
