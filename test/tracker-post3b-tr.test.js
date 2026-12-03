@@ -534,6 +534,26 @@ ok(traineeRecordV19_('Syn Trainee Alpha') === null && !flagged8(),
    'TR22: the name no longer on the master (archived): judged on 16 alone, both keys back it, as before');
 planWorld8(TWO8, [DIV8], [{ 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
 ok(flagged8(), 'TR22: archived with only the Division key on 16: FLAGGED, as before');
+// Round 5 TR31 (RV3BTR4-DEC-2): K1 counts against the closure only while MORE THAN ONE row of the name is active, the
+// case the release refuses. A re-enrolled trainee keeps an old cleared row; once the release closes the current row,
+// no row is active, and the system's own genuine two-key closure is judged on 16 alone, as for an archived name.
+const REENROLLED31 = st => [Object.assign({}, PMD22, { 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Cleared' }),
+                            Object.assign({}, PMD22, { 'Program status': st })];
+planWorld8(TWO8, [DIV8, MDK8], REENROLLED31('Closed / Released'));
+const rec31 = traineeRecordV19_('Syn Trainee Alpha');
+ok(rec31.ambiguous && rec31.activeCandidates === 0 && !flagged8(),
+   'TR31: re-enrolled, after the release closed the current row (two master rows, none active): both keys on 16 back it (before TR31: FLAGGED)');
+planWorld8(TWO8, [DIV8, MDK8], REENROLLED31('Cleared / Independent'));
+ok(traineeRecordV19_('Syn Trainee Alpha').activeCandidates === 0 && !flagged8(),
+   'TR31: the same with the portal\'s "Cleared / Independent" on the current row: backed');
+planWorld8(TWO8, [DIV8], REENROLLED31('Closed / Released'));
+ok(flagged8(), 'TR31: re-enrolled, none active, only the Division key on 16: FLAGGED (judged on 16 alone)');
+planWorld8(TWO8, [DIV8, MDK8], [PMD22, Object.assign({}, PMD22, { 'Current Phase': 'Phase 2' })]);
+ok(traineeRecordV19_('Syn Trainee Alpha').activeCandidates === 2 && flagged8(),
+   'TR31: two rows active (the case the release refuses): still FLAGGED with both keys on 16');
+S.ACTIVE = S.EFFECTIVE;
+ok(/Here a closure is not backed while more than one of those\n\s+rows is active; with none active \(the release closed the row\), it is judged on 16 alone, as when archived\./
+   .test(String(reconciliationPreviewV20_8())), 'TR31: section 5 of the preview says when rule K1 applies to a closure');
 S.ACTIVE = S.EFFECTIVE;
 ok(/As for the release itself, no key counts while the name is on more than one row of 01 TRAINEE MASTER\n\s+and not exactly one is active \(rule K1\)\./.test(String(reconciliationPreviewV20_8())),
    'TR22: section 5 of the preview says rule K1 applies');

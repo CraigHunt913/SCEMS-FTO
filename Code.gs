@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build ba09b4ad
+ * Build 480ab5f0
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -3150,7 +3150,8 @@ function masterTraineeMapV19_() {
  *  on one row nothing changes. Callers (each wants the current trainee):
  *  decisionAlerts_ (phase stamp, release), traineeViewHeader, roster-sync gaps,
  *  needsDualSignoffV19_, releaseKeysV20_8_, the handover card, snapshotFacts
- *  and shiftProgressV19_. */
+ *  and shiftProgressV19_. v20.8 (round 5 TR31): activeCandidates, how many of
+ *  the candidate rows are active, for reconciliationPlanV20_8_ section 5. */
 function traineeRecordV19_(name) {
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return null;
@@ -3168,10 +3169,10 @@ function traineeRecordV19_(name) {
   }
   if (!cands.length) return null;
   var pick = cands[0], ambiguous = false, levelInDoubt = false;
+  var active = cands.filter(function (k) {
+    return !INACTIVE_STATUS_RE_V20_8.test(String(rows[k][7] || ''));     // as masterTraineeRowsV20_1_ reads it
+  });
   if (cands.length > 1) {
-    var active = cands.filter(function (k) {
-      return !INACTIVE_STATUS_RE_V20_8.test(String(rows[k][7] || ''));   // as masterTraineeRowsV20_1_ reads it
-    });
     if (active.length === 1) pick = active[0];
     else ambiguous = true;
     var lvl0 = normalizeNameV20_1_(rows[cands[0]][2]);
@@ -3191,6 +3192,8 @@ function traineeRecordV19_(name) {
     // unreadable. Read strictly: its only reader is the release rule.
     phaseStart: readableDateV20_8_(r[9]),
     candidates: cands.length,
+    // v20.8 (round 5 TR31): how many of the candidate rows are active now.
+    activeCandidates: active.length,
     rows: cands.map(function (k) { return k + 5; }),
     ambiguous: ambiguous,
     levelInDoubt: levelInDoubt
@@ -18394,6 +18397,11 @@ function reconciliationPlanV20_8_() {
   //    Round 4 TR22: and rule K1 first, as releaseKeysV20_8_: when the name
   //    is on more than one master row and not exactly one is active, no key
   //    counts and the claim is not backed.
+  //    Round 5 TR31: only while MORE THAN ONE of those rows is active, the
+  //    case releaseKeysV20_8_ refuses that no release can have resolved. With
+  //    none active, the release itself has usually just closed the trainee's
+  //    row (a re-enrolled trainee keeps an old cleared row beside it), so the
+  //    closure is judged on 16 alone, as for an archived name.
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
@@ -18416,7 +18424,7 @@ function reconciliationPlanV20_8_() {
       // counts no key, so a closure claiming both keys is not backed. A name no
       // longer on the master (archived) is judged on 16 alone, as before.
       var rec = traineeRecordV19_(name);
-      if (rec && rec.ambiguous) return false;
+      if (rec && rec.ambiguous && rec.activeCandidates > 1) return false;     // round 5 TR31
       var sig = signaturesOnFileV19_(name, at.getTime());
       return !!(sig.ok && sig.keys[DUAL_ROLE_TRAINING_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19]);
     };
@@ -18512,7 +18520,8 @@ function reconciliationPreviewV20_8() {
   L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director" with both');
   L.push('      release keys on ' + TAB.DECISIONS + ' since the item was raised (the words alone back nothing).');
   L.push('      As for the release itself, no key counts while the name is on more than one row of ' + TAB.MASTER);
-  L.push('      and not exactly one is active (rule K1).');
+  L.push('      and not exactly one is active (rule K1). Here a closure is not backed while more than one of those');
+  L.push('      rows is active; with none active (the release closed the row), it is judged on 16 alone, as when archived.');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
@@ -19842,4 +19851,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'ba09b4ad';
+var SCEMS_BUILD = '480ab5f0';

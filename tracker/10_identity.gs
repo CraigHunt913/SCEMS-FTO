@@ -783,7 +783,8 @@ function masterTraineeMapV19_() {
  *  on one row nothing changes. Callers (each wants the current trainee):
  *  decisionAlerts_ (phase stamp, release), traineeViewHeader, roster-sync gaps,
  *  needsDualSignoffV19_, releaseKeysV20_8_, the handover card, snapshotFacts
- *  and shiftProgressV19_. */
+ *  and shiftProgressV19_. v20.8 (round 5 TR31): activeCandidates, how many of
+ *  the candidate rows are active, for reconciliationPlanV20_8_ section 5. */
 function traineeRecordV19_(name) {
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return null;
@@ -801,10 +802,10 @@ function traineeRecordV19_(name) {
   }
   if (!cands.length) return null;
   var pick = cands[0], ambiguous = false, levelInDoubt = false;
+  var active = cands.filter(function (k) {
+    return !INACTIVE_STATUS_RE_V20_8.test(String(rows[k][7] || ''));     // as masterTraineeRowsV20_1_ reads it
+  });
   if (cands.length > 1) {
-    var active = cands.filter(function (k) {
-      return !INACTIVE_STATUS_RE_V20_8.test(String(rows[k][7] || ''));   // as masterTraineeRowsV20_1_ reads it
-    });
     if (active.length === 1) pick = active[0];
     else ambiguous = true;
     var lvl0 = normalizeNameV20_1_(rows[cands[0]][2]);
@@ -824,6 +825,8 @@ function traineeRecordV19_(name) {
     // unreadable. Read strictly: its only reader is the release rule.
     phaseStart: readableDateV20_8_(r[9]),
     candidates: cands.length,
+    // v20.8 (round 5 TR31): how many of the candidate rows are active now.
+    activeCandidates: active.length,
     rows: cands.map(function (k) { return k + 5; }),
     ambiguous: ambiguous,
     levelInDoubt: levelInDoubt

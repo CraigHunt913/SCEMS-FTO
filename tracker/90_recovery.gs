@@ -1228,6 +1228,11 @@ function reconciliationPlanV20_8_() {
   //    Round 4 TR22: and rule K1 first, as releaseKeysV20_8_: when the name
   //    is on more than one master row and not exactly one is active, no key
   //    counts and the claim is not backed.
+  //    Round 5 TR31: only while MORE THAN ONE of those rows is active, the
+  //    case releaseKeysV20_8_ refuses that no release can have resolved. With
+  //    none active, the release itself has usually just closed the trainee's
+  //    row (a re-enrolled trainee keeps an old cleared row beside it), so the
+  //    closure is judged on 16 alone, as for an archived name.
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
@@ -1250,7 +1255,7 @@ function reconciliationPlanV20_8_() {
       // counts no key, so a closure claiming both keys is not backed. A name no
       // longer on the master (archived) is judged on 16 alone, as before.
       var rec = traineeRecordV19_(name);
-      if (rec && rec.ambiguous) return false;
+      if (rec && rec.ambiguous && rec.activeCandidates > 1) return false;     // round 5 TR31
       var sig = signaturesOnFileV19_(name, at.getTime());
       return !!(sig.ok && sig.keys[DUAL_ROLE_TRAINING_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19]);
     };
@@ -1346,7 +1351,8 @@ function reconciliationPreviewV20_8() {
   L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director" with both');
   L.push('      release keys on ' + TAB.DECISIONS + ' since the item was raised (the words alone back nothing).');
   L.push('      As for the release itself, no key counts while the name is on more than one row of ' + TAB.MASTER);
-  L.push('      and not exactly one is active (rule K1).');
+  L.push('      and not exactly one is active (rule K1). Here a closure is not backed while more than one of those');
+  L.push('      rows is active; with none active (the release closed the row), it is judged on 16 alone, as when archived.');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
