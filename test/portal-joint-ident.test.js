@@ -31,6 +31,19 @@
 //         waiting count and listed on its own line, each response paired with
 //         a 93 ACCESS LOG HANDOVER CARD row by the tracker's rule (1 minute
 //         before to 15 after, nearest first, one to one).
+//   JI7   two writes a little over a second apart, each spread over a few
+//         milliseconds, chain into one time cluster: "This one stands" is
+//         refused when a skill's rows in the marked cluster count as more
+//         than one write (responseWritesV1_), never recording the other
+//         write's row.
+//   JI8   another book's 19 row whose response and skill are here, with the
+//         SKILL ID blank on one side: already here by the skill's name (the
+//         rule the record keys the skill by), so it is shown once, unflagged,
+//         off Settle, and the merge plan calls it present.
+//   JI9   after "This item has changed since you opened it" (or the old-page
+//         "Reload the page" refusal) the Settle screen reads the pair again,
+//         keeping the typed reason, so the next press covers what it shows;
+//         the JI1 refusal ends "Nothing was written."
 //
 // Every person, id and word is invented (addresses on @example.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -166,7 +179,7 @@ const settle = (rt, key, dec, keep, keys) => call(rt, DIV, 'settleDuplicateV1',
 section('JI1  "This one stands" records exactly the marked write, or is refused');
 /* ================================================================== */
 {
-  const CANNOT = 'These writes cannot be told apart. Pick Both stand or Not a conflict.';
+  const CANNOT = 'These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.';   // JI9: ends as the house wording
   /** Response R-CP (IV access SK-1, Intubation SK-2) and a copy pasted by
    *  hand: the same EVENT IDs and TIMESTAMPs, OUTCOME corrected. */
   function pasted(rt) {
@@ -706,6 +719,219 @@ section('JI6  Trainee Handover Card responses are not waiting; each is looked up
     ok(/Inbox clear/.test(a) && /1 Trainee Handover Card response is not counted here/.test(a) && /\(1 of 1 found there\)/.test(a) &&
        /2 Trainee Handover Card responses are not counted here/.test(b) && /check 93 ACCESS LOG for the rest/.test(b) &&
        !/Handover Card/.test(c), 'the Inbox says it on its own line, and nothing when there is none');
+  }
+}
+
+/* ================================================================== */
+section('JI7  writes that chain into one time cluster: "This one stands" is refused, never mixed');
+/* ================================================================== */
+{
+  const CANNOT7 = /^These writes cannot be told apart\. Pick Both stand or Not a conflict\./;
+  const SK2 = [['SK-1', 'IV access'], ['SK-2', 'Intubation'], ['SK-3', 'Tourniquet']];
+  /** n skills; write A at 21:00:00 spread `spread` ms per skill; write B starts `gap` ms after A starts. */
+  function twoWrites(rt, rid, n, spread, gap) {
+    const A = SK2.slice(0, n).map((k, i) => write19(rt, { 'EVENT ID': 'STG-' + rid + '-A' + i, 'TIMESTAMP': AT(21, 0, 0, i * spread), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': rid }));
+    const B = SK2.slice(0, n).map((k, i) => write19(rt, { 'EVENT ID': 'STG-' + rid + '-B' + i, 'TIMESTAMP': AT(21, 0, 0, gap + i * spread), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': rid }));
+    return { A, B };
+  }
+  // The reviewer's ji1-more shape: 20 ms spread, write B 1.010 s after write A.
+  {
+    const rt = evWorld();
+    const { A, B } = twoWrites(rt, 'R-PL', 2, 20, 1010);
+    const it = ofRid(evItems(rt), 'R-PL')[0] || {};
+    ok(it.dupKey === 'RESP:R-PL' && it.count === 4, 'two writes 1.010 s apart, 20 ms spread: one Settle item, four rows (' + J([it.dupKey, it.rows]) + ')');
+    A.concat(B).forEach(r => {
+      const b0 = bookSnap(rt);
+      const st = settle(rt, 'RESP:R-PL', 'KEEP_ROW', r);
+      ok(!st.ok && CANNOT7.test(st.error.message) && bookSnap(rt) === b0,
+         'marking row ' + r + ': refused, nothing written (' + errOf(st).slice(0, 80) + ')');
+    });
+    ok(settlements(rt).length === 0 && ofRid(evItems(rt), 'R-PL').length === 1, 'no settlement row, and the item stays on Settle');
+    const both = settle(rt, 'RESP:R-PL', 'BOTH_STAND');
+    ok(both.ok && settlements(rt).length === 2, 'Both stand still settles it (' + errOf(both).slice(0, 60) + ')');
+  }
+  // Three skills, B 1.015 s later; and a 700 ms spread with B 1.5 s later (ji1-interleave).
+  [[3, 20, 1015, 'R-P3'], [2, 700, 1500, 'R-P7']].forEach(([n, spread, gap, rid]) => {
+    const rt = evWorld();
+    const { A, B } = twoWrites(rt, rid, n, spread, gap);
+    const b0 = bookSnap(rt);
+    const st = settle(rt, 'RESP:' + rid, 'KEEP_ROW', B[n - 1]);
+    const st2 = settle(rt, 'RESP:' + rid, 'KEEP_ROW', A[0]);
+    ok(!st.ok && CANNOT7.test(st.error.message) && !st2.ok && CANNOT7.test(st2.error.message) && bookSnap(rt) === b0,
+       n + ' skills, ' + spread + ' ms spread, B ' + gap + ' ms later: a row of either write is refused, nothing written (' + errOf(st).slice(0, 60) + ')');
+  });
+  // Controls: B 1.025 s later with a 20 ms spread is its own cluster - exactly the marked write is recorded.
+  [['B', 1], ['A', 0]].forEach(([which, pick]) => {
+    const rt = evWorld();
+    const ws = twoWrites(rt, 'R-PC', 2, 20, 1025);
+    const W = pick ? ws.B : ws.A;
+    const st = settle(rt, 'RESP:R-PC', 'KEEP_ROW', W[0]);
+    ok(st.ok && J(keepRows(rt)) === J([['ID:R-PC|sk-1', String(W[0])], ['ID:R-PC|sk-2', String(W[1])]]),
+       'control: writes 1.025 s apart, a row of write ' + which + ' marked - exactly its rows recorded (' + J(keepRows(rt)) + ')');
+  });
+  {
+    // Control: reps in one write (three rows of one skill, ms apart) are one write; the marked row stands.
+    const rt = evWorld();
+    const A = [write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RQ' }),
+               write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 3), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RQ' }),
+               write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 6), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-RQ' })];
+    const B = [write19(rt, { 'TIMESTAMP': AT(21, 0, 30, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-RQ' }),
+               write19(rt, { 'TIMESTAMP': AT(21, 0, 30, 3), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-RQ' })];
+    const st = settle(rt, 'RESP:R-RQ', 'KEEP_ROW', A[1]);
+    ok(st.ok && J(keepRows(rt)) === J([['ID:R-RQ|sk-1', String(A[1])], ['ID:R-RQ|sk-2', String(A[2])]]),
+       'control: reps of a skill in the marked write are one write - accepted, the marked row and its write\'s other skill (' + J([keepRows(rt), B]) + ')');
+  }
+}
+
+/* ================================================================== */
+section('JI8  a twin row with a blank SKILL ID on one side is the same evidence; the plan agrees');
+/* ================================================================== */
+{
+  function obWorld8() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), otherId = st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS, other = st.books[otherId];
+    const sd = { sheetId: 7108, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    other.sheets.push(sd);
+    return { rt, other: sd, otherId };
+  }
+  const row8 = o => {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  };
+  function look(w, rid) {
+    const rec = val(call(w.rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    const got = sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+    const pr = w.rt.editorRun(PR.OWNER, 'mergePlanV1_', [w.otherId, EV_TAB]);
+    if (pr.error) throw new Error('mergePlanV1_: ' + (pr.error.message || pr.error));
+    const p = pr.result;
+    return { got, flagged: got.filter(x => x.possibleDuplicate).length, items: ofRid(evItems(w.rt), rid).length,
+             plan: [p.total, p.present, p.missing.length], adds: p.missing.map(m => m.row[H19.indexOf('SKILL')]).sort(),
+             where: got.map(x => [x.group, x.row > 0 ? 'here' : 'other']) };
+  }
+  const H = (w, o) => tab(w.rt, EV_TAB).grid.push(row8(o));
+  const O = (w, o) => w.other.grid.push(row8(o));
+  // [A] control and the [E] / [E2] / both-blank shapes: one row here, its twin 2 s later in the other book.
+  [['[A] both carry SK-1', 'SK-1', 'SK-1'], ['[E] the other book\'s row has no SKILL ID', 'SK-1', ''],
+   ['[E2] this book\'s row has no SKILL ID', '', 'SK-1'], ['both rows have no SKILL ID', '', '']].forEach(([label, idHere, idThere], n) => {
+    const w = obWorld8(), rid = 'R-E8-' + n;
+    H(w, { 'EVENT ID': 'STG-E8-H' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': idHere, 'SKILL': 'IV access', 'SOURCE RESPONSE ID': rid });
+    O(w, { 'EVENT ID': 'STG-E8-T' + n, 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': idThere, 'SKILL': ' iv  ACCESS ', 'SOURCE RESPONSE ID': rid });
+    const r = look(w, rid);
+    ok(r.got.length === 1 && r.got[0].row > 0 && r.flagged === 0 && r.items === 0 && J(r.plan) === J([1, 1, 0]),
+       label + ': shown once from this book, unflagged, no Settle item; the plan says 1 present (' +
+       J({ where: r.where, flagged: r.flagged, items: r.items, plan: r.plan }) + ')');
+  });
+  // The response's other skills still come across: this book has IV access (SK-1); the other book has it with no
+  // SKILL ID, and Intubation (SK-2).
+  {
+    const w = obWorld8();
+    H(w, { 'EVENT ID': 'STG-E8-HM', 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-E8-M' });
+    O(w, { 'EVENT ID': 'STG-E8-TM1', 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': '', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-E8-M' });
+    O(w, { 'EVENT ID': 'STG-E8-TM2', 'TIMESTAMP': AT(21, 0, 2, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-E8-M' });
+    const r = look(w, 'R-E8-M');
+    ok(J(r.where.slice().sort()) === J([['IV access', 'here'], ['Intubation', 'other']]) && r.flagged === 0 &&
+       J(r.plan) === J([2, 1, 1]) && J(r.adds) === J(['Intubation']),
+       'with another skill only in the other book: IV access once, Intubation from the other book, and the plan adds only Intubation (' +
+       J({ where: r.where, plan: r.plan, adds: r.adds }) + ')');
+  }
+  // Controls: these are different items, shown from both books and added by the plan, as before.
+  [['two different SKILL IDs with one name', ['SK-1', 'IV access'], ['SK-9', 'IV access']],
+   ['no SKILL ID, another skill\'s name', ['SK-1', 'IV access'], ['', 'Intubation']]].forEach(([label, h, t], n) => {
+    const w = obWorld8(), rid = 'R-E8-C' + n;
+    H(w, { 'EVENT ID': 'STG-E8-HC' + n, 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': h[0], 'SKILL': h[1], 'SOURCE RESPONSE ID': rid });
+    O(w, { 'EVENT ID': 'STG-E8-TC' + n, 'TIMESTAMP': AT(21, 0, 2), 'SKILL ID': t[0], 'SKILL': t[1], 'SOURCE RESPONSE ID': rid });
+    const r = look(w, rid);
+    ok(r.got.length === 2 && r.where.some(x => x[1] === 'other') && J(r.plan) === J([1, 0, 1]),
+       'control, ' + label + ': not the same evidence - shown from both books, the plan adds it (' + J({ where: r.where, plan: r.plan }) + ')');
+  });
+}
+
+/* ================================================================== */
+section('JI9  after a "changed" refusal the Settle page reads the pair again and keeps the reason');
+/* ================================================================== */
+{
+  const SK9 = [['SK-1', 'IV access'], ['SK-2', 'Intubation'], ['SK-3', 'Tourniquet']];
+  function pg9() {
+    const rt = evWorld(), rows = [];
+    SK9.forEach((k, i) => rows.push(write19(rt, { 'TIMESTAMP': AT(21, 0, 0, i * 4), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': 'R-PG' })));
+    SK9.slice(0, 2).forEach((k, i) => rows.push(write19(rt, { 'TIMESTAMP': AT(22, 0, 0, i * 4), 'SKILL ID': k[0], 'SKILL': k[1], 'SOURCE RESPONSE ID': 'R-PG' })));
+    return { rt, rows };
+  }
+  function openPair(rt) {
+    const subs = val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || [];
+    const i = subs.findIndex(d => d.dupKey === 'RESP:R-PG');
+    const p = bootPage(val(call(rt, DIV, 'refreshV1'), 'refresh'));
+    p.api.run('BOOT.data.duplicateSubs = ' + J(subs) + '; BOOT.data.inboxLoaded = true; S.divTab = "inbox"; render();');
+    p.api.run('openSettle(' + i + ')');
+    answer(p, rt, DIV, 'duplicatePairDetailV1');
+    p.nodes.settleWhy = Object.assign(p.nodes.settleWhy || {}, { value: REASON });
+    p.api.run('syncSettleBtns()');
+    return p;
+  }
+  const fns = (p, from) => p.calls.slice(from).map(c => c.fn);
+  {
+    const { rt, rows } = pg9();
+    const p = openPair(rt);
+    ok(J(p.api.run('S.ctx.settle.keys').slice().sort()) === J(['ID:R-PG|sk-1', 'ID:R-PG|sk-2']), 'the pair opens with the two doubled skills');
+    p.api.run('S.ctx.keepRow = ' + J(String(rows[3])) + '; render(); syncSettleBtns();');
+    // A third skill is doubled while the screen is open.
+    write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-3', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-PG' });
+    const b0 = bookSnap(rt);
+    p.api.run('doSettle("BOTH_STAND")');
+    const n0 = p.calls.length;
+    const r1 = answer(p, rt, DIV, 'settleDuplicateV1');
+    ok(!r1.ok && /This item has changed since you opened it\. Nothing was written\./.test(r1.error.message) && bookSnap(rt) === b0,
+       'the server refuses the old pair, nothing written');
+    const after = fns(p, n0);
+    ok(J(after) === J(['duplicatePairDetailV1']) && p.api.run('S.screen') === 'settle',
+       'the page reads the pair again at once, on the Settle screen (' + J(after) + ')');
+    ok(/This item has changed since you opened it/.test(p.alerts.slice(-1)[0] || '') && /read again/.test(p.alerts.slice(-1)[0] || ''),
+       'and says so (' + J((p.alerts.slice(-1)[0] || '').slice(0, 90)) + ')');
+    ok(p.api.run('S.ctx.whyText') === REASON && p.api.run('S.ctx.keepRow') === '', 'the typed reason is kept; the marked row is cleared');
+    answer(p, rt, DIV, 'duplicatePairDetailV1');
+    const keys = p.api.run('S.ctx.settle.keys');
+    ok(J(keys.slice().sort()) === J(['ID:R-PG|sk-1', 'ID:R-PG|sk-2', 'ID:R-PG|sk-3']) && p.html().indexOf(REASON) >= 0 && /One response, 3 skills/.test(p.html()),
+       'the re-read pair shows all three skills, with the reason still in the box (' + J(keys) + ')');
+    p.api.run('syncSettleBtns(); doSettle("BOTH_STAND")');
+    const c2 = p.last('settleDuplicateV1');
+    ok(J(c2.args[7]) === J(keys), 'the next press sends the three skills it now shows');
+    const r2 = answer(p, rt, DIV, 'settleDuplicateV1');
+    ok(r2.ok && settlements(rt).length === 3, 'and settles all three (' + errOf(r2).slice(0, 70) + ')');
+  }
+  {
+    // The old-page refusal is read the same way; another refusal (JI1's) is not a re-read.
+    const { rt } = pg9();
+    const p = openPair(rt);
+    p.api.run('doSettle("NOT_A_CONFLICT")');
+    const c = p.last('settleDuplicateV1'), n0 = p.calls.length;
+    c.fail({ message: 'Reload the page and try again.' });
+    ok(J(fns(p, n0)) === J(['duplicatePairDetailV1']) && p.api.run('S.ctx.whyText') === REASON,
+       'the old-page "Reload the page and try again." refusal reads the pair again too, reason kept');
+    answer(p, rt, DIV, 'duplicatePairDetailV1');
+    p.api.run('syncSettleBtns(); doSettle("BOTH_STAND")');
+    const c3 = p.last('settleDuplicateV1'), n1 = p.calls.length;
+    c3.fail({ message: 'These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.' });
+    ok(fns(p, n1).length === 0 && p.api.run('S.screen') === 'settle' && p.api.run('S.ctx.settle') !== null,
+       'control: the JI1 refusal is shown and the pair stays as it is (nothing re-read)');
+  }
+  {
+    // Moved on while the press was in flight: nothing is re-read over the screen now up.
+    const { rt } = pg9();
+    const p = openPair(rt);
+    write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-3', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-PG' });
+    p.api.run('doSettle("BOTH_STAND")');
+    const c = p.last('settleDuplicateV1');
+    p.api.run('S.screen = "main"; S.ctx = null; render();');
+    const n0 = p.calls.length;
+    const r = call(rt, DIV, 'settleDuplicateV1', JSON.parse(JSON.stringify(c.args)));
+    c.fail({ message: r.ok ? 'unexpected' : r.error.message });
+    ok(!r.ok && fns(p, n0).indexOf('duplicatePairDetailV1') < 0 && p.api.run('S.screen') === 'main',
+       'control: after leaving the screen, the refusal is shown and nothing is re-read over the new screen');
   }
 }
 

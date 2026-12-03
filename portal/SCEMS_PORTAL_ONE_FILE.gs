@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build fbc9fcb7
+ * Build fe21ab81
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1587,9 +1587,10 @@ function readTabAllV1_(tabName) {
   // rows. Only this book's rows count. JI2 (review RV3BI2-S2): EVENT ID is not
   // part of the key - a second tracker that wrote the same form response
   // itself gives its rows their own EVENT IDs, and they are the same evidence.
-  // mergePlanV1_ uses the same key (evidenceMergeKeyV1_).
+  // mergePlanV1_ uses the same rule (evidenceMergeIndexV1_). JI8 (review
+  // JI2-SKILLID): when either side's SKILL ID is blank, the skill's name.
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
-  var evidenceKey = function (rid, get) { return evidenceMergeKeyV1_(rid, get('SKILL ID'), get('SKILL')); };
+  var evIndex = evidenceMergeIndexV1_();
   var seen = Object.create(null), rows = [], froms = [];   // no prototype (P11): a name such as 'constructor' is an ordinary key
   // JI4 (review L1-OTHERBOOK): the sheet row each other-book row has in ITS
   // book, so two rows of one other book can be told apart (sourceRowV1_).
@@ -1603,9 +1604,9 @@ function readTabAllV1_(tabName) {
     try { seen[sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader)] = true; } catch (e) {}
     if (idCol) {
       var v = String(r[here.col[idCol.toUpperCase()]] || '').trim();
-      if (v && perRow) {
-        seen[evidenceKey(v, function (H) { return here.col[H] === undefined ? '' : r[here.col[H]]; })] = true;
-      } else if (v) seen[v] = true;
+      var cellH = function (H) { return here.col[H] === undefined ? '' : r[here.col[H]]; };
+      if (v && perRow) evIndex.add(v, cellH('SKILL ID'), cellH('SKILL'));
+      else if (v) seen[v] = true;
     }
   });
 
@@ -1645,11 +1646,8 @@ function readTabAllV1_(tabName) {
         ? String(r[src.col[srcIdCol.toUpperCase()]] || '').trim() : '';
       var fp = '';
       try { fp = sharedFingerprintV1_(here.headers, idCol, noteCol, byHeader); } catch (e) {}
-      var ownSeen = own && (perRow
-        ? seen[evidenceKey(own, function (H) {
-            return here.col[H] === undefined ? '' : byHeader[here.headers[here.col[H]]];
-          })]
-        : seen[own]);
+      var mappedH = function (H) { return here.col[H] === undefined ? '' : byHeader[here.headers[here.col[H]]]; };
+      var ownSeen = own && (perRow ? evIndex.has(own, mappedH('SKILL ID'), mappedH('SKILL')) : seen[own]);
       if (ownSeen || (fp && seen[fp])) return;
       if (own && !perRow) seen[own] = true;
       if (fp) seen[fp] = true;
@@ -1669,13 +1667,32 @@ function readTabAllV1_(tabName) {
   return out;
 }
 
-/** JI2 (review RV3BI2-S2): when a 19 SKILL EVIDENCE LOG row from another book
- *  is the same evidence as a row here: the same response id and item (its
- *  SKILL ID, else the skill's name). The record (readTabAllV1_) and the merge
- *  plan (mergePlanV1_) both use it, so they agree on what is already here. */
-function evidenceMergeKeyV1_(rid, skillId, skill) {
-  var sid = String(skillId == null ? '' : skillId).trim().toLowerCase();
-  return 'EV:' + String(rid) + '|' + (sid || normNameV1_(skill));
+/** JI2 (review RV3BI2-S2), JI8 (review JI2-SKILLID): which 19 SKILL EVIDENCE
+ *  LOG rows of THIS book a row from another book is already here as. add()
+ *  takes each of this book's rows; has() asks for the other book's row. It is
+ *  here when this book has a row of the same response id and item:
+ *    - the same SKILL ID; or
+ *    - when either side's SKILL ID is blank, the same skill name (normNameV1_)
+ *      - the rule markCurrentV1_ keys a response's skill by (PR6 L2,
+ *      blankId), so a row the record would call the same skill written twice
+ *      is the same evidence here. Two different SKILL IDs are two items.
+ *  The record (readTabAllV1_) and the merge plan (mergePlanV1_) both use it,
+ *  so they agree on what is already here. */
+function evidenceMergeIndexV1_() {
+  var byId = Object.create(null), byName = Object.create(null), blankName = Object.create(null);   // no prototype (P11)
+  var sidOf = function (v) { return String(v == null ? '' : v).trim().toLowerCase(); };
+  return {
+    add: function (rid, skillId, skill) {
+      var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
+      if (sid) byId[String(rid) + '|' + sid] = true; else blankName[nm] = true;
+      byName[nm] = true;
+    },
+    has: function (rid, skillId, skill) {
+      var sid = sidOf(skillId), nm = String(rid) + '|' + normNameV1_(skill);
+      if (sid && byId[String(rid) + '|' + sid]) return true;
+      return !!byName[nm] && (!sid || !!blankName[nm]);
+    }
+  };
 }
 
 /** The row number in THIS spreadsheet, or -1 for a row that came from another
@@ -7481,17 +7498,18 @@ function mergePlanV1_(sourceId, tabName) {
   // counts as already here. Getting this wrong duplicates the record.
   var seen = Object.create(null);   // no prototype (P11): a response id such as 'toString' is an ordinary key
   // JI2 (review RV3BI2-S2): on 19 SKILL EVIDENCE LOG a response is many rows,
-  // so a row is already here by response id AND item (evidenceMergeKeyV1_),
+  // so a row is already here by response id AND item (evidenceMergeIndexV1_),
   // as the record reads it (readTabAllV1_). By response id alone, one skill of
   // a response here hid the other book's other skills from the merge while
-  // the record showed them.
+  // the record showed them. JI8 (review JI2-SKILLID): when either side's
+  // SKILL ID is blank, by the skill's name, as the record keys it.
   var perRow = tabName === PORTAL.TAB.EVIDENCE;
+  var evIndex = evidenceMergeIndexV1_();
   var cellOf = function (col, r, H) { return col[H] === undefined ? '' : r[col[H]]; };
   dest.rows.forEach(function (r) {
     var v = String(r[dest.col[idCol.toUpperCase()]] || '').trim();
-    if (v && perRow) {
-      seen[evidenceMergeKeyV1_(v, cellOf(dest.col, r, 'SKILL ID'), cellOf(dest.col, r, 'SKILL'))] = true;
-    } else if (v) seen[v] = true;
+    if (v && perRow) evIndex.add(v, cellOf(dest.col, r, 'SKILL ID'), cellOf(dest.col, r, 'SKILL'));
+    else if (v) seen[v] = true;
     var byHeader = {};
     dest.headers.forEach(function (h, ci) { if (h) byHeader[h] = r[ci]; });
     seen[sharedFingerprintV1_(dest.headers, idCol, noteCol, byHeader)] = true;
@@ -7527,7 +7545,7 @@ function mergePlanV1_(sourceId, tabName) {
     var shared = sharedFingerprintV1_(dest.headers, idCol, noteCol, mapped);
     var key = own || (PORTAL_MERGE_PREFIX + ':' + sourceId.slice(0, 8) + ':' + shared);
     var mappedOf = function (H) { return dest.col[H] === undefined ? '' : mapped[dest.headers[dest.col[H]]]; };
-    var here = (own && perRow) ? seen[evidenceMergeKeyV1_(own, mappedOf('SKILL ID'), mappedOf('SKILL'))] : seen[key];
+    var here = (own && perRow) ? evIndex.has(own, mappedOf('SKILL ID'), mappedOf('SKILL')) : seen[key];
     if (here || seen[shared]) { plan.present++; return; }
 
     var extra = spare.map(function (a) {
@@ -8035,7 +8053,9 @@ function responseWriteIndexV1_(rows) {
  *  PORTAL SETTLEMENTS row per skill key (the record format as before), all
  *  written in one step under the lock. "This one stands" (KEEP_ROW) keeps
  *  the write the marked row belongs to: each skill's row is its first row in
- *  that write; refused when the writes cannot be told apart. */
+ *  that write; refused when the writes cannot be told apart - a repeated or
+ *  blank EVENT ID in the marked write (JI1), or a skill whose rows in it
+ *  count as more than one write by responseWritesV1_ (JI7). */
 function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle, shownKeys) {
   // JI3 (review RV3BI2-S3): the judgment covers the skills the page showed.
   // A page that sends none predates this and cannot say what it showed.
@@ -8085,7 +8105,18 @@ function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, kee
       seenEv[e] = true;
     });
     Object.keys(perKey).forEach(function (k) { if (perKey[k].n > 1 && perKey[k].blank) mixed = true; });
-    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict.');
+    // JI7 (review JI1-TIME): the cluster chains rows whenever consecutive rows
+    // of the response are no more than a second apart, so two writes a little
+    // over a second apart, each spread over a few milliseconds, fall in one
+    // cluster. responseWritesV1_, which raised the item, counts each skill's
+    // rows on their own. A skill whose rows in the marked cluster count as
+    // more than one write there means the cluster holds rows of another write.
+    g.openKeys.forEach(function (k) {
+      var inW = idx.filter(function (x) { return x.write === w && x.s.dupKey === k; })
+        .map(function (x) { return x.s; });
+      if (inW.length > 1 && responseWritesV1_(inW) > 1) mixed = true;
+    });
+    if (mixed) throw new Error('These writes cannot be told apart. Pick Both stand or Not a conflict. Nothing was written.');
     var missing = [];
     g.openKeys.forEach(function (k) {
       var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })
@@ -19016,7 +19047,19 @@ var PORTAL_PAGE_HTML = [
   "    })\n",
   "    .withFailureHandler(function(e){\n",
   "      endWrite_(); syncSettleBtns();\n",
-  "      alert(e.message || e);\n",
+  "      var msg = (e && e.message) || String(e);\n",
+  "      // JI9 (review JI3-PAGE-STALE): the item changed since this screen read\n",
+  "      // it (or this page is older than the server): the pair is read again,\n",
+  "      // so every skill it covers now is shown before any judgment. Pressing\n",
+  "      // again on the old pair would only be refused again.\n",
+  "      if (SETTLE_CHANGED_.test(String(msg).replace(/^(?:Error|Exception):\\s*/, '')) && S.s",
+  "creen === 'settle' && S.ctx === c){\n",
+  "        alert(msg + '\\n\\nThe pair will be read again, so you see what it covers now. Your ",
+  "reason is kept; mark a row again if one stands.');\n",
+  "        rereadSettle_(c);\n",
+  "        return;\n",
+  "      }\n",
+  "      alert(msg);\n",
   "    })\n",
   "    .settleDuplicateV1(p.trainee, p.tab, p.dupKey, decision, why,\n",
   "                       c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) ",
@@ -19024,6 +19067,29 @@ var PORTAL_PAGE_HTML = [
   "                       // JI3: the skills this screen showed; the server refuses if more a",
   "re open now.\n",
   "                       (p.keys || []).slice());\n",
+  "}\n",
+  "\n",
+  "/* JI9 (review JI3-PAGE-STALE): the settle refusals that mean this screen's\n",
+  "   pair is out of date (portal/87_Settle.gs, settleResponseGroupUnlockedV1_). */\n",
+  "var SETTLE_CHANGED_ = /This item has changed since you opened it\\.|^Reload the page and tr",
+  "y again\\./;\n",
+  "/* The open Settle pair read again: the typed reason stays (c.whyText); the\n",
+  "   marked row is cleared, since the item may now cover more skills. */\n",
+  "function rereadSettle_(c){\n",
+  "  var item = c.settleMeta || c.settle || {};\n",
+  "  c.settle = null; c.err = ''; c.keepRow = '';\n",
+  "  var req = (S.settleReq = (S.settleReq || 0) + 1);\n",
+  "  render();\n",
+  "  google.script.run\n",
+  "    .withSuccessHandler(function(r){\n",
+  "      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;\n",
+  "      c.settle = r; render();\n",
+  "    })\n",
+  "    .withFailureHandler(function(e){\n",
+  "      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;\n",
+  "      c.err = (e && e.message) || String(e); render();\n",
+  "    })\n",
+  "    .duplicatePairDetailV1(item.trainee, item.tab, item.dupKey);\n",
   "}\n",
   "\n",
   "/* The record is its own screen with its own context. The screen it was opened\n",
@@ -19377,7 +19443,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'fbc9fcb7';
+var PORTAL_BUILD = 'fe21ab81';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

@@ -3451,12 +3451,44 @@ function doSettle(decision){
     })
     .withFailureHandler(function(e){
       endWrite_(); syncSettleBtns();
-      alert(e.message || e);
+      var msg = (e && e.message) || String(e);
+      // JI9 (review JI3-PAGE-STALE): the item changed since this screen read
+      // it (or this page is older than the server): the pair is read again,
+      // so every skill it covers now is shown before any judgment. Pressing
+      // again on the old pair would only be refused again.
+      if (SETTLE_CHANGED_.test(String(msg).replace(/^(?:Error|Exception):\s*/, '')) && S.screen === 'settle' && S.ctx === c){
+        alert(msg + '\n\nThe pair will be read again, so you see what it covers now. Your reason is kept; mark a row again if one stands.');
+        rereadSettle_(c);
+        return;
+      }
+      alert(msg);
     })
     .settleDuplicateV1(p.trainee, p.tab, p.dupKey, decision, why,
                        c.keepRow || '', p.source || (c.settleMeta && c.settleMeta.source) || '',
                        // JI3: the skills this screen showed; the server refuses if more are open now.
                        (p.keys || []).slice());
+}
+
+/* JI9 (review JI3-PAGE-STALE): the settle refusals that mean this screen's
+   pair is out of date (portal/87_Settle.gs, settleResponseGroupUnlockedV1_). */
+var SETTLE_CHANGED_ = /This item has changed since you opened it\.|^Reload the page and try again\./;
+/* The open Settle pair read again: the typed reason stays (c.whyText); the
+   marked row is cleared, since the item may now cover more skills. */
+function rereadSettle_(c){
+  var item = c.settleMeta || c.settle || {};
+  c.settle = null; c.err = ''; c.keepRow = '';
+  var req = (S.settleReq = (S.settleReq || 0) + 1);
+  render();
+  google.script.run
+    .withSuccessHandler(function(r){
+      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;
+      c.settle = r; render();
+    })
+    .withFailureHandler(function(e){
+      if (req !== S.settleReq || S.screen !== 'settle' || S.ctx !== c) return;
+      c.err = (e && e.message) || String(e); render();
+    })
+    .duplicatePairDetailV1(item.trainee, item.tab, item.dupKey);
 }
 
 /* The record is its own screen with its own context. The screen it was opened
