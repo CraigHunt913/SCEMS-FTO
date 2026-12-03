@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build c95c2e12
+ * Build faa47271
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -5220,55 +5220,107 @@ function retiredFormsV1_() {
  */
 var LAST_FORM_SYNC_V1 = null;
 
-/** Joint review PJ12 (tracker review RV3BTR3-DEC-1). CLOSE TRAINEE leaves a
- *  clinical-disagreement item open on 12 DECISION QUEUE for the Medical
- *  Director on record, whose filing on the Training Decision Record is the
- *  one way it closes; the tracker's own sync (TR18, refreshDropdownsV20_8_)
- *  therefore keeps the name on that form's Trainee list. This portal's sync
- *  rewrites the same list, so it keeps the same names: the tracker's
- *  predicate (openClinicalItemTraineesV20_8_): ITEM contains 'Clinical',
- *  DECISION blank, STATUS not CLOSED. Compared by normalised name, a name is
- *  kept once, and not at all when an active trainee already covers it. Names
- *  starting EXAMPLE or ZZ TEST are left out, as the tracker's roster
- *  (activeTraineesV20_1_) leaves them out outside TEST mode (this sync runs
- *  in LIVE mode only), and a name is kept only when 01 TRAINEE MASTER or
- *  17 TRAINEE ARCHIVE holds it, spelled as that row spells it. READ-ONLY.
- *  all: every master row (traineesV1_), closed ones included.
+/** Joint review PJ12 (tracker review RV3BTR3-DEC-1), matched to the tracker
+ *  rule by PJ18. CLOSE TRAINEE leaves a clinical-disagreement item open on
+ *  12 DECISION QUEUE for the Medical Director on record, whose filing on the
+ *  Training Decision Record is the one way it closes; the tracker's own sync
+ *  (refreshDropdownsV20_8_) therefore keeps the name on that form's Trainee
+ *  list. This portal's sync rewrites the same list, so it keeps the same
+ *  names, by the tracker's rule (decisionRecordKeptNamesV20_8_, round 4 TR23)
+ *  step for step:
+ *   - known names: 01 TRAINEE MASTER, then 17 TRAINEE ARCHIVE, of THIS book
+ *     only (no other listed book), each read by its TRAINEE column alone and
+ *     spelled as the tracker cleans it (trackerCleanNameV1_). The first row
+ *     with a name wins, the master before the archive;
+ *   - VOID: an archive row whose NOTES cell holds 'VOID' (that word, upper
+ *     case, anywhere in the cell) names no one. No other cell is read for it,
+ *     and an archive with no NOTES column voids nothing;
+ *   - covered: the master rows the tracker counts as active
+ *     (activeTraineesV20_1_): not closed, not starting 'EXAMPLE', and not
+ *     starting 'ZZ TEST' outside TEST mode;
+ *   - the queue: 12 DECISION QUEUE by position from row 5, whatever its
+ *     header row says (openClinicalItemTraineesV20_8_): ITEM contains
+ *     'Clinical', DECISION blank, STATUS not CLOSED, the name cleaned;
+ *   - kept: a queue name that is not covered and is known, unless it or the
+ *     known spelling starts 'EXAMPLE', or 'ZZ TEST' outside TEST mode (both
+ *     prefixes case-sensitive). Compared by normalised name, once, in queue
+ *     order, spelled as the master or archive row spells it.
+ *  testOk: the tracker's own delivery mode is TEST. The tracker keeps that in
+ *  its own script properties, which this portal cannot read, so the sync
+ *  passes false (LIVE). READ-ONLY.
  *  { names, note }: note says why nothing could be kept, when the queue
- *  could not be read. */
-function decisionRecordKeptTraineesV1_(all) {
+ *  is not there. */
+var TRACKER_TEST_PREFIX_V1 = 'ZZ TEST';   // the tracker's TEST_PREFIX
+
+/** The tracker's cleanNameV20_1_: drop the stray U+00C2 and the zero-width
+ *  characters U+200B, U+200C, U+200D and U+FEFF, collapse whitespace, trim.
+ *  Case is kept. normNameV1_ of the result is the tracker's normalised key
+ *  (normalizeNameV20_1_). */
+function trackerCleanNameV1_(s) {
+  return String(s == null ? '' : s).split('\u00C2').join('')
+    .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ').trim();
+}
+
+/** A header lookup built from a header row as the tracker's readTableV20_1_
+ *  builds it: each header upper-cased (of two equal headers, the later one
+ *  wins), then a renamed header answering to its canonical name when no
+ *  header already has that name. aliases: pretty name (upper case, spaces
+ *  collapsed) to canonical name, or null. */
+function trackerHeaderColsV1_(headers, aliases) {
+  var col = Object.create(null);   // no prototype (P11)
+  (headers || []).forEach(function (h, i) { if (h) col[String(h).toUpperCase()] = i; });
+  (headers || []).forEach(function (h, i) {
+    var k = String(h == null ? '' : h).trim().toUpperCase().replace(/\s+/g, ' ');
+    var canon = k && aliases && Object.prototype.hasOwnProperty.call(aliases, k) ? aliases[k] : '';
+    if (canon && col[canon] === undefined) col[canon] = i;
+  });
+  return col;
+}
+
+function decisionRecordKeptTraineesV1_(testOk) {
   var out = { names: [], note: '' };
-  var q = decisionQueueOpenV1_();
-  if (!q.ok) {
-    out.note = 'Training decision record: ' + (q.warnings[0] || PORTAL.TAB.DECISION_QUEUE + ' could not be read.') +
-      ' No closed trainee name was kept for an open clinical-disagreement item.';
+  var excluded = function (n) {
+    return n.indexOf('EXAMPLE') === 0 || (n.indexOf(TRACKER_TEST_PREFIX_V1) === 0 && !testOk);
+  };
+  var covered = Object.create(null), known = Object.create(null);   // no prototype (P11)
+  var master = readTabV1_(PORTAL.TAB.MASTER);
+  if (master.ok) {
+    var mc = trackerHeaderColsV1_(master.headers, HEADER_ALIASES_BY_TAB_V1[PORTAL.TAB.MASTER]);
+    master.rows.forEach(function (r) {
+      var name = trackerCleanNameV1_(r[mc['TRAINEE']]);
+      if (!name) return;
+      var k = normNameV1_(name);
+      if (!known[k]) known[k] = name;
+      if (!masterStatusClosedV1_(r[mc['SET STATUS']] || '') && !excluded(name)) covered[k] = true;
+    });
+  }
+  var arch = readTabV1_(PORTAL_ARCHIVE_TAB_V1);
+  if (arch.ok) {
+    var ac = trackerHeaderColsV1_(arch.headers, null);
+    if (ac['TRAINEE'] !== undefined) {
+      arch.rows.forEach(function (r) {
+        if (ac['NOTES'] !== undefined && String(r[ac['NOTES']] || '').indexOf('VOID') >= 0) return;
+        var n = trackerCleanNameV1_(r[ac['TRAINEE']]), k = normNameV1_(n);
+        if (k && !known[k]) known[k] = n;
+      });
+    }
+  }
+  var queue = readTabV1_(PORTAL.TAB.DECISION_QUEUE);
+  if (!queue.ok) {
+    out.note = 'Training decision record: ' + PORTAL.TAB.DECISION_QUEUE + ' is not in this spreadsheet, ' +
+      'so no closed trainee name was kept for an open clinical-disagreement item.';
     return out;
   }
-  var covered = Object.create(null), record = Object.create(null);   // no prototype (P11)
-  (all || []).forEach(function (t) {
-    if (!t.closed) covered[t.norm] = true;
-    if (!record[t.norm]) record[t.norm] = t.name;
-  });
-  var archived = null;   // 17 TRAINEE ARCHIVE, read only when a name is not on the master
-  q.items.forEach(function (it) {
-    if (it.item.indexOf('Clinical') < 0) return;           // clinicalDisagreementItemV20_8_
-    var n = it.norm;
-    if (!n || covered[n]) return;
-    if (n.indexOf('example') === 0 || n.indexOf('zz test') === 0) return;
-    var name = record[n];
-    if (!name) {
-      if (!archived) {
-        archived = Object.create(null);
-        archivedTraineesV1_(all).list.forEach(function (a) {
-          var an = normNameV1_(a.name);
-          if (an && !archived[an]) archived[an] = a.name;
-        });
-      }
-      name = archived[n];
-    }
-    if (!name) return;
-    covered[n] = true;
-    out.names.push(name);
+  queue.rows.forEach(function (r) {
+    var q = trackerCleanNameV1_(r[DQ_POS_V1.trainee]);
+    if (!q || String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]).indexOf('Clinical') < 0) return;
+    if (!decisionQueueRowOpenV1_(r)) return;
+    var k = normNameV1_(q);
+    if (!k || covered[k] || !known[k]) return;
+    if (excluded(q) || excluded(known[k])) return;
+    covered[k] = true;
+    out.names.push(known[k]);
   });
   return out;
 }
@@ -5296,14 +5348,22 @@ function syncRegisteredFormChoicesV1_() {
     return out;
   }
   // Joint review PJ12: the Training Decision Record keeps the closed trainees
-  // with an open clinical-disagreement item (decisionRecordKeptTraineesV1_).
+  // with an open clinical-disagreement item (decisionRecordKeptTraineesV1_),
+  // by the tracker's rule (PJ18). The tracker's delivery mode cannot be read
+  // from here, so its LIVE rule is used: ZZ TEST names are not kept.
   var kept = { names: [], note: '' };
-  try { kept = decisionRecordKeptTraineesV1_(all); }
+  try { kept = decisionRecordKeptTraineesV1_(false); }
   catch (eKept) {
     kept = { names: [], note: 'Training decision record: the open clinical-disagreement items could not be ' +
       'read (' + String(eKept.message || eKept) + '), so no closed trainee name was kept for one.' };
   }
   if (kept.note) out.notes.push(kept.note);
+  // PJ18: a name is offered once. This sync's own active list (every listed
+  // book, EXAMPLE and ZZ TEST rows included) can hold a name the tracker does
+  // not count as active, and so keeps; it is not added a second time.
+  var activeNorm = Object.create(null);   // no prototype (P11)
+  active.forEach(function (t) { activeNorm[normNameV1_(t.name)] = true; });
+  kept.names = kept.names.filter(function (n) { return !activeNorm[normNameV1_(n)]; });
   var allNames = active.map(function (t) { return t.name; }).sort();
   var byLevel = { emt: [], aemt: [], pmd: [] };
   active.forEach(function (t) {
@@ -19662,7 +19722,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'c95c2e12';
+var PORTAL_BUILD = 'faa47271';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

@@ -1,0 +1,1595 @@
+{
+ "about": "Joint review PJ18. Synthetic worlds (01 TRAINEE MASTER, 17 TRAINEE ARCHIVE and 12 DECISION QUEUE, each grid from its header row, which sits on row 4) and, for each, what the tracker returns in its own LIVE and TEST delivery modes: kept is decisionRecordKeptNamesV20_8_(active), active being activeTraineesV20_1_ names; decisionRecord is the Training Decision Record Trainee list that refreshDropdownsV20_8_ writes. Recorded by test/tracker-decision-record-kept.js from the tracker at fix8/post3b b5b4f20 (round 4 TR23; the same functions at integrate/p3b-final d68c021). syncComparable: the world has no active EXAMPLE or ZZ TEST row, so the portal sync's whole list can be compared too. Synthetic names only.",
+ "worlds": [
+  {
+   "id": "void-case-spelling",
+   "syncComparable": true,
+   "what": "VOID archive rows (NOTES holds VOID, upper case only), case variants, a closed name still on the master, master spelling cleaned, first archive row wins, decided and STATUS CLOSED rows, a non-clinical item, a name never enrolled",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Closed Charlie",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn  Spaced  Dana",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Cleared / Independent",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ],
+     [
+      "2026-08-21",
+      "Syn Gone Person",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "Syn Void Person",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      "VOID: recorded in error"
+     ],
+     [
+      "2026-08-21",
+      "Syn Lower Void",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      "void (lower case)"
+     ],
+     [
+      "2026-08-21",
+      "Syn Void Then Real",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      "VOID"
+     ],
+     [
+      "2026-08-21",
+      "SYN VOID THEN REAL",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-01-05",
+      "Syn Twice Archived",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-06-05",
+      "SYN TWICE ARCHIVED",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "Syn Decided",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "Syn Status Closed",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "Syn Not Clinical",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "SYN CLOSED CHARLIE",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "syn trainee bravo",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Gone Person",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "SYN GONE PERSON",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "syn void person",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Lower Void",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "syn void then real",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "syn twice archived",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Closed Charlie",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "syn spaced dana",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Never Enrolled",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Not Clinical",
+      "Advancement review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Decided",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "Clinical decision recorded",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Status Closed",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "closed"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Gone Person",
+      "Syn Lower Void",
+      "SYN VOID THEN REAL",
+      "Syn Twice Archived",
+      "Syn Closed Charlie",
+      "Syn Spaced Dana"
+     ],
+     "decisionRecord": [
+      "SYN VOID THEN REAL",
+      "Syn Closed Charlie",
+      "Syn Gone Person",
+      "Syn Lower Void",
+      "Syn Spaced Dana",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo",
+      "Syn Twice Archived"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Gone Person",
+      "Syn Lower Void",
+      "SYN VOID THEN REAL",
+      "Syn Twice Archived",
+      "Syn Closed Charlie",
+      "Syn Spaced Dana"
+     ],
+     "decisionRecord": [
+      "SYN VOID THEN REAL",
+      "Syn Closed Charlie",
+      "Syn Gone Person",
+      "Syn Lower Void",
+      "Syn Spaced Dana",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo",
+      "Syn Twice Archived"
+     ]
+    }
+   }
+  },
+  {
+   "id": "example-and-test-names",
+   "syncComparable": true,
+   "what": "EXAMPLE and ZZ TEST names (prefixes are case-sensitive, on the queue name and on the master or archive spelling), in LIVE and TEST mode",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ],
+     [
+      "2026-08-21",
+      "EXAMPLE TRAINEE",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "ZZ TEST Synthetic",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "Example Pat",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "EXAMPLE CASE",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ],
+     [
+      "2026-08-21",
+      "zz test lower",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "EXAMPLE TRAINEE",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "ZZ TEST Synthetic",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Example Pat",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "example case",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "zz test lower",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Example Pat",
+      "zz test lower"
+     ],
+     "decisionRecord": [
+      "Example Pat",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo",
+      "zz test lower"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "ZZ TEST Synthetic",
+      "Example Pat",
+      "zz test lower"
+     ],
+     "decisionRecord": [
+      "Example Pat",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo",
+      "ZZ TEST Synthetic",
+      "zz test lower"
+     ]
+    }
+   }
+  },
+  {
+   "id": "active-drill-rows",
+   "syncComparable": false,
+   "what": "EXAMPLE and ZZ TEST rows active on the master: not active for the tracker (activeTraineesV20_1_), so they cover no name",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "ZZ TEST Active",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "EXAMPLE ACTIVE",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Example Twin",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "EXAMPLE TWIN",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "ZZ TEST Active",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "EXAMPLE ACTIVE",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Example Twin",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Example Twin"
+     ],
+     "decisionRecord": [
+      "Example Twin",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Example Twin"
+     ],
+     "decisionRecord": [
+      "Example Twin",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo",
+      "ZZ TEST Active"
+     ]
+    }
+   }
+  },
+  {
+   "id": "queue-header-relabelled",
+   "syncComparable": true,
+   "what": "12 DECISION QUEUE read by position, whatever its header row says (the tracker checks no header there)",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ],
+     [
+      "2026-08-21",
+      "Syn Gone Person",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "NAME",
+      "Item type",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Gone Person",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Gone Person"
+     ],
+     "decisionRecord": [
+      "Syn Gone Person",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Gone Person"
+     ],
+     "decisionRecord": [
+      "Syn Gone Person",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "header-names",
+   "syncComparable": true,
+   "what": "17 read by its TRAINEE column only (TRAINEE NAME is not it), and the master's Program status alias for SET STATUS",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "Program status",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Closed Charlie",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE NAME",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "Notes"
+     ],
+     [
+      "2026-08-21",
+      "Syn Gone Person",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Gone Person",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Closed Charlie",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Closed Charlie"
+     ],
+     "decisionRecord": [
+      "Syn Closed Charlie",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Closed Charlie"
+     ],
+     "decisionRecord": [
+      "Syn Closed Charlie",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "invisible-characters",
+   "syncComparable": true,
+   "what": "a zero-width character and a no-break space in master names: kept in the tracker's cleaned spelling",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "\u200bSyn Hidden Space",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn\u00a0Nbsp Person",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Hidden Space",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "syn nbsp person",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Hidden Space",
+      "Syn Nbsp Person"
+     ],
+     "decisionRecord": [
+      "Syn Hidden Space",
+      "Syn Nbsp Person",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Hidden Space",
+      "Syn Nbsp Person"
+     ],
+     "decisionRecord": [
+      "Syn Hidden Space",
+      "Syn Nbsp Person",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "notes-header-case",
+   "syncComparable": true,
+   "what": "a 17 header row spelled in mixed case (Trainee, Notes): still the TRAINEE and NOTES columns, so VOID still applies",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "Date archived",
+      "Trainee",
+      "Level",
+      "Final status",
+      "Phase at exit",
+      "Notes"
+     ],
+     [
+      "2026-08-21",
+      "Syn Void Mixed",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      "Entered twice. VOID"
+     ],
+     [
+      "2026-08-21",
+      "Syn Kept Mixed",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      "Released after Phase 2"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Void Mixed",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Kept Mixed",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Kept Mixed"
+     ],
+     "decisionRecord": [
+      "Syn Kept Mixed",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Kept Mixed"
+     ],
+     "decisionRecord": [
+      "Syn Kept Mixed",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "no-notes-column",
+   "syncComparable": true,
+   "what": "a 17 with no NOTES column: VOID in another cell (FINAL STATUS) is not read, so the row still names its trainee",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT"
+     ],
+     [
+      "2026-08-21",
+      "Syn Status Void",
+      "EMT",
+      "VOID",
+      "Phase 2"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Status Void",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Status Void"
+     ],
+     "decisionRecord": [
+      "Syn Status Void",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Status Void"
+     ],
+     "decisionRecord": [
+      "Syn Status Void",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "no-archive-tab",
+   "syncComparable": true,
+   "what": "no 17 TRAINEE ARCHIVE tab: only the master names anyone",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Closed Charlie",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Withdrawn",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "12 DECISION QUEUE": [
+     [
+      "Raised",
+      "TRAINEE",
+      "What it is",
+      "OWNER",
+      "DUE",
+      "DECISION",
+      "DECIDED BY",
+      "DATED",
+      "STATUS"
+     ],
+     [
+      "2026-08-20",
+      "Syn Closed Charlie",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ],
+     [
+      "2026-08-20",
+      "Syn Gone Person",
+      "Clinical disagreement : Medical Director review",
+      "Medical Director",
+      "2026-08-23",
+      "",
+      "",
+      "",
+      "OPEN"
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [
+      "Syn Closed Charlie"
+     ],
+     "decisionRecord": [
+      "Syn Closed Charlie",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [
+      "Syn Closed Charlie"
+     ],
+     "decisionRecord": [
+      "Syn Closed Charlie",
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "no-queue-tab",
+   "syncComparable": true,
+   "what": "no 12 DECISION QUEUE tab: nothing is kept",
+   "tabs": {
+    "01 TRAINEE MASTER": [
+     [
+      "TRAINEE",
+      "EMPLOYEE ID",
+      "LEVEL",
+      "ENTRY PROFILE",
+      "ASSIGNED FTO",
+      "START DATE",
+      "CURRENT PHASE",
+      "SET STATUS",
+      "TRAINEE EMAIL",
+      "PHASE START DATE",
+      "SHIFT"
+     ],
+     [
+      "Syn Trainee Alpha",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Trainee Bravo",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Active",
+      "",
+      "",
+      "A"
+     ],
+     [
+      "Syn Closed Charlie",
+      "",
+      "EMT",
+      "",
+      "Dana Whitlock",
+      "",
+      "Phase 2",
+      "Closed / Released",
+      "",
+      "",
+      "A"
+     ]
+    ],
+    "17 TRAINEE ARCHIVE": [
+     [
+      "DATE ARCHIVED",
+      "TRAINEE",
+      "LEVEL",
+      "FINAL STATUS",
+      "PHASE AT EXIT",
+      "NOTES"
+     ],
+     [
+      "2026-08-21",
+      "Syn Gone Person",
+      "EMT",
+      "Closed / Released",
+      "Phase 2",
+      ""
+     ]
+    ]
+   },
+   "tracker": {
+    "LIVE": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    },
+    "TEST": {
+     "kept": [],
+     "decisionRecord": [
+      "Syn Trainee Alpha",
+      "Syn Trainee Bravo"
+     ]
+    }
+   }
+  }
+ ]
+}
