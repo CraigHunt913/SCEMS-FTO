@@ -824,21 +824,25 @@ function viewOverviewV19_(sh, name, rec, row) {
   var sk = traineeSkillsV19_(name);
   var events = traineeEventsV19_(name);
 
+  // Phase 3b T-N6: a held skill is its own tile, not NOT STARTED. Five
+  // tiles, one column each (B to F), inside the eight columns
+  // buildTraineeSkillsViewV19 makes; the five add up to 05 for the trainee.
   var counts = [
     ['SIGNED OFF', sk.signed.length, TV.GREEN],
     ['READY', sk.ready.length, TV.GOLD],
     ['IN PROGRESS', sk.progress.length, TV.GOLDD],
+    ['ON HOLD', sk.held.length, TV.RED],
     ['NOT STARTED', sk.notStarted.length, TV.MUTE]
   ];
   counts.forEach(function (c, i) {
-    var col = 2 + i * 2;
-    sh.getRange(row, col, 1, 2).merge().setValue(c[1])
+    var col = 2 + i;
+    sh.getRange(row, col).setValue(c[1])
       .setFontFamily('Oswald').setFontWeight('bold').setFontSize(22)
       .setFontColor(c[2]).setHorizontalAlignment('center')
       .setVerticalAlignment('middle').setBackground('#ffffff')
       .setBorder(true, true, false, true, false, false, TV.HAIR,
                  SpreadsheetApp.BorderStyle.SOLID);
-    sh.getRange(row + 1, col, 1, 2).merge().setValue(c[0])
+    sh.getRange(row + 1, col).setValue(c[0])
       .setFontFamily('Oswald').setFontSize(8).setFontColor(TV.MUTE)
       .setHorizontalAlignment('center').setVerticalAlignment('top')
       .setBackground('#ffffff')
@@ -860,6 +864,7 @@ function viewOverviewV19_(sh, name, rec, row) {
   } catch (e) {}
   try { facts.push(['Shift progress', progressLineV19_(name)]); } catch (e) {}
   facts.push(['Skill events logged', String(events.length)]);
+  facts.push(['Skills', traineeSkillTotalsLineV20_8_(sk)]);
 
   facts.forEach(function (f) {
     sh.getRange(row, 3).setValue(f[0])
@@ -878,6 +883,10 @@ function viewOverviewV19_(sh, name, rec, row) {
   if (sk.ready.length) {
     next.push(sk.ready.length + ' skill(s) are ready for validation. That is ' +
       'with leadership on tab 20, not with the trainee.');
+  }
+  if (sk.held.length) {
+    next.push(sk.held.length + ' skill(s) on hold (' + traineeSkillStateCountsV20_8_(sk.held) +
+      '). Each waits on the review or decision its status names; Skills remaining lists them.');
   }
   if (sk.progress.length) {
     next.push(sk.progress.length + ' skill(s) in progress. See Skills remaining ' +
@@ -1001,8 +1010,11 @@ function viewSkillsCompletedV19_(sh, name, row) {
 
   var total = sk.signed.length + sk.ready.length;
   var all = sk.all.length;
+  // Phase 3b T-N6: the footer names every group, so the page reconciles with 05.
   sh.getRange(row, 2, 1, 7).merge()
     .setValue(total + ' of ' + all + ' skill(s) complete or awaiting validation. ' +
+      traineeSkillTotalsLineV20_8_(sk) + ' The others, held skills included, are under ' +
+      'Skills remaining. ' +
       'Meeting the evidence thresholds makes a skill eligible for validation. ' +
       'It does not sign it off. Sign-off is a documented human decision against ' +
       'the approved standard.')
@@ -1036,16 +1048,34 @@ function viewSkillsRemainingV19_(sh, name, rec, row) {
       return [s.skill, s.successful, s.independent, s.dates, s.ftos, s.stage];
     }), [1, 4]);
 
+  // Phase 3b T-N6: a held skill is listed as held, with the status the
+  // matrix records, not as NOT STARTED.
+  row = tvBandV19_(sh, row,
+    'ON HOLD   ' + sk.held.length + ' skill(s)', TV.INK);
+  sh.getRange(row, 3, 1, 6).merge()
+    .setValue(sk.held.length
+      ? 'The matrix holds these for a person\'s review or decision. STATUS is what ' +
+        '05 SKILLS PROGRESS records for each one.'
+      : 'Nothing on hold.')
+    .setFontFamily('Inter').setFontSize(10).setWrap(true).setVerticalAlignment('middle');
+  sh.setRowHeight(row, 24);
+  row++;
+  row = tvTableV19_(sh, row,
+    ['SKILL', 'STATUS', 'SIGN-OFF', 'SUCCESSFUL', 'INDEPENDENT', 'STAGE REACHED'],
+    sk.held.map(function (s) {
+      return [s.skill, s.status, s.signoff, s.successful, s.independent, s.stage];
+    }), [3, 2]);
+
   row = tvBandV19_(sh, row,
     'NOT STARTED   ' + sk.notStarted.length + ' skill(s)', TV.RED);
-  row = tvTableV19_(sh, row, ['SKILL', '', '', '', '', ''],
-    sk.notStarted.map(function (s) { return [s.skill, '', '', '', '', '']; }), null);
+  row = tvTableV19_(sh, row, ['SKILL', 'STATUS', '', '', '', ''],
+    sk.notStarted.map(function (s) { return [s.skill, s.status, '', '', '', '']; }), null);
 
-  var left = sk.progress.length + sk.notStarted.length;
+  var left = sk.progress.length + sk.held.length + sk.notStarted.length;
   sh.getRange(row, 2, 1, 7).merge()
-    .setValue(left + ' of ' + sk.all.length + ' skill(s) still to complete. ' +
-      'Anything already sitting with leadership appears under Skills completed, ' +
-      'not here, because the trainee has done their part on those.')
+    .setValue(left + ' of ' + sk.all.length + ' skill(s) are in progress, on hold or ' +
+      'not started. ' + traineeSkillTotalsLineV20_8_(sk) + ' Signed-off skills and skills ' +
+      'ready for validation are under Skills completed.')
     .setFontFamily('Inter').setFontSize(8).setFontStyle('italic')
     .setFontColor(TV.MUTE).setWrap(true);
 }
@@ -1417,8 +1447,31 @@ function traineeEventsV19_(name) {
   return out.reverse();
 }
 
+/** Phase 3b T-N6. The group a 05 SKILLS PROGRESS row falls in, read from its
+ *  READINESS as the matrix wrote it (skillReadinessV19_) and as the portal
+ *  reads it (PORTAL_READINESS_OPEN_V1, portalReadinessSignedV1_):
+ *   - a READINESS in SKILL_HOLD_STATES_V20_8 is held, even when SIGN-OFF
+ *     reads SIGNED OFF (SIGNED OFF - REVIEW REQUIRED and LEGACY SIGN-OFF
+ *     REVIEW REQUIRED are held for review);
+ *   - READINESS SIGNED OFF, or SIGN-OFF SIGNED OFF, is signed;
+ *   - READY FOR VALIDATION is ready, IN PROGRESS is progress, NOT STARTED or
+ *     blank is notStarted;
+ *   - any other READINESS is held, as the portal reads it: a tracker state
+ *     that is not progress is a hold. No state is invented; the views show
+ *     the READINESS cell itself as the STATUS. */
+function traineeSkillGroupV20_8_(readiness, signoff) {
+  var up = function (v) { return String(v == null ? '' : v).trim().toUpperCase().replace(/\s+/g, ' '); };
+  var r = up(readiness), s = up(signoff);
+  if (SKILL_HOLD_STATES_V20_8.indexOf(r) >= 0) return 'held';
+  if (r === 'SIGNED OFF' || s === 'SIGNED OFF') return 'signed';
+  if (r === 'READY FOR VALIDATION') return 'ready';
+  if (r === 'IN PROGRESS') return 'progress';
+  if (r === 'NOT STARTED' || r === '') return 'notStarted';
+  return 'held';
+}
+
 function traineeSkillsV19_(name) {
-  var out = { signed: [], ready: [], progress: [], notStarted: [], all: [] };
+  var out = { signed: [], ready: [], progress: [], held: [], notStarted: [], all: [] };
   var m = ss().getSheetByName(TAB.SKILLS);
   if (!m || m.getLastRow() < 5) return out;
   var want = normalizeNameV20_1_(name);       // v20.8 (A-R09): the same key on both sides
@@ -1430,6 +1483,7 @@ function traineeSkillsV19_(name) {
       stage: String(r[2] || ''),
       readiness: String(r[6] || ''),
       signoff: String(r[7] || ''),
+      status: String(r[6] == null ? '' : r[6]).trim(),   // T-N6: the matrix STATUS as written
       successful: Number(r[10]) || 0,
       independent: Number(r[11]) || 0,
       dates: Number(r[12]) || 0,
@@ -1437,13 +1491,33 @@ function traineeSkillsV19_(name) {
       signedBy: String(r[16] || ''),
       signedOn: r[17] || ''
     };
+    item.group = traineeSkillGroupV20_8_(item.readiness, item.signoff);
     out.all.push(item);
-    if (item.signoff === 'SIGNED OFF') out.signed.push(item);
-    else if (item.readiness === 'READY FOR VALIDATION') out.ready.push(item);
-    else if (item.readiness === 'IN PROGRESS') out.progress.push(item);
-    else out.notStarted.push(item);
+    out[item.group].push(item);
   });
   return out;
+}
+
+/** Phase 3b T-N6. One line that reconciles a view with 05 SKILLS PROGRESS:
+ *  the five groups add up to every row the matrix holds for the trainee. */
+function traineeSkillTotalsLineV20_8_(sk) {
+  return 'Of the ' + sk.all.length + ' skill(s) on 05 SKILLS PROGRESS for this trainee: ' +
+    sk.signed.length + ' signed off, ' + sk.ready.length + ' ready for validation, ' +
+    sk.progress.length + ' in progress, ' + sk.held.length + ' on hold, ' +
+    sk.notStarted.length + ' not started.';
+}
+
+/** Phase 3b T-N6. "NEEDS REVIEW 2, MORE EVIDENCE REQUIRED 1": the matrix
+ *  states of a group, most first. */
+function traineeSkillStateCountsV20_8_(items) {
+  var n = Object.create(null), order = [];
+  items.forEach(function (s) {
+    var k = s.status || 'blank';
+    if (!n[k]) { n[k] = 0; order.push(k); }
+    n[k]++;
+  });
+  return order.sort(function (a, b) { return n[b] - n[a] || (a < b ? -1 : a > b ? 1 : 0); })
+    .map(function (k) { return k + ' ' + n[k]; }).join(', ');
 }
 
 function tvBandV19_(sh, row, text, colour) {

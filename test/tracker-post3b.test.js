@@ -1,4 +1,4 @@
-// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N5.
+// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N6.
 //
 //   T-N1  a "Clinical disagreement : Medical Director review" item closes only
 //         on a filing by the Medical Director on record (rule K2, the release
@@ -11,6 +11,9 @@
 //         (queueItemForMedicalDirectorV20_8_) and lists them
 //   T-N4  the weekly roll-up (sent with MailApp directly) carries the
 //         "[TEST MODE] " subject prefix in TEST mode
+//   T-N6  the 23 TRAINEE SKILLS views count a held skill (SKILL_HOLD_STATES_V20_8,
+//         or any READINESS the portal reads as a hold) as ON HOLD, with its
+//         matrix STATUS, not as NOT STARTED; every view reconciles with 05
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -470,5 +473,142 @@ wr = rollupWorld(true);
 ok(wr.roll.length === 1 && /^Weekly Trainee Status : Week of /.test(wr.roll[0].subject) && wr.roll[0].to === LEADERS,
    'LIVE mode: no prefix, and the recipients are unchanged (the Division Chief of Training, the Chief and the Assistant Chief)');
 ok(testSubjects.every(s => /^\[TEST MODE\] /.test(s)), 'TEST mode: every mail of the run carries the prefix');
+
+
+// ---------------------------------------------------------------------------
+section('T-N6  23 TRAINEE SKILLS: a held skill is ON HOLD with its matrix STATUS, and every view reconciles with 05');
+// ---------------------------------------------------------------------------
+const TA = 'Syn Trainee Alpha', TB = 'Syn Trainee Beta', TG = 'Syn Trainee Gamma';
+/** One 05 SKILLS PROGRESS row, by SKILL_MATRIX_HEADERS_V19. */
+const m05 = (who, skill, readiness, signoff, extra) => {
+  const o = Object.assign({ TRAINEE: who, SKILL: skill, READINESS: readiness, 'SIGN-OFF': signoff || '', 'SKILL ID': 'SYN-' + skill.replace(/\W+/g, '') }, extra || {});
+  return SKILL_MATRIX_HEADERS_V19.map(h => (o[h] !== undefined ? o[h] : ''));
+};
+const HOLD_SIGNOFF = { 'SIGNED OFF - REVIEW REQUIRED': 'SIGNED OFF', 'LEGACY SIGN-OFF REVIEW REQUIRED': 'SIGNED OFF', 'REVALIDATION REQUIRED': 'EXPIRED' };
+const ALPHA_05 = [
+  m05(TA, 'Syn Skill S1', 'SIGNED OFF', 'SIGNED OFF', { 'SUCCESSFUL REPS': 4 }),
+  m05(TA, 'Syn Skill S2', 'SIGNED OFF', 'SIGNED OFF'),
+  m05(TA, 'Syn Skill R1', 'READY FOR VALIDATION', ''),
+  m05(TA, 'Syn Skill P1', 'IN PROGRESS', '', { STAGE: 'P', 'SUCCESSFUL REPS': 1 })
+].concat(SKILL_HOLD_STATES_V20_8.map((st, i) => m05(TA, 'Syn Skill H' + (i + 1), st, HOLD_SIGNOFF[st] || '', { STAGE: i % 2 ? 'A' : '' })))
+ .concat([m05(TA, 'Syn Skill N1', 'NOT STARTED', ''), m05(TA, 'Syn Skill N2', 'NOT STARTED', '')]);
+const OTHER_05 = [
+  m05(TB, 'Syn Skill H1', 'NEEDS REVIEW', ''), m05(TB, 'Syn Skill N1', 'NOT STARTED', ''),
+  // Gamma: a READINESS the portal reads as a tracker hold (not open, not plain SIGNED OFF), a blank
+  // READINESS (open, as PORTAL_READINESS_OPEN_V1 reads it) and a blank READINESS with SIGN-OFF SIGNED OFF.
+  m05(TG, 'Syn Skill X1', 'SYNTHETIC OTHER STATE', ''), m05(TG, 'Syn Skill X2', '', ''), m05(TG, 'Syn Skill X3', '', 'SIGNED OFF')
+];
+/** One 19 SKILL EVIDENCE LOG row under the production header names (PROD_HEADERS). */
+const NARR = 'SYNTHETIC NARRATIVE written by the FTO';
+let ev19n = 0;
+const e19 = (who, phase, skill, stage, outcome, result, call) => {
+  ev19n++;
+  return {
+    'EVENT ID': 'SYN-EV-' + ev19n, 'TIMESTAMP': new Date(Date.UTC(2026, 10, ev19n, 15)), 'SHIFT DATE': new Date(Date.UTC(2026, 10, ev19n, 12)),
+    'TRAINEE': who, 'Level then': 'EMT', 'PHASE': phase, 'FTO': 'Syn FTO ' + (ev19n % 2 ? 'One' : 'Two'),
+    'SKILL ID': 'SYN-' + skill.replace(/\W+/g, ''), 'DOMAIN': 'Synthetic Domain', 'SKILL': skill, 'CONTEXT': 'Patient care',
+    'STAGE': stage, 'OUTCOME': outcome, 'Prompting needed': 'None', 'Call number': call || '', 'What the FTO wrote': NARR + ' ' + ev19n,
+    'SOURCE FORM': 'SYN FORM', 'SOURCE ROW': ev19n + 1, 'Accepted?': result, 'ATTESTATION': 'Y', 'PERSON ID': ''
+  };
+};
+const ALPHA_19 = [
+  e19(TA, 'Phase 1', 'Syn Skill S1', 'P', 'Successful', 'ACCEPTED', 'SYN-CALL-0001'),
+  e19(TA, 'Phase 1', 'Syn Skill S1', 'I', 'Successful', 'ACCEPTED', 'SYN-CALL-0002'),
+  e19(TA, 'Phase 1', 'Syn Skill P1', 'P', 'Successful', 'REJECTED : SYNTHETIC reason one', 'SYN-CALL-0003'),
+  e19(TA, 'Phase 2', 'Syn Skill P1', 'P', 'Successful', 'ACCEPTED', 'SYN-CALL-0004'),
+  e19(TA, 'Phase 2', 'Syn Skill R1', 'I', 'Successful', 'Accepted', 'SYN-CALL-0005'),       // not exactly ACCEPTED
+  e19(TA, 'Phase 3', 'Syn Skill R1', 'I', 'Successful', 'REJECTED : SYNTHETIC reason two', ''),
+  e19(TA, 'Phase 3', 'Syn Skill N1', 'O', 'Successful', 'LEGACY IMPORT : SYNTHETIC', 'SYN-CALL-0007'),
+  e19(TA, 'Phase 3', 'Syn Skill N2', 'O', 'Successful', '', 'SYN-CALL-0008')
+];
+const OTHER_19 = [e19(TB, 'Phase 1', 'Syn Skill H1', 'P', 'Successful', 'ACCEPTED', 'SYN-CALL-0900')];
+const ACCEPTED_A = ALPHA_19.filter(r => r['Accepted?'] === 'ACCEPTED').length;           // 3, as computeSkillMatrixV20_8_ reads it
+
+function viewsWorld(evHeaders, evRows) {
+  F.reset(); S.UI = false;
+  SpreadsheetApp.BorderStyle = SpreadsheetApp.BorderStyle || { SOLID: 'SOLID' };   // the views draw hairlines
+  prodTab(TAB.MASTER, [TA, TB, TG].map(t => ({ 'Trainee': t, 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' })));
+  tab(TAB.SKILLS, SKILL_MATRIX_HEADERS_V19, ALPHA_05.concat(OTHER_05));
+  if (evHeaders) tab(TAB.SKILL_EVIDENCE, evHeaders, evRows);
+  else prodTab(TAB.SKILL_EVIDENCE, ALPHA_19.concat(OTHER_19));
+  const v = tab(TAB.TRAINEE_SKILLS, null, [], 1);
+  v.setRowHeight = () => v; v.setColumnWidth = () => v;
+  v.maxColWritten = 0;
+  const gr = v.getRange.bind(v);
+  v.getRange = function (r, c, nr, nc) {
+    if (typeof r === 'number') v.maxColWritten = Math.max(v.maxColWritten, c + (nc || 1) - 1);
+    return gr(r, c, nr, nc);
+  };
+  return v;
+}
+/** Renders one view for a trainee and returns its cells: { at(r, c), find(re), rows(re) }. */
+function render(v, who, view) {
+  v.g = [];
+  v.maxColWritten = 0;
+  let threw = '';
+  try { refreshTraineeSkillsViewV19_(who, view); } catch (e) { threw = e.message; }
+  const at = (r, c) => { const x = (v.g[r - 1] || [])[c - 1]; return x === undefined || x === null ? '' : x; };
+  const all = [];
+  v.g.forEach((row, i) => (row || []).forEach((x, j) => { if (x !== '' && x !== undefined && x !== null) all.push({ r: i + 1, c: j + 1, v: x }); }));
+  return { threw, at, all, find: re => all.find(x => re.test(String(x.v))), text: all.map(x => String(x.v)).join('\n') };
+}
+
+// T-N6: the groups, read from 05 as the matrix wrote it.
+let vw = viewsWorld();
+const sk = traineeSkillsV19_(TA);
+const alphaRows = ALPHA_05.length;
+const n = k => (sk[k] || []).length;
+ok(n('signed') === 2 && n('ready') === 1 && n('progress') === 1 && n('held') === 7 && n('notStarted') === 2,
+   'T-N6 traineeSkillsV19_: 2 signed, 1 ready, 1 in progress, 7 held, 2 not started (got ' +
+   [n('signed'), n('ready'), n('progress'), n('held'), n('notStarted')].join('/') + ')');
+ok(n('signed') + n('ready') + n('progress') + n('held') + n('notStarted') === alphaRows && sk.all.length === alphaRows,
+   'T-N6 the five groups add up to the trainee\'s ' + alphaRows + ' rows on 05 SKILLS PROGRESS');
+ok(JSON.stringify((sk.held || []).map(s => s.status).sort()) === JSON.stringify(SKILL_HOLD_STATES_V20_8.slice().sort()),
+   'T-N6 every state of SKILL_HOLD_STATES_V20_8 is held, each with its STATUS as 05 reads it');
+ok((sk.notStarted || []).every(s => s.status === 'NOT STARTED') && (sk.signed || []).every(s => s.status === 'SIGNED OFF'),
+   'T-N6 NOT STARTED and SIGNED OFF hold only the rows 05 reads that way');
+ok((sk.held || []).some(s => s.status === 'SIGNED OFF - REVIEW REQUIRED' && s.signoff === 'SIGNED OFF') &&
+   !(sk.signed || []).some(s => /REVIEW REQUIRED/.test(s.status)),
+   'T-N6 SIGNED OFF - REVIEW REQUIRED (SIGN-OFF reads SIGNED OFF) is held for review, not counted as signed');
+const sg = traineeSkillsV19_(TG);
+ok((sg.held || []).length === 1 && sg.held[0].status === 'SYNTHETIC OTHER STATE' && (sg.notStarted || []).length === 1 &&
+   (sg.signed || []).length === 1,
+   'T-N6 any other READINESS is a hold, shown as written; a blank READINESS is not started, or signed when SIGN-OFF reads SIGNED OFF (the portal\'s reading)');
+ok(traineeSkillsV19_(TB).all.length === 2 && (traineeSkillsV19_(TB).held || []).length === 1, 'T-N6 another trainee\'s rows are not counted');
+
+let o = render(vw, TA, 'Overview');
+ok(!o.threw, 'Overview renders' + (o.threw ? ' (threw ' + o.threw + ')' : ''));
+ok([2, 3, 4, 5, 6].map(c => o.at(8, c)).join('/') === '2/1/1/7/2' &&
+   [2, 3, 4, 5, 6].map(c => o.at(9, c)).join('/') === 'SIGNED OFF/READY/IN PROGRESS/ON HOLD/NOT STARTED',
+   'T-N6 Overview tiles (B8:F9): SIGNED OFF 2, READY 1, IN PROGRESS 1, ON HOLD 7, NOT STARTED 2 (got ' +
+   [2, 3, 4, 5, 6, 8].map(c => o.at(8, c)).join('/') + ')');
+ok(vw.maxColWritten <= 8, 'T-N6 the Overview writes nothing past column H, the eight columns buildTraineeSkillsViewV19 makes (max ' + vw.maxColWritten + ')');
+ok(o.text.indexOf('Of the 13 skill(s) on 05 SKILLS PROGRESS for this trainee: 2 signed off, 1 ready for validation, 1 in progress, 7 on hold, 2 not started.') >= 0,
+   'T-N6 Overview states the totals against 05 SKILLS PROGRESS');
+ok(/^7 skill\(s\) on hold \(/.test(String((o.find(/skill\(s\) on hold/) || {}).v)) && !!o.find(/^2 skill\(s\) not started yet\.$/) &&
+   !o.find(/^9 skill\(s\) not started/),
+   'T-N6 WHAT HAPPENS NEXT: 7 on hold, 2 not started (not 9 not started)');
+
+o = render(vw, TA, 'Skills remaining');
+ok(!o.threw && !!o.find(/^ON HOLD   7 skill\(s\)$/) && !!o.find(/^NOT STARTED   2 skill\(s\)$/) && !!o.find(/^IN PROGRESS   1 skill\(s\)$/),
+   'T-N6 Skills remaining: bands IN PROGRESS 1, ON HOLD 7, NOT STARTED 2');
+const holdBand = (o.find(/^ON HOLD   /) || {}).r || 0, nsBand = (o.find(/^NOT STARTED   /) || {}).r || 0;
+const statusUnderHold = o.all.filter(x => x.r > holdBand && x.r < nsBand && x.c === 4).map(x => String(x.v));
+ok(holdBand > 0 && SKILL_HOLD_STATES_V20_8.every(st => statusUnderHold.indexOf(st) >= 0),
+   'T-N6 the ON HOLD table shows each skill\'s matrix STATUS (all 7 hold states)');
+const namesUnderNs = o.all.filter(x => x.r > nsBand && x.c === 3).map(x => String(x.v));
+ok(nsBand > 0 && namesUnderNs.indexOf('Syn Skill N1') >= 0 && namesUnderNs.indexOf('Syn Skill N2') >= 0 &&
+   !namesUnderNs.some(s => /^Syn Skill H/.test(s)),
+   'T-N6 NOT STARTED lists the two not-started skills and no held skill');
+ok(o.text.indexOf('10 of 13 skill(s) are in progress, on hold or not started.') >= 0 &&
+   o.text.indexOf('2 signed off, 1 ready for validation, 1 in progress, 7 on hold, 2 not started.') >= 0,
+   'T-N6 Skills remaining footer reconciles with 05 (10 here + 3 under Skills completed = 13)');
+ok(vw.maxColWritten <= 8, 'T-N6 Skills remaining stays inside column H');
+
+o = render(vw, TA, 'Skills completed');
+ok(!o.threw && !!o.find(/^SIGNED OFF   2 skill\(s\)$/) && !!o.find(/^EVIDENCE COMPLETE, AWAITING VALIDATION   1 skill\(s\)$/) &&
+   o.text.indexOf('3 of 13 skill(s) complete or awaiting validation.') >= 0 &&
+   o.text.indexOf('7 on hold, 2 not started.') >= 0,
+   'T-N6 Skills completed: SIGNED OFF 2, awaiting validation 1, and its footer reconciles with 05');
 
 F.done();
