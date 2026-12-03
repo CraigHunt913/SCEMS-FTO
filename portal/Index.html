@@ -639,7 +639,10 @@ function renderInner_(){
     default:                   return paint(hero('', 'No role', ''));
   }
 }
-function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }
+/* PAINTS_ counts the screen's paints (joint review PJ22): a call's answer can
+   tell whether the screen was painted again since the press. */
+var PAINTS_ = 0;
+function paint(h){ PAINTS_ = (PAINTS_ || 0) + 1; el('view').innerHTML = h; window.scrollTo(0,0); }
 
 /* Everything around the screen: the mode chip, the footer and the notice
    strip. Painting it never touches the screen itself (see reload). */
@@ -3179,11 +3182,19 @@ function getDecisionLink_(trainee, btn){
   showDecisionLink_(trainee, pressed);
   // The answer takes focus only if the person is still on the card they
   // pressed (or focus was lost to the page), never from wherever they have
-  // moved on to.
+  // moved on to. Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): and only
+  // while that card is on the screen and the screen has not been painted
+  // again since the press, since focus scrolls to what takes it: after a
+  // scroll away (wheel or swipe) or another tab and back, the answer is drawn
+  // in the slot and its status line, and the page stays where it is.
+  var painted = PAINTS_;
   var stillHere = function(){
     var a = document.activeElement;
-    return !!pressed && decisionLinkSlots_(trainee).indexOf(pressed) >= 0 &&
-           (!a || a === document.body || pressed.contains(a));
+    if (!pressed || PAINTS_ !== painted || decisionLinkSlots_(trainee).indexOf(pressed) < 0) return false;
+    if (a && a !== document.body && !pressed.contains(a)) return false;
+    var r = pressed.getBoundingClientRect ? pressed.getBoundingClientRect() : null;
+    var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+    return !!r && vh > 0 && r.bottom > 0 && r.top < vh;
   };
   google.script.run
     .withSuccessHandler(function(r){

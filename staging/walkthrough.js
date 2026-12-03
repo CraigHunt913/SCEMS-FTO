@@ -1533,6 +1533,46 @@ async function main() {
         check('decision-link-try-again-double-press-activates-nothing-else', after.slot && after.link && /Decide/.test(after.tab) &&
               Math.abs(after.y - y3) <= 2, JSON.stringify(Object.assign({ y3 }, after)));
       }
+      // Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): a late answer does not scroll the page back to the
+      // card. (1) The Division presses, then scrolls up 1500 px to read another card (the mouse wheel on the
+      // desktop, a swipe's scroll on touch devices; neither moves focus). (2) The Division presses, then goes to
+      // the Menu tab and back to Decide. Either way, with the server slow (4 s), the answer is drawn on the card
+      // and the page stays where they are.
+      const late = () => fr().evaluate(sel => { const a = document.activeElement;
+        return { y: Math.round(window.scrollY), link: !!document.querySelector(sel + ' a.btn'),
+                 focusOnLink: !!a && !!a.matches && a.matches(sel + ' a.btn'),
+                 tab: ((document.querySelector('[role=tab].on') || {}).textContent || '').trim() }; }, SLOT);
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+      const yA = (await where()).y;
+      await setLatency(page, 4000);
+      await ask().click();
+      await page.waitForTimeout(200);
+      if (DEV[dev].hasTouch) await fr().evaluate(() => window.scrollBy(0, -1500)); else await page.mouse.wheel(0, -1500);
+      await page.waitForTimeout(300);
+      const away = await late();
+      await idle(page);
+      await setLatency(page, 0);
+      const away2 = await late();
+      check('decision-link-late-answer-after-scrolling-away-stays-put', yA - away.y >= 1000 && !away.link && away2.link &&
+            Math.abs(away2.y - away.y) <= 2 && !away2.focusOnLink, JSON.stringify({ yA, away, answered: away2 }));
+      await api(ctx, '/__staging/reset', FIX);
+      await as(ctx, page, 'division');
+      await ask().evaluate(b => b.scrollIntoView({ block: 'center' }));
+      await setLatency(page, 4000);
+      await ask().click();
+      await page.waitForTimeout(150);
+      await F(page).getByRole('tab', { name: /Menu/ }).click();
+      await page.waitForTimeout(150);
+      await F(page).getByRole('tab', { name: /Decide/ }).first().click();
+      await page.waitForTimeout(150);
+      const back = await late();
+      await idle(page);
+      await setLatency(page, 0);
+      const back2 = await late();
+      check('decision-link-late-answer-after-tab-and-back-stays-put', !back.link && /Decide/.test(back.tab) && back2.link &&
+            /Decide/.test(back2.tab) && Math.abs(back2.y - back.y) <= 2 && !back2.focusOnLink, JSON.stringify({ back, answered: back2 }));
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

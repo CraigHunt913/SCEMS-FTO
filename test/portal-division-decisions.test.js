@@ -864,6 +864,63 @@ function pageSlots(rt, email) {
   ok(!s.bodyEl.style.minHeight && /Record the decision<\/a>/.test(s.bodyEl.innerHTML),
      'PJ21: the answer is drawn and the height is released (min-height ' + show(s.bodyEl.style.minHeight) + ')');
 }
+{
+  // Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): focus scrolls the page to what takes it, so the
+  // answer takes focus only while the pressed card is on the screen and the screen has not been painted
+  // again since the press. Scrolled away (wheel or swipe: focus is still on the slot's status line), or
+  // painted again (another tab and back), the answer is drawn in the slot and focus stays where it is.
+  const rt = fresh(['md-decisions']);
+  rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+  delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+  delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+  FORM_MODE = 'read';
+  // A synthetic answer: asking the server would cache the link, and the next desk would not offer it.
+  const answer = c => { if (c) c.ok({ url: 'https://example.invalid/synthetic-decision-record', prefilled: true }); };
+  const linkIn = s => !!s && /Record the decision<\/a>/.test(s.bodyEl.innerHTML);
+  const pressSam = () => { const p = pageSlots(rt, DIV); const s = p.mount().find(x => x.trainee === 'Sam Ledger'); p.press(s); return [p, s]; };
+  for (const [where, top] of [['above the screen (scrolled down past it)', -700], ['below the screen (scrolled back up)', 2100]]) {
+    const [p, s] = pressSam();
+    const onStatus = p.active() === s.status;
+    s.top = top;
+    const sc = p.scrolls(), pa = p.paints();
+    answer(p.last('decisionRecordLinkV1'));
+    ok(onStatus && linkIn(s) && p.active() === s.status && p.scrolls() === sc && p.paints() === pa,
+       'PJ22: the card ' + where + ' when the answer comes: the link is drawn in the slot, and focus stays on its status ' +
+       'line, so the page is not scrolled back to it (focus on ' + show(p.active() && p.active().name) + ')');
+  }
+  for (const [where, top] of [['on the screen', 300], ['partly on the screen, at the top', -100], ['partly on the screen, at the bottom', 850]]) {
+    const [p, s] = pressSam();
+    s.top = top;
+    answer(p.last('decisionRecordLinkV1'));
+    ok(linkIn(s) && p.active() === s.target,
+       'PJ22 control: the card ' + where + ': the answer takes focus on the link (focus on ' + show(p.active() && p.active().name) + ')');
+  }
+  {
+    // Another tab and back: the desk is painted again, so the slot is a new one and focus is on the page.
+    const [p, s] = pressSam();
+    p.api.run('render()');
+    const s2 = p.mount().find(x => x.trainee === 'Sam Ledger');
+    p.blur();
+    const sc = p.scrolls();
+    answer(p.last('decisionRecordLinkV1'));
+    ok(!!s2 && s2 !== s && linkIn(s2) && (!p.active() || p.active() === p.doc.body) && p.scrolls() === sc,
+       'PJ22: painted again since the press (another tab and back): the link is drawn on the card, and focus stays ' +
+       'on the page (focus on ' + show(p.active() ? p.active().name : 'the page') + ')');
+  }
+  {
+    // The paint count on its own: a paint since the press that left the pressed slot in place (as a
+    // paint that patched the page rather than replacing it would) still takes no focus.
+    const [p, s] = pressSam();
+    p.api.run('render()');
+    s.isConnected = true;
+    p.doc.querySelectorAll = sel => (sel === '[data-dlink]' ? [s] : []);
+    p.blur();
+    answer(p.last('decisionRecordLinkV1'));
+    ok(linkIn(s) && (!p.active() || p.active() === p.doc.body),
+       'PJ22: painted again since the press, the pressed slot still in place: the answer takes no focus (focus on ' +
+       show(p.active() ? p.active().name : 'the page') + ')');
+  }
+}
 FORM_MODE = '';
 
 /* ================================================================== */

@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 923f1944
+ * Build 3f15d59f
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -15687,7 +15687,11 @@ var PORTAL_PAGE_HTML = [
   "    default:                   return paint(hero('', 'No role', ''));\n",
   "  }\n",
   "}\n",
-  "function paint(h){ el('view').innerHTML = h; window.scrollTo(0,0); }\n",
+  "/* PAINTS_ counts the screen's paints (joint review PJ22): a call's answer can\n",
+  "   tell whether the screen was painted again since the press. */\n",
+  "var PAINTS_ = 0;\n",
+  "function paint(h){ PAINTS_ = (PAINTS_ || 0) + 1; el('view').innerHTML = h; window.scrollTo",
+  "(0,0); }\n",
   "\n",
   "/* Everything around the screen: the mode chip, the footer and the notice\n",
   "   strip. Painting it never touches the screen itself (see reload). */\n",
@@ -18595,11 +18599,21 @@ var PORTAL_PAGE_HTML = [
   "  showDecisionLink_(trainee, pressed);\n",
   "  // The answer takes focus only if the person is still on the card they\n",
   "  // pressed (or focus was lost to the page), never from wherever they have\n",
-  "  // moved on to.\n",
+  "  // moved on to. Joint review PJ22 (PJ13-LATE-ANSWER-STILL-SCROLLS): and only\n",
+  "  // while that card is on the screen and the screen has not been painted\n",
+  "  // again since the press, since focus scrolls to what takes it: after a\n",
+  "  // scroll away (wheel or swipe) or another tab and back, the answer is drawn\n",
+  "  // in the slot and its status line, and the page stays where it is.\n",
+  "  var painted = PAINTS_;\n",
   "  var stillHere = function(){\n",
   "    var a = document.activeElement;\n",
-  "    return !!pressed && decisionLinkSlots_(trainee).indexOf(pressed) >= 0 &&\n",
-  "           (!a || a === document.body || pressed.contains(a));\n",
+  "    if (!pressed || PAINTS_ !== painted || decisionLinkSlots_(trainee).indexOf(pressed) < ",
+  "0) return false;\n",
+  "    if (a && a !== document.body && !pressed.contains(a)) return false;\n",
+  "    var r = pressed.getBoundingClientRect ? pressed.getBoundingClientRect() : null;\n",
+  "    var vh = window.innerHeight || (document.documentElement && document.documentElement.c",
+  "lientHeight) || 0;\n",
+  "    return !!r && vh > 0 && r.bottom > 0 && r.top < vh;\n",
   "  };\n",
   "  google.script.run\n",
   "    .withSuccessHandler(function(r){\n",
@@ -19367,7 +19381,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '923f1944';
+var PORTAL_BUILD = '3f15d59f';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
