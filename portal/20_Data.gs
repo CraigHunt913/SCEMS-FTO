@@ -2300,7 +2300,12 @@ function cachedFormEntryV1_(entry, fields) {
  *  name with no open item of the Division's (an item waiting on the Medical
  *  Director included), and while form links are off. Writes no sheet; the
  *  form lookups cache what they read, as on the Medical Director's screen.
- *  { trainee, url } */
+ *  Joint review PJ14 (PJ4-RPC-FAILURE-ANSWERS): when 12 DECISION QUEUE
+ *  cannot be read it says so (not "no open item"); and `prefilled` is false
+ *  when the link carries no filled-in field (FormApp could not read the
+ *  form, so formUrlV1_ gave the plain form address), so the page can say
+ *  the trainee is not filled in.
+ *  { trainee, url, prefilled } */
 function decisionRecordLinkV1(trainee) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -2314,7 +2319,12 @@ function decisionRecordLinkV1(trainee) {
   var norm = normNameV1_(trainee);
   var it = null;
   if (norm) {
-    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+    var q = decisionQueueRoutedV1_();
+    if (!q.ok) {
+      throw new Error((PORTAL.TAB.DECISION_QUEUE + ' could not be read just now, so no link was made. ' +
+        (q.warnings || []).join(' ')).trim());
+    }
+    q.items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
   }
   if (!it) {
     throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
@@ -2322,7 +2332,7 @@ function decisionRecordLinkV1(trainee) {
   }
   var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
   if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
-  return { trainee: it.trainee, url: url };
+  return { trainee: it.trainee, url: url, prefilled: /[?&]entry\.[^=&]+=/.test(url) };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release

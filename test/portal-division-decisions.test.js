@@ -630,6 +630,10 @@ function pageRec(rt, email) {
   card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger');
   ok(/<a class="btn" href="https:\/\/docs\.google\.com\/forms\/d\/e\/TESTDR\/viewform\?usp=pp_url&amp;entry\.777=Sam%20Ledger"[^>]*target="_blank"[^>]*>Record the decision<\/a>/.test(card),
      'and the card then opens it: "Record the decision"');
+  // Joint review PJ14 control: a link with the trainee filled in is marked so, and the card adds no note.
+  ok(got.ok && got.value.prefilled === true && !/not filled in/.test(card),
+     'PJ14 control: the filled-in link is answered as prefilled, and the card has no "not filled in" note (prefilled ' +
+     show(got.ok ? got.value.prefilled : null) + ')');
   const cachedFields = JSON.parse(rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD || 'null');
   ok(!!cachedFields && cachedFields.trainee && cachedFields.trainee.id === 'entry.777', 'that call cached what it read');
   FORM_CALLS.length = 0;
@@ -663,6 +667,52 @@ function pageRec(rt, email) {
   ok(got.ok && /\/viewform$/.test(got.value.url) && !('PORTAL_FORM_FIELDS_DECISION_RECORD' in sp) && !('PORTAL_FORM_URL_DECISION_RECORD' in sp),
      'the call answers with the plain form link and caches nothing ({trainee:null, filedBy:null} is never written) (' +
      show(got.ok ? got.value.url.replace(/[?].*$/, '') : got.error.message) + ')');
+  // Joint review PJ14 (a): that plain link is answered as not prefilled, and the card says so.
+  ok(got.ok && got.value.prefilled === false,
+     'PJ14: the plain link is answered as not prefilled (prefilled ' + show(got.ok ? got.value.prefilled : null) + ')');
+  const p = pageRec(rt, DIV);
+  try { p.api.run('getDecisionLink_(' + JSON.stringify('Sam Ledger') + ')'); } catch (e) { /* counted below */ }
+  const call = p.last('decisionRecordLinkV1');
+  if (call && got.ok) call.ok(got.value);
+  try { p.api.run('render()'); } catch (e) { /* counted below */ }
+  const card = cardOf(part(p.html(), 'Decisions due'), 'Sam Ledger'), words = unhtml(card);
+  ok(/<a class="btn" href="https:\/\/docs\.google\.com\/forms\/d\/[^"?]*\/viewform"[^>]*>Record the decision<\/a>/.test(card) &&
+     /The trainee is not filled in; choose them on the form\./.test(words),
+     'PJ14: the card gives the plain link and says "The trainee is not filled in; choose them on the form." (' +
+     show(words.slice(-170)) + ')');
+}
+{
+  // Joint review PJ14 (b): 12 DECISION QUEUE was read for the home load, and cannot be read when the
+  // button is pressed. The answer says it could not be read, never "no open item". Control: the item
+  // closed after the page loaded still says there is no open item.
+  FORM_MODE = 'read';
+  const cases = [
+    ['12 renamed', rt => { sheet(rt, QTAB).name = QTAB + ' (old)'; }],
+    ['12 TRAINEE header changed', rt => { sheet(rt, QTAB).grid[3][1] = 'NAME'; }],
+    ['control: the item closed', rt => { sheet(rt, QTAB).grid.slice(4).forEach(r => { if (r && r[1] === 'Sam Ledger') r[8] = 'CLOSED'; }); }]
+  ];
+  const res = cases.map(c => {
+    const rt = fresh(['md-decisions']);
+    rt.setScriptProperty('PORTAL_FORM_LINKS', 'ON');
+    delete rt.state().scriptProperties.PORTAL_FORM_URL_DECISION_RECORD;
+    delete rt.state().scriptProperties.PORTAL_FORM_FIELDS_DECISION_RECORD;
+    const sam = find(divData(rt), 'Sam Ledger');
+    c[1](rt);
+    const props = propsOf(rt);
+    FORM_CALLS.length = 0;
+    const r = rt.rpc(DIV, 'decisionRecordLinkV1', ['Sam Ledger']);
+    return { name: c[0], offered: !!sam && sam.linkOnRequest === true, ok: r.ok, msg: r.ok ? '' : r.error.message,
+             forms: FORM_CALLS.length, wrote: propsOf(rt) !== props };
+  });
+  res.slice(0, 2).forEach(x => {
+    ok(x.offered && !x.ok && /^12 DECISION QUEUE could not be read just now, so no link was made\./.test(x.msg) &&
+       !/No open item/i.test(x.msg) && x.forms === 0 && !x.wrote,
+       'PJ14: ' + x.name + ' after the home load: "could not be read", not "no open item"; no FormApp, nothing written (' +
+       show(x.msg.slice(0, 150)) + ')');
+  });
+  const ctl = res[2];
+  ok(ctl.offered && !ctl.ok && /^No open item on 12 DECISION QUEUE for that name/.test(ctl.msg) && ctl.forms === 0 && !ctl.wrote,
+     'PJ14 control: the item closed after the home load still says there is no open item (' + show(ctl.msg.slice(0, 90)) + ')');
 }
 FORM_MODE = '';
 

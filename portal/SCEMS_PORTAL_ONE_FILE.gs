@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build be984c94
+ * Build d350c52b
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -3947,7 +3947,12 @@ function cachedFormEntryV1_(entry, fields) {
  *  name with no open item of the Division's (an item waiting on the Medical
  *  Director included), and while form links are off. Writes no sheet; the
  *  form lookups cache what they read, as on the Medical Director's screen.
- *  { trainee, url } */
+ *  Joint review PJ14 (PJ4-RPC-FAILURE-ANSWERS): when 12 DECISION QUEUE
+ *  cannot be read it says so (not "no open item"); and `prefilled` is false
+ *  when the link carries no filled-in field (FormApp could not read the
+ *  form, so formUrlV1_ gave the plain form address), so the page can say
+ *  the trainee is not filled in.
+ *  { trainee, url, prefilled } */
 function decisionRecordLinkV1(trainee) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (!viewer.ok || viewer.role !== PORTAL.ROLE.DIVISION) {
@@ -3961,7 +3966,12 @@ function decisionRecordLinkV1(trainee) {
   var norm = normNameV1_(trainee);
   var it = null;
   if (norm) {
-    decisionQueueRoutedV1_().items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
+    var q = decisionQueueRoutedV1_();
+    if (!q.ok) {
+      throw new Error((PORTAL.TAB.DECISION_QUEUE + ' could not be read just now, so no link was made. ' +
+        (q.warnings || []).join(' ')).trim());
+    }
+    q.items.forEach(function (x) { if (!it && x.norm === norm && !x.medical) it = x; });
   }
   if (!it) {
     throw new Error('No open item on ' + PORTAL.TAB.DECISION_QUEUE + ' for that name is the Training Division\'s ' +
@@ -3969,7 +3979,7 @@ function decisionRecordLinkV1(trainee) {
   }
   var url = decisionRecordUrlV1_(entry, true, it.trainee, '');
   if (!url) throw new Error('The Training Decision Record link could not be made just now. Try again.');
-  return { trainee: it.trainee, url: url };
+  return { trainee: it.trainee, url: url, prefilled: /[?&]entry\.[^=&]+=/.test(url) };
 }
 
 /** Round 8 (R8, R9): for an Advancement review of a trainee whose release
@@ -18372,8 +18382,16 @@ var PORTAL_PAGE_HTML = [
   "    '<div class=\"dlink-body\">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+\n",
   "    '<div class=\"m dlink-status\" role=\"status\" aria-live=\"polite\" tabindex=\"-1\" style=\"mar",
   "gin-top:6px\">'+\n",
-  "    (asked && asked.busy ? 'Preparing the Training Decision Record link&hellip;' : '')+'</",
-  "div></div>';\n",
+  "    decisionLinkStatusHtml_(asked)+'</div></div>';\n",
+  "}\n",
+  "/* The slot's live status line: \"Preparing\" while the call runs; and, joint\n",
+  "   review PJ14, under a link the server could not fill in (prefilled false:\n",
+  "   FormApp could not read the form), that the trainee is not filled in. */\n",
+  "function decisionLinkStatusHtml_(asked){\n",
+  "  if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';\n",
+  "  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not fille",
+  "d in;</b> choose them on the form.';\n",
+  "  return '';\n",
   "}\n",
   "function decisionLinkBodyHtml_(trainee, asked){\n",
   "  if (asked && asked.busy) return '';\n",
@@ -18408,8 +18426,7 @@ var PORTAL_PAGE_HTML = [
   "  var asked = (S.decisionLinks || {})[trainee] || {};\n",
   "  var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');\n",
   "  if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);\n",
-  "  if (st) st.innerHTML = asked.busy ? 'Preparing the Training Decision Record link&hellip;",
-  "' : '';\n",
+  "  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);\n",
   "  if (!take) return;\n",
   "  var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');\n",
   "  if (f && f.focus) f.focus();\n",
@@ -18429,7 +18446,8 @@ var PORTAL_PAGE_HTML = [
   "  google.script.run\n",
   "    .withSuccessHandler(function(r){\n",
   "      var here = stillHere();\n",
-  "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }\n",
+  "      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== f",
+  "alse }\n",
   "        : { error: 'The server answered without a link. Try again.' };\n",
   "      showDecisionLink_(trainee, here);\n",
   "    })\n",
@@ -19190,7 +19208,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'be984c94';
+var PORTAL_BUILD = 'd350c52b';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

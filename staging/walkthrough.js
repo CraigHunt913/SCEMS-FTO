@@ -1358,6 +1358,10 @@ async function main() {
       const done = await where();
       check('decision-link-answer-takes-focus-on-the-card', Math.abs(done.y - y0) <= 2 && done.onCard && done.inView &&
             done.focus === 'a' && /Record the decision/.test(done.text), JSON.stringify(Object.assign({ y0 }, done)));
+      // Joint review PJ14: the emulator cannot open the form, so the link is the plain form address and
+      // the card says the trainee is not filled in.
+      check('decision-link-plain-link-says-trainee-not-filled-in',
+            /The trainee is not filled in; choose them on the form\./.test(done.status), done.status);
       await shot(page, 'decision-link-in-place');
       // In staging the registered form is a production form the emulator refuses to open: the only tripwires
       // this step may cause are those refusals, for that one form.

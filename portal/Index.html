@@ -3076,7 +3076,15 @@ function decisionLinkHtml_(trainee, asked){
   return '<div class="dlink" data-dlink="'+esc(trainee)+'">'+
     '<div class="dlink-body">'+decisionLinkBodyHtml_(trainee, asked)+'</div>'+
     '<div class="m dlink-status" role="status" aria-live="polite" tabindex="-1" style="margin-top:6px">'+
-    (asked && asked.busy ? 'Preparing the Training Decision Record link&hellip;' : '')+'</div></div>';
+    decisionLinkStatusHtml_(asked)+'</div></div>';
+}
+/* The slot's live status line: "Preparing" while the call runs; and, joint
+   review PJ14, under a link the server could not fill in (prefilled false:
+   FormApp could not read the form), that the trainee is not filled in. */
+function decisionLinkStatusHtml_(asked){
+  if (asked && asked.busy) return 'Preparing the Training Decision Record link&hellip;';
+  if (asked && asked.url && asked.prefilled === false) return '<b>The trainee is not filled in;</b> choose them on the form.';
+  return '';
 }
 function decisionLinkBodyHtml_(trainee, asked){
   if (asked && asked.busy) return '';
@@ -3104,7 +3112,7 @@ function showDecisionLink_(trainee, take){
   var asked = (S.decisionLinks || {})[trainee] || {};
   var body = slot.querySelector('.dlink-body'), st = slot.querySelector('.dlink-status');
   if (body) body.innerHTML = decisionLinkBodyHtml_(trainee, asked);
-  if (st) st.innerHTML = asked.busy ? 'Preparing the Training Decision Record link&hellip;' : '';
+  if (st) st.innerHTML = decisionLinkStatusHtml_(asked);
   if (!take) return;
   var f = asked.busy ? st : slot.querySelector('[data-dlink-focus]');
   if (f && f.focus) f.focus();
@@ -3124,7 +3132,7 @@ function getDecisionLink_(trainee){
   google.script.run
     .withSuccessHandler(function(r){
       var here = stillHere();
-      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url }
+      S.decisionLinks[trainee] = (r && r.url) ? { url: r.url, prefilled: r.prefilled !== false }
         : { error: 'The server answered without a link. Try again.' };
       showDecisionLink_(trainee, here);
     })
