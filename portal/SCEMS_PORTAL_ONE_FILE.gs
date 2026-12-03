@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build d350c52b
+ * Build 7f60968f
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -18316,9 +18316,13 @@ var PORTAL_PAGE_HTML = [
   "date')+'</div>'+\n",
   "    // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is rais",
   "ed + 72 hours.\n",
-  "    (x.dueEstimated ? '<div class=\"m\">Due date estimated from the raised date: this row on",
-  " 12 DECISION QUEUE '+\n",
-  "                      'has no due date.</div>' : '');\n",
+  "    // Joint review PJ15 (PJ5-ESTIMATED-WORDING): E may hold a due date typed as text, so ",
+  "the card does\n",
+  "    // not say the row has none; it says the portal cannot read one.\n",
+  "    (x.dueEstimated ? '<div class=\"m\">Column E on this row of 12 DECISION QUEUE holds no d",
+  "ate the portal can read '+\n",
+  "                      '(blank or typed as text), so the due time is estimated as raised + ",
+  "72 hours.</div>' : '');\n",
   "  if (over) h += '<div class=\"flag\" style=\"--accent:var(--stop)\">OVERDUE: the 72-hour wind",
   "ow has passed.'+\n",
   "    (dl === 'breached' ? ' It was due before today, so the tracker\\u2019s daily check repo",
@@ -19208,7 +19212,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'd350c52b';
+var PORTAL_BUILD = '7f60968f';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

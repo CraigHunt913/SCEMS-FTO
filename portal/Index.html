@@ -3020,8 +3020,10 @@ function mdDecisionCard(x, desk){
     '<div class="m" style="color:var(--ink);font-weight:600;margin-top:5px">'+esc(x.item)+'</div>'+
     '<div class="m">Raised '+esc(x.raised || 'no date')+' &middot; due '+esc(x.due || 'no date')+'</div>'+
     // Joint review PR3-BREACHED-NONDATE-DUE: no Date in column E, so the due time is raised + 72 hours.
-    (x.dueEstimated ? '<div class="m">Due date estimated from the raised date: this row on 12 DECISION QUEUE '+
-                      'has no due date.</div>' : '');
+    // Joint review PJ15 (PJ5-ESTIMATED-WORDING): E may hold a due date typed as text, so the card does
+    // not say the row has none; it says the portal cannot read one.
+    (x.dueEstimated ? '<div class="m">Column E on this row of 12 DECISION QUEUE holds no date the portal can read '+
+                      '(blank or typed as text), so the due time is estimated as raised + 72 hours.</div>' : '');
   if (over) h += '<div class="flag" style="--accent:var(--stop)">OVERDUE: the 72-hour window has passed.'+
     (dl === 'breached' ? ' It was due before today, so the tracker\u2019s daily check reports it as a missed window.' : '')+
     '</div>';

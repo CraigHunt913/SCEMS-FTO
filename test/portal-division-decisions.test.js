@@ -50,8 +50,10 @@
 //   D10 "Breached" only when column E holds a real Date (joint review
 //       PR3-BREACHED-NONDATE-DUE): with E blank or text the due time is
 //       estimated (raised + 72 h), past it the item is "overdue", the card
-//       says the due date is estimated from the raised date, and it never
-//       says the tracker's daily check reports it (that check reads E only).
+//       says column E holds no date the portal can read, so the due time is
+//       estimated (joint review PJ15: not that the row has no due date), and
+//       it never says the tracker's daily check reports it (that check reads
+//       E only).
 //   D11 More than 25 open items (joint review UI-PR3-3): the server sends the
 //       Division's and the Medical Director's totals over every open item,
 //       and the breakdown line and the Decide badge use them, not the 25
@@ -740,11 +742,15 @@ section('D10 "Breached" only when the due cell holds a date');
      ', Alex Bramble ' + sev('Alex Bramble'));
   const h = pageAs(rt, DIV).html(), dd = part(h, 'Decisions due');
   const samCard = unhtml(cardOf(dd, 'Sam Ledger')), alexCard = unhtml(cardOf(dd, 'Alex Bramble')), jamieCard = unhtml(cardOf(dd, 'Jamie Rivers'));
-  ok(/Overdue \u00b7 \d+ h past due/.test(samCard) && !/Breached/i.test(samCard) && /due date estimated from the raised date/i.test(samCard) &&
+  // Joint review PJ15: the estimate sentence (changed wording; was /due date estimated from the raised date/).
+  const EST = /Column E on this row of 12 DECISION QUEUE holds no date the portal can read \(blank or typed as text\), so the due time is estimated as raised \+ 72 hours\./;
+  ok(/Overdue \u00b7 \d+ h past due/.test(samCard) && !/Breached/i.test(samCard) && EST.test(samCard) &&
      !/daily check/i.test(samCard),
      'Sam Ledger\'s card: Overdue, the due date said to be estimated, no daily-check claim (' + show(samCard.slice(0, 200)) + ')');
-  ok(/due date estimated from the raised date/i.test(alexCard) && !/daily check/i.test(alexCard) && !/Breached/i.test(alexCard),
+  ok(EST.test(alexCard) && !/daily check/i.test(alexCard) && !/Breached/i.test(alexCard),
      'Alex Bramble\'s card: the same');
+  ok(!/has no due date/i.test(alexCard) && !/has no due date/i.test(samCard),
+     'PJ15: neither card says the row has no due date (Alex Bramble\'s E holds one, typed as text)');
   ok(/Breached/i.test(jamieCard) && /daily check/i.test(jamieCard) && !/estimated/i.test(jamieCard),
      'Jamie Rivers\'s card: Breached, with the daily-check sentence, and no estimate');
 }
