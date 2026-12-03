@@ -36,6 +36,10 @@
 //       but not a scroll container, so the sticky top bar (brand and mode)
 //       sticks to the screen. With hidden alone the bar scrolled away on
 //       tablet and desktop. staging/walkthrough.js measures it on every device.
+//   PJ2 (joint review UI-PR4-1, WCAG 2.2 SC 2.4.11) The sticky bar must not
+//       cover the control keyboard focus scrolls to: html reserves the bar's
+//       height plus a margin (scroll-padding-top) on a phone and from 700 px.
+//       staging/walkthrough.js Tabs and Shift+Tabs the desk on every device.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build). Synthetic staging people only.
@@ -509,6 +513,16 @@ section('PR4  .app clips without being a scroll container, so the top bar sticks
   const bar = rulesFor(CSS, '.bar');
   ok(bar.some(r => !r.cond && /position\s*:\s*sticky/.test(r.body) && /top\s*:\s*0/.test(r.body)),
      'PR4 the top bar is position:sticky at top 0, as before');
+}
+{
+  // PJ2: the bar measures 92 px on a phone and 83 px from 700 px wide (staging/walkthrough.js, Chromium).
+  const html = rulesFor(CSS, 'html');
+  const pad = rs => rs.map(r => (r.body.match(/scroll-padding-top\s*:\s*(\d+)px/) || [])[1]).filter(Boolean).map(Number);
+  const phone = pad(html.filter(r => !r.cond)), wide = pad(html.filter(r => /min-width\s*:\s*700px/.test(r.cond)));
+  ok(phone.length === 1 && phone[0] >= 92 + 8,
+     'PJ2 html reserves the phone bar (92 px) plus a margin when focus scrolls a control into view (' + show(phone) + ')');
+  ok(wide.length === 1 && wide[0] >= 83 + 8,
+     'PJ2 and from 700 px wide the bar there (83 px) plus a margin (' + show(wide) + ')');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

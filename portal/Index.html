@@ -50,6 +50,11 @@
 }
 *{box-sizing:border-box;}
 html{-webkit-text-size-adjust:100%;}
+/* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a
+   control that keyboard focus scrolls to the top edge would sit under it.
+   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px
+   wide) plus a margin clear above whatever it brings into view. */
+html{scroll-padding-top:104px;}
 html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
   font-family:"IBM Plex Sans",system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.5;
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
@@ -57,6 +62,7 @@ html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);
 .app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;
   box-shadow:none;}
 @media(min-width:700px){
+  html{scroll-padding-top:96px;}
   body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100%);
     background-attachment:fixed;padding:28px 24px 48px;}
   /* PR4: clip, not a scroll container, so the sticky .bar sticks to the screen;

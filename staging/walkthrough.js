@@ -1208,6 +1208,31 @@ async function main() {
       });
       check('top-bar-stays-on-screen-when-scrolled', st.scrolledBy >= 300 && st.after >= -1 && st.after <= 1 &&
             st.modeTop !== null && st.modeTop >= 0, JSON.stringify(st));
+      // Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11, Focus Not Obscured): Tab down the desk, then Shift+Tab back
+      // up it; the sticky bar never covers the control that has keyboard focus. Each stop is measured against
+      // the bar's bottom edge: wholly under it, or partly under it.
+      const fr = appFrame(page);
+      await fr.evaluate(() => { window.scrollTo(0, 0); if (document.activeElement) document.activeElement.blur(); });
+      await page.locator('#stg-app').click({ position: { x: 5, y: 5 } }).catch(() => {});
+      const focusStop = () => fr.evaluate(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body || !a.closest('.app') || a.closest('.bar')) return null;
+        const bar = document.querySelector('.bar').getBoundingClientRect(), r = a.getBoundingClientRect();
+        const name = a.tagName.toLowerCase() + (typeof a.className === 'string' && a.className.trim()
+          ? '.' + a.className.trim().split(/\s+/).join('.') : '');
+        return { el: name, top: Math.round(r.top), bottom: Math.round(r.bottom), barBottom: Math.round(bar.bottom),
+                 wholly: r.bottom <= bar.bottom + 0.5, partly: r.top < bar.bottom - 0.5 && r.bottom > bar.bottom + 0.5 };
+      });
+      const down = [], up = [];
+      for (let i = 0; i < 40; i++) { await page.keyboard.press('Tab'); const f = await focusStop(); if (f) down.push(f); }
+      for (let i = 0; i < 40; i++) { await page.keyboard.press('Shift+Tab'); const f = await focusStop(); if (f) up.push(f); }
+      const hid = a => a.filter(x => x.wholly || x.partly);
+      const sumUp = { stopsDown: down.length, stopsUp: up.length, whollyUnder: up.filter(x => x.wholly).length + down.filter(x => x.wholly).length,
+                      partlyUnder: up.filter(x => x.partly).length + down.filter(x => x.partly).length,
+                      first: hid(up)[0] || hid(down)[0] || null };
+      check('keyboard-focus-never-under-the-top-bar', down.length >= 10 && up.length >= 10 && !hid(down).length && !hid(up).length,
+            JSON.stringify(sumUp));
+      await fr.evaluate(() => { if (document.activeElement) document.activeElement.blur(); window.scrollTo(0, 0); });
       await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
     });
 

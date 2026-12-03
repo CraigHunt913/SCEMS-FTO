@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 03376cfd
+ * Build 1d9ffaa4
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -14684,6 +14684,11 @@ var PORTAL_PAGE_HTML = [
   "}\n",
   "*{box-sizing:border-box;}\n",
   "html{-webkit-text-size-adjust:100%;}\n",
+  "/* Joint review UI-PR4-1 (WCAG 2.2 SC 2.4.11): the top bar is sticky, so a\n",
+  "   control that keyboard focus scrolls to the top edge would sit under it.\n",
+  "   Scrolling keeps the bar's height (92 px on a phone, 83 px from 700 px\n",
+  "   wide) plus a margin clear above whatever it brings into view. */\n",
+  "html{scroll-padding-top:104px;}\n",
   "html,body{margin:0;min-height:100%;background:var(--navy-3);color:var(--ink);\n",
   "  font-family:\"IBM Plex Sans\",system-ui,-apple-system,sans-serif;font-size:16px;line-heigh",
   "t:1.5;\n",
@@ -14692,6 +14697,7 @@ var PORTAL_PAGE_HTML = [
   ".app{width:100%;max-width:100%;margin:0 auto;background:var(--paper);min-height:100vh;\n",
   "  box-shadow:none;}\n",
   "@media(min-width:700px){\n",
+  "  html{scroll-padding-top:96px;}\n",
   "  body{background-image:linear-gradient(165deg, #1a2e22 0%, var(--navy-3) 42%, #050a07 100",
   "%);\n",
   "    background-attachment:fixed;padding:28px 24px 48px;}\n",
@@ -18855,7 +18861,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '03376cfd';
+var PORTAL_BUILD = '1d9ffaa4';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
