@@ -2300,6 +2300,7 @@ function submitAcceptSkill(){
   var c = S.ctx || {};
   var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();
   if (!reasonOwnOk_(why)) { alert('Type why you are accepting this, in your own words.'); return; }
+  if (!c.acceptOverride && overrideMarkerSpans_(why).length) { alert(PLAIN_MARKED_); return; }
   if (c.acceptOverride) why = withOverride_(why);
   var w = beginWrite_();
   var b = el('acceptGo');
@@ -2558,6 +2559,11 @@ function signoffExpect_(gate){
    override: the typed reason is stamped [THRESHOLD OVERRIDE] in front, as the
    tracker's own menu stamps it (approvalRationalePromptV20_2_). */
 var OVERRIDE_MARKER_ = '[THRESHOLD OVERRIDE]';
+/* Verifier v4 I6, as the server words it (PORTAL_PLAIN_MARKED_V1): a plain
+   approval of a READY skill whose reason carries the bracketed marker is not
+   sent. Bare words stay ordinary text. */
+var PLAIN_MARKED_ = 'This skill is ready for validation, so this is not an override. Remove ' +
+  OVERRIDE_MARKER_ + ' from the reason and try again. Nothing was written.';
 function gateReady_(x){ return !!x && x.gateReady === true; }
 function gateWords_(v){
   return String(v == null ? '' : v).replace(/[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
@@ -2686,6 +2692,7 @@ function approve(){
   // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).
   // Either way the server is told which (expect.gate, review F1).
   var gate = gateReady_(S.ctx) ? 'ready' : 'override';
+  if (gate === 'ready' && overrideMarkerSpans_(why).length) { alert(PLAIN_MARKED_); return; }
   if (gate === 'override') why = withOverride_(why);
   var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';
   if (el('ret')) el('ret').disabled = true;

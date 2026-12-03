@@ -13,6 +13,12 @@
 //       (undefined or null: an older page). Anything else - other case,
 //       padding, '', an array, an object, a number, a boolean - is the
 //       unknown-gate refusal, and nothing is written.
+//   I6  (verifier v4) A plain approval of a READY FOR VALIDATION skill whose
+//       reason carries the bracketed [THRESHOLD OVERRIDE] marker (any case,
+//       full-width brackets, spaced) is refused, nothing written: stored as
+//       typed it read like an override that never happened. The page says
+//       the same before it sends. Bare words stay ordinary text; 'override'
+//       and an older page (no gate) are unchanged.
 //
 // Each check runs on the modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs
 // (a child process per build).
@@ -182,6 +188,122 @@ ODD_GATES.forEach(function ([label, gate]) {
     const c = card(rt, 'Intubation');
     const r = approve(rt, c, GOOD[0][1], gate, withGate);
     ok(r.ok, 'R3 control, gate ' + label + ': approved (' + msg(r).slice(0, 60) + ')');
+  });
+});
+
+/* ================================================================ */
+section('I6  a plain approval of a READY skill whose reason carries the bracketed marker');
+const PLAIN_MARKED = 'This skill is ready for validation, so this is not an override. Remove ' + MARK +
+  ' from the reason and try again. Nothing was written.';
+function logRows(rt) {
+  const g = sheet(rt, '21 SKILL SIGN-OFF LOG').grid, h = (g[3] || []).map(String);
+  return g.slice(4).filter(r => r && r.some(v => v !== '' && v != null)).map(r => ({ skill: r[h.indexOf('SKILL')], why: r[h.indexOf('RATIONALE')] }));
+}
+const MARKED = [
+  ['marker at the start', MARK + ' observed on two separate shifts'],
+  ['marker inside', 'Observed on two shifts; ' + MARK + ' not needed here.'],
+  ['lower case', '[threshold override] observed on two separate shifts'],
+  ['full-width brackets', U(0xFF3B) + 'THRESHOLD OVERRIDE' + U(0xFF3D) + ' observed on two separate shifts'],
+  ['spaced inside', '[ Threshold  Override ] observed on two separate shifts']
+];
+MARKED.forEach(function ([label, why]) {
+  guard(function () {
+    const rt = fresh();
+    const c = card(rt, 'Intubation');
+    const before = snapshot(rt);
+    const r = approve(rt, c, why, 'ready', true);
+    ok(!r.ok && r.error.message === PLAIN_MARKED && snapshot(rt) === before,
+       'I6 desk, ' + label + ': refused, nothing written (' + msg(r).slice(0, 80) + ')');
+  });
+  guard(function () {
+    const rt = fresh();
+    const before = snapshot(rt);
+    const r = rt.rpc(DIV, 'acceptSkillV1', ['Jamie Rivers', 'SK-2', 'Intubation', why, { gate: 'ready' }]);
+    ok(!r.ok && r.error.message === PLAIN_MARKED && snapshot(rt) === before,
+       'I6 person screen, ' + label + ': refused, no queue row, nothing written (' + msg(r).slice(0, 80) + ')');
+  });
+});
+section('I6  controls: bare words, an override, and an older page');
+guard(function () {
+  const rt = fresh();
+  const c = card(rt, 'Intubation');
+  const why = 'Not a threshold override: observed on two separate shifts.';
+  const r = approve(rt, c, why, 'ready', true);
+  const l = logRows(rt).pop() || {};
+  ok(r.ok && l.why === why, 'I6 control: the bare words with gate ready are stored as typed (' + show(l.why) + ')');
+});
+guard(function () {
+  const rt = fresh();
+  const c = card(rt, 'Intubation');
+  const r = approve(rt, c, MARK + ' observed on two separate shifts', 'override', true);
+  const l = logRows(rt).pop() || {};
+  ok(r.ok && l.why === MARK + ' observed on two separate shifts', 'I6 control: gate override stores one canonical marker (' + show(l.why) + ')');
+});
+guard(function () {
+  const rt = fresh();
+  const c = card(rt, 'Intubation');
+  const r = approve(rt, c, MARK + ' observed on two separate shifts', undefined, false);
+  ok(r.ok, 'I6 control: an older page (no gate) with the marker is an override, as before (' + msg(r).slice(0, 60) + ')');
+});
+
+section('I6  the page says the same before it sends');
+const PAGE = BUILD === 'onefile'
+  ? new Function(fs.readFileSync(ONE, 'utf8') + '\nreturn PORTAL_PAGE_HTML;')()
+  : fs.readFileSync(path.join(PORTAL_DIR, 'Index.html'), 'utf8');
+const BODY = PAGE.slice(PAGE.lastIndexOf('<script>') + 8, PAGE.lastIndexOf('</script>'));
+function mk(id) { return { id: id, textContent: '', innerHTML: '', value: '', disabled: false, style: {} }; }
+/** The page booted as the Division, its google.script.run calls recorded. */
+function pageOn(rt) {
+  const nodes = {}, alerts = [], calls = [], view = mk('view');
+  let viewHtml = '';
+  Object.defineProperty(view, 'innerHTML', { get() { return viewHtml; }, set(h) {
+    viewHtml = String(h);
+    const re = /<(textarea|input|button)\b([^>]*)>/g;
+    let m;
+    while ((m = re.exec(viewHtml))) { const idm = m[2].match(/\bid="([^"]*)"/); if (idm) nodes[idm[1]] = mk(idm[1]); }
+  } });
+  nodes.view = view;
+  const doc = { getElementById: id => (nodes[id] = nodes[id] || mk(id)) };
+  const win = { scrollTo() {}, open() { return null; } };
+  function chain() {
+    return new Proxy({}, { get(_, prop) {
+      if (/^with/.test(String(prop))) return () => chain();
+      return function () { calls.push({ fn: String(prop), args: [].slice.call(arguments) }); };
+    } });
+  }
+  const google = { script: { get run() { return chain(); } } };
+  const r = rt.rpc(DIV, 'refreshV1', []);
+  const bootObj = Object.assign({ version: 'portal-test', deferred: false, errorCode: '' }, r.value);
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) + '\nreturn { run: function (c) { return eval(c); } };');
+  const api = fn(doc, win, m => alerts.push(String(m)), () => true, google);
+  return { api, nodes, alerts, calls };
+}
+MARKED.concat([['bare words (control)', 'Not a threshold override: observed on two separate shifts.']]).forEach(function ([label, why]) {
+  const control = /control/.test(label);
+  guard(function () {
+    const rt = fresh();
+    const p = pageOn(rt);
+    const q = p.api.run('BOOT.data.queue').find(x => x.skill === 'Intubation');
+    p.api.run('openSignoff(' + [q.row, q.trainee, q.skill, q.evidence || '', q.requestId || ''].map(v => JSON.stringify(v)).join(',') + ')');
+    p.nodes.why.value = why;
+    p.api.run('approve()');
+    const sent = p.calls.filter(c => c.fn === 'approveSignoffV1');
+    if (control) ok(sent.length === 1 && sent[0].args[1] === why && sent[0].args[3].gate === 'ready', 'I6 page control, decision screen: the bare words are sent as typed with gate ready');
+    else ok(sent.length === 0 && p.alerts.indexOf(PLAIN_MARKED) >= 0,
+            'I6 page, decision screen, ' + label + ': nothing sent, the page says why (' + show(p.alerts.slice(-1)[0] || '').slice(0, 80) + ')');
+  });
+  guard(function () {
+    const rt = fresh();
+    const p = pageOn(rt);
+    p.api.run('openAcceptSkill("Jamie Rivers","SK-2","Intubation")');
+    const ov = p.api.run('S.ctx.acceptOverride');
+    p.nodes.acceptWhy.value = why;
+    p.api.run('submitAcceptSkill()');
+    const sent = p.calls.filter(c => c.fn === 'acceptSkillV1');
+    if (control) ok(!ov && sent.length === 1 && sent[0].args[3] === why && sent[0].args[4].gate === 'ready', 'I6 page control, person screen: the bare words are sent as typed with gate ready');
+    else ok(!ov && sent.length === 0 && p.alerts.indexOf(PLAIN_MARKED) >= 0,
+            'I6 page, person screen (Accept on tracker), ' + label + ': nothing sent, the page says why (' + show(p.alerts.slice(-1)[0] || '').slice(0, 80) + ')');
   });
 });
 

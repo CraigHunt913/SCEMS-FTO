@@ -354,9 +354,15 @@ guard(function () {
   ok(r.ok && lastLog(rt).why === WHY, 'gate ready on a READY skill: recorded, the reason as typed');
 });
 guard(function () {
+  // Changed by I6 (verifier v4): this used to assert the marked reason was stored as typed, which made
+  // the sign-off log read like an override that never happened. A plain approval carrying the bracketed
+  // marker is now refused and nothing is written.
   const rt = fresh();
+  const before = snapshot(rt);
   const r = approve(rt, 'Intubation', MARK + ' ' + WHY, 'ready');
-  ok(r.ok && lastLog(rt).why === MARK + ' ' + WHY, 'gate ready on a READY skill with a bracketed marker typed: a plain approval, stored as typed');
+  ok(!r.ok && /is ready for validation, so this is not an override\. Remove \[THRESHOLD OVERRIDE\] from the reason/.test(r.error.message) &&
+     /Nothing was written\./.test(r.error.message) && snapshot(rt) === before,
+     'gate ready on a READY skill with a bracketed marker typed: refused as not an override (I6), nothing written');
 });
 guard(function () {
   const rt = fresh(['gate-override']);

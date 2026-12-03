@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 1d934ca9
+ * Build 757731b8
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -7932,6 +7932,12 @@ function signoffReasonProblemV1_(why, typeWhy) {
  * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
 var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+/* Verifier v4 I6: a plain approval (expect.gate 'ready', the gate open) whose
+ * reason carries the bracketed marker would be stored as typed and read on
+ * the log like an override that never happened. It is refused instead; the
+ * page says the same before it sends. Bare words stay ordinary text. */
+var PORTAL_PLAIN_MARKED_V1 = 'This skill is ready for validation, so this is not an override. Remove ' +
+  PORTAL_OVERRIDE_MARKER + ' from the reason and try again. Nothing was written.';
 
 /* Review F1 (explicit intent). The page says which kind of approval it is
  * sending, in expect.gate: 'ready' for a plain Approve / Accept, which it
@@ -8122,6 +8128,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
 
   var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && overrideMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6
 
   if (!ensureSignoffLogV1_()) {
     throw new Error('Could not open or create ' + PORTAL.TAB.SIGNOFF +
@@ -8254,6 +8261,7 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
 
   var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && overrideMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
@@ -16090,6 +16098,8 @@ var PORTAL_PAGE_HTML = [
   "  var why = (el('acceptWhy') && el('acceptWhy').value || '').trim();\n",
   "  if (!reasonOwnOk_(why)) { alert('Type why you are accepting this, in your own words.'); ",
   "return; }\n",
+  "  if (!c.acceptOverride && overrideMarkerSpans_(why).length) { alert(PLAIN_MARKED_); retur",
+  "n; }\n",
   "  if (c.acceptOverride) why = withOverride_(why);\n",
   "  var w = beginWrite_();\n",
   "  var b = el('acceptGo');\n",
@@ -16371,6 +16381,12 @@ var PORTAL_PAGE_HTML = [
   "   override: the typed reason is stamped [THRESHOLD OVERRIDE] in front, as the\n",
   "   tracker's own menu stamps it (approvalRationalePromptV20_2_). */\n",
   "var OVERRIDE_MARKER_ = '[THRESHOLD OVERRIDE]';\n",
+  "/* Verifier v4 I6, as the server words it (PORTAL_PLAIN_MARKED_V1): a plain\n",
+  "   approval of a READY skill whose reason carries the bracketed marker is not\n",
+  "   sent. Bare words stay ordinary text. */\n",
+  "var PLAIN_MARKED_ = 'This skill is ready for validation, so this is not an override. Remov",
+  "e ' +\n",
+  "  OVERRIDE_MARKER_ + ' from the reason and try again. Nothing was written.';\n",
   "function gateReady_(x){ return !!x && x.gateReady === true; }\n",
   "function gateWords_(v){\n",
   "  return String(v == null ? '' : v).replace(/[\\u200B-\\u200D\\u2060\\uFEFF\\u00C2\\u00AD]/g, ''",
@@ -16517,6 +16533,8 @@ var PORTAL_PAGE_HTML = [
   "  // Not READY FOR VALIDATION on the matrix: an override, stamped (rule G).\n",
   "  // Either way the server is told which (expect.gate, review F1).\n",
   "  var gate = gateReady_(S.ctx) ? 'ready' : 'override';\n",
+  "  if (gate === 'ready' && overrideMarkerSpans_(why).length) { alert(PLAIN_MARKED_); return",
+  "; }\n",
   "  if (gate === 'override') why = withOverride_(why);\n",
   "  var w = beginWrite_(); var b = el('ap'); b.disabled = true; b.textContent = 'Saving…';\n",
   "  if (el('ret')) el('ret').disabled = true;\n",
@@ -17474,7 +17492,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '1d934ca9';
+var PORTAL_BUILD = '757731b8';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

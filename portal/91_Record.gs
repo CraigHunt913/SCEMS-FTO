@@ -168,6 +168,12 @@ function signoffReasonProblemV1_(why, typeWhy) {
  * matched by the page (STALE_REFUSALS_ in Index.html), which reloads the desk. */
 var PORTAL_SIGNOFF_CHANGED_V1 = 'This request has changed since you opened it. Nothing was written.';
 var PORTAL_SIGNOFF_RELOAD_V1 = 'Reload the page and try again. Nothing was written.';
+/* Verifier v4 I6: a plain approval (expect.gate 'ready', the gate open) whose
+ * reason carries the bracketed marker would be stored as typed and read on
+ * the log like an override that never happened. It is refused instead; the
+ * page says the same before it sends. Bare words stay ordinary text. */
+var PORTAL_PLAIN_MARKED_V1 = 'This skill is ready for validation, so this is not an override. Remove ' +
+  PORTAL_OVERRIDE_MARKER + ' from the reason and try again. Nothing was written.';
 
 /* Review F1 (explicit intent). The page says which kind of approval it is
  * sending, in expect.gate: 'ready' for a plain Approve / Accept, which it
@@ -358,6 +364,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
 
   var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && overrideMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6
 
   if (!ensureSignoffLogV1_()) {
     throw new Error('Could not open or create ' + PORTAL.TAB.SIGNOFF +
@@ -490,6 +497,7 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason, expect)
 
   var gate = portalEvidenceGateV1_('Approve sign-off', trainee, skill, sid, why, intent);
   if (gate) throw new Error(gate);
+  if (intent === 'ready' && overrideMarkedV1_(why)) throw new Error(PORTAL_PLAIN_MARKED_V1);   // I6
 
   var ensured = ensureOpenQueueRowForSkillV1_(trainee, skill, sid, hit);
   // Rule V: the call names its request by trainee and skill, so the row found
