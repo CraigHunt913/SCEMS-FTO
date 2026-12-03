@@ -1691,9 +1691,12 @@ function explainFlagsV20_1() {
       lit++;
       var norm = normalizeNameV20_1_(name);
       L.push('■ ' + name + ' — ' + heads[c] + '   (matrix cell ' + String.fromCharCode(66 + c) + (5 + i) + ')');
-      var rec = master[norm];
+      // v20.8 round 8b (G5): a name that cleans to '' (only invisible characters) is no name. The FLAG
+      // is still listed; no tab 01, engine or 02 row is joined to it (it took every blank-TRAINEE 02 row).
+      if (!norm) L.push('   the TRAINEE cell holds no visible name, so no record is joined to this flag');
+      var rec = norm ? master[norm] : null;
       if (rec) L.push('   tab 01 says: phase [' + (rec.phase || '') + '], level [' + (rec.level || '') + '], FTO [' + (rec.fto || '') + ']');
-      var er = engRows[norm];
+      var er = norm ? engRows[norm] : null;
       if (er) {
         L.push('   engine row: evals ' + (er[6] || 0) + ' | days since last ' + (er[8] === '' ? '-' : er[8]) +
                ' | day in phase ' + (er[20] || 0) + ' | engine phase/status [' + String(er[4] || '') + '] [' + String(er[17] || '') + ']');
@@ -1701,7 +1704,8 @@ function explainFlagsV20_1() {
       if (ev.ok) {
         var mine = [];
         ev.rows.forEach(function (r2, k2) {
-          if (normalizeNameV20_1_(String(r2[2] || '')) !== norm) return;
+          var n2 = normalizeNameV20_1_(String(r2[2] || ''));
+          if (!n2 || n2 !== norm) return;             // G5: a 02 row whose name cleans to '' is skipped
           var bits = [];
           ev.headers.forEach(function (h, hi) {
             var hv = String(r2[hi] == null ? '' : r2[hi]).trim();

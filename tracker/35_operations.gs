@@ -77,6 +77,35 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 }
 
 
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  release WRITE GUARD in decisionAlerts_. When a 01 TRAINEE MASTER row with
+ *  the trainee's cleaned name holds a PROGRAM STATUS that is in doubt (an
+ *  invisible character inside a word that reads closed: 'Clo'+U+200B+'sed';
+ *  masterStatusWriteHoldV20_8_), the release is HELD: nothing is written to
+ *  01 TRAINEE MASTER or to the Decision Queue item, one RELEASE HELD row on
+ *  18 SYSTEM LOG gives the reason (naming the row), and the Division Chief of
+ *  Training, who keeps the queue, is told what to correct (that mail adds
+ *  sendMail_'s own audit row, MAIL ROUTED TO TEST INBOX or MAIL SENT, so a
+ *  held release writes two 18 SYSTEM LOG rows). Returns true when held. The
+ *  filing stays on 16 DECISIONS RAW; nothing re-checks it when the cell is
+ *  retyped, so a new filing is needed. Key computation is not touched. */
+function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
+  var hold = masterStatusWriteHoldV20_8_(trainee);
+  if (!hold) return false;
+  systemLog_('WARN', 'RELEASE HELD : PROGRAM STATUS IN DOUBT',
+    trainee + ' | ' + filedBy + ' (' + role + ') | ' + itemType + ' "' + decision + '" | ' + hold.reason +
+    ' | nothing was written to ' + TAB.MASTER + ' or ' + TAB.QUEUE);
+  sendMail_(CONFIG.TCO_EMAIL,
+    'ACTION REQUIRED : Release Held : ' + trainee,
+    'A decision that releases or advances ' + trainee + ' was filed by ' + filedBy + ' (' + role + '): ' +
+    itemType + ', "' + decision + '".\n\nIt was NOT applied: ' + hold.reason + '\n\n' +
+    'Nothing was written to ' + TAB.MASTER + ' or to the Decision Queue item, which stays open. ' +
+    'The filing is kept on 16 DECISIONS RAW.\n\n' +
+    'Nothing re-checks the release when the cell is corrected: after PROGRAM STATUS is retyped, ' +
+    'the Advancement review must be filed again.');
+  return true;
+}
+
 /* ---- ported from zz (effective winner) ---- */
 /** Override. Same behaviour as before for EMT and Advanced EMT. A Paramedic
  *  Phase-4 release requires both the Division Chief of Training and the
@@ -179,6 +208,9 @@ function decisionAlerts_(v) {
     }
 
     if (rk.complete) {
+      // Round 8b cleanup (T8c): the write guard, here at the write and not in
+      // the key computation above (rk is unchanged).
+      if (releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
         // the closing decision is a key's own decision, never a non-qualifying one
@@ -306,6 +338,10 @@ function decisionAlerts_(v) {
   }
 
   // ---------- everything else, unchanged behaviour ----------
+  // Round 8b cleanup (T8c): an Approved / Released Advancement review closed
+  // here is a one-key release (EMT, AEMT) or an advancement: the write guard.
+  if (key === 'Advancement' && releaseKeyDecisionV20_8_(itemType, decision) &&
+      releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
   var closed = false;
   if (qRow > 0) {
     var q2 = S.getSheetByName(TAB.QUEUE);
@@ -2235,17 +2271,22 @@ function dailyChecks(e) {
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
+  // v20.8 round 8b (G5): keyed by the cleaned name (normalizeNameV20_1_) on both
+  // sides, and a name that cleans to '' is no name. They were keyed by the raw
+  // cell, so a trailing no-break space split one person's rows.
   master.forEach(function (r) {
-    if (!r[0]) return;
-    if ((r[0] in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
-    ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6];
+    var mNorm = normalizeNameV20_1_(r[0]);
+    if (!mNorm) return;
+    if ((mNorm in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
+    ftoByTrainee[mNorm] = r[4]; phaseByTrainee[mNorm] = r[6];
   });
 
   var overdue = [];
   engineRows_().forEach(function (r) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
-      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' + (ftoByTrainee[r[0]] || 'unassigned') + ')');
+      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' +
+        (ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
@@ -2258,15 +2299,22 @@ function dailyChecks(e) {
   var last = ev.getLastRow();
   if (last >= 6) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
-    var byTrainee = {};
-    data.forEach(function (r) { if (r[2]) { (byTrainee[r[2]] = byTrainee[r[2]] || []).push(r); } });
+    // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
+    // '' are nobody's, so two nameless evaluations are never one trainee's pair.
+    var byTrainee = {}, shownAs = {};
+    data.forEach(function (r) {
+      var eNorm = normalizeNameV20_1_(r[2]);
+      if (!eNorm) return;
+      if (!(eNorm in shownAs)) shownAs[eNorm] = cleanNameV20_1_(r[2]);
+      (byTrainee[eNorm] = byTrainee[eNorm] || []).push(r);
+    });
     var flags = [];
     Object.keys(byTrainee).forEach(function (t) {
       var rows = byTrainee[t];
       if (rows.length < 2) return;
       var a = rows[rows.length - 2], b = rows[rows.length - 1];
       DOMAIN_NAMES.forEach(function (d, i) {
-        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(t + ' : ' + d + ' below standard on the last two evaluations');
+        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(shownAs[t] + ' : ' + d + ' below standard on the last two evaluations');
       });
     });
     if (flags.length) {
@@ -2345,7 +2393,7 @@ function dailyChecks(e) {
       var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
-      var phaseNow = phaseByTrainee[trainee];
+      var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map
       if (phaseNow && phaseThen && phaseNow === phaseThen) {
         stuck.push(trainee + ' : approved ' + Utilities.formatDate(ts, 'America/New_York', 'MM/dd') +
           ' : still shows ' + phaseNow + ' on 01 TRAINEE MASTER');

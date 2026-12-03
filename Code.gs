@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 3e9a7f69
+ * Build c891508e
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1197,6 +1197,8 @@ function skillReadinessNowV20_2_(trainee, skillId) {
   var cT = t.col['TRAINEE'], cS = t.col['SKILL ID'], cR = t.col['READINESS'];
   if (cT === undefined || cS === undefined || cR === undefined) return '';
   var tn = normalizeNameV20_1_(trainee);
+  // v20.8 round 8b (G5): a name that cleans to '' is no name; it matched a matrix row whose TRAINEE is blank.
+  if (!tn) return '';
   var sid = String(skillId || '').trim();
   for (var i = 0; i < t.rows.length; i++) {
     if (normalizeNameV20_1_(t.rows[i][cT]) !== tn) continue;
@@ -1335,6 +1337,8 @@ function flagHasOwnershipV20_2_(sh, trainee, flagType) {
   if (!log) return false;
   var rows = sh.getRange(log.firstEntry, 1, log.lastEntry - log.firstEntry + 1, 6).getDisplayValues();
   var tn = normalizeNameV20_1_(trainee);
+  // v20.8 round 8b (G5): a name that cleans to '' owns nothing; it matched a log row whose TRAINEE is blank.
+  if (!tn) return false;
   var ft = String(flagType || '').trim().toUpperCase();
   for (var i = 0; i < rows.length; i++) {
     if (normalizeNameV20_1_(rows[i][1]) !== tn) continue;
@@ -1898,8 +1902,10 @@ function loadRegistryV20_1_() {
       role: String(r[t.col['ROLE']] || '').trim(),
       // v20.8 (review8 F3): 'N' or 'No', any case, trimmed, is inactive. It
       // used to be 'N' only, so a row marked 'No' still granted its roles.
-      // A blank cell still reads as active, as before.
-      active: !/^(n|no)$/i.test(String(r[t.col['ACTIVE']] || 'Y').trim())
+      // A blank cell still reads as active, as before. Round 8b cleanup (T9):
+      // read after the invisible characters are removed (activeCellIsNoV20_8_),
+      // so 'N' + U+200B is 'N' and grants no role.
+      active: !activeCellIsNoV20_8_(r[t.col['ACTIVE']])
     };
     out.rows.push(rec);
     out.byId[id] = rec;
@@ -1914,6 +1920,19 @@ function loadRegistryV20_1_() {
     if (rec.email) out.byEmail[rec.email] = rec;
   });
   return out;
+}
+
+/** Round 8b cleanup (T9; CONTRACT "Registry ACTIVE for roles"). True when an
+ *  ACTIVE cell reads N or No, in any case, once the invisible characters
+ *  U+200B-U+200D, U+2060, U+FEFF, U+00C2 and U+00AD are removed, U+00A0 is
+ *  read as a space and the text is trimmed. Everything else, a blank cell
+ *  included, is active. The one reading for every ACTIVE cell that grants a
+ *  role or names a person: loadRegistryV20_1_, the 22 FTO ROSTER reader
+ *  (rosterFtoRecordsV20_1_) and registryPersonIdForEmailV20_8_. Not the K2
+ *  Medical Director reading (blank / y / yes), which is stricter on purpose. */
+function activeCellIsNoV20_8_(v) {
+  return /^(n|no)$/i.test(String(v == null ? '' : v)
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '').replace(/\u00A0/g, ' ').trim());
 }
 
 /* ---------------------------------------------------------------- *
@@ -2044,7 +2063,9 @@ function rosterFtoRecordsV20_1_() {
       trainsEmt: String(r[t.col['TRAINS EMT']] || '').trim().toUpperCase() === 'Y',
       trainsAemt: String(r[t.col['TRAINS AEMT']] || '').trim().toUpperCase() === 'Y',
       trainsPmd: String(r[t.col['TRAINS PARAMEDIC']] || '').trim().toUpperCase() === 'Y',
-      active: String(r[t.col['ACTIVE']] || 'Y').trim().toUpperCase() !== 'N',
+      // Round 8b cleanup (T9): the registry's reading (activeCellIsNoV20_8_).
+      // It was 'N' only, as written: 'No' or 'N' + U+200B kept the FTO role.
+      active: !activeCellIsNoV20_8_(r[t.col['ACTIVE']]),
       email: t.col['EMAIL'] !== undefined ? String(r[t.col['EMAIL']] || '').trim().toLowerCase() : '',
       employeeId: t.col['EMPLOYEE ID'] !== undefined ? String(r[t.col['EMPLOYEE ID']] || '').trim() : ''
     });
@@ -2093,6 +2114,21 @@ function resolveTraineeV20_1_(name) {
         return { ok: false, record: null, personId: hits[0].personId, ambiguous: [],
                  reason: 'not on 01 TRAINEE MASTER (closed or archived?)' };
       }
+      // v20.8 round 8b (rule K1): with more than one master row of the name, the
+      // single active row (it took the first row, which could be the cleared one).
+      // Two or more active rows: ambiguous (fail closed). No active row: the first
+      // row, as before; it is closed, and every caller refuses a closed trainee.
+      if (masterHit.length > 1) {
+        var regPick = singleActiveMasterRowV20_8_(masterHit);
+        if (regPick.record) return { ok: true, record: regPick.record, personId: hits[0].personId, ambiguous: [], reason: '' };
+        if (regPick.active > 1 || regPick.inDoubt.length) {
+          return { ok: false, record: null, personId: hits[0].personId,
+                   ambiguous: masterHit.map(function (x) { return 'master row ' + x.row; }),
+                   reason: regPick.inDoubt.length ? hiddenStatusReasonV20_8_(regPick.inDoubt)
+                     : 'ambiguous: ' + regPick.active + ' active master rows share this name (' +
+                       DUPLICATE_TRAINEE_PHRASE_V20_8 + ')' };
+        }
+      }
       return { ok: true, record: masterHit[0], personId: hits[0].personId, ambiguous: [], reason: '' };
     }
     if (hits.length > 1) {
@@ -2103,10 +2139,90 @@ function resolveTraineeV20_1_(name) {
   var m = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
   if (m.length === 1) return { ok: true, record: m[0], personId: '', ambiguous: [], reason: '' };
   if (m.length > 1) {
+    // v20.8 round 8b (rule K1): a cleared row beside one active row is that
+    // trainee (re-enrolment), not 'ambiguous'. Not exactly one active: ambiguous.
+    var pick = singleActiveMasterRowV20_8_(m);
+    if (pick.record) return { ok: true, record: pick.record, personId: '', ambiguous: [], reason: '' };
     return { ok: false, record: null, personId: '', ambiguous: m.map(function (x) { return 'master row ' + x.row; }),
-             reason: 'ambiguous: ' + m.length + ' master rows share this name' };
+             reason: pick.inDoubt.length ? hiddenStatusReasonV20_8_(pick.inDoubt)
+               : 'ambiguous: ' + m.length + ' master rows share this name' };
   }
   return { ok: false, record: null, personId: '', ambiguous: [], reason: 'not found' };
+}
+
+/** v20.8 round 8b (rule K1). Which of one name's 01 TRAINEE MASTER rows (as
+ *  masterTraineeRowsV20_1_ reads them) is the trainee: one row is; of more
+ *  than one, the single row that is active by the one active-trainee
+ *  definition (`closed` false, as closedTraineeNormsV20_8_ and
+ *  traineeRecordV19_ read it). { record: that row, or null when not exactly
+ *  one is active; active: how many rows are active; inDoubt: the rows whose
+ *  status hides an inactive word (statusHidesInactiveV20_8_) }.
+ *  Round 8b cleanup (T8b): with more than one row, a row in doubt is never
+ *  picked: the name is unresolved (fail closed), as it was before K1 came to
+ *  this function. A 'Clo'+U+200B+'sed' row beside an old 'Closed / Released'
+ *  row would otherwise be the one active row, and could be advanced, given
+ *  evidence or archived. One row on its own is unchanged. */
+function singleActiveMasterRowV20_8_(rows) {
+  if (rows.length === 1) return { record: rows[0], active: rows[0].closed ? 0 : 1, inDoubt: [] };
+  var act = rows.filter(function (r) { return !r.closed; });
+  var doubt = rows.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
+  return { record: act.length === 1 && !doubt.length ? act[0] : null, active: act.length, inDoubt: doubt };
+}
+
+/** Round 8b cleanup (T8b). True when a PROGRAM STATUS reads active as the
+ *  cell reads (INACTIVE_STATUS_RE_V20_8 on the raw text, the one definition)
+ *  but inactive once the invisible characters U+200B-U+200D, U+2060, U+FEFF,
+ *  U+00C2 and U+00AD are removed and U+00A0 is read as a space: 'Clo' +
+ *  U+200B + 'sed'. It does not change the definition; resolveTraineeV20_1_
+ *  uses it only to refuse to choose. */
+function statusHidesInactiveV20_8_(status) {
+  var raw = String(status == null ? '' : status);
+  if (INACTIVE_STATUS_RE_V20_8.test(raw)) return false;
+  return INACTIVE_STATUS_RE_V20_8.test(raw.replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' '));
+}
+
+/** The refusal reason for rows whose status hides an inactive word. `single`:
+ *  the name is on one master row only, so it is not called ambiguous. */
+function hiddenStatusReasonV20_8_(rows, single) {
+  return (single ? '' : 'ambiguous: ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ', and ') +
+    'PROGRAM STATUS on ' + TAB.MASTER + ' row ' +
+    rows.map(function (x) { return x.row; }).join(', ') + ' holds an invisible character inside a word that ' +
+    'reads closed or cleared, so it cannot be told whether that row is active. Retype that cell, then try again.';
+}
+
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  WRITE GUARD for release, close and advance (and, since F1, every writer
+ *  that acts for a trainee: a skill sign-off, skill evidence, the stranded
+ *  migration, the guided queue, the backfill cleanup, a handover card): null
+ *  when they may write, or
+ *  { rows, reason } when a 01 TRAINEE MASTER row with this cleaned name (the
+ *  row they would write, or another row of the name) is in doubt
+ *  (statusHidesInactiveV20_8_). Only the writers call it: key computation
+ *  (releaseKeysV20_8_, traineeRecordV19_, rule K1) never does, and still reads
+ *  PROGRAM STATUS as the cell reads. READ-ONLY. */
+function masterStatusWriteHoldV20_8_(name) {
+  var norm = normalizeNameV20_1_(name);
+  if (!norm) return null;
+  var mine = masterTraineeRowsV20_1_().filter(function (r) { return r.norm === norm; });
+  var doubt = mine.filter(function (r) { return statusHidesInactiveV20_8_(r.setStatus); });
+  return doubt.length ? { rows: doubt, reason: hiddenStatusReasonV20_8_(doubt, mine.length === 1) } : null;
+}
+
+/** Round 8b cleanup (F1). masterStatusWriteHoldV20_8_ remembered per cleaned
+ *  name, for a writer that walks many queue rows. A writer that reads
+ *  closedTraineeNormsV20_8_ to decide it may act asks this as well: a name
+ *  whose rows are [an old 'Closed / Released', a current 'Clo'+U+200B+'sed']
+ *  is not closed by that rule (the second row reads active as written), so
+ *  without the hold it was treated as re-enrolled and written for. READ-ONLY. */
+function writeHoldLookupV20_8_() {
+  var seen = {};
+  return function (name) {
+    var norm = normalizeNameV20_1_(name);
+    if (!norm) return null;
+    if (!seen.hasOwnProperty(norm)) seen[norm] = masterStatusWriteHoldV20_8_(name);
+    return seen[norm];
+  };
 }
 
 /** Resolves an FTO by display name against the roster. */
@@ -2318,8 +2434,10 @@ function identityIssuesV20_1_() {
 
   var q = readTableV20_1_(TAB.SKILL_VALIDATION, 4);
   if (q.ok) {
-    var closedNorms = {};
-    trainees.forEach(function (t) { if (t.closed) closedNorms[t.norm] = t.name; });
+    // v20.8 round 8b (G2): a name is closed only when EVERY master row with it is
+    // inactive (closedTraineeNormsV20_8_); a re-enrolled trainee is not.
+    var allClosed = closedTraineeNormsV20_8_(), closedNorms = {};
+    trainees.forEach(function (t) { if (allClosed[t.norm]) closedNorms[t.norm] = t.name; });
     q.rows.forEach(function (r, k) {
       var tn = normalizeNameV20_1_(r[q.col['TRAINEE']]);
       var st = String(r[q.col['RECORD STATUS']] || '').trim();
@@ -2845,7 +2963,11 @@ function onHandoverSubmitV19(e) {
     }
 
     var resolved = resolveTraineeV20_1_(traineeName);
-    var mayView = resolved.ok && actorMayViewTraineeV20_1_(actor, resolved.record);
+    // Round 8b cleanup (F1): a PROGRAM STATUS in doubt cannot say whether the
+    // trainee is closed (a closed trainee's card is refused to an FTO), so the
+    // request goes to the Training Division with the reason, like a refusal.
+    var hold8 = resolved.ok && resolved.record ? masterStatusWriteHoldV20_8_(resolved.record.name) : null;
+    var mayView = resolved.ok && !hold8 && actorMayViewTraineeV20_1_(actor, resolved.record);
     if (!resolved.ok || !mayView) {
       // Uniform response: requester learns nothing about who exists.
       var rosterEmail = (actor.person && actor.person.email) || verifiedEmail;
@@ -2854,7 +2976,8 @@ function onHandoverSubmitV19(e) {
         'Your handover card request (' + accessId + ') could not be completed\n' +
         'automatically and has been routed to the Training Division for review.\n\n' +
         'If this is urgent, contact the Division Chief of Training directly.');
-      denyToDivision(resolved.ok ? 'requester not authorized for this trainee'
+      denyToDivision(hold8 ? 'held : PROGRAM STATUS IN DOUBT — ' + hold8.reason
+                   : resolved.ok ? 'requester not authorized for this trainee'
                                  : 'trainee selection did not resolve (' + resolved.reason + ')');
       return;
     }
@@ -4073,6 +4196,35 @@ function stampDecisionPhaseV20_6_(trainee, phaseNow) {
 }
 
 
+/** Round 8b cleanup (T8c; CONTRACT "Master STATUS (lead, REVISED)"). The
+ *  release WRITE GUARD in decisionAlerts_. When a 01 TRAINEE MASTER row with
+ *  the trainee's cleaned name holds a PROGRAM STATUS that is in doubt (an
+ *  invisible character inside a word that reads closed: 'Clo'+U+200B+'sed';
+ *  masterStatusWriteHoldV20_8_), the release is HELD: nothing is written to
+ *  01 TRAINEE MASTER or to the Decision Queue item, one RELEASE HELD row on
+ *  18 SYSTEM LOG gives the reason (naming the row), and the Division Chief of
+ *  Training, who keeps the queue, is told what to correct (that mail adds
+ *  sendMail_'s own audit row, MAIL ROUTED TO TEST INBOX or MAIL SENT, so a
+ *  held release writes two 18 SYSTEM LOG rows). Returns true when held. The
+ *  filing stays on 16 DECISIONS RAW; nothing re-checks it when the cell is
+ *  retyped, so a new filing is needed. Key computation is not touched. */
+function releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision) {
+  var hold = masterStatusWriteHoldV20_8_(trainee);
+  if (!hold) return false;
+  systemLog_('WARN', 'RELEASE HELD : PROGRAM STATUS IN DOUBT',
+    trainee + ' | ' + filedBy + ' (' + role + ') | ' + itemType + ' "' + decision + '" | ' + hold.reason +
+    ' | nothing was written to ' + TAB.MASTER + ' or ' + TAB.QUEUE);
+  sendMail_(CONFIG.TCO_EMAIL,
+    'ACTION REQUIRED : Release Held : ' + trainee,
+    'A decision that releases or advances ' + trainee + ' was filed by ' + filedBy + ' (' + role + '): ' +
+    itemType + ', "' + decision + '".\n\nIt was NOT applied: ' + hold.reason + '\n\n' +
+    'Nothing was written to ' + TAB.MASTER + ' or to the Decision Queue item, which stays open. ' +
+    'The filing is kept on 16 DECISIONS RAW.\n\n' +
+    'Nothing re-checks the release when the cell is corrected: after PROGRAM STATUS is retyped, ' +
+    'the Advancement review must be filed again.');
+  return true;
+}
+
 /* ---- ported from zz (effective winner) ---- */
 /** Override. Same behaviour as before for EMT and Advanced EMT. A Paramedic
  *  Phase-4 release requires both the Division Chief of Training and the
@@ -4175,6 +4327,9 @@ function decisionAlerts_(v) {
     }
 
     if (rk.complete) {
+      // Round 8b cleanup (T8c): the write guard, here at the write and not in
+      // the key computation above (rk is unchanged).
+      if (releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
       if (qRow > 0) {
         var q = S.getSheetByName(TAB.QUEUE);
         // the closing decision is a key's own decision, never a non-qualifying one
@@ -4302,6 +4457,10 @@ function decisionAlerts_(v) {
   }
 
   // ---------- everything else, unchanged behaviour ----------
+  // Round 8b cleanup (T8c): an Approved / Released Advancement review closed
+  // here is a one-key release (EMT, AEMT) or an advancement: the write guard.
+  if (key === 'Advancement' && releaseKeyDecisionV20_8_(itemType, decision) &&
+      releaseWriteHeldV20_8_(trainee, filedBy, role, itemType, decision)) return;
   var closed = false;
   if (qRow > 0) {
     var q2 = S.getSheetByName(TAB.QUEUE);
@@ -6231,17 +6390,22 @@ function dailyChecks(e) {
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
   // replaces a row already read.
+  // v20.8 round 8b (G5): keyed by the cleaned name (normalizeNameV20_1_) on both
+  // sides, and a name that cleans to '' is no name. They were keyed by the raw
+  // cell, so a trailing no-break space split one person's rows.
   master.forEach(function (r) {
-    if (!r[0]) return;
-    if ((r[0] in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
-    ftoByTrainee[r[0]] = r[4]; phaseByTrainee[r[0]] = r[6];
+    var mNorm = normalizeNameV20_1_(r[0]);
+    if (!mNorm) return;
+    if ((mNorm in ftoByTrainee) && INACTIVE_STATUS_RE_V20_8.test(String(r[7] || ''))) return;
+    ftoByTrainee[mNorm] = r[4]; phaseByTrainee[mNorm] = r[6];
   });
 
   var overdue = [];
   engineRows_().forEach(function (r) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
-      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' + (ftoByTrainee[r[0]] || 'unassigned') + ')');
+      overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' +
+        (ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
@@ -6254,15 +6418,22 @@ function dailyChecks(e) {
   var last = ev.getLastRow();
   if (last >= 6) {
     var data = ev.getRange(5, 1, last - 4, 18).getValues();
-    var byTrainee = {};
-    data.forEach(function (r) { if (r[2]) { (byTrainee[r[2]] = byTrainee[r[2]] || []).push(r); } });
+    // v20.8 round 8b (G5): grouped by the cleaned name; rows whose name cleans to
+    // '' are nobody's, so two nameless evaluations are never one trainee's pair.
+    var byTrainee = {}, shownAs = {};
+    data.forEach(function (r) {
+      var eNorm = normalizeNameV20_1_(r[2]);
+      if (!eNorm) return;
+      if (!(eNorm in shownAs)) shownAs[eNorm] = cleanNameV20_1_(r[2]);
+      (byTrainee[eNorm] = byTrainee[eNorm] || []).push(r);
+    });
     var flags = [];
     Object.keys(byTrainee).forEach(function (t) {
       var rows = byTrainee[t];
       if (rows.length < 2) return;
       var a = rows[rows.length - 2], b = rows[rows.length - 1];
       DOMAIN_NAMES.forEach(function (d, i) {
-        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(t + ' : ' + d + ' below standard on the last two evaluations');
+        if (a[12 + i] < 3 && b[12 + i] < 3) flags.push(shownAs[t] + ' : ' + d + ' below standard on the last two evaluations');
       });
     });
     if (flags.length) {
@@ -6341,7 +6512,7 @@ function dailyChecks(e) {
       var ts = r[0], trainee = r[3], item = r[4], decision = r[5], phaseThen = r[8];
       if (item !== 'Advancement review' || decision !== 'Approved') return;
       if (!(ts instanceof Date) || (today - ts) / 3600000 / 24 < 2) return;
-      var phaseNow = phaseByTrainee[trainee];
+      var phaseNow = phaseByTrainee[normalizeNameV20_1_(trainee)];   // G5: '' is in no map
       if (phaseNow && phaseThen && phaseNow === phaseThen) {
         stuck.push(trainee + ' : approved ' + Utilities.formatDate(ts, 'America/New_York', 'MM/dd') +
           ' : still shows ' + phaseNow + ' on 01 TRAINEE MASTER');
@@ -7131,14 +7302,24 @@ function catalogContextsV19_(value) {
  * ---------------------------------------------------------------- */
 
 /** Validates one prospective skill event against roster, catalog, scope,
- *  and evidence rules. Returns an array of problems (empty = valid). */
-function validateSkillEventV20_1_(ev, catalogEntry, traineeResolved, ftoResolved) {
+ *  and evidence rules. Returns an array of problems (empty = valid).
+ *  holdOf (optional, round 8b R1): a writeHoldLookupV20_8_() shared by every
+ *  event of one submission, so the PROGRAM STATUS hold reads 01 TRAINEE
+ *  MASTER once per trainee, not once per event; without it the hold is read
+ *  directly. The problems are the same either way. */
+function validateSkillEventV20_1_(ev, catalogEntry, traineeResolved, ftoResolved, holdOf) {
   var problems = [];
 
   if (!traineeResolved.ok) {
     problems.push('trainee did not resolve: ' + traineeResolved.reason);
   } else if (traineeResolved.record && traineeResolved.record.closed) {
     problems.push('trainee is closed/released; no new evidence may accrue');
+  } else if (traineeResolved.record) {
+    // Round 8b cleanup (F1): the write guard. A PROGRAM STATUS in doubt on a
+    // 01 TRAINEE MASTER row of this name accrues no evidence (the event is
+    // kept, REJECTED, with this reason, like a closed trainee's).
+    var hold8 = (holdOf || masterStatusWriteHoldV20_8_)(traineeResolved.record.name);
+    if (hold8) problems.push(hold8.reason);
   }
 
   if (!ftoResolved.ok) {
@@ -7465,8 +7646,11 @@ function onSkillsGridSubmitV20(e) {
       }
 
       var accepted = 0, rejected = 0, reasonsSeen = {};
+      // Round 8b cleanup (R1): one hold lookup for the whole submission (every
+      // event has the same trainee), so 01 TRAINEE MASTER is read for it once.
+      var holdOf8 = writeHoldLookupV20_8_();
       prospective.forEach(function (ev) {
-        var problems = validateSkillEventV20_1_(ev, ev.catalogEntry, traineeResolved, ftoResolved);
+        var problems = validateSkillEventV20_1_(ev, ev.catalogEntry, traineeResolved, ftoResolved, holdOf8);
         if (identityProblem) problems.push(identityProblem);
         if (problems.length) {
           ev.validation = 'REJECTED : ' + problems.join('; ');
@@ -7650,6 +7834,9 @@ function recordSkillDirectV20_1() {
   }
   var rec = resolved.record;
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. Nothing recorded.'); return; }
+  // Round 8b cleanup (F1): the write guard, before anything is asked or written.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : nothing recorded. ' + hold8.reason); return; }
 
   var all = catalogObjectsV19_(false);
   var pool = all.filter(function (c) { return skillApplicableV19_(c, rec.level); });
@@ -8291,11 +8478,20 @@ function onSheetEdit(e) {
 
 /** v20.8 (round 8b, acceptance check 9). The 90 PERSON REGISTRY PERSON ID of
  *  the acting account, or '' when it cannot be named without guessing:
- *  exactly one ACTIVE registry row (a blank ACTIVE cell is Y; only N is
- *  inactive, as loadRegistryV20_1_ reads it) has this EMAIL (trimmed, any
- *  case), and that row has a PERSON ID. No registry, no such row, more than
- *  one (one address on a LEADER row and an FTO row), or a blank PERSON ID:
- *  ''. READ-ONLY. */
+ *  exactly one ACTIVE registry row has this EMAIL (trimmed, any case), and
+ *  that row has a PERSON ID. ACTIVE is the identity rule loadRegistryV20_1_
+ *  applies (the registry's active test, which grants roles): a row is
+ *  inactive when its ACTIVE cell is N or No in any case, read after the
+ *  invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
+ *  removed, U+00A0 is read as a space and the text is trimmed
+ *  (activeCellIsNoV20_8_, which loadRegistryV20_1_ uses too); a blank cell,
+ *  or no ACTIVE column, is Y. (Round 8b cleanup T8a: it read only 'N' as
+ *  inactive, so a row marked 'No' still counted here.) The K2 Medical
+ *  Director reading (blank / y / yes) is a different, stricter rule and is
+ *  not this one. No registry, no such row, more than one (one address on a
+ *  LEADER row and an FTO row, even with the same PERSON ID), or a blank
+ *  PERSON ID: ''. The shared table of cases is PERSONID_TABLE in
+ *  test/tracker-cleanup-round8b.test.js. READ-ONLY. */
 function registryPersonIdForEmailV20_8_(email) {
   var e = String(email || '').trim().toLowerCase();
   if (!e) return '';
@@ -8303,8 +8499,7 @@ function registryPersonIdForEmailV20_8_(email) {
   if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
   var hits = t.rows.filter(function (r) {
     if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
-    return t.col['ACTIVE'] === undefined ||
-      String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']]).trim().toUpperCase() !== 'N';
+    return t.col['ACTIVE'] === undefined || !activeCellIsNoV20_8_(r[t.col['ACTIVE']]);
   });
   return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
 }
@@ -8352,6 +8547,12 @@ function recordDecisionForRowV20_1_(row) {
     }
     var authority = deciderAuthorityV20_1_(decidedBy);
     if (!authority.allowed) problems.push('authority check failed: ' + authority.note);
+    // Round 8b cleanup (F1): the write guard, here at the single writer to the
+    // permanent sign-off log, so every path that records (the RECORD checkbox,
+    // recordPending, the stranded migration, the guided queue, tab 23, a
+    // witnessed skill) is held while a PROGRAM STATUS of this name is in doubt.
+    var hold8 = masterStatusWriteHoldV20_8_(trainee);
+    if (hold8) problems.push(hold8.reason.replace(/\.$/, ''));
     // v20.2 SPEC-v20.2.md #2: this is the single writer to the permanent
     // sign-off log, and until now it never once consulted the evidence it was
     // certifying. An approval on a skill the matrix does not call READY FOR
@@ -8561,11 +8762,11 @@ function previewStrandedDecisionsV20_1() {
   var deny8 = editorOnlyV20_8_('previewStrandedDecisionsV20_1'); if (deny8) return deny8;
   var t = queueTableV20_1_();
   if (!t.ok) return 'Queue not found.';
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
+  // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is flagged and held.
+  var holdOf = writeHoldLookupV20_8_();
   var idx = signoffIndexV20_1_();
   var L = ['STRANDED DECISION MIGRATION PREVIEW — READ ONLY. Nothing was written.', ''];
   var n = 0;
@@ -8583,7 +8784,10 @@ function previewStrandedDecisionsV20_1() {
     var requestId = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '(assigned on apply)';
     var flags = [];
     var tn = normalizeNameV20_1_(trainee);
-    if (closed[tn]) flags.push('TRAINEE IS CLOSED/RELEASED — confirm with the Division Chief before recording');
+    var hold8 = holdOf(trainee);
+    if (hold8) flags.push('HELD : PROGRAM STATUS IN DOUBT — ' + hold8.reason +
+      ' Apply skips this row, with or without "INCLUDE CLOSED".');
+    else if (closed[tn]) flags.push('TRAINEE IS CLOSED/RELEASED — confirm with the Division Chief before recording');
     else if (!onMaster[tn]) flags.push('TRAINEE NOT ON THE ACTIVE MASTER — treated as closed; Division Chief confirmation required');
     var prior = requestId && idx.byRequestId[requestId] ? idx.byRequestId[requestId] : [];
     if (prior.length) flags.push('log already holds ' + prior.map(function (p) { return p.decision; }).join('+') + ' for this request');
@@ -8614,11 +8818,13 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
   var includeClosed = includeClosedToken === 'INCLUDE CLOSED';
   ensureQueueRequestIdsV20_1_();
   var t = queueTableV20_1_();
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
+  // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is skipped
+  // before anything is written (the rationale note included), even when
+  // "INCLUDE CLOSED" is given; recordDecisionForRowV20_1_ holds it as well.
+  var holdOf = writeHoldLookupV20_8_();
   var done = [], skipped = [];
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
@@ -8628,6 +8834,11 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     if (!decision || !String(r[t.col['DECIDED BY']] || '').trim() ||
         !r[t.col['DECISION DATE']] || !String(r[t.col['RATIONALE']] || '').trim()) return;
     var row = t.firstDataRow + i;
+    var hold8 = holdOf(trainee);
+    if (hold8) {
+      skipped.push('row ' + row + ' ' + trainee + ' (held : PROGRAM STATUS IN DOUBT — ' + hold8.reason + ')');
+      return;
+    }
     var tn2 = normalizeNameV20_1_(trainee);
     if ((closed[tn2] || !onMaster[tn2]) && !includeClosed) {
       skipped.push('row ' + row + ' ' + trainee + ' (' +
@@ -8670,6 +8881,13 @@ function applyAdvancementV20_1(traineeName, decidedBy, effectiveDate, rationale)
       throw new Error('Advancement not applied: trainee did not resolve (' + resolved.reason + ').');
     }
     var rec = resolved.record;
+    // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
+    // row or another row of the name (a single row included) writes nothing.
+    var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+    if (hold8) {
+      systemLog_('WARN', 'ADVANCEMENT HELD : PROGRAM STATUS IN DOUBT', rec.name + ' | ' + hold8.reason);
+      throw new Error('Advancement not applied: ' + hold8.reason);
+    }
     if (rec.closed) throw new Error('Advancement not applied: trainee is closed/released.');
     var i = PHASES_V20_1.indexOf(rec.phase);
     if (i < 0) throw new Error('Advancement not applied: current phase "' + rec.phase + '" is not a known phase.');
@@ -8725,6 +8943,14 @@ function closeTraineeV20_1() {
   if (!resolved.ok || !resolved.record) {
     ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
       (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
+    return;
+  }
+  // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
+  // row or another row of the name (a single row included) writes nothing.
+  var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
+  if (hold8) {
+    systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
+    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
     return;
   }
   var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
@@ -8929,6 +9155,9 @@ function advanceTraineeNow() {
   var rec = resolved.record;
   var i = PHASES_V20_1.indexOf(rec.phase);
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. No advancement.'); return; }
+  // Round 8b cleanup (F1): applyAdvancementV20_1 holds it (T8c); say so before asking anything more.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : no advancement. ' + hold8.reason); return; }
   if (i < 0) { ui.alert('Current phase "' + rec.phase + '" is not a known phase. Fix the master row first.'); return; }
   if (i === PHASES_V20_1.length - 1) {
     ui.alert(rec.name + ' is already in ' + rec.phase + '.\n\nClearance beyond Phase 4 is a ' +
@@ -8977,12 +9206,13 @@ function workMyQueueV20_1() {
   var t = queueTableV20_1_();
   if (!t.ok) { ui.alert('Queue tab not found.'); return; }
 
-  var closed = {}, onMaster = {};
-  masterTraineeRowsV20_1_().forEach(function (m) {
-    onMaster[m.norm] = true;
-    if (m.closed) closed[m.norm] = true;
-  });
+  // v20.8 round 8b (G2): closed = every master row of the name inactive; a re-enrolled trainee is not closed.
+  var closed = closedTraineeNormsV20_8_(), onMaster = {};
+  masterTraineeRowsV20_1_().forEach(function (m) { onMaster[m.norm] = true; });
 
+  // Round 8b cleanup (F1): a name with a PROGRAM STATUS in doubt is not
+  // offered; it is listed with the reason (recordDecisionForRowV20_1_ holds it too).
+  var holdOf = writeHoldLookupV20_8_(), held = [];
   var items = [], drafts = [];
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
@@ -8992,6 +9222,11 @@ function workMyQueueV20_1() {
     if (closed[tn] || !onMaster[tn]) return; // stranded workflow owns these
     var row = t.firstDataRow + i;
     var skill = String(r[t.col['SKILL']] || '').slice(0, 40);
+    var hold8 = holdOf(trainee);
+    if (hold8) {
+      held.push(trainee + ' — ' + skill + ' (row ' + row + '): ' + hold8.reason);
+      return;
+    }
     if (String(r[t.col['DECISION']] || '').trim()) {
       drafts.push(trainee + ' — ' + skill + ' (row ' + row + ' already has a draft decision; ' +
         'finish it on the tab with the RECORD checkbox, or clear it)');
@@ -9003,9 +9238,11 @@ function workMyQueueV20_1() {
                    ? String(r[t.col['REQUEST ID']] || '').trim() : '' });
   });
 
+  var heldNote = held.length
+    ? '\n\nHeld, not offered (PROGRAM STATUS IN DOUBT):\n' + held.join('\n') : '';
   if (!items.length) {
-    ui.alert('Queue is clear. Nothing needs you.' +
-      (drafts.length ? '\n\nDraft(s) in progress:\n' + drafts.join('\n') : ''));
+    ui.alert((held.length ? 'Nothing can be offered now.' : 'Queue is clear. Nothing needs you.') +
+      (drafts.length ? '\n\nDraft(s) in progress:\n' + drafts.join('\n') : '') + heldNote);
     return;
   }
 
@@ -9075,7 +9312,7 @@ function workMyQueueV20_1() {
 
   var summary = 'DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
     '\nSkipped : ' + skippedN + homeNote +
-    (drafts.length ? '\n\nDraft(s) left for the tab:\n' + drafts.join('\n') : '') +
+    (drafts.length ? '\n\nDraft(s) left for the tab:\n' + drafts.join('\n') : '') + heldNote +
     (results.length ? '\n\n' + results.join('\n').slice(0, 900) : '');
   systemLog_('INFO', 'GUIDED QUEUE SESSION',
     approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped via workMyQueueV20_1');
@@ -9128,6 +9365,9 @@ function approveTraineeOnViewV20_1() {
   }
   var rec = resolved.record;
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. Nothing to decide.'); return; }
+  // Round 8b cleanup (F1): the write guard, before anything is offered.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : nothing offered. ' + hold8.reason); return; }
 
   ensureQueueRequestIdsV20_1_(); // every item needs a stable ID to re-find its row
   var t = queueTableV20_1_();
@@ -9376,18 +9616,43 @@ function traineeStatusCards(e) {
   var skipped = [];
   // v20.8 (review6 finding 1): keyed by normalizeNameV20_1_. r.name is the
   // cleaned master name; the view row holds the raw text.
+  // v20.8 round 8b (rule K1): a card goes to the one active master row of its
+  // name. Two or more ACTIVE rows with one name are two people (or a mistake):
+  // no card for that name - a card must never carry another person's record -
+  // and the Training Division is told why. activeRowByNorm is the sheet row of
+  // the active row, so a re-enrolled trainee's card is built from the 09
+  // TRAINEE VIEW row on that row (the view mirrors 06, which mirrors 01, row
+  // for row), not from the old enrolment's row.
+  var activeRowsByNorm = {}, activeRowByNorm = {}, dupNorms = {}, dupNotes = [];
   activeTraineesV20_1_().forEach(function (r) {
     if (String(r.name).indexOf('EXAMPLE') === 0) return;
-    if (r.email) emailByTrainee[r.norm] = r.email;
-    else skipped.push(r.name);
+    (activeRowsByNorm[r.norm] = activeRowsByNorm[r.norm] || []).push(r);
+  });
+  Object.keys(activeRowsByNorm).forEach(function (norm) {
+    var rs = activeRowsByNorm[norm];
+    if (rs.length > 1) {
+      dupNorms[norm] = true;
+      dupNotes.push(rs[0].name + ' : ' + DUPLICATE_TRAINEE_PHRASE_V20_8 + ' (' + rs.length + ' active rows on ' +
+        TAB.MASTER + ': ' + rs.map(function (x) { return x.row; }).join(', ') + ')');
+      return;
+    }
+    activeRowByNorm[norm] = rs[0].row;
+    if (rs[0].email) emailByTrainee[norm] = rs[0].email;
+    else skipped.push(rs[0].name);
   });
   var view = viewRowsV20_8_(S.getSheetByName('09 TRAINEE VIEW'), 12);   // v20.8 (C5): every row, not 40
-  var sentN = 0, unsent = [];
-  view.forEach(function (r) {
+  var viewCount = {};
+  view.forEach(function (r) { var n = normalizeNameV20_1_(r[0]); if (n) viewCount[n] = (viewCount[n] || 0) + 1; });
+  var sentN = 0, unsent = [], carded = {}, noViewRow = [];
+  view.forEach(function (r, vi) {
     // v20.8 round 8b (G5): a name that cleans to '' matches no row (blank, spaces, invisible characters).
     var vNorm = normalizeNameV20_1_(r[0]);
-    var email = vNorm ? emailByTrainee[vNorm] : '';
+    var email = vNorm && !dupNorms[vNorm] ? emailByTrainee[vNorm] : '';
     if (!r[0] || !email || String(r[0]).indexOf('EXAMPLE') === 0) return;
+    // round 8b (K1): with more than one view row of the name, only the one on the active master row.
+    if (viewCount[vNorm] > 1 && 5 + vi !== activeRowByNorm[vNorm]) return;
+    if (carded[vNorm]) return;
+    carded[vNorm] = true;
     if (!mailBudgetOkV20_2_('Trainee status cards', sentN + 1)) { unsent.push(String(r[0])); return; }
     var due = r[10] instanceof Date ? Utilities.formatDate(r[10], 'America/New_York', 'yyyy-MM-dd') : 'none scheduled';
     var body =
@@ -9411,6 +9676,20 @@ function traineeStatusCards(e) {
       'Trainee Cards : ' + skipped.length + ' Trainee(s) Have No Email on File',
       'These Active trainees received no status card because TRAINEE EMAIL on 01 TRAINEE MASTER is blank:\n\n' +
       skipped.join('\n') + '\n\nAdd their email addresses so they get their Monday card.');
+  }
+  // round 8b (K1): a name whose 09 TRAINEE VIEW rows could not be told apart gets no card either.
+  Object.keys(emailByTrainee).forEach(function (norm) {
+    if (viewCount[norm] > 1 && !carded[norm]) {
+      noViewRow.push(activeRowsByNorm[norm][0].name + ' : ' + viewCount[norm] + ' rows on 09 TRAINEE VIEW have this ' +
+        'name and none is on the active ' + TAB.MASTER + ' row (' + activeRowByNorm[norm] + ')');
+    }
+  });
+  if (dupNotes.length || noViewRow.length) {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'Trainee Cards : ' + (dupNotes.length + noViewRow.length) + ' Trainee(s) Not Sent a Card : TRAINING DIVISION COPY',
+      'These names received no status card, because it could carry the wrong record (another person\'s, or an old enrolment\'s):\n\n' +
+      dupNotes.concat(noViewRow).join('\n') +
+      '\n\nCorrect 01 TRAINEE MASTER (one active row per trainee) so they get their Monday card.');
   }
 }
 
@@ -10771,22 +11050,41 @@ var URGENT_MARKED_CLOSED_NOTE_V20_8 = 'Marked closed, but no resolution is recor
 var URGENT_CLOSED_STARTS_V20_8 = ['closed', 'resolved', 'complete', 'completed', 'done', 'case closed', 'no action'];
 /** Negations, matched as WHOLE words; any word ending in n't (straight or
  *  curly apostrophe) is one too. 'cannot', 'noted', 'notified' and 'opening'
- *  are not negations. A hyphenated word is also read part by part, so
- *  'Closed (re-opened)' and 'Closed (re-open)' get no note. */
+ *  are not negations. A hyphen separates words (below), so 'Closed
+ *  (re-opened)' and 'Closed (re-open)' get no note. */
 var URGENT_NEGATIONS_V20_8 = ['not', 'never', 'open', 'opened', 'reopen', 'reopened', 're-opened', 'pending'];
 
-/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.) */
+/** v20.8 round 8b (lead, "Rule U note, what a word is"; tracker and portal
+ *  identical). A WORD is a maximal run of letters (\p{L}), digits (\p{N})
+ *  and apostrophes (' or U+2019). Every other character - space, hyphen,
+ *  underscore, slash, brackets, punctuation - separates words, so
+ *  "closed don't-know" holds the word don't and 'Resolved_pending' the word
+ *  pending, while "closed'not" is one word. The patterns are built at call
+ *  time: a runtime whose parser has no Unicode property escapes gets the
+ *  explicit letter ranges instead of a syntax error. */
+function urgentWordPatternsV20_8_() {
+  try {
+    return { words: new RegExp('[\\p{L}\\p{N}\'\\u2019]+', 'gu'), alnumFirst: new RegExp('^[\\p{L}\\p{N}]', 'u') };
+  } catch (e) {
+    var L = '0-9A-Za-z\\u00AA\\u00B5\\u00BA\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u0370-\\u03FF' +
+            '\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF';
+    return { words: new RegExp('[' + L + '\'\\u2019]+', 'g'), alnumFirst: new RegExp('^[' + L + ']') };
+  }
+}
+
+/** Rule U note: does this STATUS read as closed? (DATE CLOSED is separate.)
+ *  It BEGINS WITH a listed word (a test on the normalised string: the listed
+ *  word is not followed by a letter or digit) and none of its words is a
+ *  negation. */
 function urgentStatusReadsClosedV20_8_(status) {
   var s = normaliseUrgentTextV20_8_(status).toLowerCase().replace(/\s+/g, ' ');
+  var p = urgentWordPatternsV20_8_();
   var begins = URGENT_CLOSED_STARTS_V20_8.some(function (w) {
-    return s.indexOf(w) === 0 && !/[a-z0-9]/.test(s.charAt(w.length));
+    return s.indexOf(w) === 0 && !p.alnumFirst.test(s.slice(w.length));
   });
   if (!begins) return false;
-  return !s.split(/[^a-z0-9'\u2019-]+/).some(function (word) {
-    var w = word.replace(/^['\u2019-]+|['\u2019-]+$/g, '');
-    if (!w) return false;
-    if (/n['\u2019]t$/.test(w)) return true;
-    return [w].concat(w.split('-')).some(function (part) { return URGENT_NEGATIONS_V20_8.indexOf(part) >= 0; });
+  return !(s.match(p.words) || []).some(function (word) {
+    return /n['\u2019]t$/.test(word) || URGENT_NEGATIONS_V20_8.indexOf(word) >= 0;
   });
 }
 
@@ -11366,8 +11664,10 @@ function repairCancelledQueueRowsV20_2() {
   var openKeys = {};
   t.rows.forEach(function (r) {
     if (String(r[t.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
-    openKeys[normalizeNameV20_1_(cleanNameV20_1_(r[t.col['TRAINEE']])) + '||' +
-             String(r[t.col['SKILL ID']] || '').trim()] = true;
+    // v20.8 round 8b (G5): a blank-named OPEN row owns nothing (a name that cleans to '' is no name).
+    var openNorm = normalizeNameV20_1_(r[t.col['TRAINEE']]);
+    if (!openNorm) return;
+    openKeys[openNorm + '||' + String(r[t.col['SKILL ID']] || '').trim()] = true;
   });
 
   var reopened = [], leftAlone = [], scanned = 0;
@@ -14132,9 +14432,12 @@ function explainFlagsV20_1() {
       lit++;
       var norm = normalizeNameV20_1_(name);
       L.push('■ ' + name + ' — ' + heads[c] + '   (matrix cell ' + String.fromCharCode(66 + c) + (5 + i) + ')');
-      var rec = master[norm];
+      // v20.8 round 8b (G5): a name that cleans to '' (only invisible characters) is no name. The FLAG
+      // is still listed; no tab 01, engine or 02 row is joined to it (it took every blank-TRAINEE 02 row).
+      if (!norm) L.push('   the TRAINEE cell holds no visible name, so no record is joined to this flag');
+      var rec = norm ? master[norm] : null;
       if (rec) L.push('   tab 01 says: phase [' + (rec.phase || '') + '], level [' + (rec.level || '') + '], FTO [' + (rec.fto || '') + ']');
-      var er = engRows[norm];
+      var er = norm ? engRows[norm] : null;
       if (er) {
         L.push('   engine row: evals ' + (er[6] || 0) + ' | days since last ' + (er[8] === '' ? '-' : er[8]) +
                ' | day in phase ' + (er[20] || 0) + ' | engine phase/status [' + String(er[4] || '') + '] [' + String(er[17] || '') + ']');
@@ -14142,7 +14445,8 @@ function explainFlagsV20_1() {
       if (ev.ok) {
         var mine = [];
         ev.rows.forEach(function (r2, k2) {
-          if (normalizeNameV20_1_(String(r2[2] || '')) !== norm) return;
+          var n2 = normalizeNameV20_1_(String(r2[2] || ''));
+          if (!n2 || n2 !== norm) return;             // G5: a 02 row whose name cleans to '' is skipped
           var bits = [];
           ev.headers.forEach(function (h, hi) {
             var hv = String(r2[hi] == null ? '' : r2[hi]).trim();
@@ -15855,43 +16159,159 @@ function backfillCleanupPlanV20_1_() {
   }
 
   // ---- tab 12 : duplicate open items, closed-trainee items, test items
+  //
+  // Round 8b cleanup (T10, P3-O2). It closed an open item 'Closed : trainee
+  // released' by 'System' whenever the trainee only LOOKED closed: a name that
+  // matched no master row (a misspelling, or one that cleans to '') counted as
+  // released, and a Medical Director review was closed like any other item,
+  // though rules R2 / R7 and B-10 close it only on a Medical Director filing.
+  // Now:
+  //   - an item for the Medical Director (queueItemForMedicalDirectorV20_8_)
+  //     is never closed here, whatever else is true; it is listed under
+  //     leftForMd;
+  //   - 'trainee released' needs positive evidence: the cleaned name has at
+  //     least one 01 TRAINEE MASTER row and every one of them is inactive
+  //     (closedTraineeNormsV20_8_); a name on no master row is never closed
+  //     and is listed under notOnMaster;
+  //   - open means not closed by the one closure rule
+  //     (decisionQueueRowClosedV20_8_), as for every other queue reader.
+  //   - (F1) a name with a PROGRAM STATUS in doubt (masterStatusWriteHoldV20_8_)
+  //     is never closed here either; it is listed under heldInDoubt with the
+  //     reason.
+  // (F3) Each planned closure carries every cell of its row as it was read
+  // (the 12 DECISION QUEUE has no REQUEST ID / ITEM ID column, so the whole
+  // row is its identity; an ID column, if one is added, is one of those
+  // cells). applyBackfillCleanupV20_1 re-derives this plan and, before each
+  // write, closes the row only if every cell still reads as planned.
   var q = ss().getSheetByName(TAB.QUEUE);
+  plan.leftForMd = [];
+  plan.notOnMaster = [];
+  plan.heldInDoubt = [];
   if (q && q.getLastRow() >= 5) {
-    var closed = {}, onMaster = {};
-    masterTraineeRowsV20_1_().forEach(function (mm) {
-      onMaster[mm.norm] = true;
-      if (mm.closed) closed[mm.norm] = true;
-    });
-    var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), 6).getValues();
+    // v20.8 round 8b (G2): closed means EVERY master row of the name is inactive
+    // (closedTraineeNormsV20_8_). It was any row, so a re-enrolled trainee's open
+    // items were planned, and on apply written, as 'Closed : trainee released'.
+    var closed = closedTraineeNormsV20_8_(), onMaster = {};
+    masterTraineeRowsV20_1_().forEach(function (mm) { onMaster[mm.norm] = true; });
+    var holdOf = writeHoldLookupV20_8_();
+    var width = Math.max(q.getLastColumn(), 9);
+    var qv = q.getRange(5, 1, Math.max(q.getLastRow() - 4, 1), width).getValues();
     var earliest = {};
     qv.forEach(function (r, i) {
-      var name = cleanNameV20_1_(r[1]);
-      if (!name) return;
-      if (String(r[5] || '').trim()) return; // already closed/answered
       var row = 5 + i;
+      // a seeded row with nothing filed in it is not an item (DUE holds only a formula)
+      var filed = [DQ_COL_V20_8.FILED, DQ_COL_V20_8.TRAINEE, DQ_COL_V20_8.ITEM, DQ_COL_V20_8.OWNER].some(function (c) {
+        return String(r[c] == null ? '' : r[c]).trim() !== '';
+      });
+      if (!filed) return;
+      if (decisionQueueRowClosedV20_8_(r)) return; // already closed/answered
+      var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
       var norm = normalizeNameV20_1_(name);
-      var ask = String(r[2] || '').trim();
+      var ask = String(r[DQ_COL_V20_8.ITEM] || '').trim();
       var label = name + ' | ' + ask;
-      if (name.indexOf('EXAMPLE') === 0 || name.indexOf(TEST_PREFIX) === 0) {
-        plan.queueCloses.push({ row: row, note: 'Closed : test data', label: label });
+      var close = function (note, keeper) {
+        plan.queueCloses.push({ row: row, note: note, label: label,
+          trainee: String(r[DQ_COL_V20_8.TRAINEE] == null ? '' : r[DQ_COL_V20_8.TRAINEE]),
+          item: String(r[DQ_COL_V20_8.ITEM] == null ? '' : r[DQ_COL_V20_8.ITEM]),
+          width: width, cells: queueRowCellsKeyV20_8_(r), keeper: keeper || null });
+      };
+      if (queueItemForMedicalDirectorV20_8_(r)) { plan.leftForMd.push({ row: row }); return; }
+      var hold8 = holdOf(name);
+      if (hold8) { plan.heldInDoubt.push({ row: row, reason: hold8.reason }); return; }
+      if (name && (name.indexOf('EXAMPLE') === 0 || name.indexOf(TEST_PREFIX) === 0)) {
+        close('Closed : test data');
         return;
       }
-      if (closed[norm] || !onMaster[norm]) {
-        plan.queueCloses.push({ row: row, note: 'Closed : trainee released', label: label });
+      if (!norm || !onMaster[norm]) { plan.notOnMaster.push({ row: row }); return; }
+      if (closed[norm]) {
+        close('Closed : trainee released');
         return;
       }
       var k = norm + '|' + ask.toLowerCase();
       if (earliest[k] !== undefined) {
-        var keepRow = earliest[k];
-        plan.queueCloses.push({ row: row, note: 'Duplicate : consolidated with row ' + keepRow, label: label });
+        // (F3) the row the note names must still hold the kept item at apply
+        close('Duplicate : consolidated with row ' + earliest[k].row, earliest[k]);
       } else {
-        earliest[k] = row;
+        earliest[k] = { row: row, cells: queueRowCellsKeyV20_8_(r) };
       }
     });
   } else {
     plan.notes.push('Decision queue (12) not found — no queue cleanup planned.');
   }
   return plan;
+}
+
+/** Round 8b cleanup (F2). A queue cell as the Medical Director test reads
+ *  it: the invisible characters removed (U+200B, U+200C, U+200D, U+2060,
+ *  U+FEFF, U+00AD and the stray U+00C2), lower case, then every run of
+ *  anything that is not a letter or digit (hyphens, colons, other
+ *  punctuation, any space) read as one space, trimmed. READ-ONLY. */
+function mdQueueTextV20_8_(v) {
+  return String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD\u00C2]/g, '')
+    .toLowerCase().replace(/[^a-z0-9\u00DF-\u024F]+/g, ' ').trim();
+}
+
+/** Round 8b cleanup (F2). True when normalised text (mdQueueTextV20_8_)
+ *  names the Medical Director or the Medical Director's review: 'medical director(s)' or 'med
+ *  director' (also run together), 'physician review', or MD / M.D. / MDs as
+ *  a word. */
+function mdQueueTextNamesMdV20_8_(t) {
+  return /medicaldirector|meddirector|physicianreview/.test(t.replace(/ /g, '')) ||
+    /(^| )(md|mds|m d)( |$)/.test(t);
+}
+
+/** Round 8b cleanup (T10, P3-O2; rules R2 / R7, B-10; F2). True when a 12
+ *  DECISION QUEUE row (read by position, DQ_COL_V20_8) belongs to the Medical
+ *  Director, read after mdQueueTextV20_8_:
+ *    - its ITEM holds 'clinical' anywhere (a clinical disagreement however
+ *      spelled: 'Clinical-disagreement : review', 'Clinicaldisagreement',
+ *      'Clinical'+U+2060+' disagreement') or names the Medical Director;
+ *    - its OWNER (queueAdd_ routes it to DUAL_ROLE_MEDICAL_V19), DECIDED BY
+ *      (where decisionAlerts_ writes a stage such as 'AWAITING MEDICAL
+ *      DIRECTOR'), STATUS, or DECIDED BY and STATUS read together, names the Medical Director.
+ *  It is at least as broad as the portal's routedToMedicalDirectorV1_ (ITEM
+ *  /medical director|clinical/i, or AWAITING MEDICAL DIRECTOR in DECIDED BY +
+ *  ' ' + STATUS); the round 8b test checks that against the portal file.
+ *  Such an item closes only on a Medical Director filing, never by a System
+ *  cleanup. READ-ONLY. */
+function queueItemForMedicalDirectorV20_8_(r) {
+  if (!r) return false;
+  var item = mdQueueTextV20_8_(r[DQ_COL_V20_8.ITEM]);
+  if (item.replace(/ /g, '').indexOf('clinical') >= 0) return true;
+  return [item, mdQueueTextV20_8_(r[DQ_COL_V20_8.OWNER]), mdQueueTextV20_8_(r[DQ_COL_V20_8.DECIDED_BY]),
+          mdQueueTextV20_8_(r[DQ_COL_V20_8.STATUS]),
+          mdQueueTextV20_8_(String(r[DQ_COL_V20_8.DECIDED_BY] == null ? '' : r[DQ_COL_V20_8.DECIDED_BY]) + ' ' +
+                            String(r[DQ_COL_V20_8.STATUS] == null ? '' : r[DQ_COL_V20_8.STATUS]))
+         ].some(mdQueueTextNamesMdV20_8_);
+}
+
+/** Round 8b cleanup (F3). Every cell of a queue row as one comparable string
+ *  (a date by its instant). One exception: STATUS is the sheet's own formula
+ *  (=IF(B="","",IF(F<>"","CLOSED",IF(AND(E<>"",E<NOW()),"BREACHED","OPEN"))))
+ *  and turns from OPEN to BREACHED by the clock alone, so those two read as
+ *  one value; anything else in STATUS (CLOSED, typed text) still counts, and
+ *  a closed row is refused by decisionQueueRowClosedV20_8_ anyway. READ-ONLY. */
+function queueRowCellsKeyV20_8_(r) {
+  return JSON.stringify((r || []).map(function (v, c) {
+    if (c === DQ_COL_V20_8.STATUS && /^(open|breached)$/i.test(String(v == null ? '' : v).trim())) return 'status:open';
+    return v instanceof Date ? 'D' + v.getTime() : (typeof v) + ':' + String(v);
+  }));
+}
+
+/** Round 8b cleanup (T10). One line for items the cleanup leaves open: the
+ *  count and the row numbers, nothing else. */
+function backfillLeftOpenLineV20_8_(list, title, why) {
+  return 'Tab 12 open items ' + title + ' : ' + list.length +
+    (list.length ? '  (rows ' + list.map(function (x) { return x.row; }).join(', ') + ')' : '') + '  - ' + why;
+}
+
+/** Round 8b cleanup (F1). The lines for items held because a PROGRAM STATUS
+ *  of the name is in doubt: the count and rows, then each row's reason. */
+function backfillHeldLinesV20_8_(list) {
+  list = list || [];
+  return [backfillLeftOpenLineV20_8_(list, 'held : PROGRAM STATUS IN DOUBT',
+    'never closed here while a PROGRAM STATUS of the name is in doubt')]
+    .concat(list.map(function (x) { return '   row ' + x.row + ' : ' + x.reason; }));
 }
 
 /** READ-ONLY preview of the cleanup. */
@@ -15906,6 +16326,12 @@ function previewBackfillCleanupV20_1() {
   L.push('');
   L.push('Tab 12 open items to close : ' + p.queueCloses.length);
   p.queueCloses.forEach(function (x) { L.push('   row ' + x.row + ' : ' + x.label + '  → ' + x.note); });
+  L.push('');
+  L.push(backfillLeftOpenLineV20_8_(p.leftForMd, 'left for the Medical Director',
+    'never closed here: a Medical Director review closes only on a Medical Director filing'));
+  L.push(backfillLeftOpenLineV20_8_(p.notOnMaster, 'name not found on the master',
+    'never closed here: the TRAINEE matches no 01 TRAINEE MASTER row, so nothing shows the trainee was released; correct the name'));
+  backfillHeldLinesV20_8_(p.heldInDoubt).forEach(function (l) { L.push(l); });
   p.notes.forEach(function (n) { L.push(n); });
   L.push('');
   L.push('Date-only legacy mirror rows are left untouched, always.');
@@ -15915,13 +16341,18 @@ function previewBackfillCleanupV20_1() {
   return msg;
 }
 
-/** APPLY the cleanup. Token baked into the stepK runner. */
-function applyBackfillCleanupV20_1(confirmToken) {
+/** APPLY the cleanup. Token baked into the stepK runner.
+ *  The plan is derived again under the lock (by design, F4), so the result
+ *  lists every row it closed; pass the preview's 'Tab 12 open items to close'
+ *  count as previewCount and the result also says when that differs. */
+function applyBackfillCleanupV20_1(confirmToken, previewCount) {
   var deny8 = editorOnlyV20_8_('applyBackfillCleanupV20_1'); if (deny8) return deny8;
   if (confirmToken !== 'CLEAN BACKFILL') {
     return 'Not run. Review previewBackfillCleanupV20_1(), then use stepK_cleanBackfill.';
   }
   return withScriptLockV20_1_('cleanBackfill', 60000, function () {
+    // Round 8b cleanup (T10): the plan is derived here, under the lock, by the
+    // same function the preview runs, never taken from an earlier preview.
     var p = backfillCleanupPlanV20_1_();
     var m = getSheetOrNullV20_1_(TAB.EVAL);
     var deleted = 0;
@@ -15931,20 +16362,49 @@ function applyBackfillCleanupV20_1(confirmToken) {
         .forEach(function (row) { m.deleteRow(row); deleted++; });
     }
     var q = ss().getSheetByName(TAB.QUEUE);
-    var closedN = 0;
+    var closedN = 0, changed = [], closedList = [];
     if (q) {
       p.queueCloses.forEach(function (x) {
+        // Round 8b cleanup (T10; F3): the row must still be the open item it
+        // was planned on, every cell as planned (a row inserted or deleted
+        // above it moves another item here, possibly one with the same
+        // TRAINEE and ITEM), or it is left and listed.
+        var now = q.getRange(x.row, 1, 1, x.width || 9).getValues()[0];
+        var keeperMoved = x.keeper &&
+          queueRowCellsKeyV20_8_(q.getRange(x.keeper.row, 1, 1, x.width || 9).getValues()[0]) !== x.keeper.cells;
+        if (queueRowCellsKeyV20_8_(now) !== x.cells || keeperMoved ||
+            decisionQueueRowClosedV20_8_(now) || queueItemForMedicalDirectorV20_8_(now)) {
+          changed.push(x.row);
+          return;
+        }
         q.getRange(x.row, 6).setValue(x.note);
         q.getRange(x.row, 7).setValue('System');
         q.getRange(x.row, 8).setValue(new Date());
         closedN++;
+        closedList.push('   row ' + x.row + ' : ' + x.label + '  → ' + x.note);
       });
     }
+    var hasPreview = previewCount !== undefined && previewCount !== null && String(previewCount).trim() !== '';
+    var previewN = hasPreview ? Number(previewCount) : NaN;
     try { refreshHomeNowV20_1_(); } catch (eH) {}
     var msg = 'BACKFILL CLEANUP COMPLETE\n\nEcho rows deleted from tab 02 : ' + deleted +
-      '\nTab 12 items closed : ' + closedN +
+      '\nTab 12 items closed : ' + closedN + (closedList.length ? '\n' + closedList.join('\n') : '') +
+      (hasPreview && previewN !== closedN
+        ? '\nThis differs from the preview count passed in (' + String(previewCount).trim() + '): the plan was ' +
+          'derived again under the lock, and the rows listed above are what was closed.' : '') +
+      (changed.length ? '\nTab 12 rows left because they changed while this ran : ' + changed.length +
+        ' (rows ' + changed.join(', ') + ')' : '') +
+      '\n' + backfillLeftOpenLineV20_8_(p.leftForMd || [], 'left for the Medical Director',
+        'never closed here: a Medical Director review closes only on a Medical Director filing') +
+      '\n' + backfillLeftOpenLineV20_8_(p.notOnMaster || [], 'name not found on the master',
+        'never closed here: correct the name on tab 12 or 01 TRAINEE MASTER') +
+      '\n' + backfillHeldLinesV20_8_(p.heldInDoubt).join('\n') +
       '\n\nRun previewBackfillCleanupV20_1 again — it should report 0 and 0.';
-    systemLog_('WARN', 'BACKFILL CLEANUP APPLIED', deleted + ' mirror echoes deleted, ' + closedN + ' queue items closed');
+    systemLog_('WARN', 'BACKFILL CLEANUP APPLIED', deleted + ' mirror echoes deleted, ' + closedN + ' queue items closed, ' +
+      (p.leftForMd || []).length + ' left for the Medical Director, ' + (p.notOnMaster || []).length +
+      ' left with a name not found on the master, ' + (p.heldInDoubt || []).length +
+      ' held (PROGRAM STATUS in doubt)' + (changed.length ? ', ' + changed.length + ' changed while running' : '') +
+      (hasPreview && previewN !== closedN ? ', preview count passed in ' + String(previewCount).trim() : ''));
     Logger.log(msg);
     return msg;
   });
@@ -17730,4 +18190,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '3e9a7f69';
+var SCEMS_BUILD = 'c891508e';

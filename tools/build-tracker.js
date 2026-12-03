@@ -6,6 +6,21 @@
  * files, but pasting fifteen times is fifteen chances to paste one of them
  * into the wrong place.
  *
+ *   node tools/build-tracker.js            writes Code.gs
+ *   node tools/build-tracker.js --check    writes nothing; exits non-zero if
+ *                                          Code.gs is not a fresh build
+ *   node tools/build-tracker.js --split    the one-time refile: rebuilds
+ *                                          tracker/*.gs from the frozen
+ *                                          pre-refile file, then Code.gs;
+ *                                          refuses (exit 1, nothing written)
+ *                                          if that would change any existing
+ *                                          tracker/*.gs file
+ *   ... --split --force                    the same, changing them anyway
+ *                                          (undoes every edit since the refile)
+ *   anything else                          prints the usage, exits 2, writes
+ *                                          nothing
+ * Every refusal is decided before anything is written.
+ *
  * Two things this refuses to do:
  *
  *   LOSE ANYTHING   Every declaration in the original must come out the other
@@ -41,7 +56,9 @@ const OBSOLETE = [
   /^Everything from v20\.1\.0h plus/, /^to exactly one definition of everything/
 ];
 
-function splitOut(codePath) {
+/** The refile split of codePath, computed and not written: { files: {
+ *  name: the tracker/<name>.gs text }, buckets, dropped }. */
+function splitPlan(codePath) {
   const src = fs.readFileSync(codePath, 'utf8');
   const units = parse(src);
   const buckets = {}, banners = {}, dropped = [];
@@ -86,7 +103,7 @@ function splitOut(codePath) {
     if (u.kind === 'other' && last && u.lines.some(l => l.trim())) buckets[last].push(u);
   });
 
-  if (!fs.existsSync(SRC)) fs.mkdirSync(SRC);
+  const files = {};
   FILES.forEach(([name, blurb]) => {
     const kept = (banners[name] || []).filter((v, i, arr) => arr.indexOf(v) === i);
     const head = '/**\n * SCEMS Field Training Tracker — ' + name + '\n *\n * ' +
@@ -96,10 +113,18 @@ function splitOut(codePath) {
           ' * of them it is the only record of why they exist:\n *\n' +
           kept.map(l => ' *   ' + l).join('\n') + '\n'
         : '') + ' */\n\n';
-    fs.writeFileSync(path.join(SRC, name + '.gs'),
-      head + buckets[name].map(u => u.lines.join('\n').replace(/^\n+/, '')).join('\n\n') + '\n');
+    files[name] = head + buckets[name].map(u => u.lines.join('\n').replace(/^\n+/, '')).join('\n\n') + '\n';
   });
+  return { files: files, buckets: buckets, dropped: dropped };
+}
 
+/** Writes the refile split of codePath into tracker/ and lists what it
+ *  deliberately did not carry over. Returns the buckets, as before. */
+function splitOut(codePath, plan) {
+  const p = plan || splitPlan(codePath);
+  if (!fs.existsSync(SRC)) fs.mkdirSync(SRC);
+  FILES.forEach(([name]) => fs.writeFileSync(path.join(SRC, name + '.gs'), p.files[name]));
+  const dropped = p.dropped;
   if (dropped.length) {
     const once = dropped.filter((v, i, a2) => a2.indexOf(v) === i);
     console.log('deliberately not carried over (' + once.length + ' distinct lines: banner\n' +
@@ -107,7 +132,7 @@ function splitOut(codePath) {
       '  release that has not existed since this became one file):');
     once.forEach(l => console.log('    ' + l));
   }
-  return buckets;
+  return p.buckets;
 }
 
 /** v20.8 (D16, shared rule B). Which build this is: the first 8 hex of the
@@ -115,20 +140,25 @@ function splitOut(codePath) {
  *  portal's PORTAL_BUILD. Computed from the sources, before the stamp line
  *  exists, so it never covers itself. Deterministic: an unchanged tree gives
  *  the same stamp, and any change to any source gives a different one. */
-function buildHash() {
-  const stampSource = FILES.map(([name]) => fs.readFileSync(path.join(SRC, name + '.gs'), 'utf8')).join('\n');
+function sourceText(name, sources) {
+  return sources && sources[name] !== undefined ? sources[name] : fs.readFileSync(path.join(SRC, name + '.gs'), 'utf8');
+}
+
+/** `sources` (optional): { name: text } used in place of tracker/<name>.gs,
+ *  so a split can be built and checked before anything is written. */
+function buildHash(sources) {
+  const stampSource = FILES.map(([name]) => sourceText(name, sources)).join('\n');
   return crypto.createHash('sha256').update(stampSource).digest('hex').slice(0, 8);
 }
 
-function build() {
+function build(sources) {
   // Each file's own header comes through. It names the file and says what
   // belongs in it, which is the navigation the single file otherwise has
   // none of - stripping it to avoid "too many headers" was throwing away
   // the point of the exercise.
   const parts = FILES.map(([name]) =>
-    '/* ' + '='.repeat(70) + ' */\n' +
-    fs.readFileSync(path.join(SRC, name + '.gs'), 'utf8'));
-  const hash = buildHash();
+    '/* ' + '='.repeat(70) + ' */\n' + sourceText(name, sources));
+  const hash = buildHash(sources);
   return HEAD.replace(' * SCEMS FIELD TRAINING TRACKER\n', ' * SCEMS FIELD TRAINING TRACKER\n * Build ' + hash + '\n') +
     parts.join('\n\n') + '\n' + STAMP(hash);
 }
@@ -231,7 +261,91 @@ function verify(originalPath, built) {
            count: before.length };
 }
 
-module.exports = { splitOut, build, buildHash, verify, everyLineSurvived, OBSOLETE, SRC };
+module.exports = { splitOut, splitPlan, build, buildHash, verify, everyLineSurvived, OBSOLETE, SRC };
+
+const USAGE = 'usage: node tools/build-tracker.js [--check | --split [--force]]   (no argument writes Code.gs; ' +
+  '--check writes nothing; --split rebuilds tracker/ from the frozen pre-refile file and, without --force, ' +
+  'refuses to change an existing tracker/*.gs file)';
+
+/** Round 8b cleanup (F5). '' when tracker/*.gs and the build plan (FILES in
+ *  tools/tracker-plan.js) name the same files; otherwise a one-line reason. A
+ *  .gs file the plan does not name would never reach Code.gs, and a planned
+ *  file that is not there would stop the build with a stack trace. */
+function planProblem(willWrite) {
+  const planned = FILES.map(([name]) => name + '.gs');
+  const have = (fs.existsSync(SRC) ? fs.readdirSync(SRC).filter(f => /\.gs$/.test(f)) : [])
+    .concat((willWrite || []).map(n => n + '.gs')).filter((v, i, a) => a.indexOf(v) === i).sort();
+  const extra = have.filter(f => planned.indexOf(f) < 0);
+  const missing = planned.filter(f => have.indexOf(f) < 0);
+  if (extra.length) {
+    return 'tracker/' + extra.join(', tracker/') + (extra.length > 1 ? ' are' : ' is') +
+      ' not in the build plan (FILES in tools/tracker-plan.js), so ' + (extra.length > 1 ? 'they' : 'it') +
+      ' would never reach Code.gs';
+  }
+  if (missing.length) {
+    return 'the build plan (FILES in tools/tracker-plan.js) names tracker/' + missing.join(', tracker/') +
+      ', which ' + (missing.length > 1 ? 'do' : 'does') + ' not exist';
+  }
+  return '';
+}
+
+/** P3-O3: `node tools/build-tracker.js --check`, the twin of
+ *  tools/build-one-file.js --check. Writes nothing at all (not Code.gs, not
+ *  the frozen fixture the write mode creates when it is missing). Exit 0 when
+ *  Code.gs is exactly what a fresh build gives, SCEMS_BUILD stamp included;
+ *  otherwise exit 1 with a one-line reason on stderr: also (F5) when tracker/
+ *  and the build plan disagree, and (F6) when the order-check fixture is gone. */
+function check(codePath) {
+  const plan = planProblem();
+  if (plan) return { ok: false, why: plan };
+  const built = build();
+  const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'Code-after-refile.gs');
+  if (!fs.existsSync(FIXTURE)) {
+    return { ok: false, why: 'test/fixtures/Code-after-refile.gs is missing, so the declaration-order check cannot run' };
+  }
+  const v = verify(FIXTURE, built);
+  if (v.misordered.length) {
+    return { ok: false, why: 'a declaration moved above something it is built from (' + v.misordered.join(', ') + ')' };
+  }
+  if (!fs.existsSync(codePath)) return { ok: false, why: 'Code.gs is missing' };
+  const current = fs.readFileSync(codePath, 'utf8');
+  if (current === built) return { ok: true, why: 'Code.gs is up to date (build ' + buildHash() + ')' };
+  const stamp = s => (s.match(/^var SCEMS_BUILD = '([0-9a-f]{8})';$/m) || [])[1];
+  const have = stamp(current), want = buildHash();
+  let why;
+  if (!have) why = 'Code.gs has no SCEMS_BUILD stamp (cut short or hand-edited); the sources build ' + want;
+  else if (have !== want) why = 'Code.gs is stamped ' + have + ' but tracker/*.gs builds ' + want;
+  else {
+    const a = current.split('\n'), b = built.split('\n');
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    why = 'Code.gs differs from a fresh build at line ' + (i + 1) + ' (stamp ' + have + ' matches, so Code.gs itself was edited)';
+  }
+  return { ok: false, why: why };
+}
+
+module.exports.check = check;
+module.exports.planProblem = planProblem;
+
+// Round 8b cleanup (F6): the arguments are exact. --check=1, -check, --Check,
+// a second argument, anything unknown: the usage, exit 2, nothing written.
+// (R3: --split, the one-time refile, and --split --force.)
+const ARGS = require.main === module ? process.argv.slice(2) : [];
+const ARGS_OK = [[], ['--check'], ['--split'], ['--split', '--force'], ['--force', '--split']]
+  .some(a => a.length === ARGS.length && a.every((x, i) => x === ARGS[i]));
+if (require.main === module && !ARGS_OK) {
+  console.error('Unknown argument ' + JSON.stringify(ARGS.join(' ')) + '. ' + USAGE + '. Nothing was written.');
+  process.exit(2);
+}
+
+if (require.main === module && ARGS[0] === '--check') {
+  let r;
+  try { r = check(path.join(ROOT, 'Code.gs')); }
+  catch (e) { r = { ok: false, why: 'the check could not run (' + String(e && e.message || e).split('\n')[0] + ')' }; }
+  if (r.ok) { console.log(r.why); process.exit(0); }
+  console.error('Code.gs is STALE: ' + r.why + '. Run: node tools/build-tracker.js');
+  process.exit(1);
+}
 
 if (require.main === module) {
   const CODE = path.join(ROOT, 'Code.gs');
@@ -239,13 +353,46 @@ if (require.main === module) {
   // "the refile changed nothing" is a thing the machine asserts rather than a
   // thing I claim. It can be deleted once nobody needs the reassurance.
   const ORIG = path.join(ROOT, 'test', 'fixtures', 'Code-before-refile.gs');
-  if (!fs.existsSync(ORIG)) fs.copyFileSync(CODE, ORIG);
+  const SPLIT = ARGS.indexOf('--split') >= 0, FORCE = ARGS.indexOf('--force') >= 0;
+  // Round 8b cleanup (R2): every refusal below is decided before anything is
+  // written; the frozen copy above is made (when it is missing) only after
+  // all of them have passed. It was copied first, so a refused build still
+  // wrote it and then said "Nothing was written."
+  const refuse = why => {
+    console.error('Not built: ' + why + '. Nothing was written.');
+    process.exit(1);
+  };
+  const freeze = !fs.existsSync(ORIG) && fs.existsSync(CODE);
 
-  if (process.argv[2] === '--split') {
-    splitOut(ORIG);
-    console.log('split ' + ORIG + ' into ' + SRC);
+  let sources = null, split = null;
+  if (SPLIT) {
+    // the split reads the frozen file, or Code.gs when it is not frozen yet (which is what gets frozen)
+    const from = fs.existsSync(ORIG) ? ORIG : CODE;
+    if (!fs.existsSync(from)) refuse('there is no test/fixtures/Code-before-refile.gs and no Code.gs to split');
+    try { split = splitPlan(from); }
+    catch (e) { refuse('the split could not be planned (' + String(e && e.message || e).split('\n')[0] + ')'); }
+    // Round 8b cleanup (R3): --split rewrote every tracker/*.gs from the frozen
+    // pre-refile file and exited 0, silently undoing every change since the
+    // refile. It now refuses when any existing source would change, unless
+    // --force says that is the point. Into an empty tracker/ it works as before.
+    const changing = FILES.map(([name]) => name).filter(name => {
+      const f = path.join(SRC, name + '.gs');
+      return fs.existsSync(f) && fs.readFileSync(f, 'utf8') !== split.files[name];
+    });
+    if (changing.length && !FORCE) {
+      refuse('--split would rewrite ' + changing.length + ' existing tracker/*.gs file' + (changing.length > 1 ? 's' : '') +
+        ' (tracker/' + changing.slice(0, 3).join('.gs, tracker/') + '.gs' + (changing.length > 3 ? ', ...' : '') +
+        ') from the frozen pre-refile file, undoing every change made since the refile; run --split --force only if that is what you mean');
+    }
+    sources = split.files;
   }
-  const built = build();
+  // Round 8b cleanup (F5): a source the plan does not name would be left out
+  // of Code.gs without a word, so the write mode refuses too.
+  const plan = planProblem(SPLIT ? FILES.map(([name]) => name) : []);
+  if (plan) refuse(plan);
+  const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'Code-after-refile.gs');
+  if (!fs.existsSync(FIXTURE)) refuse('test/fixtures/Code-after-refile.gs is missing, so the declaration-order check cannot run');
+  const built = build(sources);
 
   // The lossless check belongs to the REFILE, and it is a historical fact:
   // the file before it and the file straight after it, both frozen, compared
@@ -255,11 +402,14 @@ if (require.main === module) {
   //
   // What the build still enforces is the part that stays true forever: no
   // declaration may move above something it is built from.
-  const v = verify(path.join(__dirname, '..', 'test', 'fixtures', 'Code-after-refile.gs'), built);
-  if (v.misordered.length) {
-    console.error('A declaration moved above something it is built from: ' +
-      v.misordered.join(', ') + '\nNothing was written.');
-    process.exit(1);
+  const v = verify(FIXTURE, built);
+  if (v.misordered.length) refuse('a declaration moved above something it is built from (' + v.misordered.join(', ') + ')');
+
+  // Every check has passed: only now is anything written.
+  if (freeze) fs.copyFileSync(CODE, ORIG);
+  if (SPLIT) {
+    splitOut(null, split);
+    console.log('split ' + (fs.existsSync(ORIG) ? ORIG : CODE) + ' into ' + SRC);
   }
   fs.writeFileSync(CODE, built);
   const changes = v.lost.length + v.gained.length + v.changed.length;

@@ -754,14 +754,24 @@ function catalogContextsV19_(value) {
  * ---------------------------------------------------------------- */
 
 /** Validates one prospective skill event against roster, catalog, scope,
- *  and evidence rules. Returns an array of problems (empty = valid). */
-function validateSkillEventV20_1_(ev, catalogEntry, traineeResolved, ftoResolved) {
+ *  and evidence rules. Returns an array of problems (empty = valid).
+ *  holdOf (optional, round 8b R1): a writeHoldLookupV20_8_() shared by every
+ *  event of one submission, so the PROGRAM STATUS hold reads 01 TRAINEE
+ *  MASTER once per trainee, not once per event; without it the hold is read
+ *  directly. The problems are the same either way. */
+function validateSkillEventV20_1_(ev, catalogEntry, traineeResolved, ftoResolved, holdOf) {
   var problems = [];
 
   if (!traineeResolved.ok) {
     problems.push('trainee did not resolve: ' + traineeResolved.reason);
   } else if (traineeResolved.record && traineeResolved.record.closed) {
     problems.push('trainee is closed/released; no new evidence may accrue');
+  } else if (traineeResolved.record) {
+    // Round 8b cleanup (F1): the write guard. A PROGRAM STATUS in doubt on a
+    // 01 TRAINEE MASTER row of this name accrues no evidence (the event is
+    // kept, REJECTED, with this reason, like a closed trainee's).
+    var hold8 = (holdOf || masterStatusWriteHoldV20_8_)(traineeResolved.record.name);
+    if (hold8) problems.push(hold8.reason);
   }
 
   if (!ftoResolved.ok) {
@@ -1088,8 +1098,11 @@ function onSkillsGridSubmitV20(e) {
       }
 
       var accepted = 0, rejected = 0, reasonsSeen = {};
+      // Round 8b cleanup (R1): one hold lookup for the whole submission (every
+      // event has the same trainee), so 01 TRAINEE MASTER is read for it once.
+      var holdOf8 = writeHoldLookupV20_8_();
       prospective.forEach(function (ev) {
-        var problems = validateSkillEventV20_1_(ev, ev.catalogEntry, traineeResolved, ftoResolved);
+        var problems = validateSkillEventV20_1_(ev, ev.catalogEntry, traineeResolved, ftoResolved, holdOf8);
         if (identityProblem) problems.push(identityProblem);
         if (problems.length) {
           ev.validation = 'REJECTED : ' + problems.join('; ');
@@ -1273,6 +1286,9 @@ function recordSkillDirectV20_1() {
   }
   var rec = resolved.record;
   if (rec.closed) { ui.alert(rec.name + ' is closed/released. Nothing recorded.'); return; }
+  // Round 8b cleanup (F1): the write guard, before anything is asked or written.
+  var hold8 = masterStatusWriteHoldV20_8_(rec.name);
+  if (hold8) { ui.alert(rec.name + ' : nothing recorded. ' + hold8.reason); return; }
 
   var all = catalogObjectsV19_(false);
   var pool = all.filter(function (c) { return skillApplicableV19_(c, rec.level); });

@@ -52,8 +52,10 @@ function repairCancelledQueueRowsV20_2() {
   var openKeys = {};
   t.rows.forEach(function (r) {
     if (String(r[t.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
-    openKeys[normalizeNameV20_1_(cleanNameV20_1_(r[t.col['TRAINEE']])) + '||' +
-             String(r[t.col['SKILL ID']] || '').trim()] = true;
+    // v20.8 round 8b (G5): a blank-named OPEN row owns nothing (a name that cleans to '' is no name).
+    var openNorm = normalizeNameV20_1_(r[t.col['TRAINEE']]);
+    if (!openNorm) return;
+    openKeys[openNorm + '||' + String(r[t.col['SKILL ID']] || '').trim()] = true;
   });
 
   var reopened = [], leftAlone = [], scanned = 0;

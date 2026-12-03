@@ -483,6 +483,8 @@ function skillReadinessNowV20_2_(trainee, skillId) {
   var cT = t.col['TRAINEE'], cS = t.col['SKILL ID'], cR = t.col['READINESS'];
   if (cT === undefined || cS === undefined || cR === undefined) return '';
   var tn = normalizeNameV20_1_(trainee);
+  // v20.8 round 8b (G5): a name that cleans to '' is no name; it matched a matrix row whose TRAINEE is blank.
+  if (!tn) return '';
   var sid = String(skillId || '').trim();
   for (var i = 0; i < t.rows.length; i++) {
     if (normalizeNameV20_1_(t.rows[i][cT]) !== tn) continue;
@@ -621,6 +623,8 @@ function flagHasOwnershipV20_2_(sh, trainee, flagType) {
   if (!log) return false;
   var rows = sh.getRange(log.firstEntry, 1, log.lastEntry - log.firstEntry + 1, 6).getDisplayValues();
   var tn = normalizeNameV20_1_(trainee);
+  // v20.8 round 8b (G5): a name that cleans to '' owns nothing; it matched a log row whose TRAINEE is blank.
+  if (!tn) return false;
   var ft = String(flagType || '').trim().toUpperCase();
   for (var i = 0; i < rows.length; i++) {
     if (normalizeNameV20_1_(rows[i][1]) !== tn) continue;

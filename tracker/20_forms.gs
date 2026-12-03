@@ -293,7 +293,11 @@ function onHandoverSubmitV19(e) {
     }
 
     var resolved = resolveTraineeV20_1_(traineeName);
-    var mayView = resolved.ok && actorMayViewTraineeV20_1_(actor, resolved.record);
+    // Round 8b cleanup (F1): a PROGRAM STATUS in doubt cannot say whether the
+    // trainee is closed (a closed trainee's card is refused to an FTO), so the
+    // request goes to the Training Division with the reason, like a refusal.
+    var hold8 = resolved.ok && resolved.record ? masterStatusWriteHoldV20_8_(resolved.record.name) : null;
+    var mayView = resolved.ok && !hold8 && actorMayViewTraineeV20_1_(actor, resolved.record);
     if (!resolved.ok || !mayView) {
       // Uniform response: requester learns nothing about who exists.
       var rosterEmail = (actor.person && actor.person.email) || verifiedEmail;
@@ -302,7 +306,8 @@ function onHandoverSubmitV19(e) {
         'Your handover card request (' + accessId + ') could not be completed\n' +
         'automatically and has been routed to the Training Division for review.\n\n' +
         'If this is urgent, contact the Division Chief of Training directly.');
-      denyToDivision(resolved.ok ? 'requester not authorized for this trainee'
+      denyToDivision(hold8 ? 'held : PROGRAM STATUS IN DOUBT — ' + hold8.reason
+                   : resolved.ok ? 'requester not authorized for this trainee'
                                  : 'trainee selection did not resolve (' + resolved.reason + ')');
       return;
     }
