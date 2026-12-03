@@ -1236,4 +1236,77 @@ const untouched27 = (w, ids) => ids.every(id => { const x = w.find(id); return x
      'writeQueueDecisionIfOpenV20_8_: a REQUEST ID on two rows, or one no longer on the queue, writes nothing and gives the moved-or-changed reason');
 }
 
+// ================================================================= //
+section('TR32 a guided queue session lists what was not recorded first, and counts a failed item');
+// ================================================================= //
+// Round 5 (RV3BTR4-DEC-3). The closing alert cut the result lines at 900 characters (800 on tab 23) in the order they
+// happened, so in a long session the reason that "Not recorded : N (the reason is below)" pointed to, or a TR24
+// "SKIPPED: decided by someone else" line, was cut away. An item whose single writer could not get the lock counted in
+// no total and left its draft on tab 20 without saying so. Synthetic people only.
+const many32 = (view) => { const rows = []; for (let i = 0; i < 12; i++) rows.push(view ? ['Syn Amy', 'SYN-' + String.fromCharCode(65 + i), 'REQ-' + i] : ['Syn Trainee ' + String.fromCharCode(65 + i) + 'x', 'SYN-A', 'REQ-' + i]); return rows; };
+const ans32 = () => { const a = []; for (let i = 0; i < 12; i++) a.push('R', 'Synthetic reason ' + i); return a; };
+[['workMyQueueV20_1', WQ27, null, false], ['approveTraineeOnViewV20_1', VA27, view27, true]].forEach(([name, run, prep, view]) => {
+  // The 12th item is refused by the single writer.
+  world27(many32(view)); prep && prep();
+  const real32 = recordDecisionForRowV20_1_;
+  recordDecisionForRowV20_1_ = (row, want) => (want && want.requestId === 'REQ-11'
+    ? 'Row ' + row + ' NOT recorded: synthetic refusal of the twelfth item.' : real32(row, want));
+  let u;
+  try { u = fakeUi(ans32()); run(); } finally { SpreadsheetApp.getUi = realGetUi; recordDecisionForRowV20_1_ = real32; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  const iRef = sum.indexOf('NOT recorded: synthetic refusal of the twelfth item.'), iRec = sum.indexOf('Recorded SD-');
+  ok(/Returned : 11\nSkipped : 0\nNot recorded : 1 \(the reason is below\)/.test(sum) && iRef > 0 && iRec > iRef,
+     name + ', 12 items, the 12th refused: the refusal is in the alert, above the Recorded lines (before TR32 it was cut away)');
+  const shown = (sum.match(/^Recorded SD-/gm) || []).length, more = sum.match(/\((\d+) more "Recorded" line\(s\) not shown here; each is on 18 SYSTEM LOG as SKILL DECISION RECORDED\.\)$/);
+  ok(more && shown + Number(more[1]) === 11 &&
+     sum.split('\n').filter(l => /^Recorded SD-/.test(l)).every(l => /^Recorded SD-\S+ : .+ \/ .+ \/ Return for more evidence\.$/.test(l)),
+     name + ': the Recorded lines are whole, and the ones left out are counted (' + shown + ' shown, ' + (more ? more[1] : '?') + ' more)');
+});
+// Another decider records the 12th request while this session answers it: the TR24 skip line stays visible.
+{
+  world27(many32(false));
+  const u32 = { alerts: [] }; let n = 0; const qa = ans32();
+  SpreadsheetApp.getUi = () => ({
+    ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { u32.alerts.push(Array.prototype.slice.call(arguments).join(' | ')); return 'OK'; },
+    prompt: function () {
+      n++;
+      if (n === 24) { const x = find27('REQ-11'); otherDecides27('REQ-11'); recordDecisionForRowV20_1_(x.n); }
+      const a = qa.length ? qa.shift() : null;
+      return { getSelectedButton: () => (a === null ? 'CANCEL' : 'OK'), getResponseText: () => (a === null ? '' : a) };
+    }
+  });
+  try { workMyQueueV20_1(); } finally { SpreadsheetApp.getUi = realGetUi; }
+  const sum = u32.alerts[u32.alerts.length - 1] || '';
+  ok(/Returned : 11\nSkipped : 1/.test(sum) && sum.indexOf('SKIPPED: decided by someone else while you were answering. Nothing was written for this row.') >= 0,
+     'workMyQueueV20_1, 12 items, the 12th decided by someone else meanwhile: Skipped : 1, and its reason is in the alert');
+}
+// The draft write gets the lock, the single writer does not: Failed : 1, and the draft on tab 20 is named.
+[['workMyQueueV20_1', WQ27, null, ROWS27, ['R', 'Synthetic: reason written for Amy'], 'REQ-AMY', 'GUIDED QUEUE SESSION', /^0 approved, 0 returned, 0 skipped, 1 failed via workMyQueueV20_1$/],
+ ['approveTraineeOnViewV20_1', VA27, view27, ROWS27V, ['R', 'Synthetic: reason written for SYN-A'], 'REQ-A1', 'TRAINEE VIEW APPROVAL SESSION', /^Syn Amy : 0 approved, 0 returned, 0 skipped, 1 failed$/]
+].forEach(([name, run, prep, rows, answers, req, kind, logRe]) => {
+  world27(rows); prep && prep();
+  const realLock = LockService.getScriptLock; let calls = 0;
+  LockService.getScriptLock = function () { const l = realLock(); return { tryLock: ms => (++calls === 1), waitLock: l.waitLock, releaseLock: l.releaseLock }; };
+  let u;
+  try { u = fakeUi(answers); run(); } finally { SpreadsheetApp.getUi = realGetUi; LockService.getScriptLock = realLock; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(/Approved : 0\nReturned : 0\nSkipped : 0\nFailed : 1 \(the reason is below\)/.test(sum) &&
+     sum.indexOf('FAILED: Error: Could not obtain the script lock for "recordDecision" within 30000 ms. Its draft decision was left on ' + Q27 +
+       ': finish it there with the RECORD checkbox, or clear it.') >= 0 &&
+     find27(req).r[c27('DECISION')] === 'Return for more evidence' && find27(req).r[c27('RECORD STATUS')] === 'OPEN' &&
+     S.SYSLOG.some(l => l.kind === kind && logRe.test(l.detail)),
+     name + ', the single writer cannot get the lock: Failed : 1, the line says the draft was left on tab 20 (it is there), and the session row counts it');
+});
+// The draft write itself cannot get the lock: Failed : 1, nothing written.
+{
+  world27(ROWS27); S.LOCK_FREE = false;
+  let u;
+  try { u = fakeUi(['R', 'Synthetic: reason written for Amy']); workMyQueueV20_1(); } finally { SpreadsheetApp.getUi = realGetUi; S.LOCK_FREE = true; }
+  const sum = u.alerts[u.alerts.length - 1] || '';
+  ok(/Failed : 1 \(the reason is below\)/.test(sum) && /FAILED: Error: Could not obtain the script lock for "queueDecisionDraft" within 30000 ms\. Its draft decision was not written\./.test(sum) &&
+     !String(find27('REQ-AMY').r[c27('DECISION')] || '').trim(),
+     'workMyQueueV20_1, the draft write cannot get the lock: Failed : 1, "Its draft decision was not written", and the row is untouched');
+}
+
 F.done();

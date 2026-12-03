@@ -405,6 +405,37 @@ function writeQueueDecisionIfOpenV20_8_(expect, decision, decider, decisionDate,
   });
 }
 
+/** v20.8 (round 5 TR32). The FAILED line of a guided queue item: what went
+ *  wrong, and whether its draft decision was left on the queue tab (the draft
+ *  was written, then the single writer failed) or not written at all. */
+function queueItemFailedLineV20_8_(label, err, drafted) {
+  return label + ' FAILED: ' + err + (drafted
+    ? ' Its draft decision was left on ' + TAB.SKILL_VALIDATION + ': finish it there with the RECORD checkbox, or clear it.'
+    : ' Its draft decision was not written.');
+}
+
+/** v20.8 (round 5 TR32). The result lines of a guided queue session for its
+ *  closing alert. Every line that is not "Recorded ..." comes first and is
+ *  never cut: skips with a reason, the single writer's refusals, failures.
+ *  Then the "Recorded ..." lines, whole, while the text stays within `budget`
+ *  characters, and a count of any left out (each recorded decision is also on
+ *  18 SYSTEM LOG as SKILL DECISION RECORDED). Before, the lines were kept in
+ *  the order they happened and cut at `budget`, which could hide the reason a
+ *  summary line pointed to. */
+function queueSessionLinesV20_8_(problems, done, budget) {
+  var lines = problems.slice(), used = lines.join('\n').length, shown = 0;
+  while (shown < done.length && used + (lines.length ? 1 : 0) + done[shown].length <= budget) {
+    used += (lines.length ? 1 : 0) + done[shown].length;
+    lines.push(done[shown]);
+    shown++;
+  }
+  if (shown < done.length) {
+    lines.push('(' + (done.length - shown) + ' more "Recorded" line(s) not shown here; each is on ' + TAB.LOG +
+      ' as SKILL DECISION RECORDED.)');
+  }
+  return lines.join('\n');
+}
+
 /** Loads the sign-off log indexed by decision ID and by request ID. */
 function signoffIndexV20_1_() {
   var t = readTableV20_1_(TAB.SKILL_SIGNOFF, 4);
@@ -1474,7 +1505,9 @@ function workMyQueueV20_1() {
   // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
   var decider = sessionEmailV20_1_();
   if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
-  var approved = 0, returned = 0, skippedN = 0, notRecorded = 0, results = [], stopped = false;
+  // v20.8 (round 5 TR32): results holds every line that is not "Recorded ...";
+  // doneLines the "Recorded ..." lines (queueSessionLinesV20_8_ lists them after).
+  var approved = 0, returned = 0, skippedN = 0, notRecorded = 0, failed = 0, results = [], doneLines = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
     var it = items[k];
@@ -1537,19 +1570,21 @@ function workMyQueueV20_1() {
       // and skill; liveRow is never written to.
       var want = { requestId: it.requestId, trainee: it.trainee, skillId: it.skillId, skill: it.skill,
                    decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence' };
+      var drafted = false;
       var elsewhere = writeQueueDecisionIfOpenV20_8_(want, want.decision, decider, new Date(), rationale);
       if (elsewhere) {
         skippedN++;
         results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: ' + elsewhere);
         continue;
       }
+      drafted = true;
       var recorded = String(recordDecisionForRowV20_1_(liveRow, want));
-      results.push(recorded);
       // Counted only when the single writer recorded it.
-      if (/^Recorded /.test(recorded)) { if (choice === 'A') approved++; else returned++; }
-      else notRecorded++;
+      if (/^Recorded /.test(recorded)) { doneLines.push(recorded); if (choice === 'A') approved++; else returned++; }
+      else { results.push(recorded); notRecorded++; }
     } catch (e) {
-      results.push(it.trainee + ' — ' + it.skill + ' FAILED: ' + e);
+      failed++;                                                     // v20.8 (round 5 TR32)
+      results.push(queueItemFailedLineV20_8_(it.trainee + ' — ' + it.skill, e, drafted));
     }
   }
 
@@ -1559,12 +1594,13 @@ function workMyQueueV20_1() {
   }
 
   var summary = 'DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
-    '\nSkipped : ' + skippedN + (notRecorded ? '\nNot recorded : ' + notRecorded + ' (the reason is below)' : '') + homeNote +
+    '\nSkipped : ' + skippedN + (notRecorded ? '\nNot recorded : ' + notRecorded + ' (the reason is below)' : '') +
+    (failed ? '\nFailed : ' + failed + ' (the reason is below)' : '') + homeNote +
     (drafts.length ? '\n\nDraft(s) left for the tab:\n' + drafts.join('\n') : '') + heldNote +
-    (results.length ? '\n\n' + results.join('\n').slice(0, 900) : '');
+    (results.length + doneLines.length ? '\n\n' + queueSessionLinesV20_8_(results, doneLines, 900) : '');
   systemLog_('INFO', 'GUIDED QUEUE SESSION',
     approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped' +
-    (notRecorded ? ', ' + notRecorded + ' not recorded' : '') + ' via workMyQueueV20_1');
+    (notRecorded ? ', ' + notRecorded + ' not recorded' : '') + (failed ? ', ' + failed + ' failed' : '') + ' via workMyQueueV20_1');
   ui.alert(summary);
 }
 
@@ -1647,7 +1683,9 @@ function approveTraineeOnViewV20_1() {
   // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
   var decider = sessionEmailV20_1_();
   if (!decider) { ui.alert(noSessionIdentityMessageV20_8_('decision')); return; }
-  var approved = 0, returned = 0, skippedN = 0, notRecorded = 0, results = [], stopped = false;
+  // v20.8 (round 5 TR32): results holds every line that is not "Recorded ...";
+  // doneLines the "Recorded ..." lines (queueSessionLinesV20_8_ lists them after).
+  var approved = 0, returned = 0, skippedN = 0, notRecorded = 0, failed = 0, results = [], doneLines = [], stopped = false;
 
   for (var k = 0; k < items.length; k++) {
     var it = items[k];
@@ -1705,18 +1743,20 @@ function approveTraineeOnViewV20_1() {
       // found again by REQUEST ID under the lock, never written by liveRow.
       var want = { requestId: it.requestId, trainee: it.trainee, skillId: it.skillId, skill: it.skill,
                    decision: choice === 'A' ? 'Approve sign-off' : 'Return for more evidence' };
+      var drafted = false;
       var elsewhere = writeQueueDecisionIfOpenV20_8_(want, want.decision, decider, new Date(), rationale);
       if (elsewhere) {
         skippedN++;
         results.push(it.skill + ' SKIPPED: ' + elsewhere);
         continue;
       }
+      drafted = true;
       var recorded = String(recordDecisionForRowV20_1_(liveRow, want));
-      results.push(recorded);
-      if (/^Recorded /.test(recorded)) { if (choice === 'A') approved++; else returned++; }
-      else notRecorded++;
+      if (/^Recorded /.test(recorded)) { doneLines.push(recorded); if (choice === 'A') approved++; else returned++; }
+      else { results.push(recorded); notRecorded++; }
     } catch (e) {
-      results.push(it.skill + ' FAILED: ' + e);
+      failed++;                                                     // v20.8 (round 5 TR32)
+      results.push(queueItemFailedLineV20_8_(it.skill, e, drafted));
     }
   }
 
@@ -1730,11 +1770,12 @@ function approveTraineeOnViewV20_1() {
   } catch (eV) {}
 
   var summary = rec.name + ' — DONE.\n\nApproved : ' + approved + '\nReturned : ' + returned +
-    '\nSkipped : ' + skippedN + (notRecorded ? '\nNot recorded : ' + notRecorded + ' (the reason is below)' : '') + homeNote +
+    '\nSkipped : ' + skippedN + (notRecorded ? '\nNot recorded : ' + notRecorded + ' (the reason is below)' : '') +
+    (failed ? '\nFailed : ' + failed + ' (the reason is below)' : '') + homeNote +
     (drafts.length ? '\n\nDraft(s) left on tab 20:\n' + drafts.join('\n') : '') +
-    (results.length ? '\n\n' + results.join('\n').slice(0, 800) : '');
+    (results.length + doneLines.length ? '\n\n' + queueSessionLinesV20_8_(results, doneLines, 800) : '');
   systemLog_('INFO', 'TRAINEE VIEW APPROVAL SESSION',
     rec.name + ' : ' + approved + ' approved, ' + returned + ' returned, ' + skippedN + ' skipped' +
-    (notRecorded ? ', ' + notRecorded + ' not recorded' : ''));
+    (notRecorded ? ', ' + notRecorded + ' not recorded' : '') + (failed ? ', ' + failed + ' failed' : ''));
   ui.alert(summary);
 }
