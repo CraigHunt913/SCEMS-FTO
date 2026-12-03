@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 128b8279
+ * Build f1e5af66
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -5977,10 +5977,13 @@ function settledForV1_(settled, name, tab, s) {
   return !!(s.legacyDupKey && settled[settlementIdV1_(name, tab, s.legacyDupKey)]);
 }
 
+/** PR6 (review RV3BI-N1): the Settle key of a whole response written twice. */
+function responseGroupKeyV1_(rid) { return 'RESP:' + rid; }
+
 /** Why Settle raises a key, in the words the Division reads. */
 function dupWhyV1_(key) {
   var k = String(key);
-  if (k.indexOf('ID:') === 0) return 'the SAME form response, written twice';
+  if (k.indexOf('ID:') === 0 || k.indexOf('RESP:') === 0) return 'the SAME form response, written twice';
   if (k.indexOf('DAY:') === 0) return 'two of these for one day, and there should be one';
   return 'identical in every field, same author, same day';
 }
@@ -6138,14 +6141,43 @@ function duplicateSubmissionsV1_() {
         var k = s.dupKey;
         (byKey[k] = byKey[k] || []).push(s);
       });
+      // PR6 (review RV3BI-N1): a response written twice is ONE item listing
+      // the skills it doubled ('RESP:<response id>'), settled once. The keys
+      // stay one per skill: the settlement writes one PORTAL SETTLEMENTS row
+      // per key, together under the lock, and the record's flags read them
+      // as before. A response with one doubled skill keeps its own key.
+      var groups = Object.create(null), order = [];   // no prototype (P11)
       Object.keys(byKey).forEach(function (k) {
-        var pair = byKey[k];
-        var item = {
-          trainee: t.name, source: src.title, tab: src.tab, dupKey: k,
-          group: pair[0].group || '', when: whenTextV1_(pair[0].when),
-          why: dupWhyV1_(k),
-          count: pair.length, rows: pair.map(function (s) { return s.row; })
-        };
+        var rid = k.indexOf('ID:') === 0 ? responseIdOfV1_(byKey[k][0]) : '';
+        var g = rid ? 'R|' + rid : 'K|' + k;
+        if (!groups[g]) { groups[g] = { rid: rid, keys: [] }; order.push(g); }
+        groups[g].keys.push(k);
+      });
+      order.forEach(function (g) {
+        var keys = groups[g].keys, item;
+        if (keys.length === 1) {
+          var pair = byKey[keys[0]];
+          item = {
+            trainee: t.name, source: src.title, tab: src.tab, dupKey: keys[0],
+            group: pair[0].group || '', when: whenTextV1_(pair[0].when),
+            why: dupWhyV1_(keys[0]),
+            count: pair.length, rows: pair.map(function (s) { return s.row; })
+          };
+        } else {
+          var rows = [], skills = [];
+          keys.forEach(function (k) {
+            skills.push(byKey[k][0].group || '');
+            byKey[k].forEach(function (s) { rows.push(s); });
+          });
+          var key = responseGroupKeyV1_(groups[g].rid);
+          item = {
+            trainee: t.name, source: src.title, tab: src.tab, dupKey: key,
+            group: skills.join(', '), when: whenTextV1_(rows[0].when),
+            why: dupWhyV1_(key),
+            count: rows.length, rows: rows.map(function (s) { return s.row; }),
+            keys: keys, skills: skills
+          };
+        }
         if (caution) { item.ambiguous = true; item.caution = caution; }
         out.push(item);
       });
@@ -7531,6 +7563,11 @@ function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reas
   // Training Division corrects 01 TRAINEE MASTER.
   refuseIfTraineeAmbiguousV1_(trainee);
 
+  // PR6 (review RV3BI-N1): a whole response written twice, settled once.
+  if (key.indexOf('RESP:') === 0) {
+    return settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle);
+  }
+
   var id = settlementIdV1_(trainee, tab, key);
   if (settledDuplicateKeysV1_()[id]) {
     return { ok: true, message: 'Already settled. Reload if it still shows on Settle.' };
@@ -7589,6 +7626,128 @@ function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reas
   return { ok: true, message: msg };
 }
 
+/** PR6 (review RV3BI-N1). The flagged rows of one response written twice,
+ *  for one person on one source: every doubled skill of it ('ID:<rid>|<item>'
+ *  keys), the ones not yet settled (open, openKeys), and the source. */
+function responseGroupRowsV1_(trainee, tab, key) {
+  var rid = String(key).slice('RESP:'.length);
+  var person = null;
+  traineesV1_().forEach(function (t) {
+    if (!person && normNameV1_(t.name) === normNameV1_(trainee)) person = t;
+  });
+  if (!person) throw new Error('No trainee named "' + trainee + '".');
+  var src = null;
+  PORTAL_SOURCES.forEach(function (x) { if (!src && x.tab === tab) src = x; });
+  if (!src) throw new Error('Unknown source tab ' + tab);
+  var list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
+  var settled = settledDuplicateKeysV1_();
+  var flagged = list.filter(function (s) {
+    return rid && s.possibleDuplicate && String(s.dupKey).indexOf('ID:') === 0 && responseIdOfV1_(s) === rid;
+  });
+  var open = flagged.filter(function (s) { return !settledForV1_(settled, person.name, tab, s); });
+  var openKeys = [];
+  open.forEach(function (s) { if (openKeys.indexOf(s.dupKey) < 0) openKeys.push(s.dupKey); });
+  return { person: person, src: src, rid: rid, flagged: flagged, open: open, openKeys: openKeys };
+}
+
+/** Which write each row came from: rows sorted by TIMESTAMP, a new write after
+ *  a gap of more than PORTAL_ONE_WRITE_GAP_MS_V1 (as responseWritesV1_ counts
+ *  them). null when a row has no TIMESTAMP: the writes cannot be told apart. */
+function responseWriteIndexV1_(rows) {
+  var timed = rows.map(function (s) {
+    return { s: s, t: (s.when instanceof Date && !isNaN(s.when.getTime())) ? s.when.getTime() : null };
+  });
+  if (timed.some(function (x) { return x.t === null; })) return null;
+  timed.sort(function (a, b) { return a.t - b.t; });
+  var w = 0, out = [];
+  timed.forEach(function (x, i) {
+    if (i && x.t - timed[i - 1].t > PORTAL_ONE_WRITE_GAP_MS_V1) w++;
+    out.push({ s: x.s, write: w });
+  });
+  return out;
+}
+
+/** Settles every doubled skill of one response with one judgment: one
+ *  PORTAL SETTLEMENTS row per skill key (the record format as before), all
+ *  written in one step under the lock. "This one stands" (KEEP_ROW) keeps
+ *  the write the marked row belongs to: each skill's row is its first row in
+ *  that write; refused when the writes cannot be told apart. */
+function settleResponseGroupUnlockedV1_(viewer, trainee, tab, key, dec, why, keepRow, sourceTitle) {
+  var g = responseGroupRowsV1_(trainee, tab, key);
+  if (g.flagged.length && !g.openKeys.length) {
+    return { ok: true, message: 'Already settled. Reload if it still shows on Settle.' };
+  }
+  if (g.open.length < 2) throw new Error('That pair is no longer flagged. Reload Settle.');
+  trainee = g.person.name;
+
+  var keepFor = {};
+  if (dec === 'KEEP_ROW') {
+    var keep = String(keepRow == null ? '' : keepRow).trim();
+    var marked = null;
+    g.open.forEach(function (s) { if (!marked && Number(s.row) > 0 && String(s.row) === keep) marked = s; });
+    if (!keep || !marked) throw new Error('Pick which row on this book stands.');
+    var idx = responseWriteIndexV1_(g.open);
+    if (!idx) {
+      throw new Error('A row of this response has no TIMESTAMP, so which write each row came from cannot be told. ' +
+        'Pick Both stand or Not a conflict. Nothing was written.');
+    }
+    var w = -1;
+    idx.forEach(function (x) { if (x.s === marked) w = x.write; });
+    var missing = [];
+    g.openKeys.forEach(function (k) {
+      var rowsOf = idx.filter(function (x) { return x.write === w && x.s.dupKey === k && Number(x.s.row) > 0; })
+        .map(function (x) { return Number(x.s.row); }).sort(function (a, b) { return a - b; });
+      if (rowsOf.length) keepFor[k] = String(rowsOf[0]);
+      else missing.push(k);
+    });
+    if (missing.length) {
+      throw new Error('The write that row belongs to has no row on this book for ' + missing.length +
+        ' of the skills written twice, so it cannot stand for all of them. Pick Both stand or Not a conflict. ' +
+        'Nothing was written.');
+    }
+  }
+
+  if (!ensureSettlementsLogV1_()) {
+    throw new Error('Could not open or create ' + PORTAL_SETTLEMENTS_TAB + '. Nothing was written.');
+  }
+  var t = readTabV1_(PORTAL_SETTLEMENTS_TAB);
+  if (!t.ok) throw new Error('No settlements log.');
+  if (t.col['DUP KEY'] === undefined || t.col['TRAINEE'] === undefined) {
+    throw new Error(PORTAL_SETTLEMENTS_TAB + ' is missing its header row. Nothing was written.');
+  }
+  var when = new Date();
+  var lines = g.openKeys.map(function (k) {
+    return t.headers.map(function (h) {
+      var H = String(h || '').trim().toUpperCase();
+      if (H === 'WHEN') return when;
+      if (H === 'TRAINEE') return trainee;
+      if (H === 'TRAINEE NORM') return normNameV1_(trainee);
+      if (H === 'TAB') return tab;
+      if (H === 'DUP KEY') return k;
+      if (H === 'DECISION') return dec;
+      if (H === 'KEEP ROW') return keepFor[k] || '';
+      if (H === 'SOURCE') return String(sourceTitle || g.src.title || '').trim();
+      if (H === 'BY') return viewer.email;
+      if (H === 'REASON') return clean_(why);
+      if (H === 'VERSION') return PORTAL.VERSION;
+      return '';
+    });
+  });
+  // One write for every key, so the response is settled whole or not at all.
+  t.sheet.getRange(t.sheet.getLastRow() + 1, 1, lines.length, lines[0].length).setValues(lines);
+  forgetTabsV1_();
+  auditRequiredV1_('DUPLICATE SETTLED', viewer.email,
+    dec + ' | ' + trainee + ' | ' + tab + ' | one response, ' + lines.length + ' skills | ' + why.slice(0, 100),
+    'The settlement for ' + trainee + ' was recorded.');
+
+  var n = lines.length + ' skills of this response';
+  var msg = 'Settled for ' + n + '. Both submissions stay on file.';
+  if (dec === 'BOTH_STAND') msg = 'Both stand, for ' + n + '. Recorded — Settle will stop raising it.';
+  else if (dec === 'KEEP_ROW') msg = 'The write with row ' + String(keepRow).trim() + ' stands, for ' + n + '. Every row stays on file.';
+  else if (dec === 'NOT_A_CONFLICT') msg = 'Marked not a conflict, for ' + n + '. Settle will stop raising it.';
+  return { ok: true, message: msg };
+}
+
 /** One pair with both sides shaped for the settle screen (server → UI). */
 function duplicatePairDetailV1(traineeName, tabName, dupKey) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
@@ -7615,10 +7774,18 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
   });
   if (!src) throw new Error('Unknown source tab ' + tab);
 
-  var list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
-  // Only a group still raised is a pair: the rows of one combined response
-  // share a response id and are not one (I7).
-  var sides = list.filter(function (s) { return s.dupKey === key && s.possibleDuplicate; });
+  var list, sides, group = null;
+  if (key.indexOf('RESP:') === 0) {
+    // PR6 (review RV3BI-N1): a whole response written twice - every doubled
+    // skill of it not yet settled.
+    group = responseGroupRowsV1_(person.name, tab, key);
+    sides = group.open;
+  } else {
+    list = markCurrentV1_(submissionsFromV1_(src, person.norm), !!src.groupBy, !!src.oncePerDay);
+    // Only a group still raised is a pair: the rows of one combined response
+    // share a response id and are not one (I7).
+    sides = list.filter(function (s) { return s.dupKey === key && s.possibleDuplicate; });
+  }
   if (sides.length < 2) {
     throw new Error('That pair is no longer flagged. Reload Settle.');
   }
@@ -7644,6 +7811,14 @@ function duplicatePairDetailV1_(traineeName, tabName, dupKey) {
   // two people's. The caution goes with the pair; settling it is refused (K1).
   var caution = k1CautionV1_(traineeK1V1_(person.name));
   if (caution) { out.ambiguous = true; out.caution = caution; }
+  if (group) {
+    out.keys = group.openKeys.slice();
+    out.skills = group.openKeys.map(function (k) {
+      var one = null;
+      group.open.forEach(function (s) { if (!one && s.dupKey === k) one = s; });
+      return (one && one.group) || '';
+    });
+  }
   return out;
 }
 
@@ -16262,8 +16437,10 @@ var PORTAL_PAGE_HTML = [
   "      return { value: String(i),\n",
   "               label: x.trainee + ' \\u2014 ' + x.source + (x.group ? ' \\u00b7 ' + x.group ",
   ": '') +\n",
-  "                      ' \\u00b7 ' + x.when + ' (' + x.count + ')' + (x.ambiguous ? ' \\u00b7",
-  " two people, one name' : '') };\n",
+  "                      ' \\u00b7 ' + x.when + ' (' + x.count + ')' +\n",
+  "                      (x.keys && x.keys.length > 1 ? ' \\u00b7 one response, ' + x.keys.len",
+  "gth + ' skills' : '') +\n",
+  "                      (x.ambiguous ? ' \\u00b7 two people, one name' : '') };\n",
   "    }), 'pickSettle');\n",
   "  }\n",
   "  if (dupes.length){\n",
@@ -17855,15 +18032,26 @@ var PORTAL_PAGE_HTML = [
   "\n",
   "  var p = c.settle;\n",
   "  var hasLocal = (p.sides || []).some(function(s){ return Number(s.row) > 0; });\n",
+  "  // PR6 (review RV3BI-N1): one response written twice, every doubled skill.\n",
+  "  var many = !!(p.keys && p.keys.length > 1);\n",
   "  var h = hero('Settle', p.trainee,\n",
-  "    esc(p.source)+(p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group)",
-  " : ''))+back;\n",
+  "    esc(p.source)+(many ? ' · '+esc((p.skills || []).join(', ')) :\n",
+  "                   (p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group",
+  ") : '')))+back;\n",
   "  // Rule K1 (PR6, review RV3BI-N2): the two sides may be two people's. The\n",
   "  // caution, and no settle buttons: the server refuses a settlement anyway.\n",
   "  var k1 = p.ambiguous || meta.ambiguous;\n",
   "  if (k1) h += k1CautionHtml_(p.caution || meta.caution);\n",
   "  h += '<div class=\"note n-info\"><b>Both stay on file</b>'+esc(p.why)+\n",
   "       '. Your call is who stands for the record — nothing is deleted.</div>';\n",
+  "  if (many){\n",
+  "    h += '<div class=\"note n-info\" data-settle=\"response\"><b>One response, '+p.keys.length",
+  "+' skills</b>'+\n",
+  "         'This response was written twice, and each of these skills has a row from each wr",
+  "ite: '+\n",
+  "         esc((p.skills || []).join(', '))+'. One judgment settles all of them. '+\n",
+  "         '\\u201cThis one stands\\u201d keeps the write the marked row belongs to.</div>';\n",
+  "  }\n",
   "\n",
   "  (p.sides || []).forEach(function(s){\n",
   "    var local = Number(s.row) > 0;\n",
@@ -18316,7 +18504,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '128b8279';
+var PORTAL_BUILD = 'f1e5af66';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

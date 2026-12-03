@@ -316,10 +316,13 @@ function settledForV1_(settled, name, tab, s) {
   return !!(s.legacyDupKey && settled[settlementIdV1_(name, tab, s.legacyDupKey)]);
 }
 
+/** PR6 (review RV3BI-N1): the Settle key of a whole response written twice. */
+function responseGroupKeyV1_(rid) { return 'RESP:' + rid; }
+
 /** Why Settle raises a key, in the words the Division reads. */
 function dupWhyV1_(key) {
   var k = String(key);
-  if (k.indexOf('ID:') === 0) return 'the SAME form response, written twice';
+  if (k.indexOf('ID:') === 0 || k.indexOf('RESP:') === 0) return 'the SAME form response, written twice';
   if (k.indexOf('DAY:') === 0) return 'two of these for one day, and there should be one';
   return 'identical in every field, same author, same day';
 }
@@ -477,14 +480,43 @@ function duplicateSubmissionsV1_() {
         var k = s.dupKey;
         (byKey[k] = byKey[k] || []).push(s);
       });
+      // PR6 (review RV3BI-N1): a response written twice is ONE item listing
+      // the skills it doubled ('RESP:<response id>'), settled once. The keys
+      // stay one per skill: the settlement writes one PORTAL SETTLEMENTS row
+      // per key, together under the lock, and the record's flags read them
+      // as before. A response with one doubled skill keeps its own key.
+      var groups = Object.create(null), order = [];   // no prototype (P11)
       Object.keys(byKey).forEach(function (k) {
-        var pair = byKey[k];
-        var item = {
-          trainee: t.name, source: src.title, tab: src.tab, dupKey: k,
-          group: pair[0].group || '', when: whenTextV1_(pair[0].when),
-          why: dupWhyV1_(k),
-          count: pair.length, rows: pair.map(function (s) { return s.row; })
-        };
+        var rid = k.indexOf('ID:') === 0 ? responseIdOfV1_(byKey[k][0]) : '';
+        var g = rid ? 'R|' + rid : 'K|' + k;
+        if (!groups[g]) { groups[g] = { rid: rid, keys: [] }; order.push(g); }
+        groups[g].keys.push(k);
+      });
+      order.forEach(function (g) {
+        var keys = groups[g].keys, item;
+        if (keys.length === 1) {
+          var pair = byKey[keys[0]];
+          item = {
+            trainee: t.name, source: src.title, tab: src.tab, dupKey: keys[0],
+            group: pair[0].group || '', when: whenTextV1_(pair[0].when),
+            why: dupWhyV1_(keys[0]),
+            count: pair.length, rows: pair.map(function (s) { return s.row; })
+          };
+        } else {
+          var rows = [], skills = [];
+          keys.forEach(function (k) {
+            skills.push(byKey[k][0].group || '');
+            byKey[k].forEach(function (s) { rows.push(s); });
+          });
+          var key = responseGroupKeyV1_(groups[g].rid);
+          item = {
+            trainee: t.name, source: src.title, tab: src.tab, dupKey: key,
+            group: skills.join(', '), when: whenTextV1_(rows[0].when),
+            why: dupWhyV1_(key),
+            count: rows.length, rows: rows.map(function (s) { return s.row; }),
+            keys: keys, skills: skills
+          };
+        }
         if (caution) { item.ambiguous = true; item.caution = caution; }
         out.push(item);
       });

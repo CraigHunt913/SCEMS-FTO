@@ -22,6 +22,11 @@
 //   N3    a failed form lookup is remembered in CacheService for ten minutes:
 //         not opened again on every load, retried after; successes stay in
 //         script properties; warmFormCache looks again; clearFormCache forgets.
+//   N1    a response written twice is ONE Settle item listing the skills it
+//         doubled, settled once: one PORTAL SETTLEMENTS row per skill key, as
+//         before, written together under the lock; "This one stands" keeps the
+//         write the marked row belongs to, and is refused when the writes
+//         cannot be told apart.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -590,6 +595,151 @@ section('N3  a failed form lookup is remembered for ten minutes, not retried on 
     formMode = null;
     GE.createServices = realCreate;
   }
+}
+
+/* ================================================================== */
+section('N1  a whole response written twice: one Settle item listing its skills, settled once');
+/* ================================================================== */
+{
+  const SK = [['SK-1', 'IV access'], ['SK-2', 'Intubation'], ['SK-3', 'Tourniquet']];
+  const asc = a => a.slice().sort((x, y) => x - y);
+  /** Three skills of response `rid` written at 21:00 and again at 22:00 (one batch each). */
+  function twice(rt, rid) {
+    const w1 = SK.map(([id, nm], i) => write19(rt, { 'TIMESTAMP': AT(21, 0, 0, i * 4), 'SKILL ID': id, 'SKILL': nm, 'SOURCE RESPONSE ID': rid }));
+    const w2 = SK.map(([id, nm], i) => write19(rt, { 'TIMESTAMP': AT(22, 0, 0, i * 4), 'SKILL ID': id, 'SKILL': nm, 'SOURCE RESPONSE ID': rid }));
+    return { w1, w2 };
+  }
+  function settlements(rt) {
+    const sh = tab(rt, 'PORTAL SETTLEMENTS');
+    if (!sh) return [];
+    const h = hdr(sh);
+    return sh.grid.slice(4).filter(r => r && r.some(v => v !== '' && v != null))
+      .map(r => { const o = {}; h.forEach((k, i) => { o[k] = r[i]; }); return o; });
+  }
+  const audits = rt => book(rt).sheets.reduce((n, sh) => n + sh.grid.filter(r => r && r[1] === 'DUPLICATE SETTLED').length, 0);
+  const settle = (rt, key, dec, keep) => call(rt, DIV, 'settleDuplicateV1', ['Alex Bramble', EV_TAB, key, dec, REASON, keep == null ? '' : String(keep), 'Skill logged']);
+
+  // The item and its pair detail.
+  {
+    const rt = evWorld();
+    const { w1, w2 } = twice(rt, 'R-N1');
+    const items = ofRid(evItems(rt), 'R-N1');
+    const it = items[0] || {};
+    ok(items.length === 1 && it.dupKey === 'RESP:R-N1' && it.count === 6 && J(asc(it.rows)) === J(asc(w1.concat(w2))) &&
+       /the SAME form response, written twice/.test(it.why),
+       'one Settle item for the response, with all six rows (' + J(items.map(d => [d.dupKey, d.count, d.rows])) + ')');
+    ok(Array.isArray(it.keys) && it.keys.length === 3 && it.keys.every(k => k.indexOf('ID:R-N1|') === 0) &&
+       J((it.skills || []).slice().sort()) === J(SK.map(x => x[1]).sort()) && SK.every(x => it.group.indexOf(x[1]) >= 0),
+       'it lists the three skills written twice, one key each (' + J([it.keys, it.skills, it.group]) + ')');
+    ok(J(evFlagged(rt, 'R-N1')) === J(asc(w1.concat(w2))), 'the record flags all six rows, as before');
+    const det = call(rt, DIV, 'duplicatePairDetailV1', ['Alex Bramble', EV_TAB, it.dupKey]);
+    ok(det.ok && det.value.sides.length === 6 && J(det.value.keys.slice().sort()) === J(it.keys.slice().sort()) &&
+       det.value.skills.length === 3 && det.value.dupKey === 'RESP:R-N1',
+       'the pair detail opens with the six rows and the three keys' + (det.ok ? '' : ' (' + errOf(det) + ')'));
+
+    const boot = val(call(rt, DIV, 'refreshV1'), 'desk');
+    const p = bootPage(boot);
+    const subs = val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || [];
+    const i = subs.findIndex(d => d.dupKey === 'RESP:R-N1');
+    p.api.run('BOOT.data.duplicateSubs = ' + J(subs) + '; BOOT.data.inboxLoaded = true; S.divTab = "inbox"; render();');
+    ok(/one response, 3 skills/.test(p.html()), 'the Settle picker says "one response, 3 skills"');
+    if (i >= 0) { p.api.run('openSettle(' + i + ')'); answer(p, rt, DIV, 'duplicatePairDetailV1'); }
+    const h = i >= 0 ? p.html() : '';
+    ok(/data-settle="response"/.test(h) && /One response, 3 skills/.test(h) && /One judgment settles all of them/.test(h) &&
+       /id="sbBoth"/.test(h) && /id="sbKeep"/.test(h) && /id="sbNot"/.test(h),
+       'the pair screen says one judgment settles all three skills, and offers the three decisions');
+  }
+
+  // "This one stands": one PORTAL SETTLEMENTS row per skill, the marked row's write kept.
+  {
+    const rt = evWorld();
+    const { w1, w2 } = twice(rt, 'R-N1');
+    const a0 = audits(rt);
+    const st = settle(rt, 'RESP:R-N1', 'KEEP_ROW', w2[1]);
+    const rows = settlements(rt);
+    const byKey = {};
+    rows.forEach(r => { byKey[r['DUP KEY']] = r; });
+    const keyOf = i => 'ID:R-N1|' + SK[i][0].toLowerCase();
+    ok(st.ok && /3 skills/.test(st.value.message), 'KEEP_ROW on a second-write row is recorded (' + (st.ok ? st.value.message : errOf(st)) + ')');
+    ok(rows.length === 3 && SK.every((x, i) => byKey[keyOf(i)] && String(byKey[keyOf(i)]['KEEP ROW']) === String(w2[i])) &&
+       rows.every(r => r['DECISION'] === 'KEEP_ROW' && r['TRAINEE'] === 'Alex Bramble' && r['TAB'] === EV_TAB && r['REASON'] === REASON) &&
+       rows.every(r => +r['WHEN'] === +rows[0]['WHEN']),
+       'three PORTAL SETTLEMENTS rows, one per skill key, each keeping that skill\'s row of the second write (' +
+       J(rows.map(r => [r['DUP KEY'], r['KEEP ROW'], r['DECISION']])) + ')');
+    ok(audits(rt) === a0 + 1, 'one audit row for the one judgment (' + (audits(rt) - a0) + ')');
+    ok(ofRid(evItems(rt), 'R-N1').length === 0 && evFlagged(rt, 'R-N1').length === 0, 'off Settle, and the record no longer flags it');
+    const again = settle(rt, 'RESP:R-N1', 'BOTH_STAND');
+    ok(again.ok && /Already settled/.test(again.value.message) && settlements(rt).length === 3,
+       'settling it again writes nothing (' + (again.ok ? again.value.message : errOf(again)) + ')');
+    const wrong = (() => { const r2 = evWorld(); twice(r2, 'R-N1'); const b0 = bookSnap(r2);
+      const r = settle(r2, 'RESP:R-N1', 'KEEP_ROW', 2); return [r, bookSnap(r2) === b0]; })();
+    ok(!wrong[0].ok && /Pick which row/.test(wrong[0].error.message) && wrong[1],
+       'KEEP_ROW naming a row that is not of this response is refused, nothing written (' + errOf(wrong[0]) + ')');
+  }
+
+  // "Both stand", after one of its skills was settled on its own key.
+  {
+    const rt = evWorld();
+    twice(rt, 'R-N1');
+    const one = settle(rt, 'ID:R-N1|sk-2', 'NOT_A_CONFLICT');
+    const items = ofRid(evItems(rt), 'R-N1');
+    ok(one.ok && items.length === 1 && items[0].dupKey === 'RESP:R-N1' && items[0].count === 4 && items[0].keys.length === 2 &&
+       items[0].keys.indexOf('ID:R-N1|sk-2') < 0,
+       'one skill settled on its own key: the item lists the other two (' + J(items.map(d => [d.dupKey, d.count, d.keys])) + ')');
+    const st = settle(rt, 'RESP:R-N1', 'BOTH_STAND');
+    const rows = settlements(rt);
+    ok(st.ok && rows.length === 3 && J(rows.map(r => r['DUP KEY']).sort()) === J(['ID:R-N1|sk-1', 'ID:R-N1|sk-2', 'ID:R-N1|sk-3']) &&
+       rows.filter(r => r['DECISION'] === 'BOTH_STAND').length === 2 && rows.every(r => r['KEEP ROW'] === ''),
+       'Both stand writes the two open keys only (' + J(rows.map(r => [r['DUP KEY'], r['DECISION']])) + ')');
+    ok(ofRid(evItems(rt), 'R-N1').length === 0 && evFlagged(rt, 'R-N1').length === 0, 'and the response is off Settle and off the record flags');
+  }
+
+  // Controls and refusals.
+  {
+    const rt = evWorld();
+    const a = write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-ONE' });
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 5), 'SKILL ID': 'SK-3', 'SKILL': 'Tourniquet', 'SOURCE RESPONSE ID': 'R-ONE' });
+    const b = write19(rt, { 'TIMESTAMP': AT(21, 10, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-ONE' });
+    const items = ofRid(evItems(rt), 'R-ONE');
+    ok(items.length === 1 && items[0].dupKey.indexOf('ID:R-ONE|') === 0 && !('keys' in items[0]) && items[0].count === 2 &&
+       J(asc(items[0].rows)) === J([a, b]),
+       'control: one skill of a response written twice stays its own item on its own key (' + J(items.map(d => [d.dupKey, d.count])) + ')');
+  }
+  {
+    const rt = evWorld();
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-UND' });
+    const u = write19(rt, { 'TIMESTAMP': '', 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-UND' });
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-UND' });
+    write19(rt, { 'TIMESTAMP': AT(22, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-UND' });
+    const it = ofRid(evItems(rt), 'R-UND')[0] || {};
+    ok(it.dupKey === 'RESP:R-UND' && (it.keys || []).length === 2, 'a response with an undated row: one item, two skills (' + J([it.dupKey, it.keys]) + ')');
+    const b0 = bookSnap(rt);
+    const r = settle(rt, 'RESP:R-UND', 'KEEP_ROW', u);
+    ok(!r.ok && /no TIMESTAMP/.test(r.error.message) && bookSnap(rt) === b0,
+       'KEEP_ROW is refused when a row has no TIMESTAMP (the writes cannot be told apart), nothing written (' + errOf(r) + ')');
+    const both = settle(rt, 'RESP:R-UND', 'BOTH_STAND');
+    ok(both.ok && settlements(rt).length === 2 && ofRid(evItems(rt), 'R-UND').length === 0,
+       'Both stand still settles it (' + (both.ok ? both.value.message : errOf(both)) + ')');
+  }
+  {
+    const rt = evWorld();
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-GAP' });
+    write19(rt, { 'TIMESTAMP': AT(21, 0, 0, 4), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-GAP' });
+    const lone = write19(rt, { 'TIMESTAMP': AT(22, 0, 0), 'SKILL ID': 'SK-1', 'SKILL': 'IV access', 'SOURCE RESPONSE ID': 'R-GAP' });
+    write19(rt, { 'TIMESTAMP': AT(23, 0, 0), 'SKILL ID': 'SK-2', 'SKILL': 'Intubation', 'SOURCE RESPONSE ID': 'R-GAP' });
+    const b0 = bookSnap(rt);
+    const r = settle(rt, 'RESP:R-GAP', 'KEEP_ROW', lone);
+    ok(!r.ok && /no row on this book for 1 of the skills/.test(r.error.message) && bookSnap(rt) === b0,
+       'KEEP_ROW is refused when the marked row\'s write has no row of another doubled skill, nothing written (' + errOf(r) + ')');
+  }
+  {
+    const rt = evWorld();
+    const r = settle(rt, 'RESP:R-NONE', 'BOTH_STAND');
+    ok(!r.ok && /no longer flagged/.test(r.error.message) && !tab(rt, 'PORTAL SETTLEMENTS'),
+       'an invented response key is refused, nothing written (' + errOf(r) + ')');
+  }
+  refusesK1(world(), 'settleDuplicateV1', ['Kai Fern', EV_TAB, 'RESP:R-K', 'BOTH_STAND', REASON, '', 'Skill logged'],
+            'settling a whole response for a name on two active rows');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

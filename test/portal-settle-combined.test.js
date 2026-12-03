@@ -98,7 +98,10 @@ function call(rt, who, fn, args) { return rt.rpc(who, fn, args || []); }
 function val(r, what) { if (!r.ok) throw new Error(what + ': ' + r.error.message); return r.value; }
 const inbox = rt => val(call(rt, DIV, 'divisionInboxV1'), 'inbox').duplicateSubs || [];
 const evItems = rt => inbox(rt).filter(d => d.tab === EV_TAB);
-const ofResponse = (items, rid) => items.filter(d => String(d.dupKey).indexOf('ID:' + rid) === 0);
+// A response's items: per skill ('ID:<rid>|<item>') or, for a response that
+// doubled more than one skill, the one grouped item ('RESP:<rid>', PR6 N1).
+const ofResponse = (items, rid) => items.filter(d => String(d.dupKey).indexOf('ID:' + rid) === 0 ||
+  String(d.dupKey) === 'RESP:' + rid);
 function evRows(rt, name) {
   const rec = val(call(rt, DIV, 'recordV1', [name || 'Alex Bramble']), 'record');
   const sec = rec.sections.filter(s => s.key === 'EVIDENCE')[0];
@@ -172,10 +175,13 @@ section('I7  a true double write of the same skill from the same response still 
   const paste = ofResponse(items, 'STG-RESP-PASTE');
   ok(paste.length === 1 && paste[0].count === 2 && J(paste[0].rows.slice().sort()) === J([c, d].sort()),
      'a row copied with its EVENT ID, same instant: one Settle item (' + J(paste.map(x => [x.why, x.count, x.rows])) + ')');
+  // PR6 (review RV3BI-N1): one item for the response, listing both skills it
+  // doubled (it was one item per skill, 2 and 4 rows).
   const twice = ofResponse(items, 'STG-RESP-TWICE');
-  ok(twice.length === 2 && twice.map(x => x.count).sort().join(',') === '2,4',
-     'a whole response written twice: one item per skill written twice (Bag-valve-mask 2 rows, IV access reps 4 rows) (' +
-     J(twice.map(x => [x.group, x.count])) + ')');
+  ok(twice.length === 1 && twice[0].dupKey === 'RESP:STG-RESP-TWICE' && twice[0].count === 6 &&
+     (twice[0].keys || []).length === 2 && J((twice[0].skills || []).slice().sort()) === J(['Bag-valve-mask', 'IV access']),
+     'a whole response written twice: one item listing both skills written twice (Bag-valve-mask 2 rows, IV access reps 4 rows) (' +
+     J(twice.map(x => [x.dupKey, x.group, x.count])) + ')');
   const { rec, list } = evRows(rt);
   ok(flaggedOf(list, 'STG-RESP-DBL').length === 2 &&
      list.filter(s => ridOf(s) === 'STG-RESP-DBL' && /12-lead/.test(s.group))[0].possibleDuplicate === false,
@@ -187,7 +193,7 @@ section('I7  a true double write of the same skill from the same response still 
   ok(det.ok && det.value.sides.length === 2 && J(det.value.sides.map(s => s.row).sort()) === J([a, b].sort()),
      'the pair detail opens with its two rows (' + (det.ok ? J(det.value.sides.map(s => s.row)) : det.error.message) + ')');
   const st = call(rt, DIV, 'settleDuplicateV1', ['Alex Bramble', EV_TAB, dbl[0].dupKey, 'KEEP_ROW', REASON, String(a), 'Skill logged']);
-  ok(st.ok && ofResponse(evItems(rt), 'STG-RESP-DBL').length === 0 && ofResponse(evItems(rt), 'STG-RESP-TWICE').length === 2,
+  ok(st.ok && ofResponse(evItems(rt), 'STG-RESP-DBL').length === 0 && ofResponse(evItems(rt), 'STG-RESP-TWICE').length === 1,
      'settled: that item leaves Settle, the others stay (' + (st.ok ? st.value.message : st.error.message) + ')');
   ok(flaggedOf(evRows(rt).list, 'STG-RESP-DBL').length === 0, 'and the record no longer flags it');
 }

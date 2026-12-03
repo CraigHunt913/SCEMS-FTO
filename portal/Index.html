@@ -1774,7 +1774,9 @@ function housekeeping(d){
     h += picker('pick-sameday', subs.length+' to settle\u2026', subs.map(function(x,i){
       return { value: String(i),
                label: x.trainee + ' \u2014 ' + x.source + (x.group ? ' \u00b7 ' + x.group : '') +
-                      ' \u00b7 ' + x.when + ' (' + x.count + ')' + (x.ambiguous ? ' \u00b7 two people, one name' : '') };
+                      ' \u00b7 ' + x.when + ' (' + x.count + ')' +
+                      (x.keys && x.keys.length > 1 ? ' \u00b7 one response, ' + x.keys.length + ' skills' : '') +
+                      (x.ambiguous ? ' \u00b7 two people, one name' : '') };
     }), 'pickSettle');
   }
   if (dupes.length){
@@ -3181,14 +3183,23 @@ function paintSettle(){
 
   var p = c.settle;
   var hasLocal = (p.sides || []).some(function(s){ return Number(s.row) > 0; });
+  // PR6 (review RV3BI-N1): one response written twice, every doubled skill.
+  var many = !!(p.keys && p.keys.length > 1);
   var h = hero('Settle', p.trainee,
-    esc(p.source)+(p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group) : ''))+back;
+    esc(p.source)+(many ? ' · '+esc((p.skills || []).join(', ')) :
+                   (p.sides && p.sides[0] && p.sides[0].group ? ' · '+esc(p.sides[0].group) : '')))+back;
   // Rule K1 (PR6, review RV3BI-N2): the two sides may be two people's. The
   // caution, and no settle buttons: the server refuses a settlement anyway.
   var k1 = p.ambiguous || meta.ambiguous;
   if (k1) h += k1CautionHtml_(p.caution || meta.caution);
   h += '<div class="note n-info"><b>Both stay on file</b>'+esc(p.why)+
        '. Your call is who stands for the record — nothing is deleted.</div>';
+  if (many){
+    h += '<div class="note n-info" data-settle="response"><b>One response, '+p.keys.length+' skills</b>'+
+         'This response was written twice, and each of these skills has a row from each write: '+
+         esc((p.skills || []).join(', '))+'. One judgment settles all of them. '+
+         '\u201cThis one stands\u201d keeps the write the marked row belongs to.</div>';
+  }
 
   (p.sides || []).forEach(function(s){
     var local = Number(s.row) > 0;
