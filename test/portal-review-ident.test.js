@@ -13,6 +13,9 @@
 //         undated row is raised as before I7; a skill whose rows do not all
 //         carry a SKILL ID is keyed by its name. The 1 s window is unchanged
 //         (policy question P64).
+//   L3    19 SKILL EVIDENCE LOG rows of a listed other spreadsheet are merged
+//         by response id + item + EVENT ID: every row of a combined response
+//         kept there is shown; only a row this book already has is left out.
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -389,6 +392,73 @@ section('L2  one response, one skill: an undated row is raised; a blank SKILL ID
                   : { ok: false, error: { message: 'no item' } };
     ok(st.ok && ofRid(evItems(rt), 'R-I').length === 0 && evFlagged(rt, 'R-I').length === 0,
        'case I: settled once, off Settle and off the record flags (' + (st.ok ? st.value.message : errOf(st)) + ')');
+  }
+}
+
+/* ================================================================== */
+section('L3  another spreadsheet\'s combined response: every row of it is in the record');
+/* ================================================================== */
+{
+  function obWorld() {
+    const rt = PR.createRuntime({ sources: SOURCES, files: { Index: '' } });
+    PR.seedStaging(rt, { clock: T0, fixtures: ['other-book'] });
+    tab(rt, EV_TAB).grid = tab(rt, EV_TAB).grid.slice(0, 3).concat([H19.slice()]);
+    const st = rt.state(), other = st.books[st.scriptProperties.PORTAL_OTHER_SPREADSHEET_IDS];
+    const sd = { sheetId: 7102, name: EV_TAB, grid: [['STAGING - invented data. Not a personnel record.'], [], [], H19.slice()],
+      maxRows: 1000, maxCols: 30, frozenRows: 4, frozenCols: 0, hidden: false, validations: {}, formulas: {}, notes: {} };
+    other.sheets.push(sd);
+    return { rt, other: sd };
+  }
+  function rowOf(o) {
+    const r = Object.assign({ 'TRAINEE': 'Alex Bramble', 'FTO': 'Dana Whitlock', 'CONTEXT': 'Skills lab', 'STAGE': 'P',
+      'OUTCOME': 'Successful', 'VALIDATION RESULT': 'ACCEPTED', 'SOURCE FORM': 'SCEMS Skills Quick Log', 'SHIFT DATE': AT(0, 0, 0) }, o);
+    return H19.map(h => (r[h] === undefined ? '' : r[h]));
+  }
+  const CMB = [['IV access', 'SK-1'], ['Intubation', 'SK-2'], ['Tourniquet', 'SK-6']].map((x, i) => ({
+    'EVENT ID': 'STG-SE-OB-' + i, 'TIMESTAMP': AT(21, 0, 0, i * 4), 'SKILL': x[0], 'SKILL ID': x[1], 'SOURCE RESPONSE ID': 'STG-OB-CMB' }));
+  function recordRows(rt, rid) {
+    const rec = val(call(rt, DIV, 'recordV1', ['Alex Bramble']), 'record');
+    const sec = rec.sections.filter(x => x.key === 'EVIDENCE')[0] || { current: [], earlier: [] };
+    return sec.current.concat(sec.earlier).filter(x => (x.fields || []).some(f => /response id/i.test(f.label) && f.value === rid));
+  }
+  {
+    // Three rows of one response, kept only in the other spreadsheet.
+    const { rt, other } = obWorld();
+    CMB.forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-OB-CMB');
+    ok(got.length === 3 && J(got.map(x => x.group).sort()) === J(['IV access', 'Intubation', 'Tourniquet']) &&
+       got.every(x => !!x.book),
+       'three rows of one response in the other book: all three in the record (' + J(got.map(x => [x.group, x.book ? 'other' : 'here'])) + ')');
+    const rep = call(rt, DIV, 'traineeReportHtmlV1', ['Alex Bramble']);
+    const html = rep.ok ? String(rep.value.html || rep.value) : '';
+    ok(rep.ok && ['IV access', 'Intubation', 'Tourniquet'].every(k => html.indexOf(k) >= 0),
+       'and in the printable report' + (rep.ok ? '' : ' (' + errOf(rep) + ')'));
+  }
+  {
+    // This book holds the response's IV access row (same EVENT ID): only that one is left out of the other book.
+    const { rt, other } = obWorld();
+    tab(rt, EV_TAB).grid.push(rowOf(CMB[0]));
+    CMB.forEach(o => other.grid.push(rowOf(o)));
+    const got = recordRows(rt, 'STG-OB-CMB');
+    ok(got.length === 3 && got.filter(x => x.group === 'IV access').length === 1 &&
+       got.filter(x => x.group === 'IV access')[0].row > 0,
+       'this book has one row of the response: that row once (this book\'s), the other two from the other book (' +
+       J(got.map(x => [x.group, x.row > 0 ? 'here' : 'other'])) + ')');
+  }
+  {
+    // A copy of this book's whole response in the other book adds nothing.
+    const { rt, other } = obWorld();
+    CMB.forEach(o => { tab(rt, EV_TAB).grid.push(rowOf(o)); other.grid.push(rowOf(o)); });
+    const got = recordRows(rt, 'STG-OB-CMB');
+    ok(got.length === 3 && got.every(x => x.row > 0), 'a copy of this book\'s response in the other book adds nothing (' +
+       J(got.map(x => [x.group, x.row > 0 ? 'here' : 'other'])) + ')');
+  }
+  {
+    // Reps of one skill in one response in the other book: each its own EVENT ID, each shown.
+    const { rt, other } = obWorld();
+    [0, 3].forEach((ms, i) => other.grid.push(rowOf({ 'EVENT ID': 'STG-SE-OB-R' + i, 'TIMESTAMP': AT(21, 30, 0, ms),
+      'SKILL': 'IV access', 'SKILL ID': 'SK-1', 'SOURCE RESPONSE ID': 'STG-OB-REPS' })));
+    ok(recordRows(rt, 'STG-OB-REPS').length === 2, 'two reps of one skill of one response in the other book: both shown');
   }
 }
 
