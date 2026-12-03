@@ -1632,7 +1632,7 @@ function decisionLeadHtml(q){
     '<div class="body" style="padding-left:12px;flex:1">'+
     '<div style="display:flex;gap:12px;align-items:flex-start">'+
     '<div style="flex:1;min-width:0">'+
-    '<div class="lab" style="margin:0">'+(ready ? 'Ready for your sign-off' : 'Not marked ready for validation')+'</div>'+
+    '<div class="lab" style="margin:0">'+(ready ? 'Ready for your sign-off' : gateLabel_(q))+'</div>'+
     '<div class="h" style="font-size:1.44rem;margin-top:2px">'+esc(q.skill)+'</div>'+
     '<div class="m">'+esc(q.trainee)+' &middot; '+(ready ? 'ready ' : 'queued ')+esc(q.since)+'</div></div>'+
     clockHtml(left, pct)+
@@ -1671,8 +1671,10 @@ function normMatch(a,b){
 }
 function signoffCard(q){
   var gate = gateReady_(q) ? ''
-    : '<span class="m" style="color:var(--warn)">Not marked ready for validation'+
-      (q.matrixRow === false ? ' (not on the matrix)' : ' (matrix reads &ldquo;'+esc(q.readiness||'blank')+'&rdquo;)')+
+    : '<span class="m" style="color:var(--warn)">'+(gateSigned_(q)
+        ? 'Already signed off on the matrix ('+esc(gateSignedWords_(q))+')'
+        : 'Not marked ready for validation'+
+          (q.matrixRow === false ? ' (not on the matrix)' : ' (matrix reads &ldquo;'+esc(q.readiness||'blank')+'&rdquo;)'))+
       ' &middot; approval only as an override</span>';
   if (canWrite() && !q.from){
     return '<button class="card act"'+spine('gold')+' onclick="openSignoff('+q.row+','+jsStr(q.trainee)+','+
@@ -1906,7 +1908,8 @@ function paintPersonSheet(){
          building.length+' building</p>';
     function skillRow(s, mode){
       var tag = s.signed ? 'Signed' :
-        (mode === 'accept' ? 'Ready to accept' : (s.readiness || (mode === 'override' ? 'Not marked ready' : 'Building')));
+        (mode === 'accept' ? 'Ready to accept' : (mode === 'override' && gateSigned_(s) ? 'Already signed off' :
+          (s.readiness || (mode === 'override' ? 'Not marked ready' : 'Building'))));
       var tagCls = s.signed ? 'c-ok' : (mode === 'accept' ? 'c-warn' : 'c-mute');
       var row = '<div class="card"><div class="hd"><span class="h">'+esc(s.skill)+'</span>'+
         '<span class="chip '+tagCls+'">'+esc(tag)+'</span></div>';
@@ -1921,7 +1924,8 @@ function paintPersonSheet(){
             jsStr(t.name)+','+jsStr(s.skillId||'')+','+jsStr(s.skill)+')">Accept on tracker</button>'
           : '<button class="btn ghost" style="margin-top:10px" onclick="openAcceptSkill('+
             jsStr(t.name)+','+jsStr(s.skillId||'')+','+jsStr(s.skill)+',true,'+
-            jsStr(s.readiness||'')+','+jsStr(s.signoff||'')+')">Approve as override\u2026</button>';
+            jsStr(s.readiness||'')+','+jsStr(s.signoff||'')+','+
+            jsStr(gateSigned_(s) ? gateSignedWords_(s) : '')+')">Approve as override\u2026</button>';
       }
       row += '</div>';
       return row;
@@ -2232,6 +2236,7 @@ function openSignoff(row,trainee,skill,evidence,requestId){
     requested: q.since || '', skillId: q.skillId || '',
     // Rule G as the server's gate read it for this card (gateReady_).
     gateReady: q.gateReady === true, readiness: q.readiness || '', signoff: q.signoff || '',
+    gateSigned: q.gateSigned === true, gateSignedWhy: q.gateSignedWhy || '',
     matrixRow: q.matrixRow,
     bars: q.bars || null, recommend: q.recommend || '', hoursLeft: q.hoursLeft, clockPct: q.clockPct
   };
@@ -2241,7 +2246,7 @@ function openSignoff(row,trainee,skill,evidence,requestId){
 /* override: the tracker has not marked the skill READY FOR VALIDATION (rule
    G), so this screen approves only as an override, stamped as the tracker's
    own menu stamps it. readiness / signoff: what the matrix read. */
-function openAcceptSkill(trainee, skillId, skill, override, readiness, signoff){
+function openAcceptSkill(trainee, skillId, skill, override, readiness, signoff, signedWhy){
   var personBackup = (S.screen === 'person') ? S.ctx : null;
   S.ctx = {
     acceptTrainee: trainee,
@@ -2250,6 +2255,8 @@ function openAcceptSkill(trainee, skillId, skill, override, readiness, signoff){
     acceptOverride: !!override,
     acceptReadiness: readiness || '',
     acceptSignoff: signoff || '',
+    // Why the gate reads it as signed off, when it does (cleanup P6c / P6d).
+    acceptSignedWhy: signedWhy || '',
     fromPerson: !!personBackup,
     personBackup: personBackup
   };
@@ -2265,7 +2272,8 @@ function paintAcceptSkill(){
     : '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
   var h = hero(ov ? 'Approve as override' : 'Accept skill', c.acceptSkill || 'Skill',
     esc(c.acceptTrainee || ''))+back;
-  h += ov ? overrideNote_({ readiness: c.acceptReadiness, signoff: c.acceptSignoff, matrixRow: true })
+  h += ov ? overrideNote_({ readiness: c.acceptReadiness, signoff: c.acceptSignoff, matrixRow: true,
+                           gateSigned: !!c.acceptSignedWhy, gateSignedWhy: c.acceptSignedWhy || '' })
           : '<div class="note n-info"><b>Writes the live tracker</b>Queue row, sign-off log, and matrix SIGNED OFF.</div>';
   h += '<div class="panel"><div class="lab">Your reason (required)</div>'+
     '<textarea id="acceptWhy" placeholder="'+(ov ? 'Say what you relied on instead of the thresholds. ' : '')+
@@ -2518,7 +2526,14 @@ var STALE_REFUSALS_ = [
   // Interface D (shared rule V): the row is no longer the request this screen
   // showed, or the call did not say which request it meant.
   /This request has changed since you opened it\. Nothing was written\./,
-  /Reload the page and try again\. Nothing was written\./
+  /Reload the page and try again\. Nothing was written\./,
+  // Rule G (cleanup P6e): the evidence gate refused a plain approval because
+  // the matrix no longer reads what this screen showed (portal/91_Record.gs
+  // portalEvidenceGateV1_). The screen is re-read, so it offers the override.
+  /^There is no row for this skill on .+, so nothing calls it READY FOR VALIDATION\./,
+  /^The matrix already shows this skill SIGNED OFF \(/,
+  /^The matrix reads ".*" for this skill, a tracker state that evidence counts do not clear\./,
+  /^The matrix does not call this READY FOR VALIDATION \(it reads /
 ];
 /* Interface D (shared rule V): which request a decision is about, as the desk
    showed it. The server re-reads that row under its lock and writes nothing
@@ -2542,36 +2557,67 @@ function gateWords_(v){
   return String(v == null ? '' : v).replace(/[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
     .replace(/\s+/g, ' ').trim().toLowerCase();
 }
+/* The gate reads a skill as signed off (cleanup P6d): any SIGN-OFF cell that
+   is filled in, or another matrix row with the same SKILL ID that is signed
+   off (the server sends gateSigned and its words). */
+function gateSigned_(x){ return !!x && (x.gateSigned === true || gateWords_(x.signoff) !== ''); }
+function gateSignedWords_(x){
+  x = x || {};
+  if (x.gateSignedWhy) return String(x.gateSignedWhy);
+  return 'its SIGN-OFF column reads \u201c'+String(x.signoff == null ? '' : x.signoff).trim()+'\u201d';
+}
 function gateWhy_(x){
   x = x || {};
   if (x.matrixRow === false) {
     return 'There is no row for this skill on the skills matrix, so the tracker has not marked it ready for validation.';
   }
-  if (gateWords_(x.signoff) === 'signed off') {
-    return 'The skills matrix already shows this skill signed off (SIGN-OFF reads \u201c'+String(x.signoff)+
-      '\u201d). Approving it again would be a second permanent sign-off.';
+  if (gateSigned_(x)) {
+    return 'The skills matrix already shows this skill signed off ('+gateSignedWords_(x)+
+      '). Approving it again would be a second permanent sign-off.';
   }
   return 'The tracker has not marked this skill ready for validation. The skills matrix reads \u201c'+
     (String(x.readiness || '').trim() || 'blank')+'\u201d.';
 }
+/* What a card or screen calls a skill the gate holds: one already signed off
+   is said to be signed off, not "not marked ready" (cleanup P6c). */
+function gateLabel_(x){ return gateSigned_(x) ? 'Already signed off on the matrix' : 'Not marked ready for validation'; }
 function overrideNote_(x){
-  return '<div class="note n-warn"><b>Not marked ready for validation</b>'+esc(gateWhy_(x))+
+  return '<div class="note n-warn"><b>'+gateLabel_(x)+'</b>'+esc(gateWhy_(x))+
     ' The counts are information only: they do not open an approval. You may still approve, but only '+
     'as an override. The permanent record is stamped '+OVERRIDE_MARKER_+' with your reason, in your name, '+
     'so the exception is visible to anyone who reads it later.</div>';
 }
-function withOverride_(why){
-  return why.indexOf(OVERRIDE_MARKER_) >= 0 ? why : OVERRIDE_MARKER_ + ' ' + why;
+/* The marker as the server recognises it (overrideMarkedV1_, cleanup P6a):
+   any case, any spacing, ASCII or full-width brackets or none, once the
+   invisible characters are removed. */
+var REASON_INVISIBLE_ = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+function overrideMarkerRe_(flags){
+  return new RegExp('(?:[\\[\\uFF3B]\\s*)?threshold\\s*override(?:\\s*[\\]\\uFF3D])?', flags);
 }
-/* The reason counted as the server counts it (signoffReasonProblemV1_): the
-   marker, invisible characters and whitespace do not count, and what is left
-   needs a letter or a digit. The server decides; this only keeps the button
-   from offering what it would refuse. */
+/* An override reason as the server stores it: one canonical marker in front,
+   every marker typed taken out of the rest (overrideCanonicalV1_). */
+function withOverride_(why){
+  var rest = String(why == null ? '' : why).replace(REASON_INVISIBLE_, '').replace(overrideMarkerRe_('gi'), '')
+    .replace(/[^\S\r\n]+/g, ' ').replace(/ *(\r?\n) */g, '$1').trim();
+  return OVERRIDE_MARKER_ + ' ' + rest;
+}
+/* Letters and digits in any script (\p{L}, \p{N}); a browser too old for
+   Unicode property escapes counts the common scripts instead (the server
+   decides either way). */
+var REASON_LETTERS_ = (function(){
+  try { return new RegExp('[\\p{L}\\p{N}]', 'gu'); }
+  catch (e) {
+    return /[0-9A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u052F\u05D0-\u05EA\u0620-\u064A\u0660-\u0669\u0904-\u0939\u0966-\u096F\u0E01-\u0E30\u0E50-\u0E59\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g;
+  }
+})();
+/* The reason counted as the server counts it (signoffReasonProblemV1_): every
+   marker, invisible characters and whitespace are removed, and then only
+   letters and digits count, at least 8. The server decides; this only keeps
+   the button from offering what it would refuse. */
 function reasonOwnOk_(why){
-  var own = String(why == null ? '' : why).replace(/[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
-    .split(OVERRIDE_MARKER_).join('').replace(/\s+/g, '');
-  return own.length >= 8 &&
-    /[0-9A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(own);
+  var own = String(why == null ? '' : why).replace(REASON_INVISIBLE_, '')
+    .replace(overrideMarkerRe_('gi'), '').replace(/\s+/g, '');
+  return (own.match(REASON_LETTERS_) || []).length >= 8;
 }
 function staleRefusal_(msg){
   var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');

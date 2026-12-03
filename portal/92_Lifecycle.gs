@@ -70,6 +70,73 @@ function findTraineeOnMasterV1_(name) {
   return hits.length ? hits[0] : null;
 }
 
+/** Cleanup P8a (CONTRACT "Master STATUS", lead, revised): a WRITE GUARD.
+ *  Rule K1 and every release-key computation keep reading PROGRAM STATUS as
+ *  the cell reads (traineeRowsV1_ `closed`, releaseRowActiveV1_; vectors
+ *  V60, V84, V86 unchanged). Advance, release and close also refuse, writing
+ *  nothing, when the row they would write, or another 01 TRAINEE MASTER row
+ *  of this book with the same cleaned name (releaseNormV1_), has a STATUS
+ *  that reads active as the cell reads but closed once the invisible
+ *  characters U+200B-U+200D, U+2060, U+FEFF, U+00C2 and U+00AD are removed
+ *  (U+00A0 read as a space): 'Clo' + U+200B + 'sed'. Such a row beside an
+ *  old 'Closed / Released' row would otherwise be "the one active row" and be
+ *  cleared on the strength of its keys. The words are the tracker's
+ *  (statusHidesInactiveV20_8_ / hiddenStatusReasonV20_8_, tracker/10_identity.gs). */
+var LIFECYCLE_CLOSED_RE_V1 = /closed|released|cleared|independent|withdraw|archiv/i;
+var LIFECYCLE_INVISIBLE_RE_V1 = /[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+function lifecycleStatusHidesClosedV1_(status) {
+  var raw = String(status == null ? '' : status);
+  if (LIFECYCLE_CLOSED_RE_V1.test(raw)) return false;
+  return LIFECYCLE_CLOSED_RE_V1.test(raw.replace(LIFECYCLE_INVISIBLE_RE_V1, '').replace(/\u00A0/g, ' '));
+}
+/** The WRITE HOLD (the tracker's masterStatusWriteHoldV20_8_): null when
+ *  advance, release or close may write, else { rows, single, reason }. rows
+ *  are the 01 TRAINEE MASTER rows of this book with rec's cleaned name
+ *  (releaseNormV1_), rec's own row included, whose STATUS hides a closed
+ *  word; single is true when the name is on one master row only. It applies
+ *  to a name on one row too. READ-ONLY. */
+function lifecycleWriteHoldV1_(rec) {
+  if (!rec) return null;
+  var want = releaseNormV1_(rec.name);
+  var mine = [], rows = [];
+  function see(row, status) {
+    if (!row || mine.indexOf(row) >= 0) return;
+    mine.push(row);
+    if (lifecycleStatusHidesClosedV1_(status)) rows.push(row);
+  }
+  if (rec.row && !rec.from) see(rec.row, rec.status);
+  if (want) {
+    traineeRowsV1_().forEach(function (t) {
+      if (t.from || releaseNormV1_(t.name) !== want) return;
+      see(t.row, t.status);
+    });
+  }
+  if (!rows.length) return null;
+  rows.sort(function (x, y) { return x - y; });
+  var single = mine.length === 1;
+  return { rows: rows, single: single, reason: lifecycleHiddenStatusReasonV1_(rows, single) };
+}
+/** The tracker's words (hiddenStatusReasonV20_8_), then the portal's
+ *  "Nothing was written." The 'ambiguous: ...' opening only when the name is
+ *  on more than one master row. */
+function lifecycleHiddenStatusReasonV1_(rows, single) {
+  return (single ? '' : 'ambiguous: ' + DUAL_RELEASE_DUP_PHRASE_V1 + ', and ') +
+    'PROGRAM STATUS on ' + PORTAL.TAB.MASTER + ' row ' + rows.join(', ') +
+    ' holds an invisible character inside a word that reads closed or cleared, so it cannot be told whether ' +
+    'that row is active. Retype that cell, then try again. Nothing was written.';
+}
+/** Refuses (throws) when the hold applies, after one audit row naming the
+ *  action and the reason, as the tracker logs RELEASE HELD. If that audit row
+ *  cannot be written the refusal says so; the refusal stands either way. */
+function refuseIfStatusInDoubtV1_(rec, action, viewer) {
+  var hold = lifecycleWriteHoldV1_(rec);
+  if (!hold) return;
+  var fail = auditV1_(action + ' HELD : PROGRAM STATUS IN DOUBT', viewer && viewer.email,
+    rec.name + ' | ' + hold.reason);
+  throw new Error(hold.reason + (fail ? '\n\n(The portal could not write its audit entry for this ' +
+    'refusal: ' + fail + '.)' : ''));
+}
+
 /** Round 8b (hard guard). '' when `dual` (dualAuthForV1_) was read from the
  *  very master row a release would write, else why not. A release clears
  *  exactly the row its two keys were judged on, or nothing. */
@@ -137,6 +204,7 @@ function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
       '). Bring them onto this tracker before advancing.');
   }
   if (rec.closed) throw new Error(rec.name + ' is already closed / released.');
+  refuseIfStatusInDoubtV1_(rec, 'ADVANCE', viewer);                  // P8a write guard
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
   var next = nextPhaseV1_(rec.phase);
@@ -225,6 +293,9 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before clearing.');
   }
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
+  // P8a write guard. A name on more than one master row says that as well
+  // (ambiguous: more than one trainee row matches this name).
+  refuseIfStatusInDoubtV1_(rec, 'RELEASE', viewer);
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
   var assess = clearanceAssessmentV1_(rec);
@@ -340,6 +411,7 @@ function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
     throw new Error(rec.name + ' was read from another book. Bring them onto this tracker before closing.');
   }
   if (rec.closed) throw new Error(rec.name + ' is already cleared / closed.');
+  refuseIfStatusInDoubtV1_(rec, 'CLOSE', viewer);                    // P8a write guard
   if (!rec.row) throw new Error('Cannot find a writable row for ' + rec.name + '.');
 
   var t = readTabV1_(PORTAL.TAB.MASTER);

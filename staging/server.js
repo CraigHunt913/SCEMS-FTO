@@ -17,6 +17,10 @@
  *   node staging/server.js --fresh --fixtures archive       # 17 TRAINEE ARCHIVE in production shape
  *   node staging/server.js --fresh --fixtures other-book    # a second synthetic book in PORTAL_OTHER_SPREADSHEET_IDS;
  *                                                           # POST /__staging/otherbook {state} trashes / breaks it
+ *   node staging/server.js --fresh --fixtures gate-override # an OPEN request for a skill the matrix does not call
+ *                                                           # READY FOR VALIDATION (counts met): approval only as an override
+ *   POST /__staging/queue {action:'insert-top'}             # a decided row at the top of 20 SKILL VALIDATION QUEUE:
+ *                                                           # every request moves down a row under an open page
  *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured,
  *                                                           # unconfirmed: it opens but Drive does not answer about it)
  *   node staging/server.js --port 0 --state-dir /tmp/x   # (prints the port)
@@ -168,7 +172,8 @@ function shellPage(identity) {
     setMode: function(m){ return post('/__staging/mode',{mode:m}); },
     setClock: function(iso){ return post('/__staging/clock',{iso:iso}); },
     failNext: function(n){ return post('/__staging/failnext',{n:n}); },
-    setBook: function(s){ return post('/__staging/book',{state:s}); }
+    setBook: function(s){ return post('/__staging/book',{state:s}); },
+    shiftQueue: function(){ return post('/__staging/queue',{action:'insert-top'}); }
   };
   window.__stagingTransport = transport;
   StagingShell.start({ transport: transport, identities: BOOT.identities, shimSource: BOOT.shim, defaultLatency: 400 });
@@ -255,6 +260,14 @@ const server = http.createServer(async (req, res) => {
         const b = rt.setBookState(want);
         saveState(rt.state());
         return send(res, 200, { ok: true, book: b });
+      }
+      if (p === '/__staging/queue') {
+        // Cleanup P5: a decided row inserted at the top of 20 SKILL VALIDATION
+        // QUEUE, so every request moves down a row under an open page (rule V).
+        if (String(body.action || 'insert-top') !== 'insert-top') return send(res, 400, { error: 'action must be insert-top' });
+        const q = rt.shiftQueue();
+        saveState(rt.state());
+        return send(res, 200, Object.assign({ ok: true }, q));
       }
       if (p === '/__staging/otherbook') {
         // The second synthetic book of the 'other-book' fixture (D11).

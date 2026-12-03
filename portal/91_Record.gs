@@ -51,20 +51,47 @@ function returnSignoffV1(row, reason, requestId, expect) {
 
 /* The typed reason (R8; SPEC section 3: no canned rationale, a reason in the
  * decider's own words). The minimum is counted on the person's own words
- * only: the [THRESHOLD OVERRIDE] marker, invisible characters (U+200B-U+200D,
- * U+2060, U+FEFF, U+00C2, the soft hyphen U+00AD) and all whitespace are
- * removed before counting, and what is left must have a letter or a digit in
- * it. The minimum itself is unchanged (8). The page checks the same way, but
- * this is the check that decides. */
+ * only: every override marker (as recognised below), invisible characters
+ * (U+200B-U+200D, U+2060, U+FEFF, U+00C2, the soft hyphen U+00AD) and all
+ * whitespace are removed, and then only letters and digits are counted, in
+ * any script (Unicode L and N; the V8 runtime this project declares in
+ * appsscript.json reads \p{...} with the u flag). Punctuation, symbols and
+ * emoji do not count. The minimum itself is unchanged (8). The page checks
+ * the same way, but this is the check that decides. */
 var PORTAL_REASON_MIN_V1 = 8;
 var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
-/* A letter or a digit (Latin, Greek, Cyrillic, kana, CJK, Hangul). Written as
- * ranges, not \p{L}, so the parser of any Apps Script runtime accepts it. */
-var PORTAL_REASON_WORD_V1 = /[0-9A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
-/** The reason with the marker, invisible characters and whitespace removed. */
+var PORTAL_REASON_LETTERS_V1 = /[\p{L}\p{N}]/gu;
+/* The override marker as typed: [THRESHOLD OVERRIDE] in any case, with any
+ * spacing (none, several, a no-break space), in ASCII or full-width brackets
+ * or none, once invisible characters are removed. A look-alike is the
+ * marker: it opens the gate, it is not the person's own words, and the
+ * stored reason carries the one canonical marker in front instead. */
+var PORTAL_OVERRIDE_SHAPE_V1 = '(?:[\\[\\uFF3B]\\s*)?threshold\\s*override(?:\\s*[\\]\\uFF3D])?';
+function overrideMarkerReV1_(flags) { return new RegExp(PORTAL_OVERRIDE_SHAPE_V1, flags); }
+/** Does this reason carry the override marker (or a look-alike of it)? */
+function overrideMarkedV1_(why) {
+  return overrideMarkerReV1_('i').test(String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, ''));
+}
+/** An override reason as it is stored: exactly one canonical
+ *  '[THRESHOLD OVERRIDE] ' at the front, every marker typed (anywhere, even
+ *  inside a word) taken out of the rest, as the tracker's own writer leads
+ *  an override with the marker (recordDecisionForRowV20_1_). A reason with
+ *  no marker is returned as it was. */
+function overrideCanonicalV1_(why) {
+  var raw = String(why == null ? '' : why);
+  if (!overrideMarkedV1_(raw)) return raw;
+  var rest = raw.replace(PORTAL_REASON_INVISIBLE_V1, '').replace(overrideMarkerReV1_('gi'), '')
+    .replace(/[^\S\r\n]+/g, ' ').replace(/ *(\r?\n) */g, '$1').trim();
+  return PORTAL_OVERRIDE_MARKER + ' ' + rest;
+}
+/** The reason with every marker, invisible characters and whitespace removed. */
 function reasonOwnWordsV1_(why) {
   return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '')
-    .split(PORTAL_OVERRIDE_MARKER).join('').replace(/\s+/g, '');
+    .replace(overrideMarkerReV1_('gi'), '').replace(/\s+/g, '');
+}
+/** How many letters and digits (any script) the person's own words hold. */
+function reasonLetterCountV1_(why) {
+  return (reasonOwnWordsV1_(why).match(PORTAL_REASON_LETTERS_V1) || []).length;
 }
 /** '' when the reason is the decider's own words, at least the minimum long;
  *  otherwise the refusal. typeWhy is the action's own 'Type why ...' line. */
@@ -72,7 +99,8 @@ function signoffReasonProblemV1_(why, typeWhy) {
   var raw = String(why == null ? '' : why);
   var visible = raw.replace(PORTAL_REASON_INVISIBLE_V1, '');
   var own = reasonOwnWordsV1_(raw);
-  if (!own && visible.indexOf(PORTAL_OVERRIDE_MARKER) >= 0) {
+  var letters = reasonLetterCountV1_(raw);
+  if (!own && overrideMarkedV1_(visible)) {
     return 'Your reason is only the ' + PORTAL_OVERRIDE_MARKER + ' marker. Type why, in your own ' +
       'words, next to it. It goes on the permanent record in your name. Nothing was written.';
   }
@@ -81,13 +109,14 @@ function signoffReasonProblemV1_(why, typeWhy) {
     return 'Your reason has no words in it, only spaces or invisible characters. Type why, in your ' +
       'own words. It goes on the permanent record in your name. Nothing was written.';
   }
-  if (!PORTAL_REASON_WORD_V1.test(own)) {
-    return 'Your reason has no words in it, only punctuation or invisible characters. Type why, in ' +
-      'your own words. It goes on the permanent record in your name. Nothing was written.';
+  if (!letters) {
+    return 'Your reason has no words in it, only punctuation, symbols or invisible characters. Type ' +
+      'why, in your own words. It goes on the permanent record in your name. Nothing was written.';
   }
-  if (own.length < PORTAL_REASON_MIN_V1) {
-    return typeWhy + ' At least ' + PORTAL_REASON_MIN_V1 + ' characters of your own words: the ' +
-      PORTAL_OVERRIDE_MARKER + ' marker, spaces and invisible characters do not count. Nothing was written.';
+  if (letters < PORTAL_REASON_MIN_V1) {
+    return typeWhy + ' At least ' + PORTAL_REASON_MIN_V1 + ' letters or digits of your own words: the ' +
+      PORTAL_OVERRIDE_MARKER + ' marker, punctuation, symbols, spaces and invisible characters do not ' +
+      'count. Nothing was written.';
   }
   return '';
 }
@@ -163,6 +192,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are deciding this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
+  // An override approval is stored with one canonical marker in front (P6a).
+  if (decision === 'Approve sign-off') why = overrideCanonicalV1_(why);
   // Rule V: a call that does not say which request it means (an older page)
   // is refused before anything is read.
   if (!signoffExpectGivenV1_(expect)) {
@@ -228,7 +259,7 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
   var skill = String(live[t.col['SKILL']] || '').trim();
   var skillId = t.col['SKILL ID'] !== undefined
     ? String(live[t.col['SKILL ID']] || '').trim() : '';
-  if (!trainee) throw new Error('That queue row has no trainee. Nothing was written.');
+  if (!normNameV1_(trainee)) throw new Error('That queue row has no trainee. Nothing was written.');
 
   var gate = portalEvidenceGateV1_(decision, trainee, skill, skillId, why);
   if (gate) throw new Error(gate);
@@ -330,8 +361,10 @@ function acceptSkillUnlockedV1_(traineeName, skillId, skillName, reason) {
   var skill = String(skillName || '').trim();
   var sid = String(skillId || '').trim();
   var why = String(reason || '').trim();
-  if (!trainee) throw new Error('Missing trainee.');
-  if (!skill && !sid) throw new Error('Missing skill.');
+  // A name that cleans to '' (blank, spaces, invisible characters only) is no
+  // trainee: it would match every nameless row (P1).
+  if (!normNameV1_(trainee)) throw new Error('Missing trainee.');
+  if (!normNameV1_(skill) && !sid) throw new Error('Missing skill.');
   var reasonProblem = signoffReasonProblemV1_(why,
     'Type why you are accepting this. It goes on the permanent record in your name.');
   if (reasonProblem) throw new Error(reasonProblem);
@@ -369,11 +402,14 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
   var tn = normNameV1_(trainee);
   var sk = normNameV1_(skill);
   var sid = String(skillId || '').trim();
+  // No name joins nothing (P1): a '' key would find, or append beside, the
+  // queue's nameless rows.
+  if (!tn) throw new Error('Missing trainee. Nothing was written.');
   var found = null;
   queue.rows.forEach(function (r, i) {
     if (found) return;
     if (String(r[queue.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
-    if (normNameV1_(r[queue.col['TRAINEE']]) !== tn) return;
+    if (!sameNameV1_(r[queue.col['TRAINEE']], trainee)) return;
     var idHit = sid && queue.col['SKILL ID'] !== undefined &&
       String(r[queue.col['SKILL ID']] || '').trim() === sid;
     var nameHit = sk && normNameV1_(r[queue.col['SKILL']]) === sk;
@@ -399,7 +435,7 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
     if (matrix.ok && matrix.col['DOMAIN'] !== undefined) {
       matrix.rows.forEach(function (r) {
         if (domain) return;
-        if (normNameV1_(r[matrix.col['TRAINEE']]) !== tn) return;
+        if (!sameNameV1_(r[matrix.col['TRAINEE']], trainee)) return;
         var idHit = sid && matrix.col['SKILL ID'] !== undefined &&
           String(r[matrix.col['SKILL ID']] || '').trim() === sid;
         var nameHit = sk && normNameV1_(r[matrix.col['SKILL']]) === sk;
@@ -442,8 +478,9 @@ function ensureOpenQueueRowForSkillV1_(trainee, skill, skillId, skillHit) {
  */
 function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   if (decision !== 'Approve sign-off') return '';
-  if (String(rationale).indexOf(PORTAL_OVERRIDE_MARKER) >= 0) return '';
-  var hit = portalGateSkillRowV1_(skillsForV1_(normNameV1_(trainee)), skill, skillId);
+  if (overrideMarkedV1_(rationale)) return '';
+  var rows = skillsForV1_(normNameV1_(trainee));
+  var hit = portalGateSkillRowV1_(rows, skill, skillId);
   if (!hit) {
     // No matrix row is not a pass, and the evidence log does not stand in for
     // one: nothing calls the skill READY FOR VALIDATION.
@@ -453,13 +490,14 @@ function portalEvidenceGateV1_(decision, trainee, skill, skillId, rationale) {
   }
   var readiness = String(hit.readiness || '').trim();
   if (portalReadinessReadyV1_(readiness)) {
-    if (!portalSignoffCellSignedV1_(hit)) return '';
-    // READY, but the SIGN-OFF cell already reads SIGNED OFF: approving is a
-    // second permanent sign-off, treated as plain SIGNED OFF is (override).
-    return 'The matrix already shows this skill SIGNED OFF (its SIGN-OFF column reads "' +
-      String(hit.signoff || 'SIGNED OFF').trim() + '"), so approving it again would be a ' +
-      'second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER + ' in your reason if you are ' +
-      'overruling it. Nothing was written.';
+    var signedRow = portalGateSignedRowV1_(hit, rows);
+    if (!signedRow) return '';
+    // READY, but a SIGN-OFF cell is filled in (this row's, or another row of
+    // this trainee with the same SKILL ID): approving is a second permanent
+    // sign-off, treated as plain SIGNED OFF is (override).
+    return 'The matrix already shows this skill SIGNED OFF (' + portalSignedWhyV1_(signedRow, hit) +
+      '), so approving it again would be a second permanent sign-off. Type ' + PORTAL_OVERRIDE_MARKER +
+      ' in your reason if you are overruling it. Nothing was written.';
   }
   if (!portalReadinessOpenV1_(readiness) && !portalReadinessSignedV1_(readiness)) {
     return 'The matrix reads "' + readiness + '" for this skill, a tracker state that evidence ' +
@@ -501,19 +539,56 @@ function portalGateSkillRowV1_(skills, skill, skillId) {
   return null;
 }
 
-/** The SIGN-OFF cell of a matrix row already reads SIGNED OFF (normalised). */
+/** The SIGN-OFF cell of a matrix row is filled in. Any non-blank value
+ *  (normalised: invisible characters and spaces alone are blank) counts as
+ *  signed off for the gate - SIGNED OFF, SIGNED-OFF, YES, 'Signed Off
+ *  2026-01-02' alike - so an unusual spelling fails closed and needs the
+ *  override, never a second plain approval (P6d). */
 function portalSignoffCellSignedV1_(row) {
   if (!row) return false;
-  if (row.signoff !== undefined) return signoffMatchNormV1_(row.signoff) === 'signed off';
+  if (row.signoff !== undefined) return signoffMatchNormV1_(row.signoff) !== '';
   return !!row.signed;
+}
+/** A matrix row the gate treats as signed off: its SIGN-OFF cell is filled
+ *  in, or its READINESS reads SIGNED OFF. */
+function portalGateRowSignedV1_(row) {
+  return !!row && (portalSignoffCellSignedV1_(row) || signoffMatchNormV1_(row.readiness) === 'signed off');
+}
+/** The row that makes this skill signed off for the gate, or null: the row
+ *  itself when its SIGN-OFF cell is filled in, else another row of the same
+ *  trainee (rows: their skillsForV1_ rows) with the same SKILL ID that is
+ *  signed off. Two rows of one trainee and one SKILL ID count as signed off
+ *  if either is (P6d). */
+function portalGateSignedRowV1_(row, rows) {
+  if (!row) return null;
+  if (portalSignoffCellSignedV1_(row)) return row;
+  var sid = String(row.skillId == null ? '' : row.skillId).trim();
+  if (!sid) return null;
+  var list = rows || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] === row) continue;
+    if (String(list[i].skillId == null ? '' : list[i].skillId).trim() !== sid) continue;
+    if (portalGateRowSignedV1_(list[i])) return list[i];
+  }
+  return null;
+}
+/** Words for why the gate reads a skill as signed off. */
+function portalSignedWhyV1_(signedRow, row) {
+  if (signedRow === row || !row) {
+    return 'its SIGN-OFF column reads "' + String(signedRow.signoff == null ? '' : signedRow.signoff).trim() + '"';
+  }
+  var cell = String(signedRow.signoff == null ? '' : signedRow.signoff).trim();
+  return 'another row for SKILL ID ' + String(row.skillId).trim() + ' reads ' +
+    (cell ? 'SIGN-OFF "' + cell + '"' : 'READINESS "' + String(signedRow.readiness || '').trim() + '"');
 }
 
 /** Whether the approval gate opens for this matrix row with no override:
- *  READINESS reads READY FOR VALIDATION and the SIGN-OFF cell does not already
- *  read SIGNED OFF. The page offers Accept / 'Ready to accept' / a plain
- *  Approve only when this is true, so it never offers what the server refuses. */
-function portalSkillGateReadyV1_(row) {
-  return !!row && portalReadinessReadyV1_(row.readiness) && !portalSignoffCellSignedV1_(row);
+ *  READINESS reads READY FOR VALIDATION and no SIGN-OFF cell is filled in
+ *  (this row's, or another row of the same SKILL ID: rows, when given). The
+ *  page offers Accept / 'Ready to accept' / a plain Approve only when this is
+ *  true, so it never offers what the server refuses. */
+function portalSkillGateReadyV1_(row, rows) {
+  return !!row && portalReadinessReadyV1_(row.readiness) && !portalGateSignedRowV1_(row, rows);
 }
 
 /** The gate's view of one desk card's skill, for the page: the matrix row it
@@ -528,11 +603,15 @@ function portalGateStateV1_(trainee, skill, skillId, memo) {
     if (memo) memo[norm] = rows;
   }
   var hit = rows ? portalGateSkillRowV1_(rows, skill, skillId) : null;
+  var signedRow = hit ? portalGateSignedRowV1_(hit, rows) : null;
   return {
     matrixRow: !!hit,
     readiness: hit ? String(hit.readiness == null ? '' : hit.readiness).trim() : '',
     signoff: hit ? String(hit.signoff == null ? '' : hit.signoff).trim() : '',
-    gateReady: portalSkillGateReadyV1_(hit)
+    // The gate reads this skill as signed off (P6d), and in which words.
+    gateSigned: !!signedRow,
+    gateSignedWhy: signedRow ? portalSignedWhyV1_(signedRow, hit) : '',
+    gateReady: portalSkillGateReadyV1_(hit, rows)
   };
 }
 
@@ -590,35 +669,65 @@ function evidenceEventDateV1_(ev, r) {
   return null;
 }
 
+/** Cleanup P9: the tracker's matrix rebuild (computeSkillMatrixV20_8_,
+ *  tracker/40_skills.gs) counts a 19 SKILL EVIDENCE LOG row only when its
+ *  VALIDATION RESULT is 'ACCEPTED'. Here: the cell, trimmed, is exactly
+ *  'ACCEPTED'. A blank result, a 'LEGACY IMPORT ...' row and a
+ *  'REJECTED : ...' row are not counted. With no VALIDATION RESULT column
+ *  nothing can be told (evidenceCountsForSkillV1_ returns null first); this
+ *  used to count every row then, and to count blank and LEGACY IMPORT rows. */
+function evidenceResultV1_(r, ev) {
+  if (ev.col['VALIDATION RESULT'] === undefined) return '';
+  var v = r[ev.col['VALIDATION RESULT']];
+  return String(v == null ? '' : v).trim();
+}
 function evidenceAcceptedV1_(r, ev) {
-  if (ev.col['VALIDATION RESULT'] === undefined) return true;
-  var v = String(r[ev.col['VALIDATION RESULT']] || '').trim();
-  if (!v) return true;
-  return v === 'ACCEPTED' || v.indexOf('LEGACY IMPORT') === 0;
+  if (ev.col['VALIDATION RESULT'] === undefined) return false;
+  return evidenceResultV1_(r, ev) === 'ACCEPTED';
+}
+/** A 'LEGACY IMPORT ...' row: it never raises a count; it gives the STAGE
+ *  only when no accepted successful row does (the tracker's rule). */
+function evidenceLegacyV1_(r, ev) {
+  return evidenceResultV1_(r, ev).indexOf('LEGACY IMPORT') === 0;
+}
+/** The tracker's stage order (stageRankV19_): '' < O < A < P < I. */
+function evidenceStageRankV1_(stage) {
+  return { O: 1, A: 2, P: 3, I: 4 }[String(stage == null ? '' : stage).trim().toUpperCase()] || 0;
 }
 
 /**
  * Aggregate successful evidence for one trainee + skill from the log.
  * Mirrors the tracker's matrix counters enough for desk sync / gates.
+ * null when the log cannot be counted: no log, no TRAINEE column, no
+ * VALIDATION RESULT column (P9), or a name that cleans to '' (P1). A caller
+ * treats null as "could not count", never as zero.
  */
 function evidenceCountsForSkillV1_(trainee, skill, skillId) {
   var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
   if (!ev.ok || ev.col['TRAINEE'] === undefined) return null;
+  if (ev.col['VALIDATION RESULT'] === undefined) return null;   // P9: which rows the tracker accepted cannot be told
   var tn = normNameV1_(trainee);
   var sk = normNameV1_(skill);
   var sid = String(skillId || '').trim();
+  // No name counts nobody's evidence, not the nameless rows (P1).
+  if (!tn) return null;
   var successful = [];
+  var progressStage = '', legacyStage = '';
+  function higher(a, b) { return evidenceStageRankV1_(b) > evidenceStageRankV1_(a) ? String(b).trim().toUpperCase() : a; }
   ev.rows.forEach(function (r) {
-    if (normNameV1_(r[ev.col['TRAINEE']]) !== tn) return;
-    if (!evidenceAcceptedV1_(r, ev)) return;
+    if (!sameNameV1_(r[ev.col['TRAINEE']], trainee)) return;
     var idHit = sid && ev.col['SKILL ID'] !== undefined &&
       String(r[ev.col['SKILL ID']] || '').trim() === sid;
-    var nameHit = ev.col['SKILL'] !== undefined &&
+    var nameHit = !!sk && ev.col['SKILL'] !== undefined &&
       normNameV1_(r[ev.col['SKILL']]) === sk;
     if (!idHit && !nameHit) return;
+    var rawStage = ev.col['STAGE'] !== undefined ? r[ev.col['STAGE']] : '';
+    if (evidenceLegacyV1_(r, ev)) { legacyStage = higher(legacyStage, rawStage); return; }
+    if (!evidenceAcceptedV1_(r, ev)) return;
     var outcome = ev.col['OUTCOME'] !== undefined
       ? String(r[ev.col['OUTCOME']] || '').trim() : 'Successful';
     if (outcome && outcome !== 'Successful') return;
+    progressStage = higher(progressStage, rawStage);
     var stage = ev.col['STAGE'] !== undefined
       ? String(r[ev.col['STAGE']] || '').trim().toUpperCase() : 'P';
     if (stage && stage !== 'P' && stage !== 'I') return;
@@ -628,7 +737,10 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
       fto: ev.col['FTO'] !== undefined ? String(r[ev.col['FTO']] || '').trim() : ''
     });
   });
-  if (!successful.length) return { successful: 0, independent: 0, distinctDates: 0, distinctFtos: 0, lastDate: null, stage: '' };
+  // The tracker's STAGE: the highest stage on an accepted successful row;
+  // only when there is none, the highest on a LEGACY IMPORT row.
+  var fallbackStage = progressStage || legacyStage;
+  if (!successful.length) return { successful: 0, independent: 0, distinctDates: 0, distinctFtos: 0, lastDate: null, stage: fallbackStage };
   var dates = {}, ftos = {}, indep = 0, stage = '', last = null;
   successful.forEach(function (e) {
     if (e.stage === 'I') indep++;
@@ -639,7 +751,8 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
       dates[e.when.toDateString()] = true;
       if (!last || e.when > last) last = e.when;
     }
-    if (e.fto) ftos[normNameV1_(e.fto)] = true;
+    // An FTO cell that cleans to '' is no officer, not one more distinct FTO.
+    if (normNameV1_(e.fto)) ftos[normNameV1_(e.fto)] = true;
   });
   return {
     successful: successful.length,
@@ -647,7 +760,7 @@ function evidenceCountsForSkillV1_(trainee, skill, skillId) {
     distinctDates: Object.keys(dates).length,
     distinctFtos: Object.keys(ftos).length,
     lastDate: last,
-    stage: stage
+    stage: stage || fallbackStage
   };
 }
 
@@ -719,11 +832,17 @@ function appendSignoffLogV1_(f) {
   t.sheet.appendRow(row);
 }
 
-/** The 90 PERSON REGISTRY PERSON ID of a signed-in account, or ''.
- *  Exactly one active row (ACTIVE not 'N', as the tracker's
- *  loadRegistryV20_1_ reads it) whose EMAIL is this address, case-insensitive.
- *  No registry, no match, or more than one active row with the address (one
- *  production address is on a LEADER row and an FTO row): '' - a decision is
+/** The 90 PERSON REGISTRY PERSON ID of a signed-in account, or '' (the
+ *  CONTRACT 'DECIDED BY PERSON ID' note, cleanup P3 / P8b): exactly one
+ *  ACTIVE row has this EMAIL (trimmed, any case) - rows are counted, not
+ *  distinct ids - and that row's PERSON ID is non-blank. ACTIVE is the
+ *  identity rule of the tracker's loadRegistryV20_1_: 'N' or 'No' (any case,
+ *  trimmed, invisible characters removed) is inactive; a blank cell, or no
+ *  ACTIVE column, is active. (The Medical Director rule K2 reads ACTIVE
+ *  differently - blank / y / yes only - and is not this function.) No
+ *  registry, no such row, more than one (one production address is on a
+ *  LEADER row and an FTO row, even when they share a PERSON ID), or a blank
+ *  PERSON ID: '' - the caller writes the email instead, and a decision is
  *  never credited to a guessed person. Read only. */
 var PORTAL_REGISTRY_TAB_V1 = '90 PERSON REGISTRY';
 function registryPersonIdForEmailV1_(email) {
@@ -732,16 +851,20 @@ function registryPersonIdForEmailV1_(email) {
   var t;
   try { t = readTabV1_(PORTAL_REGISTRY_TAB_V1); } catch (eR) { return ''; }
   if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
-  var ids = [];
-  t.rows.forEach(function (r) {
-    if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return;
-    if (t.col['ACTIVE'] !== undefined &&
-        String(r[t.col['ACTIVE']] == null || r[t.col['ACTIVE']] === '' ? 'Y' : r[t.col['ACTIVE']])
-          .trim().toUpperCase() === 'N') return;
-    var id = String(r[t.col['PERSON ID']] == null ? '' : r[t.col['PERSON ID']]).trim();
-    if (id && ids.indexOf(id) < 0) ids.push(id);
+  var hits = t.rows.filter(function (r) {
+    if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
+    return t.col['ACTIVE'] === undefined || registryRowActiveV1_(r[t.col['ACTIVE']]);
   });
-  return ids.length === 1 ? ids[0] : '';
+  return hits.length === 1
+    ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
+}
+
+/** A 90 PERSON REGISTRY ACTIVE cell, read as the tracker's
+ *  loadRegistryV20_1_ reads it: 'N' or 'No' is inactive, anything else
+ *  (a blank cell included) is active. */
+function registryRowActiveV1_(v) {
+  return !/^(n|no)$/i.test(String(v == null ? '' : v).replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .replace(/\u00A0/g, ' ').trim());
 }
 
 /**
@@ -754,15 +877,16 @@ function touchMatrixAfterSignoffV1_(trainee, skill, skillId, decision, decidedBy
   if (t.col['SIGN-OFF'] === undefined && t.col['READINESS'] === undefined) return 0;
   var norm = normNameV1_(trainee);
   var skillNorm = normNameV1_(skill);
+  if (!norm) return 0;                       // no name touches no row (P1)
   var by = String(decidedBy || '').trim();
   var when = decisionDate instanceof Date ? decisionDate : new Date();
   var note = String(rationale || '').trim().slice(0, 240);
   var touched = 0;
   t.rows.forEach(function (r, i) {
-    if (normNameV1_(r[t.col['TRAINEE']]) !== norm) return;
+    if (!sameNameV1_(r[t.col['TRAINEE']], trainee)) return;
     var idHit = skillId && t.col['SKILL ID'] !== undefined &&
       String(r[t.col['SKILL ID']] || '').trim() === skillId;
-    var nameHit = normNameV1_(r[t.col['SKILL']]) === skillNorm;
+    var nameHit = !!skillNorm && normNameV1_(r[t.col['SKILL']]) === skillNorm;
     if (!idHit && !nameHit) return;
     var row = t.firstDataRow + i;
     function setCol(name, value) {
@@ -822,7 +946,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   }
   var who = String(traineeName || '').trim();
   var text = String(note || '').trim();
-  if (!who) throw new Error('Pick a trainee.');
+  if (!normNameV1_(who)) throw new Error('Pick a trainee.');   // a name that cleans to '' is none (P1)
   if (text.length < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
@@ -830,13 +954,15 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   var rec = null;
   try {
     traineesV1_().forEach(function (t) {
-      if (!rec && normNameV1_(t.name) === normNameV1_(who) && !t.closed) rec = t;
+      if (!rec && sameNameV1_(t.name, who) && !t.closed) rec = t;
     });
   } catch (e) {}
   if (!rec) throw new Error('No active trainee named "' + who + '".');
 
   if (viewer.role === PORTAL.ROLE.FTO) {
-    if (normNameV1_(rec.fto) !== normNameV1_(viewer.name)) {
+    // sameNameV1_: a trainee with no FTO is nobody's line, not the line of an
+    // officer whose name also cleans to '' (P1).
+    if (!sameNameV1_(rec.fto, viewer.name)) {
       throw new Error(rec.name + ' is not on your line. Only their assigned FTO or Division can file coaching.');
     }
   }
@@ -987,7 +1113,7 @@ function assignFtoUnlockedV1_(traineeName, ftoName) {
 function seedSkillMatrixForTraineeV1_(traineeName, level) {
   var out = { ok: false, added: 0, why: '' };
   var name = String(traineeName || '').trim();
-  if (!name) { out.why = 'no name'; return out; }
+  if (!normNameV1_(name)) { out.why = 'no name'; return out; }   // cleans to '': no trainee (P1)
 
   var matrix = readTabV1_(PORTAL.TAB.SKILLS);
   if (!matrix.ok) { out.why = 'no skills matrix'; return out; }
@@ -1001,12 +1127,12 @@ function seedSkillMatrixForTraineeV1_(traineeName, level) {
 
   var have = {};
   matrix.rows.forEach(function (r) {
-    if (normNameV1_(r[matrix.col['TRAINEE']]) !== normNameV1_(name)) return;
+    if (!sameNameV1_(r[matrix.col['TRAINEE']], name)) return;
     var sid = matrix.col['SKILL ID'] !== undefined
       ? String(r[matrix.col['SKILL ID']] || '').trim() : '';
-    var sk = String(r[matrix.col['SKILL']] || '').trim();
+    var sk = normNameV1_(r[matrix.col['SKILL']]);
     if (sid) have['id:' + sid] = true;
-    if (sk) have['sk:' + normNameV1_(sk)] = true;
+    if (sk) have['sk:' + sk] = true;
   });
 
   var lvl = String(level || '').toLowerCase();
@@ -1132,6 +1258,7 @@ function refreshValidationQueueUnlockedV1_() {
   queue.rows.forEach(function (r) {
     if (String(r[queue.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
     var tn = normNameV1_(r[queue.col['TRAINEE']]);
+    if (!tn) return;                         // a nameless OPEN row is nobody's request (P1)
     var sid = queue.col['SKILL ID'] !== undefined
       ? String(r[queue.col['SKILL ID']] || '').trim() : '';
     var sk = normNameV1_(r[queue.col['SKILL']]);
@@ -1150,15 +1277,16 @@ function refreshValidationQueueUnlockedV1_() {
     var readiness = String(r[matrix.col['READINESS']] || '').trim();
     if (!QUALIFY[readiness]) return;
     var trainee = String(r[matrix.col['TRAINEE']] || '').trim();
-    if (!trainee) return;
+    var tn = normNameV1_(trainee);
+    if (!tn) return;                         // cleans to '': no trainee, no request (P1)
     var skill = matrix.col['SKILL'] !== undefined
       ? String(r[matrix.col['SKILL']] || '').trim() : '';
     var skillId = matrix.col['SKILL ID'] !== undefined
       ? String(r[matrix.col['SKILL ID']] || '').trim() : '';
-    if (!skill && !skillId) return;
-    var tn = normNameV1_(trainee);
+    var skn = normNameV1_(skill);
+    if (!skn && !skillId) return;
     var idKey = skillId ? tn + '||' + skillId : '';
-    var nameKey = skill ? tn + '||' + normNameV1_(skill) : '';
+    var nameKey = skn ? tn + '||' + skn : '';
     if ((idKey && open[idKey]) || (nameKey && open[nameKey])) return;
 
     var lastDate = matrix.col['LAST DATE'] !== undefined
@@ -1231,11 +1359,23 @@ function syncMatrixFromEvidenceUnlockedV1_() {
   if (matrix.col['TRAINEE'] === undefined) {
     throw new Error('The matrix is missing TRAINEE. Nothing was written.');
   }
+  // P9: the counts are the tracker's (ACCEPTED rows only). Without TRAINEE or
+  // VALIDATION RESULT on the log no skill can be counted, so nothing is
+  // written: no counts, no queue rows. Not zero, and not "nothing needed".
+  ['TRAINEE', 'VALIDATION RESULT'].forEach(function (h) {
+    if (ev.col[h] !== undefined) return;
+    throw new Error(PORTAL.TAB.EVIDENCE + ' has no ' + h + ' column, so the portal cannot tell ' +
+      (h === 'TRAINEE' ? 'whose evidence each row is' : 'which evidence the tracker accepted') +
+      ' and could not count any skill. Nothing was written: no counts, no queue rows. Put the ' + h +
+      ' header back on row ' + PORTAL.HEADER_ROW + ' of ' + PORTAL.TAB.EVIDENCE + ', then try again.');
+  });
 
   var updated = 0;
+  var unknown = 0;          // P9: rows whose counts could not be read (null): nothing written to them
+  var unsupported = 0;      // P9: rows showing counts that no ACCEPTED row supports: left for the rebuild
   matrix.rows.forEach(function (r, i) {
     var trainee = String(r[matrix.col['TRAINEE']] || '').trim();
-    if (!trainee) return;
+    if (!normNameV1_(trainee)) return;       // cleans to '': no trainee to recount (P1)
     var readiness = matrix.col['READINESS'] !== undefined
       ? String(r[matrix.col['READINESS']] || '').trim() : '';
     var signoff = matrix.col['SIGN-OFF'] !== undefined
@@ -1249,7 +1389,15 @@ function syncMatrixFromEvidenceUnlockedV1_() {
     if (!skill && !skillId) return;
 
     var counts = evidenceCountsForSkillV1_(trainee, skill, skillId);
-    if (!counts || !counts.successful) return;
+    if (!counts) { unknown++; return; }     // could not count: write nothing, say so below
+    if (!counts.successful) {
+      // No ACCEPTED successful row. Left as it is (as before), but said: a
+      // count here rested on rows the tracker does not count.
+      if (['SUCCESSFUL REPS', 'INDEPENDENT REPS', 'DISTINCT DATES', 'DISTINCT FTOS'].some(function (h) {
+        return matrix.col[h] !== undefined && Number(r[matrix.col[h]]) > 0;
+      })) unsupported++;
+      return;
+    }
 
     var row = matrix.firstDataRow + i;
     var wrote = false;
@@ -1288,8 +1436,20 @@ function syncMatrixFromEvidenceUnlockedV1_() {
     queueMsg = 'Queue refresh skipped: ' + String(eQ.message || eQ);
   }
 
+  var notes = '';
+  if (unknown) {
+    notes += unknown + ' matrix row' + (unknown === 1 ? '' : 's') + ' could not be counted from the ' +
+      'evidence log, so nothing was written to ' + (unknown === 1 ? 'it' : 'them') + '. ';
+  }
+  if (unsupported) {
+    notes += unsupported + ' matrix row' + (unsupported === 1 ? ' shows' : 's show') + ' counts that no ACCEPTED ' +
+      'row on the evidence log supports; ' + (unsupported === 1 ? 'it was' : 'they were') + ' left as ' +
+      (unsupported === 1 ? 'it is' : 'they are') + ' for the tracker\'s matrix rebuild. ';
+  }
+
   auditRequiredV1_('MATRIX SYNC FROM EVIDENCE', viewer.email,
-    updated + ' row(s) recounted, readiness untouched, queue +' + added,
+    updated + ' row(s) recounted, readiness untouched, queue +' + added +
+    (unknown ? ', ' + unknown + ' not countable' : '') + (unsupported ? ', ' + unsupported + ' unsupported left' : ''),
     updated + ' matrix row(s) were recounted from the evidence log.');
 
   return {
@@ -1297,10 +1457,13 @@ function syncMatrixFromEvidenceUnlockedV1_() {
     updated: updated,
     markedReady: 0,
     queueAdded: added,
+    notCounted: unknown,
+    unsupported: unsupported,
     message: (updated
       ? ('Recounted ' + updated + ' matrix row' + (updated === 1 ? '' : 's') +
-         ' from the evidence log. ')
-      : 'No matrix rows needed a recount from the evidence log. ') +
+         ' from the evidence log (ACCEPTED rows only). ')
+      : (unknown || unsupported ? 'No matrix row was recounted. '
+                                : 'No matrix rows needed a recount from the evidence log. ')) + notes +
       'Readiness is left to the tracker\'s matrix rebuild. ' + queueMsg
   };
 }

@@ -22,6 +22,7 @@
  *   setClock(isoOrEmpty) -> Promise
  *   failNext(n)        -> Promise
  *   setBook(state)     -> Promise   'available' | 'trashed' | 'unavailable' | 'unconfigured' | 'unconfirmed'
+ *   shiftQueue()       -> Promise   a decided row inserted at the top of 20 SKILL VALIDATION QUEUE (optional)
  * }
  */
 (function (root) {
@@ -105,6 +106,17 @@
     if (bookSel) bookSel.onchange = function () {
       if (!t.setBook) return;
       t.setBook(bookSel.value).then(function () { load(); refreshInspector(); });
+    };
+    // The queue changes under the open page: the page is NOT reloaded, so a
+    // decision already on screen is sent for a row that now holds another
+    // request (rule V refuses it).
+    var queueBtn = $('stg-queue');
+    if (queueBtn) queueBtn.onclick = function () {
+      if (!t.shiftQueue) { flash('This staging build cannot move the queue rows.'); return; }
+      t.shiftQueue().then(function () {
+        refreshInspector();
+        flash('A decided row was put at the top of 20 SKILL VALIDATION QUEUE: every request moved down one row. The page was not reloaded.');
+      });
     };
     var clockSel = $('stg-clock');
     clockSel.onchange = function () {

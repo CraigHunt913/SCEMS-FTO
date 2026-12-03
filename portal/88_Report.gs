@@ -25,8 +25,11 @@ function traineeReportHtmlV1(traineeName) {
   if (!person) throw new Error('No trainee named "' + name + '" on the master.');
 
   var rec = recordForV1_(person.name);
-  // A listed other spreadsheet left out of this report is said on it (no file id).
-  var leftOut = otherBookWarningsV1_();
+  // A listed other spreadsheet left out of this report is said on it (no file
+  // id). A caution about a book whose rows ARE in the report is a note, not
+  // 'Not in this report' (cleanup P7b).
+  var otherLines = otherBookReportLinesV1_();
+  var leftOut = otherLines.leftOut;
   var skills = [];
   try { skills = skillsForV1_(person.norm); } catch (e) { skills = []; }
   var clear = clearanceAssessmentV1_(person);
@@ -158,6 +161,9 @@ function traineeReportHtmlV1(traineeName) {
   bits.push('<p class="pulled">Pulled ' + esc(pulled) + ' by ' + esc(viewer.email) + '</p>');
   leftOut.forEach(function (w) {
     bits.push('<p class="pulled" style="color:var(--stop);margin-top:6px"><b>Not in this report:</b> ' + esc(w) + '</p>');
+  });
+  otherLines.notes.forEach(function (w) {
+    bits.push('<p class="pulled" style="margin-top:6px"><b>Note:</b> ' + esc(w) + '</p>');
   });
   bits.push('</div>');
 

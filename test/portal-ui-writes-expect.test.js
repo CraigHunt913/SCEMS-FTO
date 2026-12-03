@@ -191,13 +191,25 @@ section('D2 / Interface D  Approve and Return say which request they mean');
   });
 });
 guard(function () {
-  // Any other refusal keeps the screen and the reason, as before.
+  // Cleanup P6e: this assertion used to say the evidence-gate refusal keeps
+  // the decision screen. That left a plain Approve on a skill the matrix no
+  // longer calls ready, so the gate refusal is now a stale refusal: the desk
+  // is read again (see test/portal-ui-clean-gate.test.js).
   const p = boot(divBoot());
   decide(p, divBoot().data.queue[0]);
   const reads = p.count('refreshV1');
   p.api.run('approve()');
   p.last('approveSignoffV1').fail({ message: 'The matrix does not call this READY FOR VALIDATION (it reads "IN PROGRESS"). Nothing was written.' });
-  ok(p.count('refreshV1') === reads && p.api.S.screen === 'signoff', 'an evidence-gate refusal keeps the decision screen (not stale)');
+  ok(p.count('refreshV1') === reads + 1 && p.api.S.screen === 'main', 'an evidence-gate refusal is a stale refusal: the desk is read again');
+});
+guard(function () {
+  // Any other refusal keeps the screen and the reason, as before.
+  const p = boot(divBoot());
+  decide(p, divBoot().data.queue[0]);
+  const reads = p.count('refreshV1');
+  p.api.run('approve()');
+  p.last('approveSignoffV1').fail({ message: 'The tracker is busy. Try again in a minute. Nothing was written.' });
+  ok(p.count('refreshV1') === reads && p.api.S.screen === 'signoff', 'any other refusal keeps the decision screen (not stale)');
 });
 
 // ---------------------------------------------------------------- //

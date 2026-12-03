@@ -277,6 +277,34 @@
         return o && o.id ? (o.state || 'available') : '';
       },
 
+      /** Change 20 SKILL VALIDATION QUEUE under an open page, as somebody
+       *  editing the tracker would (cleanup P5): a decided, RETURNED invented
+       *  row is inserted above the first data row, so every request moves
+       *  down one row. A decision the page then sends for the row number it
+       *  read finds another request there, and rule V refuses it ("This
+       *  request has changed since you opened it. Nothing was written.").
+       *  The desk is unchanged otherwise: the new row is not OPEN.
+       *  Synthetic sandbox book only. */
+      shiftQueue: function () {
+        var target = state.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID;
+        var book = target && state.books[target];
+        if (!book) throw new Error('There is no sandbox target book to change.');
+        var sd = sheetByName(book, '20 SKILL VALIDATION QUEUE');
+        if (!sd) throw new Error('The sandbox has no 20 SKILL VALIDATION QUEUE tab.');
+        var n = (Number(state.harness.queueShifts) || 0) + 1;
+        sd.grid.splice(4, 0, rowByHeader(sd, {
+          'READY DATE': nyDate(2026, 8, 1, 9, 0), 'TRAINEE': 'Sam Ledger', 'SKILL ID': 'SK-6', 'DOMAIN': 'Trauma',
+          'SKILL': 'Tourniquet', 'EVIDENCE SUMMARY': 'STAGING (invented): a decided row put at the top of the queue.',
+          'DECISION': 'Return for more evidence', 'DECIDED BY': 'Staging Division Chief',
+          'DECISION DATE': nyDate(2026, 8, 2, 9, 0),
+          'RATIONALE': 'STAGING (invented): rows moved under an open page.', 'RECORD STATUS': 'RETURNED',
+          'LAST EVIDENCE DATE': nyDate(2026, 8, 1, 9, 0), 'REQUEST ID': 'STG-QR-MOVED-' + n
+        }));
+        state.harness.queueShifts = n;
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'shiftQueue' });
+        return { inserted: 5, moved: n };
+      },
+
       /** STAGING pointed at a book that is not the remembered sandbox - the
        *  case the server treats as read only (mayWriteV1_() false). The target
        *  stays the synthetic sandbox; only the portal's memory of which book
@@ -681,6 +709,23 @@
         'STRENGTH': 'STAGING (invented): archived-record probe - steady patient assessment.',
         'IMPROVE': 'STAGING (invented): documentation completed late.',
         'CLINICAL DISAGREEMENT': 'No', 'ADVANCEMENT REVIEW': 'No'
+      }));
+    },
+
+    /* Rule G on the desk (cleanup P5): an OPEN request for Jamie Rivers'
+     * 12-lead acquisition (SK-3), which the matrix reads IN PROGRESS although
+     * its counts (3/1/2/1) meet the catalog bars (1/1/1/1). The tracker has
+     * not marked it READY FOR VALIDATION, so the desk card, the decision
+     * screen and the person screen offer approval only as an override. It
+     * sits behind the seed's READY requests (Tourniquet, Intubation). */
+    'gate-override': function (book) {
+      var q = sheetByName(book, '20 SKILL VALIDATION QUEUE');
+      if (!q) throw new Error('fixture gate-override: no 20 SKILL VALIDATION QUEUE tab');
+      q.grid.push(rowByHeader(q, {
+        'READY DATE': nyDate(2026, 8, 18, 9, 0), 'TRAINEE': 'Jamie Rivers', 'SKILL ID': 'SK-3', 'DOMAIN': 'Cardiac',
+        'SKILL': '12-lead acquisition',
+        'EVIDENCE SUMMARY': '3 of 1 successful   1 of 1 independent   2 of 1 separate days   1 of 1 different FTOs',
+        'RECORD STATUS': 'OPEN', 'LAST EVIDENCE DATE': nyDate(2026, 8, 12, 9, 0), 'REQUEST ID': 'STG-QR-3'
       }));
     },
 

@@ -220,17 +220,28 @@ function setUpStaging(forceNew) {
      [d('2026-08-16'),'Alex Bramble','Dana Whitlock',
       'Good tourniquet work. Slow the primary survey down.','YES']]);
 
+  // Shaped like the live log where the counts depend on it (cleanup P9):
+  // STAGE holds the tracker's letters (O, A, P, I) and VALIDATION RESULT says
+  // which rows the tracker accepted. Only ACCEPTED rows count, as in the
+  // tracker's matrix rebuild; Theo Marsh's three rows below (a LEGACY IMPORT
+  // row, a REJECTED row and a row with no result) count toward nothing.
   tab(PORTAL.TAB.EVIDENCE,
-    ['EVENT DATE','TRAINEE','FTO','SKILL','SKILL ID','STAGE','OUTCOME','NOTE','SOURCE RESPONSE ID'],
+    ['EVENT DATE','TRAINEE','FTO','SKILL','SKILL ID','STAGE','OUTCOME','NOTE','SOURCE RESPONSE ID','VALIDATION RESULT'],
     [
-      [d('2026-08-17'),'Jamie Rivers','Dana Whitlock','Intubation','SK-2','Independent','Successful',
-       'First-pass success on a difficult airway. Called for the bougie himself.','STG-R-104'],
-      [d('2026-08-12'),'Jamie Rivers','Marcus Vane','Intubation','SK-2','Assisted','Successful',
-       'Second attempt after a failed first pass. Recognised the problem and corrected the angle.','STG-R-098'],
-      [d('2026-08-18'),'Jamie Rivers','Dana Whitlock','IV access','SK-1','Independent','Successful',
-       'Two attempts, both patent, on a dehydrated patient with poor veins.','STG-R-106'],
-      [d('2026-08-16'),'Alex Bramble','Dana Whitlock','Tourniquet','SK-6','Independent','Successful',
-       'Applied high and tight without prompting. Time to control under a minute.','STG-R-101']
+      [d('2026-08-17'),'Jamie Rivers','Dana Whitlock','Intubation','SK-2','I','Successful',
+       'First-pass success on a difficult airway. Called for the bougie himself.','STG-R-104','ACCEPTED'],
+      [d('2026-08-12'),'Jamie Rivers','Marcus Vane','Intubation','SK-2','A','Successful',
+       'Second attempt after a failed first pass. Recognised the problem and corrected the angle.','STG-R-098','ACCEPTED'],
+      [d('2026-08-18'),'Jamie Rivers','Dana Whitlock','IV access','SK-1','I','Successful',
+       'Two attempts, both patent, on a dehydrated patient with poor veins.','STG-R-106','ACCEPTED'],
+      [d('2026-08-16'),'Alex Bramble','Dana Whitlock','Tourniquet','SK-6','I','Successful',
+       'Applied high and tight without prompting. Time to control under a minute.','STG-R-101','ACCEPTED'],
+      [d('2026-02-20'),'Theo Marsh','Dana Whitlock','Intubation','SK-2','I','Successful',
+       'Carried over from the paper skills sheet.','STG-R-020','LEGACY IMPORT : paper skills sheet'],
+      [d('2026-07-30'),'Theo Marsh','Dana Whitlock','Intubation','SK-2','P','Successful',
+       'Logged by an officer not on the roster that day.','STG-R-077','REJECTED : FTO not on roster'],
+      [d('2026-08-02'),'Theo Marsh','Marcus Vane','Intubation','SK-2','P','Successful',
+       'Logged before the tracker checked it.','STG-R-081','']
     ]);
 
   tab(PORTAL.TAB.SIGNOFF,

@@ -291,7 +291,12 @@ var ROSTER_ACTIVE_HEADERS_V1 = ['ACTIVE', 'CURRENT', 'ON ROSTER'];
  *  people locked out of their own portal with nothing on screen to say why,
  *  and that is far worse than the thing it would be protecting against. */
 function rosterActiveV1_(v) {
-  var s = String(v == null ? '' : v).trim().toLowerCase();
+  // Invisible characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) are
+  // removed first and U+00A0 reads as a space, so 'N' + U+200B, or U+200B +
+  // 'N', is 'N' and the row is inactive (CONTRACT "Registry ACTIVE for roles":
+  // fail closed).
+  var s = String(v == null ? '' : v).replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00C2\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ').trim().toLowerCase();
   if (!s) return true;
   return !/^(n|no|non|not|nope|false|0|x|inactive|retired|resigned|resignation|terminated|term|left|former|removed|separated|quit|gone|deceased)\b/.test(s);
 }
