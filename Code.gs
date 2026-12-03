@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build a9121a12
+ * Build 88dd1609
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -3304,13 +3304,14 @@ function refreshDropdowns() {
  *  12 DECISION QUEUE (openClinicalItemTraineesV20_8_): CLOSE TRAINEE leaves
  *  that item open for the Medical Director on record, whose filing on this
  *  form is the one way it closes, so the name must stay a choice until it
- *  does. Every other form keeps the active trainees only. */
+ *  does. Every other form keeps the active trainees only.
+ *  v20.8 (round 4 TR23). Which names are kept: decisionRecordKeptNamesV20_8_. */
 function refreshDropdownsV20_8_() {
   var ids = storedFormIdsV20_1_();
   if (!ids.length) { Logger.log('No stored forms found.'); return 'No stored forms found.'; }
   var trainees = activeTraineesV20_1_().map(function (r) { return r.name; }).sort();
   var mdOpen = [];
-  try { mdOpen = openClinicalItemTraineesV20_8_().filter(function (n) { return trainees.indexOf(n) < 0; }); } catch (eQ) { mdOpen = []; }
+  try { mdOpen = decisionRecordKeptNamesV20_8_(trainees); } catch (eQ) { mdOpen = []; }
   var decisionTrainees = trainees.concat(mdOpen).sort();
   var ftos = ftoList_().sort();
   var levelTitles = SKILL_LEVELS_V20.map(levelFormTitleV20_);
@@ -3339,6 +3340,44 @@ function refreshDropdownsV20_8_() {
     (mdOpen.length ? ', kept on the Training Decision Record for an open clinical-disagreement item ' + mdOpen.length : ''));
   Logger.log(msg);
   return msg;
+}
+
+/** v20.8 (round 4 TR23). READ-ONLY. The names the Training Decision Record
+ *  keeps beside the active trainees `active` (TR18): each trainee with an
+ *  open clinical-disagreement item on 12 DECISION QUEUE
+ *  (openClinicalItemTraineesV20_8_), once, compared and deduplicated as
+ *  every join compares names (normalizeNameV20_1_), and only when:
+ *    - no active trainee already covers it;
+ *    - it is on 01 TRAINEE MASTER or 17 TRAINEE ARCHIVE (an archive row
+ *      marked VOID does not count), and it is kept in that spelling;
+ *    - activeTraineesV20_1_ would not exclude it: no EXAMPLE name, and no
+ *      TEST_PREFIX name outside TEST mode.
+ *  An open item whose name is excluded here cannot be filed from the form; it
+ *  stays open and the daily checks keep reporting it (as before TR18). */
+function decisionRecordKeptNamesV20_8_(active) {
+  var testOk = isTestMode_();
+  var covered = Object.create(null), known = Object.create(null), out = [];
+  (active || []).forEach(function (n) { var k = normalizeNameV20_1_(n); if (k) covered[k] = true; });
+  masterTraineeRowsV20_1_().forEach(function (r) { if (r.norm && !known[r.norm]) known[r.norm] = r.name; });
+  var arch = readTableV20_1_(TAB.ARCHIVE, 4);
+  if (arch.ok && arch.col['TRAINEE'] !== undefined) {
+    arch.rows.forEach(function (r) {
+      if (arch.col['NOTES'] !== undefined && String(r[arch.col['NOTES']] || '').indexOf('VOID') >= 0) return;
+      var n = cleanNameV20_1_(r[arch.col['TRAINEE']]), k = normalizeNameV20_1_(n);
+      if (k && !known[k]) known[k] = n;
+    });
+  }
+  var excluded = function (n) {
+    return n.indexOf('EXAMPLE') === 0 || (n.indexOf(TEST_PREFIX) === 0 && !testOk);
+  };
+  openClinicalItemTraineesV20_8_().forEach(function (q) {
+    var k = normalizeNameV20_1_(q);
+    if (!k || covered[k] || !known[k]) return;
+    if (excluded(q) || excluded(known[k])) return;
+    covered[k] = true;
+    out.push(known[k]);
+  });
+  return out;
 }
 
 /** READ-ONLY test: compares every form's choices against the master
@@ -19628,4 +19667,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'a9121a12';
+var SCEMS_BUILD = '88dd1609';

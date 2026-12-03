@@ -885,6 +885,43 @@ deliver11(w18.resp, 2, HUB11, [['onHubFormSubmit', HUB11]]);
 refreshDropdownsV20_8_();
 ok(!decisionQueueRowClosedV20_8_(qRow6(5)) && w18.dec.choices().indexOf('Syn Trainee Alpha') >= 0,
    'a filing by anyone else leaves the item open (no new closing route), and the name stays a choice');
+// Round 4 TR23 (RV3BTR3-DEC-4): which names are kept. Compared and deduplicated by normalised name; a name an active
+// trainee covers is not added; only names on 01 TRAINEE MASTER or 17 TRAINEE ARCHIVE (not a VOID archive row), in that
+// spelling; activeTraineesV20_1_'s EXAMPLE exclusion, and its TEST_PREFIX one outside TEST mode. Master: Syn Trainee
+// Alpha and Syn Trainee Bravo (active).
+const CLIN23 = 'Clinical disagreement : Medical Director review';
+function kept23(queueNames, archive, live, extraMaster) {
+  closeWorld6(queueNames.map(n => Q6(CLIN23, 'Medical Director', '', '', n)));
+  if (extraMaster) S.SHEETS[TAB.MASTER].g.push(F.prodRow(TAB.MASTER, extraMaster));
+  prodTab(TAB.ARCHIVE, (archive || []).map(a => (typeof a === 'string' ? { 'TRAINEE': a } : a)));
+  if (live) S.PROPS[LIVE_FLAG_KEY] = 'LIVE';
+  const dec = listItem18('Trainee', []), evl = listItem18('Trainee', []);
+  S.FORMS.DECFORM = { getId: () => 'DECFORM', getTitle: () => FORM_TITLES.DECISION, getItems: () => [dec] };
+  S.FORMS.EVALFORM = { getId: () => 'EVALFORM', getTitle: () => FORM_TITLES.EVAL, getItems: () => [evl] };
+  S.PROPS.FORM_IDS = JSON.stringify(['DECFORM', 'EVALFORM']);
+  refreshDropdownsV20_8_();
+  return { dec: JSON.stringify(dec.choices()), evl: JSON.stringify(evl.choices()) };
+}
+const AB23 = '["Syn Trainee Alpha","Syn Trainee Bravo"]';
+[[['syn trainee bravo'], [], true, AB23, 'a case variant of an active trainee is covered by that trainee: no second choice'],
+ [['Syn Gone Person', 'SYN GONE PERSON'], ['Syn Gone Person'], true, '["Syn Gone Person","Syn Trainee Alpha","Syn Trainee Bravo"]',
+  'two case variants of one archived name: one choice, in the archive\'s spelling'],
+ [['syn gone person'], ['Syn Gone Person'], true, '["Syn Gone Person","Syn Trainee Alpha","Syn Trainee Bravo"]',
+  'an archived name typed in another case on the queue: kept in the archive\'s spelling'],
+ [['Syn Never Enrolled'], [], true, AB23, 'a name on no master or archive row: not added'],
+ [['Syn Void Person'], [{ 'TRAINEE': 'Syn Void Person', 'NOTES': 'VOID: recorded in error' }], true, AB23, 'a name only on a VOID archive row: not added'],
+ [['EXAMPLE TRAINEE'], ['EXAMPLE TRAINEE'], true, AB23, 'an EXAMPLE name (archived), LIVE mode: not added'],
+ [['EXAMPLE TRAINEE'], ['EXAMPLE TRAINEE'], false, AB23, 'an EXAMPLE name (archived), TEST mode: not added'],
+ [['ZZ TEST Synthetic'], ['ZZ TEST Synthetic'], true, AB23, 'a ZZ TEST name (archived), LIVE mode: not added'],
+ [['ZZ TEST Synthetic'], ['ZZ TEST Synthetic'], false, '["Syn Trainee Alpha","Syn Trainee Bravo","ZZ TEST Synthetic"]',
+  'a ZZ TEST name (archived), TEST mode: kept, as activeTraineesV20_1_ keeps it there']
+].forEach(([q, arch, live, want, what]) => {
+  const k = kept23(q, arch, live);
+  ok(k.dec === want && k.evl === AB23, 'TR23: ' + what + ': ' + k.dec);
+});
+const k23 = kept23(['Syn Trainee Charlie'], [], true, { 'Trainee': 'Syn Trainee Charlie', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Closed / Released' });
+ok(k23.dec === '["Syn Trainee Alpha","Syn Trainee Bravo","Syn Trainee Charlie"]' && k23.evl === AB23,
+   'TR23: a closed trainee still on the master (not cleared): kept on the Decision Record only');
 FormApp.openByUrl = openByUrl11;
 if (!hadItemType18) delete FormApp.ItemType;
 
