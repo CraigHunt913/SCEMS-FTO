@@ -162,6 +162,14 @@ function k1CautionV1_(k) {
     'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
 }
 
+/** For a name on more than one active row: which row a row-specific part
+ *  of a screen (status, level, phase, officer, clearance, forms) was read
+ *  from - the words the printable report uses. '' otherwise. */
+function k1RowNoteV1_(k, t) {
+  if (!k || !k.ambiguous || !t) return '';
+  return 'Status, level, phase and officer below are row ' + t.row + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+}
+
 /** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
 function refuseIfTraineeAmbiguousV1_(name) {
   if (traineeK1V1_(name).ambiguous) throw new Error(K1_WRITE_REFUSAL_V1);
@@ -1357,8 +1365,11 @@ function divisionPayloadV1_() {
     }
     var shiftNow = traineeShiftV1_(t, rosterShift);
     // Rule K1: a name on more than one active row is shown, under the caution.
-    var caution = seenTwice[t.norm] ? k1CautionV1_(traineeK1V1_(t.name)) : '';
-    return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
+    // Each entry is one row: its master row goes with it, so the record the
+    // sheet loads is that row's (PR6, review RV3BI-L1).
+    var k1 = seenTwice[t.norm] ? traineeK1V1_(t.name) : null;
+    var caution = k1 ? k1CautionV1_(k1) : '';
+    var entry = { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
              ambiguous: !!caution, caution: caution,
              fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
@@ -1371,6 +1382,12 @@ function divisionPayloadV1_() {
              nextMove: move,
              // Filled by personDetailV1 when the record opens.
              skills: null, forms: null, freshness: null, detailLoaded: false };
+    if (caution) {
+      entry.masterRow = t.row;
+      entry.masterFrom = t.from || '';
+      entry.rowNote = k1RowNoteV1_(k1, t);
+    }
+    return entry;
   });
 
   return {
@@ -1545,8 +1562,18 @@ function divisionInboxV1() {
 /**
  * Skills / forms / freshness for one trainee — loaded when Division opens
  * their record, not when the desk first paints.
+ *
+ * PR6 (review RV3BI-L1). For a name on more than one active row the desk
+ * lists one entry per row, and the page sends the entry's master row
+ * (masterRow, and masterFrom for a row in another book). Clearance, Phase 4,
+ * release readiness and the level's forms are read from THAT row, and the
+ * answer says which (row, from, rowNote). They used to come from the first
+ * active row whichever entry was open, so one sheet mixed two enrolments.
+ * No row sent (an older page): the first active row, named the same way.
+ * A row sent that is no longer one of the name's active rows: refused, so
+ * the sheet says so and offers Try again instead of another row's state.
  */
-function personDetailV1(traineeName) {
+function personDetailV1(traineeName, masterRow, masterFrom) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (!viewer.ok) throw new Error(viewer.why || 'This account is not recognised.');
   if (viewer.role !== PORTAL.ROLE.DIVISION && viewer.role !== PORTAL.ROLE.FTO) {
@@ -1558,7 +1585,18 @@ function personDetailV1(traineeName) {
   // Rule K1 (I1, I2): the one active row of the name; with none, the last row
   // as before. An FTO reaches the record only through that row.
   var k = traineeK1V1_(who);
-  var rec = k.rec || (k.ambiguous ? k.active[0] : k.rows[k.rows.length - 1]) || null;
+  var picked = null;
+  if (k.ambiguous && masterRow !== undefined && masterRow !== null && masterRow !== '') {
+    var pickRow = Number(masterRow), pickFrom = String(masterFrom == null ? '' : masterFrom);
+    k.active.forEach(function (t) {
+      if (!picked && t.row === pickRow && String(t.from || '') === pickFrom) picked = t;
+    });
+    if (!picked && viewer.role === PORTAL.ROLE.DIVISION) {
+      throw new Error('Row ' + pickRow + (pickFrom ? ' (in ' + pickFrom + ')' : '') + ' of ' + PORTAL.TAB.MASTER +
+        ' is no longer one of the active rows named "' + who + '". Reload to see the master as it is now.');
+    }
+  }
+  var rec = k.rec || (k.ambiguous ? (picked || k.active[0]) : k.rows[k.rows.length - 1]) || null;
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
   var mineVia = k.ambiguous ? k.active : [rec];
   if (viewer.role === PORTAL.ROLE.FTO && !mineVia.some(function (t) { return sameNameV1_(t.fto, viewer.name); })) {
@@ -1569,7 +1607,7 @@ function personDetailV1(traineeName) {
              warnings: otherBookWarningsV1_(), detailLoaded: true };
   }
   var clear = clearanceAssessmentV1_(rec);
-  return {
+  var out = {
     name: rec.name,
     ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
@@ -1588,6 +1626,12 @@ function personDetailV1(traineeName) {
     warnings: otherBookWarningsV1_(),
     detailLoaded: true
   };
+  if (k.ambiguous) {
+    out.row = rec.row;
+    out.from = rec.from || '';
+    out.rowNote = k1RowNoteV1_(k, rec);
+  }
+  return out;
 }
 
 /* ---------------- shared rule S: a trainee's shift (D10) ---------------- */

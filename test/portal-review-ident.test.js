@@ -6,6 +6,9 @@
 //   ID-3  advance, close and release run the status-in-doubt hold before the
 //         stale check, so either desk card of a held name gets the hold reason
 //         ("Retype that cell") and its audit row, not a stale-refusal loop.
+//   L1    for a name on two active rows, the Division person sheet reads
+//         clearance, Phase 4, release readiness and forms from the row it was
+//         opened from, and says which row ("... below are row N's").
 //
 // Every person, id and word is invented (@staging.invalid). Runs on the
 // modular sources AND on portal/SCEMS_PORTAL_ONE_FILE.gs (a child process
@@ -70,6 +73,37 @@ function propSnap(rt) { return JSON.stringify(rt.state().scriptProperties); }
 function call(rt, who, fn, args) { return rt.rpc(who, fn, args || []); }
 function val(r, what) { if (!r.ok) throw new Error(what + ': ' + r.error.message); return r.value; }
 function errOf(r) { return r.ok ? 'WROTE ' + J(r.value).slice(0, 120) : String(r.error && r.error.message); }
+
+/* ---------------- the page, with a fake DOM (as test/portal-ui-*.test.js) ---------------- */
+const PAGE_BODY = PAGE.slice(PAGE.lastIndexOf('<script>') + 8, PAGE.lastIndexOf('</script>'));
+function bootPage(bootObj) {
+  const nodes = {}, alerts = [], calls = [];
+  const doc = { getElementById: id => (nodes[id] = nodes[id] ||
+    { id: id, textContent: '', innerHTML: '', value: '', disabled: false, style: {} }) };
+  const win = { scrollTo() {}, open() { return null; } };
+  function chain(st) {
+    return new Proxy({}, { get(_, prop) {
+      if (prop === 'withSuccessHandler') return f => chain(Object.assign({}, st, { ok: f }));
+      if (prop === 'withFailureHandler') return f => chain(Object.assign({}, st, { fail: f }));
+      if (prop === 'withUserObject') return o => chain(Object.assign({}, st, { user: o }));
+      return function () { calls.push({ fn: String(prop), args: [].slice.call(arguments), ok: st.ok, fail: st.fail }); };
+    } });
+  }
+  const google = { script: { get run() { return chain({}); } } };
+  const fn = new Function('document', 'window', 'alert', 'confirm', 'google',
+    PAGE_BODY.replace(/<\?!=\s*boot\s*\?>/, JSON.stringify(bootObj)) +
+    '\nreturn { S: S, BOOT: BOOT, render: render,' +
+    ' run: function (c, self) { return (function () { return eval(c); }).call(self); } };');
+  const api = fn(doc, win, m => alerts.push(String(m)), () => true, google);
+  return { api, calls, html: () => nodes.view.innerHTML, last: name => calls.filter(c => c.fn === name).pop() };
+}
+/** Answer the page's last call to `fn` with what the server says to `who`. */
+function answer(p, rt, who, fn) {
+  const c = p.last(fn);
+  const r = call(rt, who, fn, JSON.parse(JSON.stringify(c.args)));
+  if (r.ok) c.ok(JSON.parse(JSON.stringify(r.value))); else c.fail({ message: r.error.message });
+  return r;
+}
 
 /** The staging seed with the dup-names fixture (Kai Fern on two ACTIVE rows;
  *  Alex Bramble re-enrolled, one active row), plus Kai Fern's open sign-off
@@ -187,6 +221,75 @@ section('ID-3  a held name: the hold reason from either desk card, not a stale r
     ok(!r.ok && /which is not the phase you were looking at\. Nothing was written\./.test(r.error.message),
        'control: a stale screen for a name with no hold is still refused as stale');
   }
+}
+
+/* ================================================================== */
+section('L1  two active rows: the Division person sheet is the row it was opened from');
+/* ================================================================== */
+{
+  // Kai Fern: row STG-09 EMT Phase 2 (first), row STG-10 Paramedic set to Phase 4 (second).
+  const rt = world();
+  const M = tab(rt, '01 TRAINEE MASTER'), H = hdr(M);
+  M.grid.forEach((r, i) => { if (i > 3 && r[H.indexOf('EMPLOYEE ID')] === 'STG-10') r[H.indexOf('CURRENT PHASE')] = 'Phase 4'; });
+  const sheetRow = id => M.grid.findIndex((r, i) => i > 3 && r[H.indexOf('EMPLOYEE ID')] === id) + 1;
+  const R9 = sheetRow('STG-09'), R10 = sheetRow('STG-10');
+  const boot = val(call(rt, DIV, 'refreshV1'), 'desk');
+  const kai = boot.data.people.map((p, i) => Object.assign({ i: i }, p)).filter(p => p.name === 'Kai Fern');
+  const e9 = kai.filter(p => p.level === 'EMT')[0] || {}, e10 = kai.filter(p => p.level === 'Paramedic')[0] || {};
+  ok(kai.length === 2 && e9.masterRow === R9 && e10.masterRow === R10 && e10.phase4 === true && e9.phase4 === false,
+     'the desk lists one entry per row, each with its master row (' + J(kai.map(p => [p.level, p.phase, p.masterRow])) + ')');
+  ok((e10.rowNote || '').indexOf('below are row ' + R10 + '\'s.') >= 0 && (e9.rowNote || '').indexOf('below are row ' + R9 + '\'s.') >= 0,
+     'each entry says which row it is ("Status, level, phase and officer below are row N\'s.")');
+
+  const d10 = call(rt, DIV, 'personDetailV1', ['Kai Fern', R10, '']);
+  const v10 = d10.ok ? d10.value : {};
+  ok(d10.ok && v10.row === R10 && v10.phase4 === true && v10.releaseReady === !!e10.releaseReady &&
+     J(v10.clearance) === J(e10.clearance),
+     'opened from the Phase 4 row: Phase 4, release readiness and clearance are that row\'s' +
+     (d10.ok ? ' (gaps ' + J((v10.clearance || {}).gaps) + ')' : ' (' + errOf(d10) + ')'));
+  ok((v10.rowNote || '').indexOf('below are row ' + R10 + '\'s.') >= 0 && /active enrolments/.test(v10.caution || ''),
+     'and the answer names the row under the caution');
+  const d9 = call(rt, DIV, 'personDetailV1', ['Kai Fern', R9, '']);
+  const v9 = d9.ok ? d9.value : {};
+  ok(d9.ok && v9.row === R9 && v9.phase4 === false && v9.releaseReady === false &&
+     ((v9.clearance || {}).gaps || []).some(g => /Still in Phase 2/.test(g)) && (v9.rowNote || '').indexOf('row ' + R9 + '\'s.') >= 0,
+     'opened from the Phase 2 row: that row\'s clearance (' + J((v9.clearance || {}).gaps) + ')');
+  // An older page sends no row: the first active row, and the answer says so.
+  const d0 = call(rt, DIV, 'personDetailV1', ['Kai Fern']);
+  ok(d0.ok && d0.value.row === R9 && (d0.value.rowNote || '').indexOf('row ' + R9 + '\'s.') >= 0,
+     'no row sent (an older page): the first active row, named');
+  // A row that is not one of the name's active rows is refused, not replaced by another row.
+  const dx = call(rt, DIV, 'personDetailV1', ['Kai Fern', 5, '']);
+  ok(!dx.ok && /is no longer one of the active rows named "Kai Fern"/.test(dx.error.message),
+     'a row that is not one of the name\'s active rows: refused (' + errOf(dx).slice(0, 100) + ')');
+  // A name on one active row: no row, no note (unchanged).
+  const dj = val(call(rt, DIV, 'personDetailV1', ['Jamie Rivers', 99, '']), 'Jamie');
+  ok(!('row' in dj) && !('rowNote' in dj) && dj.ambiguous === false, 'a name on one active row: the answer is as before');
+  // An FTO still gets the notice only.
+  const df = val(call(rt, PR.identityByKey('fto').email, 'personDetailV1', ['Kai Fern', R10, '']), 'FTO');
+  ok(df.ambiguous === true && !df.clearance && !('row' in df), 'an FTO still gets the notice only');
+
+  // The page: each entry asks for its own row and keeps its own answer.
+  const p = bootPage(boot);
+  p.api.run('openPerson(' + e10.i + ')');
+  const c10 = p.last('personDetailV1');
+  ok(!!c10 && J(c10.args) === J(['Kai Fern', R10, '']), 'the page asks for the opened row (' + J(c10 && c10.args) + ')');
+  answer(p, rt, DIV, 'personDetailV1');
+  const h10 = p.html();
+  const hasNote = (h, n) => h.indexOf('below are row ' + n + '&#39;s.') >= 0 || h.indexOf('below are row ' + n + '\'s.') >= 0;
+  ok(/Not ready for the truck yet/.test(h10) && !/Still in Phase 2/.test(h10) && hasNote(h10, R10),
+     'the Phase 4 entry\'s sheet: its own clearance, and the row note in the caution');
+  const other = p.api.BOOT.data.people[e9.i];
+  ok(other.detailLoaded === false && other.phase4 === false && !other.clearance.gaps.length,
+     'the other enrolment\'s entry is untouched by that answer');
+  p.api.run('S.screen="main";render();openPerson(' + e9.i + ')');
+  const c9 = p.last('personDetailV1');
+  ok(!!c9 && J(c9.args) === J(['Kai Fern', R9, '']), 'the other entry asks for its own row (' + J(c9 && c9.args) + ')');
+  answer(p, rt, DIV, 'personDetailV1');
+  const h9 = p.html();
+  ok(!/Not ready for the truck yet/.test(h9) && /Phase 2/.test(h9) && hasNote(h9, R9),
+     'its sheet: no Phase 4 block, and its own row note');
+  ok(p.api.BOOT.data.people[e10.i].phase4 === true, 'and the Phase 4 entry still reads Phase 4');
 }
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');

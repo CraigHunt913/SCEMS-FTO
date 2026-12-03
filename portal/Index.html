@@ -814,9 +814,9 @@ function k1NoticeHtml_(text, name){
   return '<div class="note n-stop" data-k1="notice" role="alert"><b>'+
     (name ? esc(name)+' &middot; ' : '')+'Record held back</b>'+esc(text||'')+'</div>';
 }
-function k1CautionHtml_(text){
+function k1CautionHtml_(text, rowNote){
   return text ? '<div class="note n-stop" data-k1="caution" role="alert"><b>Two people, one name</b>'+
-    esc(text)+'</div>' : '';
+    esc(text)+(rowNote ? ' <span data-k1="row">'+esc(rowNote)+'</span>' : '')+'</div>' : '';
 }
 function paintTrainee(d){
   if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+
@@ -1104,14 +1104,14 @@ function openPerson(i){
   if (!t) return;
   if (!t.detailLoaded) t.detailError = '';
   S.ctx = t; S.screen = 'person'; render();
-  if (!t.detailLoaded) loadPersonDetail_(t.name, 'person');
+  if (!t.detailLoaded) loadPersonDetail_(t.name, 'person', t);
 }
 function openTrainee(i){
   var t = (BOOT.data.trainees||[])[i];
   if (!t) return;
   if (!t.detailLoaded) t.detailError = '';
   S.ctx = t; S.screen = 'trainee'; render();
-  if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee');
+  if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee', t);
 }
 /* Every sheet object for this person: the list entries and the open sheet. */
 function detailTargets_(name){
@@ -1129,25 +1129,36 @@ function onSheetFor_(name){
 /* Skills and forms for one person, after the sheet is already up. One request
    per person at a time - a second person opened meanwhile gets their own -
    and a failure is said on the sheet with a way to try again, instead of
-   "Loading…" for ever. */
-function loadPersonDetail_(name, screen){
+   "Loading…" for ever.
+   Rule K1 (PR6, review RV3BI-L1): an entry of a name on more than one active
+   row carries its master row; the server reads that row, and the answer goes
+   on that entry only, never on the other enrolment's. */
+function loadPersonDetail_(name, screen, entry){
   S.detailPending = S.detailPending || {};
-  var key = String(name || '').toLowerCase().replace(/\s+/g, '');
+  var pick = entry && entry.ambiguous && entry.masterRow ? entry : null;
+  var key = String(name || '').toLowerCase().replace(/\s+/g, '') +
+            (pick ? '#' + pick.masterRow + '@' + (pick.masterFrom || '') : '');
   if (S.detailPending[key]) return;
   S.detailPending[key] = true;
-  google.script.run
+  var targets = function(nm){
+    return detailTargets_(nm).filter(function(p){
+      return !pick || p === pick || (p.masterRow === pick.masterRow && (p.masterFrom || '') === (pick.masterFrom || ''));
+    });
+  };
+  var run = google.script.run
     .withSuccessHandler(function(d){
       delete S.detailPending[key];
       if (!d || !d.name) {
-        detailTargets_(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'; });
+        targets(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'; });
         if (onSheetFor_(name)) render();
         return;
       }
-      detailTargets_(d.name).forEach(function(p){
+      targets(d.name).forEach(function(p){
         p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;
         p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];
         if (d.clearance) p.clearance = d.clearance;
         if (d.caution != null) p.caution = d.caution;
+        if (d.rowNote != null) p.rowNote = d.rowNote;
         if (d.ambiguous) { p.ambiguous = true; p.notice = d.notice || p.notice; }
         if (d.releaseReady != null) p.releaseReady = d.releaseReady;
         if (d.phase4 != null) p.phase4 = d.phase4;
@@ -1159,17 +1170,18 @@ function loadPersonDetail_(name, screen){
     .withFailureHandler(function(e){
       delete S.detailPending[key];
       var msg = (e && e.message) || String(e);
-      detailTargets_(name).forEach(function(p){ p.detailError = msg; });
+      targets(name).forEach(function(p){ p.detailError = msg; });
       if (onSheetFor_(name)) render();
-    })
-    .personDetailV1(name);
+    });
+  if (pick) run.personDetailV1(name, pick.masterRow, pick.masterFrom || '');
+  else run.personDetailV1(name);
 }
 function retryDetail(){
   var t = S.ctx;
   if (!t || !t.name) return;
   t.detailError = '';
   render();
-  loadPersonDetail_(t.name, S.screen);
+  loadPersonDetail_(t.name, S.screen, t);
 }
 function detailErrorHtml(t){
   return '<div class="note n-stop"><b>Could not load</b>Skills and forms for '+esc(t.name)+
@@ -1817,7 +1829,7 @@ function paintPersonSheet(){
   var h = hero('Trainee record', t.name,
     lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+
     '<button class="back" onclick="S.screen=\'main\';render()">&larr; Back</button>';
-  h += k1CautionHtml_(t.caution);
+  h += k1CautionHtml_(t.caution, t.rowNote);
 
   if (!t.detailLoaded){
     h += t.detailError ? detailErrorHtml(t)
@@ -3274,7 +3286,7 @@ function backFromRecord(){
   render();
   var t = S.ctx;
   if ((S.screen === 'trainee' || S.screen === 'person') && t && t.name && !t.detailLoaded && !t.detailError)
-    loadPersonDetail_(t.name, S.screen);
+    loadPersonDetail_(t.name, S.screen, t);
 }
 
 function paintRecord(){

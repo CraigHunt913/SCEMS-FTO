@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build 1b44eb19
+ * Build 89e2af06
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -1761,6 +1761,14 @@ function k1CautionV1_(k) {
     'belong to either person. Nothing has been merged. Correct the master before acting on this record.';
 }
 
+/** For a name on more than one active row: which row a row-specific part
+ *  of a screen (status, level, phase, officer, clearance, forms) was read
+ *  from - the words the printable report uses. '' otherwise. */
+function k1RowNoteV1_(k, t) {
+  if (!k || !k.ambiguous || !t) return '';
+  return 'Status, level, phase and officer below are row ' + t.row + (t.from ? ' (in ' + t.from + ')' : '') + '\'s.';
+}
+
 /** Throws K1_WRITE_REFUSAL_V1 when the name is on more than one active row. */
 function refuseIfTraineeAmbiguousV1_(name) {
   if (traineeK1V1_(name).ambiguous) throw new Error(K1_WRITE_REFUSAL_V1);
@@ -2956,8 +2964,11 @@ function divisionPayloadV1_() {
     }
     var shiftNow = traineeShiftV1_(t, rosterShift);
     // Rule K1: a name on more than one active row is shown, under the caution.
-    var caution = seenTwice[t.norm] ? k1CautionV1_(traineeK1V1_(t.name)) : '';
-    return { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
+    // Each entry is one row: its master row goes with it, so the record the
+    // sheet loads is that row's (PR6, review RV3BI-L1).
+    var k1 = seenTwice[t.norm] ? traineeK1V1_(t.name) : null;
+    var caution = k1 ? k1CautionV1_(k1) : '';
+    var entry = { name: t.name, level: t.level, levelKey: t.levelKey, phase: t.phase,
              ambiguous: !!caution, caution: caution,
              fto: t.fto || '', shift: shiftNow.shift, shiftSource: shiftNow.source,
              dayInPhase: dayInPhaseV1_(t),
@@ -2970,6 +2981,12 @@ function divisionPayloadV1_() {
              nextMove: move,
              // Filled by personDetailV1 when the record opens.
              skills: null, forms: null, freshness: null, detailLoaded: false };
+    if (caution) {
+      entry.masterRow = t.row;
+      entry.masterFrom = t.from || '';
+      entry.rowNote = k1RowNoteV1_(k1, t);
+    }
+    return entry;
   });
 
   return {
@@ -3144,8 +3161,18 @@ function divisionInboxV1() {
 /**
  * Skills / forms / freshness for one trainee — loaded when Division opens
  * their record, not when the desk first paints.
+ *
+ * PR6 (review RV3BI-L1). For a name on more than one active row the desk
+ * lists one entry per row, and the page sends the entry's master row
+ * (masterRow, and masterFrom for a row in another book). Clearance, Phase 4,
+ * release readiness and the level's forms are read from THAT row, and the
+ * answer says which (row, from, rowNote). They used to come from the first
+ * active row whichever entry was open, so one sheet mixed two enrolments.
+ * No row sent (an older page): the first active row, named the same way.
+ * A row sent that is no longer one of the name's active rows: refused, so
+ * the sheet says so and offers Try again instead of another row's state.
  */
-function personDetailV1(traineeName) {
+function personDetailV1(traineeName, masterRow, masterFrom) {
   var viewer = resolveViewerV1_(whoIsVisitingV1_());
   if (!viewer.ok) throw new Error(viewer.why || 'This account is not recognised.');
   if (viewer.role !== PORTAL.ROLE.DIVISION && viewer.role !== PORTAL.ROLE.FTO) {
@@ -3157,7 +3184,18 @@ function personDetailV1(traineeName) {
   // Rule K1 (I1, I2): the one active row of the name; with none, the last row
   // as before. An FTO reaches the record only through that row.
   var k = traineeK1V1_(who);
-  var rec = k.rec || (k.ambiguous ? k.active[0] : k.rows[k.rows.length - 1]) || null;
+  var picked = null;
+  if (k.ambiguous && masterRow !== undefined && masterRow !== null && masterRow !== '') {
+    var pickRow = Number(masterRow), pickFrom = String(masterFrom == null ? '' : masterFrom);
+    k.active.forEach(function (t) {
+      if (!picked && t.row === pickRow && String(t.from || '') === pickFrom) picked = t;
+    });
+    if (!picked && viewer.role === PORTAL.ROLE.DIVISION) {
+      throw new Error('Row ' + pickRow + (pickFrom ? ' (in ' + pickFrom + ')' : '') + ' of ' + PORTAL.TAB.MASTER +
+        ' is no longer one of the active rows named "' + who + '". Reload to see the master as it is now.');
+    }
+  }
+  var rec = k.rec || (k.ambiguous ? (picked || k.active[0]) : k.rows[k.rows.length - 1]) || null;
   if (!rec) throw new Error('No trainee named "' + who + '" on the master.');
   var mineVia = k.ambiguous ? k.active : [rec];
   if (viewer.role === PORTAL.ROLE.FTO && !mineVia.some(function (t) { return sameNameV1_(t.fto, viewer.name); })) {
@@ -3168,7 +3206,7 @@ function personDetailV1(traineeName) {
              warnings: otherBookWarningsV1_(), detailLoaded: true };
   }
   var clear = clearanceAssessmentV1_(rec);
-  return {
+  var out = {
     name: rec.name,
     ambiguous: k.ambiguous, caution: k1CautionV1_(k),
     skills: safeFormsV1_(function () { return skillsForV1_(rec.norm); }) || [],
@@ -3187,6 +3225,12 @@ function personDetailV1(traineeName) {
     warnings: otherBookWarningsV1_(),
     detailLoaded: true
   };
+  if (k.ambiguous) {
+    out.row = rec.row;
+    out.from = rec.from || '';
+    out.rowNote = k1RowNoteV1_(k, rec);
+  }
+  return out;
 }
 
 /* ---------------- shared rule S: a trainee's shift (D10) ---------------- */
@@ -15032,10 +15076,11 @@ var PORTAL_PAGE_HTML = [
   "  return '<div class=\"note n-stop\" data-k1=\"notice\" role=\"alert\"><b>'+\n",
   "    (name ? esc(name)+' &middot; ' : '')+'Record held back</b>'+esc(text||'')+'</div>';\n",
   "}\n",
-  "function k1CautionHtml_(text){\n",
+  "function k1CautionHtml_(text, rowNote){\n",
   "  return text ? '<div class=\"note n-stop\" data-k1=\"caution\" role=\"alert\"><b>Two people, on",
   "e name</b>'+\n",
-  "    esc(text)+'</div>' : '';\n",
+  "    esc(text)+(rowNote ? ' <span data-k1=\"row\">'+esc(rowNote)+'</span>' : '')+'</div>' : '",
+  "';\n",
   "}\n",
   "function paintTrainee(d){\n",
   "  if (d.error) return paint(hero('', 'No record', '')+noticeRow(d.warnings)+\n",
@@ -15363,14 +15408,14 @@ var PORTAL_PAGE_HTML = [
   "  if (!t) return;\n",
   "  if (!t.detailLoaded) t.detailError = '';\n",
   "  S.ctx = t; S.screen = 'person'; render();\n",
-  "  if (!t.detailLoaded) loadPersonDetail_(t.name, 'person');\n",
+  "  if (!t.detailLoaded) loadPersonDetail_(t.name, 'person', t);\n",
   "}\n",
   "function openTrainee(i){\n",
   "  var t = (BOOT.data.trainees||[])[i];\n",
   "  if (!t) return;\n",
   "  if (!t.detailLoaded) t.detailError = '';\n",
   "  S.ctx = t; S.screen = 'trainee'; render();\n",
-  "  if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee');\n",
+  "  if (!t.detailLoaded) loadPersonDetail_(t.name, 'trainee', t);\n",
   "}\n",
   "/* Every sheet object for this person: the list entries and the open sheet. */\n",
   "function detailTargets_(name){\n",
@@ -15391,26 +15436,38 @@ var PORTAL_PAGE_HTML = [
   "/* Skills and forms for one person, after the sheet is already up. One request\n",
   "   per person at a time - a second person opened meanwhile gets their own -\n",
   "   and a failure is said on the sheet with a way to try again, instead of\n",
-  "   \"Loading…\" for ever. */\n",
-  "function loadPersonDetail_(name, screen){\n",
+  "   \"Loading…\" for ever.\n",
+  "   Rule K1 (PR6, review RV3BI-L1): an entry of a name on more than one active\n",
+  "   row carries its master row; the server reads that row, and the answer goes\n",
+  "   on that entry only, never on the other enrolment's. */\n",
+  "function loadPersonDetail_(name, screen, entry){\n",
   "  S.detailPending = S.detailPending || {};\n",
-  "  var key = String(name || '').toLowerCase().replace(/\\s+/g, '');\n",
+  "  var pick = entry && entry.ambiguous && entry.masterRow ? entry : null;\n",
+  "  var key = String(name || '').toLowerCase().replace(/\\s+/g, '') +\n",
+  "            (pick ? '#' + pick.masterRow + '@' + (pick.masterFrom || '') : '');\n",
   "  if (S.detailPending[key]) return;\n",
   "  S.detailPending[key] = true;\n",
-  "  google.script.run\n",
+  "  var targets = function(nm){\n",
+  "    return detailTargets_(nm).filter(function(p){\n",
+  "      return !pick || p === pick || (p.masterRow === pick.masterRow && (p.masterFrom || ''",
+  ") === (pick.masterFrom || ''));\n",
+  "    });\n",
+  "  };\n",
+  "  var run = google.script.run\n",
   "    .withSuccessHandler(function(d){\n",
   "      delete S.detailPending[key];\n",
   "      if (!d || !d.name) {\n",
-  "        detailTargets_(name).forEach(function(p){ p.detailError = 'The server sent nothing",
-  " back.'; });\n",
+  "        targets(name).forEach(function(p){ p.detailError = 'The server sent nothing back.'",
+  "; });\n",
   "        if (onSheetFor_(name)) render();\n",
   "        return;\n",
   "      }\n",
-  "      detailTargets_(d.name).forEach(function(p){\n",
+  "      targets(d.name).forEach(function(p){\n",
   "        p.skills = d.skills; p.forms = d.forms; p.freshness = d.freshness;\n",
   "        p.detailWarnings = Array.isArray(d.warnings) ? d.warnings : [];\n",
   "        if (d.clearance) p.clearance = d.clearance;\n",
   "        if (d.caution != null) p.caution = d.caution;\n",
+  "        if (d.rowNote != null) p.rowNote = d.rowNote;\n",
   "        if (d.ambiguous) { p.ambiguous = true; p.notice = d.notice || p.notice; }\n",
   "        if (d.releaseReady != null) p.releaseReady = d.releaseReady;\n",
   "        if (d.phase4 != null) p.phase4 = d.phase4;\n",
@@ -15422,17 +15479,18 @@ var PORTAL_PAGE_HTML = [
   "    .withFailureHandler(function(e){\n",
   "      delete S.detailPending[key];\n",
   "      var msg = (e && e.message) || String(e);\n",
-  "      detailTargets_(name).forEach(function(p){ p.detailError = msg; });\n",
+  "      targets(name).forEach(function(p){ p.detailError = msg; });\n",
   "      if (onSheetFor_(name)) render();\n",
-  "    })\n",
-  "    .personDetailV1(name);\n",
+  "    });\n",
+  "  if (pick) run.personDetailV1(name, pick.masterRow, pick.masterFrom || '');\n",
+  "  else run.personDetailV1(name);\n",
   "}\n",
   "function retryDetail(){\n",
   "  var t = S.ctx;\n",
   "  if (!t || !t.name) return;\n",
   "  t.detailError = '';\n",
   "  render();\n",
-  "  loadPersonDetail_(t.name, S.screen);\n",
+  "  loadPersonDetail_(t.name, S.screen, t);\n",
   "}\n",
   "function detailErrorHtml(t){\n",
   "  return '<div class=\"note n-stop\"><b>Could not load</b>Skills and forms for '+esc(t.name)",
@@ -16167,7 +16225,7 @@ var PORTAL_PAGE_HTML = [
   "  var h = hero('Trainee record', t.name,\n",
   "    lvlChip(t.levelKey,t.level)+' &nbsp; '+esc(t.phase||'no phase set'))+\n",
   "    '<button class=\"back\" onclick=\"S.screen=\\'main\\';render()\">&larr; Back</button>';\n",
-  "  h += k1CautionHtml_(t.caution);\n",
+  "  h += k1CautionHtml_(t.caution, t.rowNote);\n",
   "\n",
   "  if (!t.detailLoaded){\n",
   "    h += t.detailError ? detailErrorHtml(t)\n",
@@ -17816,7 +17874,7 @@ var PORTAL_PAGE_HTML = [
   "  var t = S.ctx;\n",
   "  if ((S.screen === 'trainee' || S.screen === 'person') && t && t.name && !t.detailLoaded ",
   "&& !t.detailError)\n",
-  "    loadPersonDetail_(t.name, S.screen);\n",
+  "    loadPersonDetail_(t.name, S.screen, t);\n",
   "}\n",
   "\n",
   "function paintRecord(){\n",
@@ -18145,7 +18203,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = '1b44eb19';
+var PORTAL_BUILD = '89e2af06';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)
