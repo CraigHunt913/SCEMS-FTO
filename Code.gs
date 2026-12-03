@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 88dd8d92
+ * Build ba09b4ad
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1182,7 +1182,9 @@ function armLivenessStartV20_8_(source, recheck) {
  *  property SCEMS_LIVENESS_STARTED_BUILD to this build. Liveness then counts
  *  from that row only: a job that does not complete from its own trigger
  *  within its interval plus a margin from now is still reported. It changes
- *  no trigger, form, mail setting or other row. A rollback from a later v20.8
+ *  no trigger, form, mail setting or other row. v20.8 (round 5 TR30): it then
+ *  rewrites the HOME status line (homeStatusLineV20_8_: H3:J3 only, from the
+ *  log as it now is), so a BLOCKER that line showed before the restart goes. A rollback from a later v20.8
  *  build to this one needs no such step: once the later build has completed a
  *  scheduled job by its own trigger, its start row marks it (TR28); before
  *  that, this build's window goes on, and a job that has not completed in it
@@ -1198,10 +1200,16 @@ function restartLivenessAfterRollbackV20_8() {
       ' (restartLivenessAfterRollbackV20_8). Rows of this build from before this row do not count. ' +
       livenessWindowsTextV20_8_());
     try { PropertiesService.getScriptProperties().setProperty(LIVENESS_STARTED_PROP_V20_8, stamp); } catch (eP) {}
+    // v20.8 (round 5 TR30): an onOpen or a form submission of the re-pasted
+    // code may already have put a BLOCKER on the HOME status line (H3:J3).
+    // Rewrite that line, and nothing else on HOME, from the log as it now is.
+    var home = '';
+    try { home = homeStatusLineV20_8_(); } catch (eH) { home = ''; }
     msg = 'LIVENESS RESTARTED : ' + stamp + '\n\n' +
       'One INFO "' + SCHEDULED_JOB_LIVENESS_STARTED_V20_8 + '" row (' + LIVENESS_RESTART_V20_8 + ') was written to ' +
       TAB.LOG + '. Liveness counts from now: each scheduled job must complete from its own trigger within its ' +
-      'interval plus a margin, or the HOME status line and the health check report it. No trigger was changed.';
+      'interval plus a margin, or the HOME status line and the health check report it. ' +
+      (home ? 'The HOME status line was rewritten from it (that line only). ' : '') + 'No trigger was changed.';
   }
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (eU) {}
@@ -19834,4 +19842,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '88dd8d92';
+var SCEMS_BUILD = 'ba09b4ad';

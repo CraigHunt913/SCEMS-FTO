@@ -645,6 +645,30 @@ advance(2 * HOUR); homeStatusLineV20_8_();
 ok(healthBlocker(health(), 'dailyChecks') && homeBlocker(), 'after the straddle, dailyChecks dead: 31 h after the rollback, the BLOCKER (health check and HOME)');
 SCEMS_BUILD = THIS_BUILD21;
 
+section('TR30 restartLivenessAfterRollbackV20_8 rewrites the HOME status line, and only that line');
+// ---------------------------------------------------------------- //
+// Round 5 (RV3BTR4-LIVE-4). An onOpen of the re-pasted code (a sheet reload) can put the false BLOCKER on HOME before
+// the operator runs the restart; the restart used to leave it there until the next HOME refresh.
+sameBuildRepaste21();
+onOpen({});
+const before30 = h3();
+S.SHEETS.HOME.g[2][6] = 'sentinel G3'; S.SHEETS.HOME.g[2][10] = 'sentinel K3';
+(S.SHEETS.HOME.g[5] = S.SHEETS.HOME.g[5] || [])[1] = 'sentinel B6';
+setH3(before30.replace(/LAST FORM RECEIVED : .*$/, 'LAST FORM RECEIVED : 11/30 09:15 AM'));
+const home30 = JSON.stringify(S.SHEETS.HOME.g.map((r, i) => (r || []).map((v, k) => (i === 2 && k === 7 ? '(H3)' : v))));
+const log30 = LOG().length;
+asOwner();
+const msg30 = String(restartLivenessAfterRollbackV20_8());
+asClock();
+ok(/^BLOCKER : SCHEDULED JOB NOT COMPLETING \(dailyChecks/.test(before30), 'setup: an onOpen of the re-pasted code put the BLOCKER on HOME');
+ok(!/^BLOCKER/.test(h3()) && /LAST FORM RECEIVED : 11\/30 09:15 AM$/.test(h3()) && /^DELIVERY : /.test(h3()),
+   'after the restart the HOME status line has no BLOCKER and keeps its LAST FORM RECEIVED text: ' + h3().slice(0, 60));
+ok(JSON.stringify(S.SHEETS.HOME.g.map((r, i) => (r || []).map((v, k) => (i === 2 && k === 7 ? '(H3)' : v)))) === home30 &&
+   LOG().length === log30 + 1,
+   'nothing else on HOME changed, and 18 SYSTEM LOG has only the one start row more');
+ok(/The HOME status line was rewritten from it \(that line only\)\. No trigger was changed\.$/.test(msg30),
+   'its message says the HOME status line was rewritten, and still ends "No trigger was changed."');
+
 // ---------------------------------------------------------------- //
 section('TR26 the health check and the matrix preview say what they may write');
 // ---------------------------------------------------------------- //
