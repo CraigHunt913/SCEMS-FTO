@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 879d171c
+ * Build a9121a12
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -18177,6 +18177,9 @@ function reconciliationPlanV20_8_() {
   //    Director on record, two different filers). An unreadable Raised time
   //    counts nothing. A closure that claims both keys is judged by that alone:
   //    the Medical Director's own filing, one key, does not back it.
+  //    Round 4 TR22: and rule K1 first, as releaseKeysV20_8_: when the name
+  //    is on more than one master row and not exactly one is active, no key
+  //    counts and the claim is not backed.
   (function () {
     var out = [];
     var sh = getSheetOrNullV20_1_(TAB.QUEUE);
@@ -18193,7 +18196,14 @@ function reconciliationPlanV20_8_() {
     var bothKeysSinceRaised = function (r) {                               // round 3 TR19
       var at = readableDateV20_8_(r[DQ_COL_V20_8.FILED]);
       if (!at) return false;
-      var sig = signaturesOnFileV19_(cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]), at.getTime());
+      var name = cleanNameV20_1_(r[DQ_COL_V20_8.TRAINEE]);
+      // Round 4 TR22: rule K1, as releaseKeysV20_8_ applies it before it counts
+      // a key. A name on more than one master row with not exactly one active
+      // counts no key, so a closure claiming both keys is not backed. A name no
+      // longer on the master (archived) is judged on 16 alone, as before.
+      var rec = traineeRecordV19_(name);
+      if (rec && rec.ambiguous) return false;
+      var sig = signaturesOnFileV19_(name, at.getTime());
       return !!(sig.ok && sig.keys[DUAL_ROLE_TRAINING_V19] && sig.keys[DUAL_ROLE_MEDICAL_V19]);
     };
     var mdFilingOnRecord = function (d) {                                  // Phase 3b TR8
@@ -18287,6 +18297,8 @@ function reconciliationPreviewV20_8() {
   L.push('      A Medical Director item counts as backed only by a filing in the Medical Director role by the Medical');
   L.push('      Director on record (rule K2), or, for a two-key release, DECIDED BY "Training + Medical Director" with both');
   L.push('      release keys on ' + TAB.DECISIONS + ' since the item was raised (the words alone back nothing).');
+  L.push('      As for the release itself, no key counts while the name is on more than one row of ' + TAB.MASTER);
+  L.push('      and not exactly one is active (rule K1).');
   L.push('      Proposed: the Division Chief of Training reviews each closure by hand.');
   L.push('');
   var pd = p.padding;
@@ -19616,4 +19628,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '879d171c';
+var SCEMS_BUILD = 'a9121a12';

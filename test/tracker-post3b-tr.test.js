@@ -474,13 +474,13 @@ section('TR8  section 5: a Medical Director item closed by hand is backed only b
 // ================================================================= //
 const DEC8_H = F.PROD_HEADERS['16 DECISIONS RAW'].concat(['EMAIL ADDRESS']);
 const MDN = 'Syn Medical Director', MDE = 'syn.md@example.invalid';
-function planWorld8(queueRow, filings) {
+function planWorld8(queueRow, filings, master) {
   F.reset(); S.UI = false; S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid';
   prodTab(TAB.LEDGER, []); prodTab(TAB.EVAL, []); prodTab(TAB.REFLECT, []); prodTab(TAB.URGENT, []);
   tab(TAB.DECISIONS, DEC8_H, filings.map(f => [f.at || new Date(Date.now() - 3600000), f.by, f.role, 'Syn Trainee Alpha', f.item, f.decision || 'Reviewed : No Action',
     'Synthetic', '', f.phase || '', f.email || '']));
   tab(TAB.QUEUE, F.PROD_HEADERS['12 DECISION QUEUE'], [queueRow]);
-  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
+  prodTab(TAB.MASTER, master || [{ 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' }]);
   prodTab(TAB.REGISTRY, [{ 'PERSON ID': 'SYN-MD', 'TYPE': 'LEADER', 'DISPLAY NAME': MDN, 'EMAIL': MDE, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' }]);
 }
 const closedQ8 = (item, owner, decision, decidedBy) => [new Date(Date.now() - 86400000), 'Syn Trainee Alpha', item, owner, '', decision, decidedBy, new Date(), '', ''];
@@ -518,6 +518,26 @@ ok(!flagged8(), 'TR19: with both release keys on 16 since it was raised (Divisio
   planWorld8(TWO8, filings);
   ok(flagged8(), 'TR19: "Training + Medical Director" with ' + what + ': FLAGGED');
 });
+// Round 4 TR22 (RV3BTR3-DEC-2): rule K1 first, as the release itself (releaseKeysV20_8_). planWorld8's optional third
+// argument replaces the master rows (default unchanged).
+const PMD22 = { 'Trainee': 'Syn Trainee Alpha', 'Level': 'Paramedic', 'Current Phase': 'Phase 4', 'Program status': 'Active' };
+planWorld8(TWO8, [DIV8, MDK8], [PMD22, Object.assign({}, PMD22, { 'Current Phase': 'Phase 2' })]);
+const rk22 = releaseKeysV20_8_('Syn Trainee Alpha');
+ok(rk22.ambiguous && !rk22.complete && flagged8(),
+   'TR22: the name on two active master rows (K1: the release counts no key): a closure typed "Training + Medical Director" ' +
+   'with both keys on 16 is FLAGGED');
+planWorld8(TWO8, [DIV8, MDK8], [Object.assign({}, PMD22, { 'Current Phase': 'Phase 2', 'Program status': 'Closed / Released' }), PMD22]);
+ok(!releaseKeysV20_8_('Syn Trainee Alpha').ambiguous && !flagged8(),
+   'TR22 control: two master rows of the name, exactly one active (K1 resolves it): both keys on 16 back it');
+planWorld8(TWO8, [DIV8, MDK8], [{ 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+ok(traineeRecordV19_('Syn Trainee Alpha') === null && !flagged8(),
+   'TR22: the name no longer on the master (archived): judged on 16 alone, both keys back it, as before');
+planWorld8(TWO8, [DIV8], [{ 'Trainee': 'Syn Trainee Bravo', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+ok(flagged8(), 'TR22: archived with only the Division key on 16: FLAGGED, as before');
+S.ACTIVE = S.EFFECTIVE;
+ok(/As for the release itself, no key counts while the name is on more than one row of 01 TRAINEE MASTER\n\s+and not exactly one is active \(rule K1\)\./.test(String(reconciliationPreviewV20_8())),
+   'TR22: section 5 of the preview says rule K1 applies');
+planWorld8(TWO8, [DIV8, Object.assign({}, MDK8, { phase: 'Phase 3' })]);   // the world the TR19 check below ran in before TR22
 S.ACTIVE = S.EFFECTIVE;
 const pv19 = String(reconciliationPreviewV20_8());
 ok(/DECIDED BY "Training \+ Medical Director" with both\n\s+release keys on 16 DECISIONS RAW since the item was raised \(the words alone back nothing\)\./.test(pv19),
