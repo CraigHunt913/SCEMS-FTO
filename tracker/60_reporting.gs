@@ -931,6 +931,8 @@ function viewActivityV19_(sh, name, row) {
     (events.length - counted) + ' not accepted and not counted, showing ' +
     shown.length + ', newest first', TV.BLUE);
 
+  // T-N8: CALL REF is the call / scenario reference (production 'Call
+  // number'), read by header; the FTO's narrative is not shown here.
   row = tvTableV19_(sh, row,
     ['DATE', 'SKILL', 'STAGE / OUTCOME', 'FTO', 'CALL REF', 'RESULT'],
     shown.map(function (e) {
@@ -1454,6 +1456,27 @@ function shiftProgressV19_(name) {
   };
 }
 
+/** Phase 3b T-N7 / T-N8. The 19 SKILL EVIDENCE LOG columns the 23 TRAINEE
+ *  SKILLS views read, found by header. readTableV20_1_ answers a renamed
+ *  header to its canonical name, so production's 'Call number' is CALL /
+ *  SCENARIO REF (column O; column P, 'What the FTO wrote', is the EVIDENCE
+ *  NOTE narrative) and 'Accepted?' is VALIDATION RESULT. A header the sheet
+ *  does not carry falls back to its place in SKILL_EVIDENCE_HEADERS_V19. */
+var TRAINEE_EVENT_COLS_V20_8 = {
+  date: 'SHIFT DATE', trainee: 'TRAINEE', phase: 'PHASE', fto: 'FTO', skillId: 'SKILL ID',
+  domain: 'DOMAIN', skill: 'SKILL', context: 'CONTEXT', stage: 'STAGE', outcome: 'OUTCOME',
+  callRef: 'CALL / SCENARIO REF', result: 'VALIDATION RESULT'
+};
+
+function traineeEventColsV20_8_(col) {
+  var out = {};
+  Object.keys(TRAINEE_EVENT_COLS_V20_8).forEach(function (k) {
+    var h = TRAINEE_EVENT_COLS_V20_8[k];
+    out[k] = Object.prototype.hasOwnProperty.call(col || {}, h) ? col[h] : SKILL_EVIDENCE_HEADERS_V19.indexOf(h);
+  });
+  return out;
+}
+
 /** Every 19 SKILL EVIDENCE LOG row for the trainee, newest first. Each row
  *  says whether it counts: `accepted` is true only for VALIDATION RESULT
  *  exactly 'ACCEPTED', the rows computeSkillMatrixV20_8_ counts (T-N7).
@@ -1461,19 +1484,22 @@ function shiftProgressV19_(name) {
  *  with their RESULT instead of hiding them; no view counts them. */
 function traineeEventsV19_(name) {
   var out = [];
-  var ev = ss().getSheetByName(TAB.SKILL_EVIDENCE);
-  if (!ev || ev.getLastRow() < 5) return out;
   var key = normalizeNameV20_1_(name);   // v20.8 (review6 finding 1): both sides normalised
   if (!key) return out;                  // G5: a blank name matches no row
-  ev.getRange(5, 1, ev.getLastRow() - 4, 20).getValues().forEach(function (r) {
-    if (normalizeNameV20_1_(r[3]) !== key) return;
-    var result = String(r[18] == null ? '' : r[18]);
+  var t = readTableV20_1_(TAB.SKILL_EVIDENCE, 4);
+  if (!t.ok || !t.rows.length) return out;
+  var c = traineeEventColsV20_8_(t.col);
+  var cell = function (r, i) { return i < 0 || r[i] === null || r[i] === undefined ? '' : r[i]; };
+  t.rows.forEach(function (r) {
+    if (normalizeNameV20_1_(cell(r, c.trainee)) !== key) return;
+    var result = String(cell(r, c.result));
     out.push({
-      date: r[2], phase: String(r[5] || ''), fto: String(r[6] || ''),
-      domain: String(r[7] || ''), skill: String(r[9] || ''),
-      context: String(r[10] || ''), stage: String(r[11] || ''),
-      outcome: String(r[12] || ''), callRef: String(r[15] || ''),
-      accepted: result === EV_ACCEPTED_V19,   // exactly as computeSkillMatrixV20_8_ reads r[18]
+      date: cell(r, c.date), phase: String(cell(r, c.phase)), fto: String(cell(r, c.fto)),
+      skillId: String(cell(r, c.skillId)), domain: String(cell(r, c.domain)),
+      skill: String(cell(r, c.skill)), context: String(cell(r, c.context)),
+      stage: String(cell(r, c.stage)), outcome: String(cell(r, c.outcome)),
+      callRef: String(cell(r, c.callRef)),
+      accepted: result === EV_ACCEPTED_V19,   // exactly as computeSkillMatrixV20_8_ reads it
       result: result.trim()
     });
   });

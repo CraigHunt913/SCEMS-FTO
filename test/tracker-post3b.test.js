@@ -1,4 +1,4 @@
-// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N7.
+// SCEMS v20.8 Phase 3b, verifiers v4 and v6: tracker items T-N1 to T-N8.
 //
 //   T-N1  a "Clinical disagreement : Medical Director review" item closes only
 //         on a filing by the Medical Director on record (rule K2, the release
@@ -16,6 +16,8 @@
 //         matrix STATUS, not as NOT STARTED; every view reconciles with 05
 //   T-N7  only ACCEPTED evidence counts, as computeSkillMatrixV20_8_ reads it;
 //         the other rows are listed on Recent activity with a RESULT column
+//   T-N8  CALL REF is the call number (production 'Call number'), read by
+//         header; the FTO's narrative never appears in its place
 //
 // Synthetic people and addresses only (@example.invalid); the configured
 // leader addresses are compared, never printed. Mail is captured, not sent.
@@ -648,5 +650,54 @@ ok(!o.threw && phaseBands.join('|') === 'PHASE 1   1 skill(s), 2 event(s)|PHASE 
    'T-N7 Skills by phase counts ACCEPTED rows only: Phase 1 two events, Phase 2 one, no Phase 3 (got ' + phaseBands.join('|') + ')');
 ok(/Only ACCEPTED rows on 19 SKILL EVIDENCE LOG are counted; 5 other row\(s\) are listed, not counted, on Recent activity\./.test(o.text),
    'T-N7 Skills by phase says the 5 other rows are not counted');
+
+// ---------------------------------------------------------------------------
+section('T-N8  23 TRAINEE SKILLS: CALL REF is the call number (production "Call number"), read by header');
+// ---------------------------------------------------------------------------
+vw = viewsWorld();
+const act = render(vw, TA, 'Recent activity');
+const aHdr = (act.find(/^CALL REF$/) || {}).r || 0;
+const aCol = h => { const x = act.all.find(y => y.r === aHdr && String(y.v) === h); return x ? x.c : 0; };
+const aRows = act.all.filter(x => x.r > aHdr && x.c === aCol('SKILL')).map(x => x.r);
+const calls = aRows.map(r => String(act.at(r, aCol('CALL REF'))));
+ok(calls.indexOf('SYN-CALL-0001') >= 0 && calls.indexOf('SYN-CALL-0004') >= 0 && calls.every(c => !/SYNTHETIC NARRATIVE/.test(c)),
+   'T-N8 CALL REF shows the call number (production header "Call number"), never the FTO\'s narrative');
+ok(!act.threw && aHdr > 0 && act.text.indexOf('SYNTHETIC NARRATIVE') < 0, 'T-N8 the narrative ("What the FTO wrote") appears nowhere on the view');
+// Every column of the view against the production header it comes from.
+const src = ALPHA_19.slice().reverse();          // newest first, as the view lists them
+const fmt = r => [r.STAGE, r.OUTCOME].filter(x => x).join(', ');
+ok(aRows.length === src.length && aRows.every((row, i) => {
+  const s = src[i];
+  return act.at(row, aCol('DATE')) === s['SHIFT DATE'] && act.at(row, aCol('SKILL')) === s.SKILL &&
+    act.at(row, aCol('STAGE / OUTCOME')) === fmt(s) && act.at(row, aCol('FTO')) === s.FTO &&
+    act.at(row, aCol('CALL REF')) === s['Call number'] &&
+    String(act.at(row, aCol('RESULT'))) === (s['Accepted?'] === 'ACCEPTED' ? 'ACCEPTED' : 'NOT COUNTED : ' + (s['Accepted?'] || 'no validation result'));
+}), 'T-N8 each Recent activity column matches its production header: SHIFT DATE, SKILL, STAGE + OUTCOME, FTO, Call number, Accepted?');
+const evs8 = traineeEventsV19_(TA);
+const one = evs8[evs8.length - 1], first = ALPHA_19[0];
+ok(one.date === first['SHIFT DATE'] && one.phase === first.PHASE && one.fto === first.FTO && one.skillId === first['SKILL ID'] &&
+   one.domain === first.DOMAIN && one.skill === first.SKILL && one.context === first.CONTEXT && one.stage === first.STAGE &&
+   one.outcome === first.OUTCOME && one.callRef === first['Call number'] && one.result === first['Accepted?'],
+   'T-N8 traineeEventsV19_ reads each field from its production header (DOMAIN is DOMAIN, not SKILL ID)');
+// Read by header: canonical header names, and the two text columns swapped.
+const canonH = SKILL_EVIDENCE_HEADERS_V19.concat(SKILL_EVIDENCE_V20_1_EXTRA);
+const toCanon = { 'Level then': 'LEVEL AT EVENT', 'Prompting needed': 'PROMPTING', 'Call number': 'CALL / SCENARIO REF',
+  'What the FTO wrote': 'EVIDENCE NOTE', 'Accepted?': 'VALIDATION RESULT' };
+const asRow = (H, o2) => H.map(h => { const p = Object.keys(toCanon).find(k => toCanon[k] === h) || h; return o2[p] !== undefined ? o2[p] : ''; });
+vw = viewsWorld(canonH, ALPHA_19.map(r => asRow(canonH, r)));
+let ev2 = traineeEventsV19_(TA);
+ok(ev2.length === 8 && ev2[ev2.length - 1].callRef === 'SYN-CALL-0001' && ev2.filter(e => e.accepted).length === 3,
+   'T-N8 the canonical header names (CALL / SCENARIO REF, VALIDATION RESULT) read the same');
+const swapped = canonH.slice();
+const iCall = swapped.indexOf('CALL / SCENARIO REF'), iNote = swapped.indexOf('EVIDENCE NOTE'),
+  iRes = swapped.indexOf('VALIDATION RESULT'), iAtt = swapped.indexOf('ATTESTATION');
+swapped[iCall] = 'What the FTO wrote'; swapped[iNote] = 'Call number'; swapped[iRes] = 'ATTESTATION'; swapped[iAtt] = 'Accepted?';
+const toProd = h => ({ 'LEVEL AT EVENT': 'Level then', 'PROMPTING': 'Prompting needed' }[h] || h);
+vw = viewsWorld(swapped.map(toProd), ALPHA_19.map(r => swapped.map(h => { const k = toProd(h); return r[k] !== undefined ? r[k] : ''; })));
+ev2 = traineeEventsV19_(TA);
+ok(S.SHEETS[TAB.SKILL_EVIDENCE].g[3][iAtt] === 'Accepted?' && S.SHEETS[TAB.SKILL_EVIDENCE].g[3][iRes] === 'ATTESTATION' &&
+   ev2.length === 8 && ev2[ev2.length - 1].callRef === 'SYN-CALL-0001' && ev2.every(e => !/SYNTHETIC NARRATIVE/.test(e.callRef)) &&
+   ev2.filter(e => e.accepted).length === 3,
+   'T-N8 columns are found by header: with "Call number" and "What the FTO wrote" swapped, and "Accepted?" moved, CALL REF and RESULT still read right');
 
 F.done();
