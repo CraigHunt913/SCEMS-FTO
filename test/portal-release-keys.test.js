@@ -134,8 +134,9 @@ function vectorWorld(v) {
     [m.name, 'SYN-' + (i + 1), m.level, 'A', 'Syn Fto', local('2026-01-05'), m.phase, m.status, 'syn' + (i || '') + '@example.invalid',
       psCell(m), '', '', '', '']));
   // v5: 90 PERSON REGISTRY from the top-level "registry" (or the vector's own; no tab with noRegistryTab).
+  // Round 8b: a vector's own "registryHeaders" are the header texts written (same columns, same order).
   if (!v.noRegistryTab) {
-    tab(B, '90 PERSON REGISTRY', V.registryHeaders, (v.registry || V.registry).map((p, i) => {
+    tab(B, '90 PERSON REGISTRY', v.registryHeaders || V.registryHeaders, (v.registry || V.registry).map((p, i) => {
       const o = { 'PERSON ID': 'SYN-R' + (i + 1), 'TYPE': 'LEADER', 'DISPLAY NAME': p.name,
         'NORMALIZED NAME': p.normalizedName == null ? '' : p.normalizedName, 'EMAIL': p.email == null ? '' : p.email,
         'ROLE': p.role == null ? '' : p.role, 'ACTIVE': p.active == null ? '' : p.active };
@@ -152,8 +153,9 @@ function vectorWorld(v) {
       raised instanceof Date ? new Date(raised.getTime() + 72 * 3600000) : '', q.decision, '', '', q.status];
   }));
   // v5: "decisionsEmailHeader" adds that column after PHASE AT DECISION, holding each filing's "email".
+  // Round 8b: "decisionsHeaders" are the header texts written in place of the nine production ones.
   const eh = v.decisionsEmailHeader;
-  tab(B, '16 DECISIONS RAW', DEC_HEADERS.concat(eh ? [eh] : []), v.filings.map(f =>
+  tab(B, '16 DECISIONS RAW', (v.decisionsHeaders || DEC_HEADERS).concat(eh ? [eh] : []), v.filings.map(f =>
     [local(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'synthetic', '', f.phaseAtDecision]
       .concat(eh ? [f.email == null ? '' : f.email] : [])));
   // What releaseTraineeV1 also reads: a matrix with every skill signed off, an
@@ -210,8 +212,8 @@ V.vectors.forEach(v => {
       v.id + w.label + ' the reason says "' + p + '"' + (String(got.why).indexOf(p) >= 0 ? '' : '  [why: ' + got.why + ']')));
   });
 });
-ok(V.version === 5 && V.vectors.length === 83 && Array.isArray(V.registry) && V.registry.length >= 1,
-   'the vectors file is v5: 83 vectors and the 90 PERSON REGISTRY fixture stated once at the top');
+ok(V.version === 5 && V.vectors.length === 91 && Array.isArray(V.registry) && V.registry.length >= 1,
+   'the vectors file is v5 (round 8b): 91 vectors and the 90 PERSON REGISTRY fixture stated once at the top');
 
 /* ================================================================== */
 section('releaseTraineeV1 end to end');
@@ -724,6 +726,10 @@ function mdWorld(v) {
   return w;
 }
 const evText = x => (x.evidence || []).map(e => e.label + ': ' + e.summary).join(' | ');
+// Round 8b (F2): FILED BY is prefilled only for the viewer whose email is the registry Medical Director's EMAIL.
+// (the registry Medical Director's EMAIL is read from the vectors fixture: only reserved domains are written here)
+const MD_ON_RECORD_EMAIL = V.registry.filter(p => p.role === 'Medical Director' && p.active === 'Y')[0].email;
+const MDV = { email: MD_ON_RECORD_EMAIL, role: 'MEDICAL' };
 mdWorld(byId('V61'));
 let md = medicalDecisionsV1_();
 ok(md.decisions.length === 1 && evText(md.decisions[0]).indexOf(MDP) >= 0,
@@ -743,7 +749,7 @@ PROPS['PORTAL_FORM_LINKS'] = 'ON';
 PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
 PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null },
   filedBy: { id: 'entry.222', type: 'TEXT', choices: null } });
-md = medicalDecisionsV1_();
+md = medicalDecisionsV1_(MDV);
 let url = md.decisions[0] ? md.decisions[0].decisionFormUrl : '';
 ok(/entry\.111=Syn%20Medic/.test(url) && /entry\.222=Staging%20Medical%20Director/.test(url),
    'the Decision Record link prefills TRAINEE and FILED BY (the registry\'s Medical Director): ' + url);
@@ -754,7 +760,7 @@ PROPS['PORTAL_FORM_LINKS'] = 'ON';
 PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
 PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null },
   filedBy: { id: 'entry.222', type: 'TEXT', choices: null } });
-url = medicalDecisionsV1_().decisions[0].decisionFormUrl;
+url = medicalDecisionsV1_(MDV).decisions[0].decisionFormUrl;
 ok(/entry\.111=/.test(url) && !/entry\.222=/.test(url), 'two active Medical Director rows: FILED BY is not prefilled (nobody is guessed)');
 // A field cache written before FILED BY was prefilled: the field is looked for once, the cached ids are kept.
 mdWorld(byId('V61'));
@@ -767,20 +773,235 @@ global.FormApp = { ItemType: { LIST: 'LIST' }, openById: () => { opened++; retur
   getItems: () => [{ getTitle: () => 'Trainee', getType: () => 'TEXT', asTextItem: () => ({ createResponse: v => ({ id: 'entry.111', v }) }) },
                    { getTitle: () => 'Filed by', getType: () => 'TEXT', asTextItem: () => ({ createResponse: v => ({ id: 'entry.222', v }) }) }],
   createResponse: () => ({ withItemResponse: x => ({ toPrefilledUrl: () => 'https://docs.google.com/forms/d/e/DECISION/viewform?usp=pp_url&' + x.id + '=' + x.v }) }) }; } };
-url = medicalDecisionsV1_().decisions[0].decisionFormUrl;
+url = medicalDecisionsV1_(MDV).decisions[0].decisionFormUrl;
 ok(/entry\.111=Syn%20Medic/.test(url) && /entry\.222=Staging%20Medical%20Director/.test(url) && opened === 1,
    'an older field cache: FILED BY is found on the form once and prefilled (' + url + ')');
-url = medicalDecisionsV1_().decisions[0].decisionFormUrl;
+url = medicalDecisionsV1_(MDV).decisions[0].decisionFormUrl;
 ok(opened === 1 && /entry\.222=/.test(url), 'and cached: the form is not read again');
 global.FormApp = realFormApp;
 mdWorld(byId('V61'));
 PROPS['PORTAL_FORM_LINKS'] = 'ON';
 PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
 PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null } });
-url = medicalDecisionsV1_().decisions[0].decisionFormUrl;
+url = medicalDecisionsV1_(MDV).decisions[0].decisionFormUrl;
 ok(/entry\.111=Syn%20Medic/.test(url) && !/entry\.222/.test(url) &&
    JSON.parse(PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD']).trainee.id === 'entry.111',
    'a form that cannot be read: the cached TRAINEE id is kept and the link still opens');
+
+/* ================================================================== */
+section('Round 8b F4: K1 "active" is the portal\'s one active-trainee definition (traineeRowsV1_ `closed`)');
+/* ================================================================== */
+const K1_STATUSES = ['Active', '', 'Inactive', 'Formal remediation', 'Closed', 'CLOSED', ' closed ', 'Closed\u00A0',
+  'Clo\u200Bsed', 'Re\u200Bleased', 'Arc\uFEFFhived', 'Clos\u00C2ed', 'Released', 'Cleared to Independent Practice',
+  'Withdrawn', 'Archived'];
+const twoRows = st => ({ id: 'F4', title: 'F4', trainee: 'Syn Medic', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01',
+  masterRows: [{ name: 'Syn Medic', level: 'EMT', phase: 'Phase 4', phaseStart: '2025-03-01', status: 'Cleared to Independent Practice' },
+               { name: 'Syn Medic', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01', status: st }],
+  queue: [], filings: [] });
+K1_STATUSES.forEach(st => {
+  vectorWorld(twoRows(st));
+  const row6 = traineeRowsV1_().filter(t => t.row === HR + 2)[0];
+  const k = dualReleaseTraineeV1_({ name: 'Syn Medic' });
+  const k1Active = !k.unresolved && k.rec && k.rec.row === HR + 2;
+  ok(row6 && k1Active === !row6.closed, 'F4: PROGRAM STATUS ' + show(st) + ' is ' + (row6 && !row6.closed ? 'active' : 'not active') +
+     ' for K1 and for traineeRowsV1_ alike' + (row6 && k1Active === !row6.closed ? '' : '   [K1 ' + k1Active + ']'));
+});
+vectorWorld(byId('V86'));
+ok(dualReleaseTraineeV1_({ name: 'Syn Medic' }).unresolved === true && traineeRowsV1_().every(t => !t.closed),
+   'F4 / V86: "Inactive" is active (no listed word in it), so two active rows leave the name unresolved');
+
+/* ================================================================== */
+section('Round 8b F1: a release clears exactly the row its two keys were read from');
+/* ================================================================== */
+// The reviewer's case WR1 and the four shapes behind the 49 end-to-end releases that cleared another row:
+// in every one the row written had PROGRAM STATUS 'Clo\u200Bsed', active to the release path and inactive
+// to the key check. Under one active-trainee definition both rows are active, so nothing can count.
+const mm = (name, level, phase, status, phaseStart) => ({ name, level, phase, status, phaseStart: phaseStart || '2026-10-01' });
+const divF = (o) => Object.assign({ ts: '2026-11-12T10:00:00', filedBy: 'Staging Division Chief', role: 'Division Chief of Training',
+  trainee: 'Syn Medic', itemType: 'Advancement review', decision: 'Approved', phaseAtDecision: 'Phase 4' }, o || {});
+const mdF = (o) => Object.assign({ ts: '2026-11-13T10:00:00', filedBy: 'Staging Medical Director', role: 'Medical Director',
+  trainee: 'Syn Medic', itemType: 'Advancement review', decision: 'Released', phaseAtDecision: 'Phase 4' }, o || {});
+const WRONG_ROW_CASES = [
+  { id: 'WR1', masterRows: [mm('Syn Medic', 'Paramedic', 'Phase 4', 'Clo\u200Bsed'), mm('Syn\u00C2 Medic', 'EMT', 'Phase 3', 'Active')],
+    filings: [] },
+  { id: 'S1281 shape', masterRows: [mm('Syn Medic\u200B', 'EMT', 'Phase 3', 'Active', ''), mm('Syn\u00A0Medic', 'EMT', 'Phase 4', 'Clo\u200Bsed')],
+    filings: [mdF()] },
+  { id: 'S15 shape', masterRows: [mm('Syn\u00A0Medic', 'Paramedic', 'Phase 4', 'Clo\u200Bsed', ''), mm('Syn Medic\u200B', 'Paramedic', 'Phase 4', '')],
+    filings: [divF(), mdF()] },
+  { id: 'S149 shape', masterRows: [mm('Syn Medic', 'Paramedic', 'Phase 4', 'Clo\u200Bsed', ''), mm('Syn\u00C2 Medic', 'Paramedic', 'Phase 4', 'Formal Remediation')],
+    filings: [divF(), mdF()] },
+  { id: 'S177 shape', masterRows: [mm('Syn Medic', 'EMT', 'Phase 4', 'Clo\u200Bsed', ''), mm('Syn Medic\u200B', 'Paramedic', 'Phase 4', 'Active')],
+    filings: [divF(), mdF()] },
+  { id: 'V84', masterRows: byId('V84').masterRows, filings: byId('V84').filings }
+];
+WRONG_ROW_CASES.forEach(c => {
+  const w = { id: c.id, title: c.id, trainee: 'Syn Medic', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01',
+    masterRows: c.masterRows, queue: [], filings: c.filings };
+  vectorWorld(w);
+  const names = traineesV1_().filter(t => releaseNormV1_(t.name) === 'syn medic').map(t => t.name);
+  names.forEach(n => {
+    vectorWorld(w);
+    const found = findTraineeOnMasterV1_(n);
+    const d = dualAuthForV1_(found);
+    const g0 = masterGrid();
+    let rr = null; const m = threw(() => { rr = releaseTraineeV1(n, REASON); });
+    const wrote = BOOKS['PROD-BOOK'].sheets[PORTAL.TAB.MASTER].g.map((row, i) => JSON.stringify(row) !== JSON.stringify(JSON.parse(g0)[i]) ? i + 1 : 0).filter(Boolean);
+    ok(found && (d.unresolved ? d.keyRow === 0 : d.keyRow === found.row) &&
+       (rr && rr.ok ? wrote.length === 1 && wrote[0] === d.keyRow : (masterGrid() === g0 && m.length > 0)),
+       'F1 / ' + c.id + ' via ' + show(n) + ': ' + (rr && rr.ok ? 'released row ' + wrote.join(',') + ', the row the keys were read from'
+         : 'refused, nothing written') + (d.unresolved ? ' (both rows are active: ' + DUP + ')' : ''));
+    if (c.id !== 'S1281 shape') {
+      ok(!(rr && rr.ok) && m.indexOf(DUP) >= 0 && rowsOf(PORTAL.TAB.AUDIT).every(a => a[1] !== 'TRAINEE CLEARED'),
+         'F1 / ' + c.id + ' via ' + show(n) + ': the release is refused and says ' + JSON.stringify(DUP));
+    }
+  });
+});
+// The hard guard: whatever row the release is handed, it writes only the row the keys were read from.
+vectorWorld(byId('V51'));
+const realFind = findTraineeOnMasterV1_;
+const active51 = realFind('Syn Medic');
+findTraineeOnMasterV1_ = function () { return Object.assign({}, active51, { row: HR + 1 }); };   // hand it the other row
+let before51 = masterGrid();
+msg = threw(() => releaseTraineeV1('Syn Medic', REASON));
+findTraineeOnMasterV1_ = realFind;
+ok(/A release clears only the row its keys were read from/.test(msg) && /row 6/.test(msg) && /would clear row 5/.test(msg) &&
+   /Nothing was written/.test(msg) && masterGrid() === before51 && rowsOf(PORTAL.TAB.AUDIT).every(a => a[1] !== 'TRAINEE CLEARED'),
+   'F1 hard guard: handed row 5 while both keys were read from row 6, the release refuses and writes nothing (' +
+   msg.replace(/\n/g, ' ').slice(0, 120) + ')');
+vectorWorld(byId('V51'));
+r = null; msg = threw(() => { r = releaseTraineeV1('Syn Medic', REASON); });
+ok(!msg && r && r.ok && /Cleared/.test(rowsOf(PORTAL.TAB.MASTER)[1][7]), 'F1 hard guard: the same release, handed the right row, goes through');
+// The caution text is true.
+vectorWorld(byId('V50'));
+c50 = clearanceAssessmentV1_(findTraineeOnMasterV1_('Syn Medic'));
+ok(c50.warnings.some(w => /Row 6, the one active row, is the trainee: the two keys are read from it, and the release clears that row and no other/.test(w)),
+   'F1 caution (V50): row 6 is the trainee, its keys are read from it, and the release clears it and no other');
+// a record the screen holds for row 5 (read before PROGRAM STATUS there was changed, say)
+const row5of50 = traineeRowsV1_().filter(t => t.row === HR + 1)[0];
+c50 = clearanceAssessmentV1_(Object.assign({}, row5of50, { phase: 'Phase 4', status: 'Active', closed: false }));
+ok(c50.warnings.some(w => /Row 6 is the one active row, but this screen is showing row 5, so the release is refused/.test(w)),
+   'F1 caution: a screen holding the other row says the release is refused');
+vectorWorld(byId('V53'));
+const c53 = clearanceAssessmentV1_(traineeRowsV1_()[0]);
+ok(c53.warnings.some(w => w.indexOf(DUP) >= 0 && /the release is refused until only the current trainee's row is active/.test(w)),
+   'F1 caution (V53): two active rows: the release is refused until only one is active');
+
+/* ================================================================== */
+section('Round 8b F2: FILED BY is prefilled only for the Medical Director on record');
+/* ================================================================== */
+function prefillWorld(extraMedical) {
+  mdWorld(byId('V61'));
+  PROPS['PORTAL_FORM_LINKS'] = 'ON';
+  PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
+  PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null },
+    filedBy: { id: 'entry.222', type: 'TEXT', choices: null } });
+  if (extraMedical) PROPS['PORTAL_MEDICAL_EMAILS'] = 'md@example.invalid,' + extraMedical;
+  reset();
+}
+const urlFor = viewer => (medicalDecisionsV1_(viewer).decisions[0] || {}).decisionFormUrl || '';
+prefillWorld();
+ok(!/entry\.222=/.test(urlFor({ email: 'md@example.invalid' })) && /entry\.111=Syn%20Medic/.test(urlFor({ email: 'md@example.invalid' })),
+   'F2: a deputy in PORTAL_MEDICAL_EMAILS (not the registry EMAIL) gets the link with TRAINEE and no FILED BY');
+ok(!/entry\.222=/.test(urlFor()) && !/entry\.222=/.test(urlFor({ email: '' })), 'F2: no viewer, or a blank email: no FILED BY');
+ok(/entry\.222=Staging%20Medical%20Director/.test(urlFor({ email: ' ' + MD_ON_RECORD_EMAIL.toUpperCase() + ' ' })),
+   'F2: the registry Medical Director (email in any case, with spaces) gets FILED BY prefilled');
+prefillWorld(MD_ON_RECORD_EMAIL);
+let pv = resolveViewerV1_(MD_ON_RECORD_EMAIL);
+let pay = payloadForV1_(pv);
+ok(pv.role === PORTAL.ROLE.MEDICAL && /entry\.222=Staging%20Medical%20Director/.test(((pay.decisions || [])[0] || {}).decisionFormUrl || ''),
+   'F2 through payloadForV1_: the Medical Director on record signed in sees FILED BY prefilled');
+pv = resolveViewerV1_('md@example.invalid');
+pay = payloadForV1_(pv);
+ok(pv.role === PORTAL.ROLE.MEDICAL && (pay.decisions || []).length === 1 && !/entry\.222=/.test(pay.decisions[0].decisionFormUrl || ''),
+   'F2 through payloadForV1_: the deputy signed in sees the item and a link without FILED BY');
+// one registry Medical Director row with no EMAIL: nobody can be shown to be her, so no prefill
+const noEmail = JSON.parse(JSON.stringify(byId('V61')));
+noEmail.registry = V.registry.map(p => p.role === 'Medical Director' && p.active === 'Y' ? Object.assign({}, p, { email: '' }) : p);
+mdWorld(noEmail);
+PROPS['PORTAL_FORM_LINKS'] = 'ON';
+PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
+PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null },
+  filedBy: { id: 'entry.222', type: 'TEXT', choices: null } });
+ok(!/entry\.222=/.test(urlFor(MDV)), 'F2: the registry Medical Director row has no EMAIL: FILED BY is not prefilled for anybody');
+
+/* ================================================================== */
+section('Round 8b F5: warmFormCache looks again for a field cached as not found');
+/* ================================================================== */
+mdWorld(byId('V61'));
+PROPS['PORTAL_FORM_LINKS'] = 'ON';
+PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
+PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null }, filedBy: null });
+let opened5 = 0;
+const realFormApp5 = global.FormApp;
+global.FormApp = { ItemType: { LIST: 'LIST' }, openById: () => { opened5++; return {
+  getPublishedUrl: () => 'https://docs.google.com/forms/d/e/SYN/viewform',
+  getItems: () => [{ getTitle: () => 'Trainee', getType: () => 'TEXT', asTextItem: () => ({ createResponse: v => ({ id: 'entry.111', v }) }) },
+                   { getTitle: () => 'Filed by', getType: () => 'TEXT', asTextItem: () => ({ createResponse: v => ({ id: 'entry.222', v }) }) }],
+  createResponse: () => ({ withItemResponse: x => ({ toPrefilledUrl: () => 'https://docs.google.com/forms/d/e/DECISION/viewform?usp=pp_url&' + x.id + '=' + x.v }) }) }; } };
+const decEntry = formByKeyV1_('DECISION_RECORD');
+let ff = formFieldsV1_(decEntry);
+ok(opened5 === 0 && ff.filedBy === null && !/entry\.222=/.test(urlFor(MDV)),
+   'F5: a page load does not open the form again for a field cached as not found (FILED BY stays unprefilled)');
+ACTIVE = 'owner@example.invalid'; EFFECTIVE = 'owner@example.invalid';
+const warm = threw(() => warmFormCache());
+ff = JSON.parse(PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD']);
+ok(!warm && ff.filedBy && ff.filedBy.id === 'entry.222' && ff.trainee.id === 'entry.111',
+   'F5: warmFormCache looks again, finds FILED BY, and keeps the TRAINEE id (' + (warm || JSON.stringify(ff)).slice(0, 120) + ')');
+as('md@example.invalid');
+const n5 = opened5;
+ok(/entry\.222=Staging%20Medical%20Director/.test(urlFor(MDV)) && opened5 === n5,
+   'F5: after the warm-up the Medical Director\'s link prefills FILED BY, from the cache');
+global.FormApp = realFormApp5;
+
+/* ================================================================== */
+section('Round 8b F8: a name or FILED BY that cleans to \'\' matches nothing');
+/* ================================================================== */
+const BLANKS = ['', '   ', '\u200B', '\u00A0\u200C', '\uFEFF\u200D', '\u00C2'];
+const blankWorld = { id: 'F8', title: 'F8', trainee: 'Syn Medic', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01',
+  masterRows: [mm('\u200B', 'Paramedic', 'Phase 4', 'Active'), mm('Syn Medic', 'EMT', 'Phase 2', 'Active')],
+  queue: [{ raised: '2026-11-11T09:00:00', trainee: '', item: 'Advancement review', decision: '', status: '' }],
+  filings: [divF({ trainee: '' }), mdF({ trainee: '\u200B' })] };
+vectorWorld(blankWorld);
+const zw = traineeRowsV1_().filter(t => t.name === '\u200B')[0];
+BLANKS.forEach(b => {
+  const rec = b === '\u200B' && zw ? zw : { name: b, norm: '', level: 'Paramedic', phase: 'Phase 4', row: 0, phaseStart: local('2026-10-01') };
+  const k = dualReleaseTraineeV1_(rec);
+  const d = dualAuthForV1_(rec);
+  ok(k.blankName && k.unresolved && !k.rec && findTraineeOnMasterV1_(b) === null && dualReleaseRequiredV1_(rec) === true &&
+     d.required && !d.division && !d.medical && !d.complete && d.keyRow === 0 && /trainee name is blank/.test(d.why),
+     'F8: the name ' + show(b) + ' matches no master row and no filing (blank TRAINEE cells included): two keys, nothing counts');
+});
+ok(!/raised/.test(dualReleaseWindowV1_(zw, '').text), 'F8: the window for \'\' matches no 12 DECISION QUEUE row (not even a blank-named one)');
+const g8 = masterGrid();
+BLANKS.forEach(b => {
+  const m8 = threw(() => releaseTraineeV1(b, REASON));
+  ok(/No trainee named/.test(m8) && masterGrid() === g8, 'F8: releaseTraineeV1(' + show(b) + ') finds nobody and writes nothing');
+});
+vectorWorld(byId('V90'));
+d = dualAuthForV1_(traineeOf(byId('V90')));
+ok(!d.division && d.medical && /has no FILED BY \(it reads "Dr\.", a title with no name\)/.test(d.why),
+   'F8 / V90: FILED BY "Dr." names nobody: not the Division key, and said');
+vectorWorld(byId('V91'));
+d = dualAuthForV1_(traineeOf(byId('V91')));
+ok(d.division && !d.medical && d.why.indexOf('a title with no name') >= 0 && d.why.indexOf(MDP) < 0 && !d.medicalNotOnRecord,
+   'F8 / V91: a Medical Director filing by "Dr. " is not a key even with the registry email');
+// registry rows whose name and email clean to '' match no filer, and are never prefilled
+const reg8 = JSON.parse(JSON.stringify(byId('V01')));
+reg8.registry = [{ name: '\u200B', email: '\u200B', role: 'Medical Director', active: 'Y' }];
+reg8.decisionsEmailHeader = 'Email Address';
+reg8.filings = [divF({ email: '' }), mdF({ filedBy: 'Syn Somebody', email: '\uFEFF' })];
+vectorWorld(reg8);
+d = dualAuthForV1_(traineeOf(reg8));
+ok(d.division && !d.medical && d.why.indexOf(MDP) >= 0,
+   'F8: a registry Medical Director row whose name and email clean to \'\' matches no filer (a blank-once-cleaned email is no email)');
+const reg8b = JSON.parse(JSON.stringify(byId('V61')));
+reg8b.registry = [{ name: '\u200B', email: MD_ON_RECORD_EMAIL, role: 'Medical Director', active: 'Y' }];
+mdWorld(reg8b);
+PROPS['PORTAL_FORM_LINKS'] = 'ON';
+PROPS['PORTAL_FORM_URL_DECISION_RECORD'] = 'https://docs.google.com/forms/d/e/DECISION/viewform';
+PROPS['PORTAL_FORM_FIELDS_DECISION_RECORD'] = JSON.stringify({ trainee: { id: 'entry.111', type: 'TEXT', choices: null },
+  filedBy: { id: 'entry.222', type: 'TEXT', choices: null } });
+ok(!/entry\.222=/.test(urlFor(MDV)), 'F8: a registry Medical Director whose name cleans to \'\' is never prefilled as FILED BY');
 
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exitCode = FAIL ? 1 : 0;

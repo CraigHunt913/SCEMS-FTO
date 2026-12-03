@@ -177,8 +177,10 @@ function formUrlV1_(entry) {
 
 /** entry.NNN ids for the fields this portal knows how to prefill, cached.
  *  Discovery reads the form and builds an unsubmitted response to see which
- *  parameter carries which item. It never calls submit(). */
-function formFieldsV1_(entry) {
+ *  parameter carries which item. It never calls submit(). recheck (round 8b,
+ *  warmFormCache): look again for the fields cached as null (not found, or the
+ *  form could not be read then), keeping the ids already found. */
+function formFieldsV1_(entry, recheck) {
   var props = PropertiesService.getScriptProperties();
   var cacheKey = 'PORTAL_FORM_FIELDS_' + entry.key;
   var hit = props.getProperty(cacheKey);
@@ -187,8 +189,11 @@ function formFieldsV1_(entry) {
   var wanted = entry.prefill || {};
   // Round 8: a cache written before a field was added to entry.prefill is
   // topped up once for that field; the ids already cached are kept. A field
-  // looked for and not found is cached as null, so it is not looked for again.
-  var todo = Object.keys(wanted).filter(function (field) { return !cached || !(field in cached); });
+  // looked for and not found is cached as null, so a page load does not look
+  // for it again; warmFormCache (recheck) does.
+  var todo = Object.keys(wanted).filter(function (field) {
+    return !cached || !(field in cached) || (recheck && !cached[field]);
+  });
   if (cached && !todo.length) return cached;
 
   var map = cached || {};
@@ -481,7 +486,7 @@ function warmFormCache() {
   var lines = [];
   PORTAL_FORMS.forEach(function (f) {
     var url = '', fields = {}, err = '';
-    try { url = formUrlV1_(f); fields = formFieldsV1_(f); }
+    try { url = formUrlV1_(f); fields = formFieldsV1_(f, true); }   // round 8b: null fields are looked for again
     catch (e) { err = String(e.message || e); }
     lines.push(f.key + '\n  url    : ' + (url || '(could not read)') +
       '\n  prefill: ' + (Object.keys(fields).filter(function (k) { return fields[k]; }).join(', ') || 'none found') +

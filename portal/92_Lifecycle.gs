@@ -50,16 +50,38 @@ function nextPhaseV1_(phase) {
  *  Round 8 (rule K1): when the name is on more than one row, the one row whose
  *  PROGRAM STATUS is active (releaseRowActiveV1_); otherwise the first, as
  *  before. It used to be the first row always, so an old cleared row above the
- *  current one answered every release and advance as "already cleared". */
+ *  current one answered every release and advance as "already cleared".
+ *  Round 8b: the name and the active test are the two-key check's own
+ *  (releaseNormV1_, releaseRowActiveV1_, as dualReleaseTraineeV1_ reads them),
+ *  and this book's rows come first, so the row found here is the row the keys
+ *  are read from. With normNameV1_ a name holding U+00C2 or a zero-width
+ *  character was a different person here and the same person there, and a
+ *  release could clear one row on the strength of another row's keys. */
 function findTraineeOnMasterV1_(name) {
-  var want = normNameV1_(name);
+  var want = releaseNormV1_(name);
   if (!want) return null;
-  var hits = traineesV1_().filter(function (t) { return t.norm === want; });
+  var all = traineesV1_().filter(function (t) { return releaseNormV1_(t.name) === want; });
+  var here = all.filter(function (t) { return !t.from; });
+  var hits = here.length ? here : all;
   if (hits.length > 1) {
-    var active = hits.filter(function (t) { return releaseRowActiveV1_(t.status); });
+    var active = hits.filter(function (t) { return releaseRowActiveV1_(t); });
     if (active.length === 1) return active[0];
   }
   return hits.length ? hits[0] : null;
+}
+
+/** Round 8b (hard guard). '' when `dual` (dualAuthForV1_) was read from the
+ *  very master row a release would write, else why not. A release clears
+ *  exactly the row its two keys were judged on, or nothing. */
+function releaseKeyRowProblemV1_(rec, dual) {
+  if (dual && !dual.unresolved && dual.keyRow && dual.keyRow === rec.row) return '';
+  return 'the two-key check read ' + (dual && dual.keyRow && !dual.unresolved
+      ? PORTAL.TAB.MASTER + ' row ' + dual.keyRow
+      : 'no single ' + PORTAL.TAB.MASTER + ' row (' + DUAL_RELEASE_DUP_PHRASE_V1 + ', and not exactly one of ' +
+        'them is active by PROGRAM STATUS)') +
+    ' for "' + rec.name + '", but the release would clear row ' + rec.row + '. A release clears only the row ' +
+    'its keys were read from. Close the rows that are not the current trainee (PROGRAM STATUS), or correct the ' +
+    'names on ' + PORTAL.TAB.MASTER + ', then try again';
 }
 
 /** Interface addition C (stale writes). The page sends the phase or status it
@@ -221,6 +243,13 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   // key alone. Fails closed: a level nobody can read is treated as Paramedic,
   // and anything unreadable leaves the keys "not on file".
   var dual = assess.dualAuth || dualAuthForV1_(rec);
+  // Round 8b (hard guard): the keys must have been read from the row this
+  // writes. A name the two-key check cannot resolve to one row is refused
+  // just below, with the keys' own reason; any other mismatch is refused here.
+  var keyRowProblem = releaseKeyRowProblemV1_(rec, dual);
+  if (keyRowProblem && !dual.unresolved) {
+    throw new Error(rec.name + ' cannot be cleared: ' + keyRowProblem + '.\n\nNothing was written.');
+  }
   if (dual.required && !(dual.division && dual.medical)) {
     var levelText = dual.levelInDoubt ? 'LEVEL differs between the rows of this name on ' + PORTAL.TAB.MASTER +
         ', so it is treated as ' + DUAL_RELEASE_LEVELS_V1.join(' or ')
@@ -242,6 +271,8 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
       (missingKeys.length > 1 ? 's' : '') + '. Why: ' + (dual.why || 'an authorisation is missing') +
       '.\n\nNothing was written.');
   }
+
+  if (keyRowProblem) throw new Error(rec.name + ' cannot be cleared: ' + keyRowProblem + '.\n\nNothing was written.');
 
   var t = readTabV1_(PORTAL.TAB.MASTER);
   if (!t.ok) throw new Error(PORTAL.TAB.MASTER + ' is missing.');

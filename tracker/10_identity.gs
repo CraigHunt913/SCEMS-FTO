@@ -574,9 +574,12 @@ function masterTraineeMapV19_() {
  *  master more than once: a trainee who was cleared or closed and came back
  *  for another level keeps the old row. Every row whose TRAINEE normalises to
  *  the name is a candidate. One candidate is the record. With more than one,
- *  a candidate is active when its PROGRAM STATUS (column H), normalised, does
- *  not match INACTIVE_STATUS_RE_V20_8, and exactly one active candidate is the
- *  record. It used to be the FIRST row of the name, so an old cleared EMT row
+ *  a candidate is active by the tracker's one definition of an active trainee
+ *  (round 8b): its PROGRAM STATUS (column H), as the cell reads, does not match
+ *  INACTIVE_STATUS_RE_V20_8 - the test masterTraineeRowsV20_1_ `closed` applies
+ *  for every status consumer, and the portal's traineeRowsV1_ `closed` too - and
+ *  exactly one active candidate is the record. ('Inactive' is active under
+ *  it.) It used to be the FIRST row of the name, so an old cleared EMT row
  *  above the current Paramedic row made the Paramedic's Phase 4 release a
  *  one-key release (Phase 3 D5).
  *
@@ -607,7 +610,7 @@ function traineeRecordV19_(name) {
   var pick = cands[0], ambiguous = false, levelInDoubt = false;
   if (cands.length > 1) {
     var active = cands.filter(function (k) {
-      return !INACTIVE_STATUS_RE_V20_8.test(normalizeNameV20_1_(rows[k][7]));
+      return !INACTIVE_STATUS_RE_V20_8.test(String(rows[k][7] || ''));   // as masterTraineeRowsV20_1_ reads it
     });
     if (active.length === 1) pick = active[0];
     else ambiguous = true;

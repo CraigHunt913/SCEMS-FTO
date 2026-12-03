@@ -1,18 +1,19 @@
 {
- "about": "Shared test vectors for the two-key release rule (rule B', v5 with rules K1 and K2). The tracker (releaseKeysV20_8_ / needsDualSignoffV19_ / signaturesOnFileV19_) and the portal (dualReleaseRequiredV1_ / dualAuthForV1_) must both produce `expect` for every vector. All people are synthetic. Timestamps are America/New_York.",
+ "about": "Shared test vectors for the two-key release rule (rule B', v5 with rules K1 and K2; round 8b amendments). The tracker (releaseKeysV20_8_ / needsDualSignoffV19_ / signaturesOnFileV19_) and the portal (dualReleaseRequiredV1_ / dualAuthForV1_) must both produce `expect` for every vector. All people are synthetic. Timestamps are America/New_York.",
  "version": 5,
  "rule": [
   "R1 Two keys are required when CURRENT PHASE reads as Phase 4 AND the trainee's LEVEL is not one of the one-key levels. Reads as Phase 4: the normalised CURRENT PHASE matches /^(p|phase)?\\s*0*4\\b/ (so 'Phase 4', '4', 'phase4', 'P4', 'Phase 04', 'Phase 4 (extended)' count; 'Phase 14', 'Phase 3', '4th' do not). One-key levels: LEVEL normalises to 'emt', 'advanced emt' or 'aemt' (owner decision D-2, 2026-12-02). Every other LEVEL - 'paramedic', blank, unreadable or unrecognised (e.g. 'EMT-P') - requires two keys (fail closed).",
   "R2 Window start = the Raised time (column A) of the FIRST open 12 DECISION QUEUE row, scanning from row 5 down, whose TRAINEE matches (normalised) and whose ITEM contains 'Advancement'. Open means DECISION (F), with surrounding whitespace removed (JavaScript String.trim), is empty and STATUS (I), with surrounding whitespace removed, is not 'CLOSED' ignoring case. Normalise is NOT applied to this test (a DECISION holding only U+200B is not empty; a STATUS of 'CLOSED' followed by U+200B is not CLOSED). If that first open row exists but its Raised time is unreadable, no filing counts (fail closed). If there is no open row, window start = local (America/New_York) midnight of the trainee's PHASE START DATE; a date-only text value such as '2026-10-01' is that local calendar day, and a value with a time of day still starts at local midnight of its day. If neither is known, no filing counts (fail closed). The window is inclusive: a filing at exactly the start counts.",
-  "R3 For each role (Division Chief of Training, Medical Director), take that role's filings on 16 DECISIONS RAW whose TRAINEE matches (normalised), whose ITEM TYPE normalises to 'advancement review', and whose TIMESTAMP is at or after the window start. Only the NEWEST such filing of each role counts (on equal TIMESTAMPs the row lower on the sheet is newer). It is that role's key only if DECISION normalises to 'approved' or 'released' AND PHASE AT DECISION reads as Phase 4 (the same reading as R1) AND its FILED BY is not blank AND, for the Medical Director only, its filer is the Medical Director on record (R9). Anything else (e.g. 'Reviewed : No Action', a Phase 3 stamp, a blank stamp, a blank FILED BY, a Medical Director filing by somebody who is not the Medical Director on record) means that role has no key; an earlier key of that role does not survive it. Read the phase from a column headed 'PHASE AT DECISION' when present, else one headed 'PHASE'.",
+  "R3 For each role (Division Chief of Training, Medical Director), take that role's filings on 16 DECISIONS RAW whose TRAINEE matches (normalised), whose ITEM TYPE normalises to 'advancement review', and whose TIMESTAMP is at or after the window start. Only the NEWEST such filing of each role counts (on equal TIMESTAMPs the row lower on the sheet is newer). It is that role's key only if DECISION normalises to 'approved' or 'released' AND PHASE AT DECISION reads as Phase 4 (the same reading as R1) AND its FILED BY is not blank AND, for the Medical Director only, its filer is the Medical Director on record (R9). Anything else (e.g. 'Reviewed : No Action', a Phase 3 stamp, a blank stamp, a blank FILED BY, a Medical Director filing by somebody who is not the Medical Director on record) means that role has no key; an earlier key of that role does not survive it. Read the phase from a column headed 'PHASE AT DECISION' when present, else one headed 'PHASE'. Round 8b (F8): FILED BY is blank when it is blank once normalised and stripped of one leading title (R9): a FILED BY of spaces or invisible characters only, or of a title only ('Dr.', 'Dr. '), is blank, so it is no key, and for a title only the reason includes 'a title with no name'. Two blank filers are never the same person, as no blank filing is a key. A TRAINEE that normalises to '' never matches a requested name.",
   "R4 If both roles have a key and the two filings are by the same person, the Medical Director key does not count (one person cannot supply both keys). Same person: the two FILED BY values are equal once normalised and stripped of one leading title (R9), or both filings carry the same verified email (R9: the 'Email Address' / 'Email' column, normalised, not blank).",
   "R5 complete = required && division && medical. When required is false, division/medical are not asserted (null in expect).",
   "R6 Readable date: a cell is readable as a date only when it holds a valid Date value, or text in ISO form yyyy-mm-dd, yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss (local America/New_York time) that names a real calendar date and time (no roll-over: '2026-13-01' or '2026-10-00' is unreadable). Text with any leading or trailing character (spaces, tabs, U+00A0, U+FEFF) is unreadable. Anything else (other text such as '11/10' or '10/01/2026', a plain number, an invalid Date) is unreadable. This applies to the queue Raised time, PHASE START DATE and the 16 TIMESTAMP (a filing with an unreadable TIMESTAMP is ignored).",
   "R7 (portal release gate, conservative guard) When the portal's own release screen treats a trainee as being in Phase 4 but CURRENT PHASE does not read as Phase 4 under R1, the release is refused and nothing is written, with a message asking for CURRENT PHASE to be corrected on 01 TRAINEE MASTER. (Not a vector: it concerns the portal's other gate.)",
-  "R8 (rule K1, which 01 TRAINEE MASTER row is the trainee) The candidate rows are every 01 TRAINEE MASTER row (row 5 down) whose TRAINEE (column A) normalises to the requested name. No candidate: the trainee is not found; two keys are required and nothing counts (fail closed). One candidate: that row is the trainee. More than one candidate: a candidate is active when its PROGRAM STATUS (column H), normalised, contains none of 'closed', 'released', 'cleared', 'independent', 'withdraw', 'archiv' (so a blank status, 'Active' or 'Formal remediation' is active). (a) Exactly one candidate active: that row is the trainee, and its LEVEL, CURRENT PHASE and PHASE START DATE are the ones R1 and R2 read; but if the candidates' LEVELs, normalised, are not all the same, the LEVEL is in doubt and R1 treats it as unrecognised (two keys whenever that row's CURRENT PHASE reads as Phase 4; its CURRENT PHASE still decides). (b) No candidate active, or more than one: the trainee cannot be told apart, so two keys are required at any CURRENT PHASE and nothing counts (fail closed). Whenever there is more than one candidate and the release is required but not complete, the reason includes the words 'more than one trainee row matches this name'.",
+  "R8 (rule K1, which 01 TRAINEE MASTER row is the trainee) The candidate rows are every 01 TRAINEE MASTER row (row 5 down) whose TRAINEE (column A) normalises to the requested name. No candidate: the trainee is not found; two keys are required and nothing counts (fail closed). One candidate: that row is the trainee. More than one candidate: a candidate is active when it is an active trainee by each project's one definition of an active trainee (tracker INACTIVE_STATUS_RE_V20_8 as masterTraineeRowsV20_1_ applies it, portal traineeRowsV1_ `closed`): its PROGRAM STATUS (column H), as the cell reads (not normalised), contains, ignoring case, none of 'closed', 'released', 'cleared', 'independent', 'withdraw', 'archiv' (so a blank status, 'Active', 'Formal remediation' and 'Inactive' are active, and so is a 'Closed' with a zero-width character inside the word). (a) Exactly one candidate active: that row is the trainee, and its LEVEL, CURRENT PHASE and PHASE START DATE are the ones R1 and R2 read; but if the candidates' LEVELs, normalised, are not all the same, the LEVEL is in doubt and R1 treats it as unrecognised (two keys whenever that row's CURRENT PHASE reads as Phase 4; its CURRENT PHASE still decides). (b) No candidate active, or more than one: the trainee cannot be told apart, so two keys are required at any CURRENT PHASE and nothing counts (fail closed). Whenever there is more than one candidate and the release is required but not complete, the reason includes the words 'more than one trainee row matches this name'. (Round 8b: the portal's release clears only the row R8 names, and refuses otherwise; not a vector.) Round 8b (F8): a requested name that normalises to '' (blank, spaces, or invisible characters only) is no name: it matches no 01 TRAINEE MASTER row, no 12 DECISION QUEUE row and no filing (not even ones whose cell is blank), so the trainee is not found: two keys are required, nothing counts, and the reason includes 'trainee name is blank'.",
   "R9 (rule K2, the Medical Director on record) The Medical Director on record is any 90 PERSON REGISTRY row (header row 4, data from row 5; columns found by header: DISPLAY NAME, else NAME; EMAIL; ROLE; ACTIVE) whose ROLE normalises to 'medical director' and which is active: its ACTIVE cell normalises to '', 'y' or 'yes' (a blank cell, or no ACTIVE column, is the registry's default Y; 'N', 'No' or anything else is not active). The NORMALIZED NAME column is not used. A Medical Director filing's filer matches such a row when (a) 16 DECISIONS RAW has a column headed 'Email Address' (else one headed 'Email'; present only when the Decision Record form collects verified emails) and the filing's cell there is not blank (normalised): that email, normalised, equals the row's EMAIL, normalised and not blank, and FILED BY is not used; otherwise (b) FILED BY, normalised and stripped of one leading title, equals the row's DISPLAY NAME read the same way, and is not empty. Stripping one leading title: on the normalised text, remove /^dr(\\.\\s*|\\s+)/ once ('Dr. Syn Turner', 'Dr.Syn Turner' and 'dr syn turner' read 'syn turner'; 'Drew Syn' is unchanged; 'Dr. Dr. Syn' reads 'dr. syn'). Any active Medical Director row will do. No 90 PERSON REGISTRY tab, no active Medical Director row, or no match: that filing is not a key, and the reason says 'Medical Director filing could not be matched to the Medical Director on record'. The Division Chief of Training key is not checked against the registry in v5 (policy question Q10).",
+  "Headers (round 8b) Columns on 16 DECISIONS RAW and 90 PERSON REGISTRY are found by header. A header matches a name when, trimmed and upper-cased with every run of whitespace read as one space, it equals the name: 'Email  Address' and ' email address ' are 'Email Address', 'FILED  BY' is 'FILED BY'. A zero-width character is not whitespace ('Email\\u200BAddress' is not 'Email Address'). When two headers match one name, the rightmost is used.",
   "Normalise = String; remove the stray character U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF; treat U+00A0 (no-break space) as a space; collapse internal whitespace to one space; trim; lower-case.",
-  "Fixture notes: a vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given, not a Date; otherwise store it as a Date for local midnight of that day (or the given local date-time). A queue row with \"raised\": \"\" has an empty Raised cell. Filings are written to 16 DECISIONS RAW in the listed order. A queue row with \"raisedAsText\": true stores Raised as the plain text given. A vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given. A queue row with \"raisedAsNumber\": true stores Raised as that plain number. v5: 01 TRAINEE MASTER holds one row (trainee, level, phase, phaseStart; PROGRAM STATUS 'Active') unless the vector has \"masterRows\", which are written in order (name, level, phase, phaseStart, status; a row with \"phaseStartAsText\": true holds its PHASE START DATE as the plain text given). 90 PERSON REGISTRY is written with the header \"registryHeaders\" from the top-level \"registry\" entries (DISPLAY NAME = name, EMAIL = email, ROLE = role, ACTIVE = active, NORMALIZED NAME = normalizedName or blank, PERSON ID 'SYN-R' + n, TYPE 'LEADER', other cells blank), unless the vector has its own \"registry\" array (which replaces it) or \"noRegistryTab\": true (no 90 PERSON REGISTRY tab at all). A vector with \"decisionsEmailHeader\" adds a column with that header to 16 DECISIONS RAW after PHASE AT DECISION, holding each filing's \"email\" ('' when the filing has none). A vector with \"whyIncludes\" (v5): the reason given for that vector (why) contains each of those phrases."
+  "Fixture notes: a vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given, not a Date; otherwise store it as a Date for local midnight of that day (or the given local date-time). A queue row with \"raised\": \"\" has an empty Raised cell. Filings are written to 16 DECISIONS RAW in the listed order. A queue row with \"raisedAsText\": true stores Raised as the plain text given. A vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given. A queue row with \"raisedAsNumber\": true stores Raised as that plain number. v5: 01 TRAINEE MASTER holds one row (trainee, level, phase, phaseStart; PROGRAM STATUS 'Active') unless the vector has \"masterRows\", which are written in order (name, level, phase, phaseStart, status; a row with \"phaseStartAsText\": true holds its PHASE START DATE as the plain text given). 90 PERSON REGISTRY is written with the header \"registryHeaders\" from the top-level \"registry\" entries (DISPLAY NAME = name, EMAIL = email, ROLE = role, ACTIVE = active, NORMALIZED NAME = normalizedName or blank, PERSON ID 'SYN-R' + n, TYPE 'LEADER', other cells blank), unless the vector has its own \"registry\" array (which replaces it) or \"noRegistryTab\": true (no 90 PERSON REGISTRY tab at all). A vector with \"decisionsEmailHeader\" adds a column with that header to 16 DECISIONS RAW after PHASE AT DECISION, holding each filing's \"email\" ('' when the filing has none). A vector with \"whyIncludes\" (v5): the reason given for that vector (why) contains each of those phrases. Round 8b: a vector with its own \"registryHeaders\" writes 90 PERSON REGISTRY with those header texts in place of the top-level ones (same columns, same order); a vector with \"decisionsHeaders\" writes those header texts on 16 DECISIONS RAW in place of the nine production ones (same columns, same order)."
  ],
  "roles": {
   "division": "Division Chief of Training",
@@ -2269,7 +2270,7 @@
   },
   {
    "id": "V60",
-   "title": "K1: PROGRAM STATUS is normalised before it is read: 'Clo\\u200Bsed' is closed, so one row is active",
+   "title": "K1: PROGRAM STATUS is read as the cell reads (each project's one active-trainee test): 'Clo\\u200Bsed' does not contain 'closed', so both rows are active and nothing counts",
    "trainee": "Syn Medic",
    "level": "Paramedic",
    "phase": "Phase 4",
@@ -2304,7 +2305,7 @@
    ],
    "expect": {
     "required": true,
-    "division": true,
+    "division": false,
     "medical": false,
     "complete": false
    },
@@ -3328,6 +3329,380 @@
    "whyIncludes": [
     "more than one trainee row matches this name",
     "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V84",
+   "title": "K1 (review8 WR1): a 'Clo\\u200Bsed' Paramedic Phase 4 row and an active 'Syn\\u00C2 Medic' EMT Phase 3 row are both active, so the name cannot be resolved: two keys and nothing counts",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Clo​sed"
+    },
+    {
+     "name": "SynÂ Medic",
+     "level": "EMT",
+     "phase": "Phase 3",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V85",
+   "title": "Headers: a verified-email column headed 'Email  Address' (two spaces) is the email column; an email that is not the registry EMAIL is not the Medical Director key, even with the right FILED BY",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsEmailHeader": "Email  Address",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "division.chief@staging.invalid"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "deputy@staging.invalid"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V86",
+   "title": "K1: PROGRAM STATUS 'Inactive' is active under the one active-trainee test (no listed word in it): two active rows, nothing counts",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Inactive"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V87",
+   "title": "Headers: 90 PERSON REGISTRY headed 'Display  Name', ' Email ', 'Role' and 'ACTIVE ' is read like the production headers",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registryHeaders": [
+    "PERSON ID",
+    "TYPE",
+    "Display  Name",
+    "NORMALIZED NAME",
+    "EMPLOYEE ID",
+    " Email ",
+    "CERT LEVEL",
+    "SHIFT",
+    "TRAINS EMT",
+    "TRAINS AEMT",
+    "TRAINS PARAMEDIC",
+    "Role",
+    "ACTIVE ",
+    "SOURCE",
+    "CREATED",
+    "NOTES"
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V88",
+   "title": "Headers: 16 DECISIONS RAW headed 'FILED  BY', 'Role', 'ITEM  TYPE' and 'PHASE  AT  DECISION' is read like the production headers",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsHeaders": [
+    "TIMESTAMP",
+    "FILED  BY",
+    "Role",
+    "TRAINEE",
+    "ITEM  TYPE",
+    "DECISION",
+    "RATIONALE",
+    "EFFECTIVE DATE",
+    "PHASE  AT  DECISION"
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V89",
+   "title": "F8: a trainee whose name is only a zero-width character is no name: it matches no master row and none of the filings whose TRAINEE is blank, so two keys filed there count for nothing",
+   "trainee": "​",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "​",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "trainee name is blank"
+   ]
+  },
+  {
+   "id": "V90",
+   "title": "F8: a Division filing whose FILED BY is only a title ('Dr.') names nobody: it is a blank FILED BY, not a key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Dr.",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": true,
+    "complete": false
+   },
+   "whyIncludes": [
+    "a title with no name"
+   ]
+  },
+  {
+   "id": "V91",
+   "title": "F8: a Medical Director filing whose FILED BY is only a title ('Dr. ') is not a key, even with the registry Medical Director's verified email",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsEmailHeader": "Email Address",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "division.chief@staging.invalid"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Dr. ",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "medical.director@staging.invalid"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "a title with no name"
    ]
   }
  ]

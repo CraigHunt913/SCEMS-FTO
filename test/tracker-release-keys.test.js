@@ -19,6 +19,8 @@ F.install();
 eval(F.code());
 systemLog_ = function (lvl, kind, detail) { S.SYSLOG.push({ lvl, kind, detail: String(detail) }); };
 
+/** JSON text with every character outside printable ASCII escaped, for test labels. */
+const show = x => JSON.stringify(x).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 const VEC = JSON.parse(fs.readFileSync(path.join(F.ROOT, 'test', 'fixtures', 'release-key-vectors.json'), 'utf8'));
 const MASTER = TAB.MASTER, QUEUE = TAB.QUEUE, DEC = TAB.DECISIONS;
 
@@ -43,10 +45,11 @@ const masterRowsOf = v => v.masterRows
       phaseStartAsText: m.phaseStartAsText, status: m.status == null ? '' : m.status }))
   : [{ name: v.trainee, level: v.level, phase: v.phase, phaseStart: v.phaseStart, phaseStartAsText: v.phaseStartAsText,
       status: 'Active' }];
-/** v5 fixture notes: 90 PERSON REGISTRY from the top-level "registry" (or the vector's own; none with noRegistryTab). */
+/** v5 fixture notes: 90 PERSON REGISTRY from the top-level "registry" (or the vector's own; none with noRegistryTab).
+ *  Round 8b: a vector's own "registryHeaders" are the header texts written (same columns, same order). */
 function registryTab(v) {
   if (v.noRegistryTab) return;
-  tab(TAB.REGISTRY, VEC.registryHeaders, (v.registry || VEC.registry).map((p, i) => {
+  tab(TAB.REGISTRY, v.registryHeaders || VEC.registryHeaders, (v.registry || VEC.registry).map((p, i) => {
     const o = { 'PERSON ID': 'SYN-R' + (i + 1), 'TYPE': 'LEADER', 'DISPLAY NAME': p.name,
       'NORMALIZED NAME': p.normalizedName == null ? '' : p.normalizedName, 'EMAIL': p.email == null ? '' : p.email,
       'ROLE': p.role == null ? '' : p.role, 'ACTIVE': p.active == null ? '' : p.active };
@@ -63,9 +66,10 @@ function build(v, filings) {
   tab(QUEUE, F.PROD_HEADERS[QUEUE], (v.queue || []).map((q, i) => [raisedCell(q), q.trainee, q.item, 'Division Chief of Training',
     '=IF(A' + (5 + i) + '="","",A' + (5 + i) + '+3)', q.decision, q.decision ? 'Division Chief of Training' : '',
     q.decision ? raisedCell(q) : '', q.status])).maxRows = 300;
-  // v5: "decisionsEmailHeader" adds that column after PHASE AT DECISION, holding each filing's "email"
+  // v5: "decisionsEmailHeader" adds that column after PHASE AT DECISION, holding each filing's "email";
+  // round 8b: "decisionsHeaders" are the header texts written in place of the nine production ones
   const eh = v.decisionsEmailHeader;
-  tab(DEC, F.PROD_HEADERS[DEC].concat(eh ? [eh] : []), (filings || v.filings).map(f => F.prodRow(DEC, { 'TIMESTAMP': at(f.ts),
+  tab(DEC, (v.decisionsHeaders || F.PROD_HEADERS[DEC]).concat(eh ? [eh] : []), (filings || v.filings).map(f => F.prodRow(DEC, { 'TIMESTAMP': at(f.ts),
     'FILED BY': f.filedBy, 'ROLE': f.role, 'TRAINEE': f.trainee, 'ITEM TYPE': f.itemType, 'DECISION': f.decision,
     'RATIONALE': 'synthetic rationale', 'EFFECTIVE DATE': at(f.ts), 'PHASE AT DECISION': f.phaseAtDecision })
     .concat(eh ? [f.email == null ? '' : f.email] : [])));
@@ -106,8 +110,8 @@ VEC.vectors.forEach(v => {
   ok(needsDualSignoffV19_(v.trainee, 'Advancement review') === e.required,
      v.id + '  needsDualSignoffV19_ agrees with the rule (R1)');
 });
-ok(VEC.version === 5 && VEC.vectors.length === 83 && Array.isArray(VEC.registry) && VEC.registry.length >= 1,
-   'the vectors file is v5: 83 vectors and the 90 PERSON REGISTRY fixture stated once at the top');
+ok(VEC.version === 5 && VEC.vectors.length === 91 && Array.isArray(VEC.registry) && VEC.registry.length >= 1,
+   'the vectors file is v5 (round 8b): 91 vectors and the 90 PERSON REGISTRY fixture stated once at the top');
 
 // ---------------------------------------------------------------- //
 section('Rule B\'  the reasons name the missing key');
@@ -566,5 +570,179 @@ ok(!qrow()[5] && qrow()[6] === 'AWAITING MEDICAL DIRECTOR' && !S.SENT.some(m => 
    /Still needed: Medical Director\./.test(last.body) && last.body.indexOf(MDP) >= 0,
    'V61 (D6) end to end: the item stays open AWAITING MEDICAL DIRECTOR and the mail says why');
 ok(allTest(), 'V61: every mail went to the TEST inbox');
+
+// ---------------------------------------------------------------- //
+section('Round 8b  F4: K1 "active" is the tracker\'s one active-trainee definition');
+// ---------------------------------------------------------------- //
+// traineeRecordV19_ (rule K1) decides "active" exactly as masterTraineeRowsV20_1_
+// `closed` does (INACTIVE_STATUS_RE_V20_8 on PROGRAM STATUS as the cell reads).
+// It used to test the normalised status, so a zero-width character inside
+// 'Closed' made a row inactive for K1 and active for every other consumer.
+const K1_STATUSES = ['Active', '', 'Inactive', 'Formal remediation', 'Closed', 'CLOSED', ' closed ', 'Closed\u00A0',
+  'Clo\u200Bsed', 'Re\u200Bleased', 'Arc\uFEFFhived', 'Clos\u00C2ed', 'Released', 'Cleared to Independent Practice',
+  'Withdrawn', 'Archived'];
+K1_STATUSES.forEach(st => {
+  // row 5 is cleared (inactive by every reading); row 6 carries the status under test
+  build({ trainee: 'Syn Medic', masterRows: [
+    { name: 'Syn Medic', level: 'EMT', phase: 'Phase 4', phaseStart: '2025-03-01', status: 'Cleared to Independent Practice' },
+    { name: 'Syn Medic', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01', status: st }], filings: [] });
+  const one = masterTraineeRowsV20_1_().filter(x => x.row === 6)[0];
+  const k = traineeRecordV19_('Syn Medic');
+  const k1Active = !!k && !k.ambiguous && k.row === 6;    // row 6 is the record exactly when it is the one active row
+  ok(one && k1Active === !one.closed, 'F4: PROGRAM STATUS ' + show(st) + ' is ' + (one && !one.closed ? 'active' : 'not active') +
+     ' for K1 and for masterTraineeRowsV20_1_ alike' + (one && k1Active === !one.closed ? '' : '   got K1 ' + k1Active));
+});
+build(byId('V86'));
+rec = traineeRecordV19_('Syn Medic');
+ok(rec && rec.ambiguous === true && masterTraineeRowsV20_1_().every(x => !x.closed),
+   'F4 / V86: PROGRAM STATUS "Inactive" is active (no listed word in it), so two active rows leave the name unresolved');
+build(byId('V84'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(!r.division && !r.medical && !r.complete && r.why.indexOf(DUP) >= 0 && /rows 5, 6/.test(r.why),
+   'F4 / V84 (review8 WR1): a zero-width "Closed" row and an active "Syn\\u00C2 Medic" row are both active: nothing counts, and said');
+
+// ---------------------------------------------------------------- //
+section('Round 8b  F3: release-key headers are read as the portal reads them');
+// ---------------------------------------------------------------- //
+const hc = releaseHeaderColsV20_8_({ headers: ['TIMESTAMP', 'Email  Address', ' filed\tby ', 'Email\u200BAddress', 'Phase\u00A0at decision', ''] });
+ok(hc['EMAIL ADDRESS'] === 1 && hc['FILED BY'] === 2 && hc['PHASE AT DECISION'] === 4 && hc['EMAIL ADDRESS'] !== 3 &&
+   !('' in hc), 'F3: trimmed, upper-cased, whitespace runs (tab, no-break space) read as one space; a zero-width character is not whitespace');
+ok(releaseHeaderColsV20_8_({ headers: ['EMAIL', 'Email '] })['EMAIL'] === 1, 'F3: of two headers that read the same, the rightmost is used (as the portal)');
+build(byId('V85'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division && !r.medical && r.why.indexOf(MDP) >= 0,
+   'F3 / V85: an "Email  Address" (two spaces) column is the verified email; an email that is not the registry EMAIL is not the Medical Director key');
+const f85 = signaturesOnFileV19_('Syn Medic', 0);
+ok(f85.ok && f85.newest[DUAL_ROLE_MEDICAL_V19] && f85.newest[DUAL_ROLE_MEDICAL_V19].email === byId('V85').filings[1].email,
+   'F3 / V85: signaturesOnFileV19_ reads the email from the "Email  Address" column');
+build(byId('V87'));
+ok(medicalDirectorsOnRecordV20_8_().rows.length === 1 && releaseKeysV20_8_('Syn Medic').complete === true,
+   'F3 / V87: 90 PERSON REGISTRY headed "Display  Name", " Email ", "Role", "ACTIVE " names the Medical Director on record');
+build(byId('V88'));
+ok(releaseKeysV20_8_('Syn Medic').complete === true, 'F3 / V88: 16 DECISIONS RAW headed "FILED  BY", "ITEM  TYPE", "PHASE  AT  DECISION" is read');
+replay(byId('V88'));
+ok(S.SHEETS[DEC].g[4][8] === 'Phase 4' && S.SHEETS[DEC].g[5][8] === 'Phase 4' && qrow()[6] === 'Training + Medical Director' &&
+   S.SYSLOG.some(l => l.kind === 'PARAMEDIC RELEASE : DUAL SIGN-OFF COMPLETE'),
+   'F3 / V88 end to end: the form path stamps "PHASE  AT  DECISION" (the column the reader reads) and the release completes');
+
+// ---------------------------------------------------------------- //
+section('Round 8b  F6: the not-a-key line names the K1 and K2 reasons');
+// ---------------------------------------------------------------- //
+const notKeyLines = () => S.SENT.map(m => (String(m.body).match(/^This filing is NOT A RELEASE KEY: .*$/m) || [''])[0]).filter(Boolean);
+const notKeyLogs = () => S.SYSLOG.filter(l => l.kind === 'PARAMEDIC RELEASE : FILING NOT A RELEASE KEY');
+replay(byId('V53'));
+ok(notKeyLines().length === 2 && notKeyLines().every(x => x.indexOf(DUP) >= 0 && /rows 5, 6/.test(x)),
+   'F6 / V53: each filing\'s mail says it is NOT A RELEASE KEY because ' + JSON.stringify(DUP) + ' (rows 5, 6)');
+ok(notKeyLogs().length === 2 && notKeyLogs().every(l => l.detail.indexOf(DUP) >= 0), 'F6 / V53: and 18 SYSTEM LOG says the same for each');
+replay(byId('V84'));
+ok(notKeyLines().length === 2 && notKeyLines().every(x => x.indexOf(DUP) >= 0), 'F6 / V84 (WR1): the same, for the review8 WR1 sheet');
+replay(byId('V61'));
+ok(notKeyLines().length === 1 && notKeyLines()[0].indexOf(MDP) >= 0 && /Medical Director on 90 PERSON REGISTRY/.test(notKeyLines()[0]),
+   'F6 / V61: the Medical Director filing by somebody not on record is NOT A RELEASE KEY, and the line says why: ' +
+   JSON.stringify(notKeyLines()[0] || '').slice(0, 160));
+ok(notKeyLogs().length === 1 && notKeyLogs()[0].detail.indexOf(MDP) >= 0 && /Syn Deputy/.test(notKeyLogs()[0].detail),
+   'F6 / V61: 18 SYSTEM LOG names the filer and the K2 reason');
+['V01', 'V51', 'V64'].forEach(id => {
+  replay(byId(id));
+  ok(notKeyLines().length === 0 && notKeyLogs().length === 0, 'F6 / ' + id + ': keys that count are never called NOT A RELEASE KEY');
+});
+
+// ---------------------------------------------------------------- //
+section('Round 8b  F7: DECIDED BY PERSON ID is the registry PERSON ID when one active row has the email');
+// ---------------------------------------------------------------- //
+// The acting account is the configured Medical Director address (an authorised
+// decider). Everything else is synthetic.
+const ACTOR = String(CONFIG.MD_EMAIL).trim().toLowerCase();
+function recordWith(regRows, noRegistry) {
+  F.reset();
+  S.ACTIVE = ACTOR; S.EFFECTIVE = ACTOR;
+  if (!noRegistry) prodTab(TAB.REGISTRY, regRows);
+  prodTab(MASTER, [{ 'Trainee': 'Syn Medic', 'Level': 'Paramedic', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  const yest = F.daysAgo(1);
+  prodTab(TAB.SKILL_VALIDATION, [{ 'Ready since': yest, 'TRAINEE': 'Syn Medic', 'SKILL ID': 'SYN-01', 'DOMAIN': 'Synthetic',
+    'SKILL': 'Synthetic skill', 'DECISION': 'Return for more evidence', 'DECIDED BY': 'Staging Medical Director', 'DECISION DATE': yest,
+    'Reason for the decision': 'synthetic rationale', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-1' }]);
+  prodTab(TAB.SKILL_SIGNOFF, []);
+  const msg = recordDecisionForRowV20_1_(5);
+  const g = S.SHEETS[TAB.SKILL_SIGNOFF].g, h = g[3];
+  const rowOut = g[4] || [];
+  return { msg, id: rowOut[h.indexOf('DECIDED BY PERSON ID')], by: rowOut[h.indexOf('DECIDED BY')] };
+}
+const regRow = (id, email, active, type) => ({ 'PERSON ID': id, 'TYPE': type || 'LEADER', 'DISPLAY NAME': 'Staging Medical Director',
+  'EMAIL': email, 'ROLE': 'Medical Director', 'ACTIVE': active });
+let f7 = recordWith([regRow('SYN-P7', ' ' + ACTOR.toUpperCase() + ' ', 'Y'), regRow('SYN-P8', 'other@example.invalid', 'Y')]);
+ok(/^Recorded /.test(f7.msg) && f7.id === 'SYN-P7' && /^Staging Medical Director/.test(String(f7.by)),
+   'F7: exactly one active registry row has the acting email (any case, spaces): its PERSON ID is written; DECIDED BY keeps the name');
+f7 = recordWith([regRow('SYN-P7', ACTOR, '')]);
+ok(f7.id === 'SYN-P7', 'F7: a blank ACTIVE is active, as loadRegistryV20_1_ reads it');
+f7 = recordWith([regRow('SYN-P7', ACTOR, 'N'), regRow('SYN-P9', ACTOR, 'Y', 'FTO')]);
+ok(f7.id === 'SYN-P9', 'F7: an inactive row (ACTIVE N) with the email does not count; the one active row does');
+f7 = recordWith([regRow('SYN-P8', 'other@example.invalid', 'Y')]);
+ok(/^Recorded /.test(f7.msg) && f7.id === ACTOR, 'F7: no registry row has the email: the email, as before');
+f7 = recordWith([regRow('SYN-P7', ACTOR, 'Y'), regRow('SYN-P9', ACTOR, 'Y', 'FTO')]);
+ok(f7.id === ACTOR, 'F7: two active rows have the email (a LEADER row and an FTO row): the email, never a guessed person');
+f7 = recordWith([regRow('SYN-P7', ACTOR, 'Y'), regRow('SYN-P7', ACTOR, 'Y')]);
+ok(f7.id === ACTOR, 'F7: two active rows, even with one PERSON ID: not exactly one row, so the email');
+f7 = recordWith([regRow('SYN-P7', ACTOR, 'N')]);
+ok(f7.id === ACTOR, 'F7: the only row with the email is inactive: the email');
+f7 = recordWith([regRow('', ACTOR, 'Y')]);
+ok(f7.id === ACTOR, 'F7: the one active row has no PERSON ID: the email');
+f7 = recordWith([], true);
+ok(/^Recorded /.test(f7.msg) && f7.id === ACTOR, 'F7: no 90 PERSON REGISTRY tab: the email');
+
+// ---------------------------------------------------------------- //
+section('Round 8b  F8: a name or FILED BY that cleans to \'\' matches nothing');
+// ---------------------------------------------------------------- //
+const BLANKS = ['', '   ', '\u200B', '\u00A0\u200C', '\uFEFF\u200D', '\u00C2'];
+// 01 TRAINEE MASTER: row 5 has a blank TRAINEE cell, row 6 a zero-width one; both look like Paramedic Phase 4.
+build({ trainee: 'Syn Medic', masterRows: [
+  { name: '', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01', status: 'Active' },
+  { name: '\u200B', level: 'Paramedic', phase: 'Phase 4', phaseStart: '2026-10-01', status: 'Active' }],
+  queue: [{ raised: '2026-11-11T09:00:00', trainee: '', item: 'Advancement review', decision: '', status: '' },
+          { raised: '2026-11-11T09:00:00', trainee: '\u200B', item: 'Advancement review', decision: '', status: '' }],
+  filings: [Object.assign({}, byId('V01').filings[0], { trainee: '' }), Object.assign({}, byId('V01').filings[1], { trainee: '\u200B' })] });
+BLANKS.forEach(b => {
+  const k = releaseKeysV20_8_(b);
+  ok(traineeRecordV19_(b) === null && openQueueRowV19_(b, 'Advancement') === -1 &&
+     signaturesOnFileV19_(b, 0).ok && !signaturesOnFileV19_(b, 0).newest[DUAL_ROLE_TRAINING_V19] &&
+     !signaturesOnFileV19_(b, 0).newest[DUAL_ROLE_MEDICAL_V19] &&
+     k.required && !k.division && !k.medical && !k.complete && /trainee name is blank/.test(k.why) &&
+     needsDualSignoffV19_(b, 'Advancement review') === true,
+     'F8: the name ' + show(b) + ' matches no master row, no open queue row and no filing (blank TRAINEE cells ' +
+     'included): two keys, nothing counts, "trainee name is blank"');
+});
+let decBefore = JSON.stringify(S.SHEETS[DEC].g);
+ok(stampDecisionPhaseV20_6_('\u200B', 'Phase 4') === 'no row' && JSON.stringify(S.SHEETS[DEC].g) === decBefore,
+   'F8: stampDecisionPhaseV20_6_ for a name that cleans to \'\' writes on no row (a row with a blank TRAINEE is not it)');
+// the form path: a filing whose TRAINEE is only a zero-width character closes nothing
+replay(byId('V89'));
+ok(!qrow()[5] && !qrow()[6] && !S.SENT.some(m => /Release Authorised|Decision Recorded/.test(m.subject)),
+   'F8 / V89 end to end: filings for a blank-once-cleaned name leave the open review row (also blank-named) open');
+// FILED BY that is only a title
+build(byId('V90'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(!r.division && r.medical && !r.complete && /blank FILED BY \(it reads "Dr\.", a title with no name\)/.test(r.why),
+   'F8 / V90: FILED BY "Dr." is blank once the title is removed: not the Division key, and said');
+build(byId('V91'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division && !r.medical && r.why.indexOf('a title with no name') >= 0 && r.why.indexOf(MDP) < 0,
+   'F8 / V91: a Medical Director filing by "Dr. " is not a key even with the registry email (it names nobody)');
+replay(byId('V90'));
+ok(notKeyLines().length === 1 && /its FILED BY is blank \(it reads "Dr\.", a title with no name\)/.test(notKeyLines()[0]) &&
+   !S.SENT.some(m => /Release Authorised/.test(m.subject)),
+   'F8 / V90 end to end: the mail says the "Dr." filing is NOT A RELEASE KEY because its FILED BY is blank');
+// 90 PERSON REGISTRY rows whose name and email clean to '' match no filer
+build(Object.assign({}, byId('V01'), { registry: [
+  { name: '\u200B', email: '\u200B', role: 'Medical Director', active: 'Y' },
+  { name: '', email: '', role: 'Medical Director', active: 'Y' }] }),
+  [byId('V01').filings[0], Object.assign({}, byId('V01').filings[1], { filedBy: '\u200B' })]);
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division && !r.medical && /blank FILED BY/.test(r.why), 'F8: a FILED BY of only a zero-width character is blank: no key');
+build(Object.assign({}, byId('V01'), { decisionsEmailHeader: 'Email Address', registry: [
+  { name: '\u200B', email: '\u200B', role: 'Medical Director', active: 'Y' }] }),
+  [byId('V01').filings[0], Object.assign({}, byId('V01').filings[1], { filedBy: 'Syn Somebody', email: '\uFEFF' })]);
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division && !r.medical && r.why.indexOf(MDP) >= 0,
+   'F8: a registry Medical Director row whose name and email clean to \'\' matches no filer (and a blank-once-cleaned email is no email)');
 
 F.done();

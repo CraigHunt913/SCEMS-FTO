@@ -45,9 +45,11 @@ function openQueueRowV19_(trainee, key) {
   var n = Math.max(q.getLastRow() - 4, 0);
   if (!n) return -1;
   var rows = q.getRange(5, 1, n, 9).getValues();
+  var want = normalizeNameV20_1_(trainee);
+  if (!want) return -1;        // round 8b (F8): a blank name (or only invisible characters) matches no row
   for (var i = 0; i < rows.length; i++) {
     // v20.8 (D-11): open means not closed by the one closure rule.
-    if (normalizeNameV20_1_(rows[i][1]) === normalizeNameV20_1_(trainee) && !decisionQueueRowClosedV20_8_(rows[i]) &&
+    if (normalizeNameV20_1_(rows[i][1]) === want && !decisionQueueRowClosedV20_8_(rows[i]) &&
         String(rows[i][2]).indexOf(key) >= 0) return 5 + i;
   }
   return -1;
@@ -521,6 +523,26 @@ function onSheetEdit(e) {
  *  Recording (the explicit action)
  * ---------------------------------------------------------------- */
 
+/** v20.8 (round 8b, acceptance check 9). The 90 PERSON REGISTRY PERSON ID of
+ *  the acting account, or '' when it cannot be named without guessing:
+ *  exactly one ACTIVE registry row (a blank ACTIVE cell is Y; only N is
+ *  inactive, as loadRegistryV20_1_ reads it) has this EMAIL (trimmed, any
+ *  case), and that row has a PERSON ID. No registry, no such row, more than
+ *  one (one address on a LEADER row and an FTO row), or a blank PERSON ID:
+ *  ''. READ-ONLY. */
+function registryPersonIdForEmailV20_8_(email) {
+  var e = String(email || '').trim().toLowerCase();
+  if (!e) return '';
+  var t = readTableV20_1_(TAB.REGISTRY, 4);
+  if (!t.ok || t.col['PERSON ID'] === undefined || t.col['EMAIL'] === undefined) return '';
+  var hits = t.rows.filter(function (r) {
+    if (String(r[t.col['EMAIL']] == null ? '' : r[t.col['EMAIL']]).trim().toLowerCase() !== e) return false;
+    return t.col['ACTIVE'] === undefined ||
+      String(r[t.col['ACTIVE']] == null ? '' : r[t.col['ACTIVE']]).trim().toUpperCase() !== 'N';
+  });
+  return hits.length === 1 ? String(hits[0][t.col['PERSON ID']] == null ? '' : hits[0][t.col['PERSON ID']]).trim() : '';
+}
+
 /** Records the decision on one queue row. Validates everything, writes
  *  ONE immutable sign-off record, then updates queue/matrix/audit/mail.
  *  Returns a human-readable result. */
@@ -615,7 +637,9 @@ function recordDecisionForRowV20_1_(row) {
       'RATIONALE': rationale, 'SOURCE QUEUE ROW': row,
       'STANDARD / CATALOG VERSION': String(CONFIG.SKILL_STANDARD || ''),
       'REQUEST ID': requestId, 'SUPERSEDES': supersedes,
-      'DECIDED BY PERSON ID': authority.email || '',
+      // round 8b (acceptance check 9): the registry PERSON ID when exactly one
+      // active registry row has the acting email; otherwise the email, as before
+      'DECIDED BY PERSON ID': registryPersonIdForEmailV20_8_(authority.email) || authority.email || '',
       'WRITER VERSION': SCEMS_WRITER_VERSION
     };
     appendRowsHeaderMappedV20_1_(TAB.SKILL_SIGNOFF, 4, [record],

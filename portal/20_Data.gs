@@ -334,8 +334,10 @@ function dayInPhaseV1_(t) {
       01 TRAINEE MASTER; the release screen shows the same reason as a
       caution (releasePhaseProblemV1_).
    R8 (rule K1, round 8) The trainee is the 01 TRAINEE MASTER row of that
-      name; when the name is on more than one row, the one row whose PROGRAM
-      STATUS is active (dualReleaseTraineeV1_). With none or more than one
+      name; when the name is on more than one row, the one row that is an
+      active trainee by the portal's one active-trainee test, the traineeRowsV1_
+      `closed` flag on PROGRAM STATUS (releaseRowActiveV1_, the tracker's
+      INACTIVE_STATUS_RE_V20_8; dualReleaseTraineeV1_). With none or more than one
       active, two keys are required at any phase and nothing counts; when the
       rows disagree on LEVEL, the level is treated as unrecognised. Whichever
       row of the name the caller holds, the answer is the same.
@@ -388,14 +390,19 @@ function inNormListV1_(v, list) {
    projects use, so the screens and the tracker's mails say the same thing. */
 var DUAL_RELEASE_DUP_PHRASE_V1 = 'more than one trainee row matches this name';
 var DUAL_RELEASE_MD_PHRASE_V1 = 'Medical Director filing could not be matched to the Medical Director on record';
-var DUAL_RELEASE_INACTIVE_RE_V1 = /closed|released|cleared|independent|withdraw|archiv/;   // on the normalised status
 var PERSON_REGISTRY_TAB_V1 = '90 PERSON REGISTRY';
 var DECISIONS_EMAIL_HEADERS_V1 = ['EMAIL ADDRESS', 'EMAIL'];
 
-/** R8: is this master row's PROGRAM STATUS an active one? Normalised first,
- *  so a zero-width character inside 'Closed' does not hide it. */
-function releaseRowActiveV1_(status) {
-  return !DUAL_RELEASE_INACTIVE_RE_V1.test(releaseNormV1_(status));
+/** R8: is this master row (a traineeRowsV1_ record) an active trainee? Round
+ *  8b: the portal's one definition of an active trainee, the `closed` flag
+ *  traineeRowsV1_ sets for every screen (/closed|released|cleared|independent|
+ *  withdraw|archiv/i on PROGRAM STATUS as the cell reads, not normalised), the
+ *  same test as the tracker's INACTIVE_STATUS_RE_V20_8 (masterTraineeRowsV20_1_
+ *  `closed`). So the release reads the same rows as active as the roster, the
+ *  digests and the tracker do. 'Inactive' contains none of those words and is
+ *  active; a 'Closed' with a zero-width character inside it is active too. */
+function releaseRowActiveV1_(t) {
+  return !!t && !t.closed;
 }
 
 /** R8 (rule K1). Which 01 TRAINEE MASTER row of this book is the trainee the
@@ -404,17 +411,20 @@ function releaseRowActiveV1_(status) {
  *  rec is the one candidate, or the one active candidate; unresolved is true
  *  when there is more than one candidate and not exactly one is active (rec is
  *  then null). A trainee with no row of the name in this book (another book's
- *  row, or a record built by hand) is used as it is. */
+ *  row, or a record built by hand) is used as it is. Round 8b (F8): a name
+ *  that normalises to '' (blank, spaces, or only invisible characters) is no
+ *  name: it matches no row and no filing, and is unresolved (blankName). */
 function dualReleaseTraineeV1_(trainee) {
   var want = releaseNormV1_(trainee.name || trainee.norm);
-  var cands = !want ? [] : traineeRowsV1_().filter(function (t) {
+  if (!want) return { rec: null, candidates: 0, rows: [], unresolved: true, blankName: true, levelInDoubt: false };
+  var cands = traineeRowsV1_().filter(function (t) {
     return !t.from && releaseNormV1_(t.name) === want;
   });
   var out = { rec: trainee, candidates: cands.length, rows: cands.map(function (t) { return t.row; }),
               unresolved: false, levelInDoubt: false };
   if (cands.length === 1) out.rec = cands[0];
   if (cands.length <= 1) return out;
-  var active = cands.filter(function (t) { return releaseRowActiveV1_(t.status); });
+  var active = cands.filter(function (t) { return releaseRowActiveV1_(t); });
   if (active.length !== 1) { out.unresolved = true; out.rec = null; return out; }
   out.rec = active[0];
   out.levelInDoubt = cands.some(function (t) { return releaseNormV1_(t.level) !== releaseNormV1_(cands[0].level); });
@@ -433,6 +443,10 @@ function dualReleaseDupNoteV1_(k) {
 function releaseFilerKeyV1_(v) {
   return releaseNormV1_(v).replace(/^dr(\.\s*|\s+)/, '');
 }
+
+/** Round 8b (F8): the words for a FILED BY that is only a title ('Dr.'). Its
+ *  filer key is '', so it is no FILED BY (R3), as the tracker reads it. */
+var DUAL_RELEASE_TITLE_ONLY_PHRASE_V1 = 'a title with no name';
 
 /** R9 (rule K2). The Medical Director(s) on record: every 90 PERSON REGISTRY
  *  row whose ROLE normalises to 'medical director' and whose ACTIVE normalises
@@ -563,7 +577,7 @@ function dualReleaseWindowV1_(trainee, want) {
   if (readable) {
     for (var i = 0; i < q.rows.length; i++) {
       var r = q.rows[i];
-      if (releaseNormV1_(r[DQ_POS_V1.trainee]) !== want) continue;
+      if (!want || releaseNormV1_(r[DQ_POS_V1.trainee]) !== want) continue;   // F8: '' matches no row
       if (String(r[DQ_POS_V1.item] == null ? '' : r[DQ_POS_V1.item]).indexOf(DUAL_RELEASE_QUEUE_KEY_V1) < 0) continue;
       if (!decisionQueueRowOpenV1_(r)) continue;
       var raised = releaseDateV1_(r[DQ_POS_V1.raised]);
@@ -611,16 +625,27 @@ function dualReleaseWindowV1_(trainee, want) {
 }
 
 /** { required, division, medical, complete, why } for one trainee (rule B').
- *  complete = required && division && medical. */
+ *  complete = required && division && medical. Round 8b: also keyRow, the
+ *  01 TRAINEE MASTER row these answers were read from (0 when the name is on
+ *  more than one row and not exactly one is active: unresolved is then true),
+ *  so a release writes that row or nothing (releaseTraineeUnlockedV1_). */
 function dualAuthForV1_(trainee) {
-  var out = { required: false, division: false, medical: false, complete: false, why: '' };
+  var out = { required: false, division: false, medical: false, complete: false, why: '', keyRow: 0, unresolved: false };
   if (!trainee) return out;
   // R8 (rule K1): the trainee's one active master row, whichever row the caller holds
   var k = dualReleaseTraineeV1_(trainee);
+  out.unresolved = !!k.unresolved;
+  out.keyRow = k.rec && !k.rec.from && k.rec.row > 0 ? k.rec.row : 0;
   out.required = dualReleaseRequiredForV1_(k);
   if (!out.required) return out;
   var dupNote = dualReleaseDupNoteV1_(k);
   if (dupNote) { out.duplicateRows = k.rows.slice(); out.levelInDoubt = k.levelInDoubt; }
+  if (k.blankName) {          // round 8b (F8): as the tracker says it for a blank trainee name
+    out.why = 'no authorisation can count: the trainee name is blank once spaces and invisible characters are ' +
+      'removed, so it matches no row on ' + PORTAL.TAB.MASTER + ' and no filing. Correct the TRAINEE cell on ' +
+      PORTAL.TAB.MASTER;
+    return out;
+  }
   if (k.unresolved) {
     out.why = 'no authorisation can count: ' + dupNote + ', and none of them, or more than one, is active by ' +
       'PROGRAM STATUS, so the portal cannot tell which one is ' + String(trainee.name || '').trim() +
@@ -667,7 +692,7 @@ function dualAuthForV1_(trainee) {
   var item = releaseNormV1_(DUAL_RELEASE_ITEM_V1);
   var newest = { division: null, medical: null };
   t.rows.forEach(function (r) {
-    if (releaseNormV1_(r[iWho]) !== want) return;
+    if (!want || releaseNormV1_(r[iWho]) !== want) return;   // F8: a blank name matches no filing
     if (releaseNormV1_(r[iItem]) !== item) return;
     var when = releaseDateV1_(r[iWhen]);          // R6: unreadable TIMESTAMP, ignored
     if (!when || when < win.at) return;
@@ -679,7 +704,8 @@ function dualAuthForV1_(trainee) {
               when: when, decision: atV1_(r, iWhat), phase: atV1_(r, iPhase) };
     f.decides = releaseDecisionQualifiesV1_(f.decision);
     f.inPhase4 = dualReleasePhaseV1_(f.phase);    // R3: R1's reading
-    f.key = f.decides && f.inPhase4 && !!f.by;
+    // F8 (round 8b): FILED BY must name somebody once one leading title is removed ('Dr.' alone does not)
+    f.key = f.decides && f.inPhase4 && !!f.byKey;
     if (!newest[slot] || when.getTime() >= newest[slot].when.getTime()) newest[slot] = f;
   });
   var div = newest.division, md = newest.medical;
@@ -688,7 +714,7 @@ function dualAuthForV1_(trainee) {
   // one; otherwise FILED BY, one leading title ignored. It used to be any
   // FILED BY at all under the Medical Director role (Phase 3 D6).
   var onRecord = null;
-  if (md && md.by) {
+  if (md && md.byKey) {
     onRecord = medicalDirectorsOnRecordV1_();
     md.onRecord = onRecord.ok && onRecord.rows.some(function (p) {
       return md.email ? (p.email !== '' && p.email === md.email) : (p.nameKey !== '' && p.nameKey === md.byKey);
@@ -702,7 +728,7 @@ function dualAuthForV1_(trainee) {
   var sameFiler = !!(div && div.key && md && md.key && samePerson(div, md));
   out.medical = !!(md && md.key) && !sameFiler;
   out.complete = out.division && out.medical;
-  if (md && md.by && md.decides && md.inPhase4 && !md.onRecord) out.medicalNotOnRecord = true;
+  if (md && md.byKey && md.decides && md.inPhase4 && !md.onRecord) out.medicalNotOnRecord = true;
 
   var parts = [];
   var notKey = function (role, f) {
@@ -715,7 +741,10 @@ function dualAuthForV1_(trainee) {
       return head + (f.phase ? 'is stamped PHASE AT DECISION "' + f.phase + '"' : 'has a blank PHASE AT DECISION') +
         ', not ' + DUAL_RELEASE_PHASE_V1 + ', so it is not a release key for this ' + DUAL_RELEASE_PHASE_V1 + ' release';
     }
-    if (!f.by) return head + 'has no FILED BY, so nobody can show it was filed by a second person; it is not a release key';
+    if (!f.byKey) {
+      return head + 'has no FILED BY' + (f.by ? ' (it reads "' + f.shownBy + '", ' + DUAL_RELEASE_TITLE_ONLY_PHRASE_V1 + ')' : '') +
+        ', so nobody can show it was filed by a second person; it is not a release key';
+    }
     return head + 'is not a release key: ' + DUAL_RELEASE_MD_PHRASE_V1 + ' (' + (!onRecord.ok ? onRecord.problem
       : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' +
           PERSON_REGISTRY_TAB_V1
@@ -857,10 +886,16 @@ function clearanceAssessmentV1_(trainee) {
   // too, so the release card shows it and not only the release screen.
   var k = dualReleaseTraineeV1_(trainee);
   if (k.candidates > 1) {
+    // Round 8b: the release clears only the row its two keys were read from
+    // (releaseTraineeUnlockedV1_ refuses any other), so say which row that is.
     out.warnings.push('Note: ' + dualReleaseDupNoteV1_(k) + '. ' + (k.unresolved
-      ? 'None of them, or more than one, is active by PROGRAM STATUS, so no authorisation can count until only ' +
-        'the current trainee\'s row is active'
-      : 'Row ' + k.rec.row + ', the one active row, is the one the release reads and clears' +
+      ? 'None of them, or more than one, is active by PROGRAM STATUS, so no authorisation can count and the ' +
+        'release is refused until only the current trainee\'s row is active'
+      : (k.rec.row === trainee.row
+        ? 'Row ' + k.rec.row + ', the one active row, is the trainee: the two keys are read from it, and the ' +
+          'release clears that row and no other'
+        : 'Row ' + k.rec.row + ' is the one active row, but this screen is showing row ' + trainee.row +
+          ', so the release is refused: it clears only the row the two keys are read from') +
         (k.levelInDoubt ? '; the rows disagree on LEVEL, so it is treated as ' + DUAL_RELEASE_LEVELS_V1.join(' or ') : '')));
   }
   if (out.dualAuth.medicalNotOnRecord) {
@@ -1457,7 +1492,7 @@ var URGENT_CATEGORY_HEADERS_V1 = ['CATEGORY', 'CONCERN TYPE', 'TYPE'];
 var URGENT_STATUS_HEADERS_V1   = ['STATUS', 'RECORD STATUS'];
 var URGENT_CLOSED_HEADERS_V1   = ['DATE CLOSED', 'CLOSED'];
 
-function medicalPayloadV1_() {
+function medicalPayloadV1_(viewer) {
   // Every open concern, including one filed with the Trainee field blank: it
   // used to be dropped without a count or a word (C's D8). It is shown, under
   // "(nobody is named on this row)", and marked named:false so the page does
@@ -1467,7 +1502,7 @@ function medicalPayloadV1_() {
     return { row: c.row, book: c.book, trainee: c.trainee, named: c.named, from: c.from,
              category: c.category, when: c.when, at: c.at, what: c.what };
   });
-  var dq = medicalDecisionsV1_();
+  var dq = medicalDecisionsV1_(viewer);
   // Newest first. It showed the oldest twenty, which on a tab that only ever
   // grows means the physician never saw anything that had just happened.
   return {
@@ -1675,18 +1710,27 @@ function decisionEvidenceV1_(item) {
   return out;
 }
 
-/** The Medical Director's queue, shaped for the page: display strings only. */
-function medicalDecisionsV1_() {
+/** The Medical Director's queue, shaped for the page: display strings only.
+ *  viewer is the signed-in person the screen is for (resolveViewerV1_). */
+function medicalDecisionsV1_(viewer) {
   var routed = medicalRoutedItemsV1_();
   var entry = formByKeyV1_('DECISION_RECORD');
   var links = safeBoolV1_(function () { return formLinksLiveV1_(); });
   // R9 (round 8): FILED BY is prefilled with the Medical Director on record,
   // and only when the registry names exactly one (nobody is guessed at).
+  // Round 8b: and only for that person - the signed-in email must be the EMAIL
+  // on that registry row. Everybody else listed in PORTAL_MEDICAL_EMAILS (a
+  // deputy) gets the link without it: a name prefilled for them would invite a
+  // filing under the Medical Director's name, which by name alone is the key.
   var filedBy = '';
-  if (links && entry) {
+  var me = releaseNormV1_(viewer && viewer.email);
+  if (links && entry && me) {
     try {
       var onRecord = medicalDirectorsOnRecordV1_();
-      if (onRecord.rows.length === 1) filedBy = onRecord.rows[0].name;
+      if (onRecord.rows.length === 1 && onRecord.rows[0].email !== '' && onRecord.rows[0].email === me &&
+          onRecord.rows[0].nameKey !== '') {      // F8: a registry name that is blank once cleaned is not prefilled
+        filedBy = onRecord.rows[0].name;
+      }
     } catch (eReg) { filedBy = ''; }
   }
   var decisions = routed.items.map(function (it) {

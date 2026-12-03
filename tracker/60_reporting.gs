@@ -955,6 +955,26 @@ function releaseFilerKeyV20_8_(v) {
   return normalizeNameV20_1_(v).replace(/^dr(\.\s*|\s+)/, '');
 }
 
+/** v20.8 (round 8b, F8). The words a reason uses for a FILED BY that is only a
+ *  title ('Dr.'): its filer key is '', so it is a blank FILED BY (R3). */
+var RELEASE_TITLE_ONLY_PHRASE_V20_8 = 'a title with no name';
+
+/** v20.8 (round 8b). Header -> column index for the release-key reads, the
+ *  way the portal reads a header (readTabUncachedV1_ + headerIndexV1_):
+ *  trimmed, upper-cased, every run of whitespace read as one space, so
+ *  'Email  Address' is EMAIL ADDRESS in both projects; when two headers read
+ *  the same, the rightmost wins, as in the portal. readTableV20_1_'s own
+ *  map does not collapse inner whitespace, so the tracker used to miss a
+ *  column the portal read, and the two judged the same sheet differently. */
+function releaseHeaderColsV20_8_(t) {
+  var m = {};
+  (t && t.headers || []).forEach(function (h, i) {
+    var k = String(h == null ? '' : h).trim().toUpperCase().replace(/\s+/g, ' ');
+    if (k) m[k] = i;
+  });
+  return m;
+}
+
 /** v20.8 (rule K2, round 8; R9). The Medical Director(s) on record: every
  *  90 PERSON REGISTRY row (header row 4) whose ROLE normalises to 'medical
  *  director' and whose ACTIVE normalises to '', 'y' or 'yes' (no ACTIVE column
@@ -966,7 +986,7 @@ function medicalDirectorsOnRecordV20_8_() {
   var out = { ok: false, problem: '', rows: [] };
   var t = readTableV20_1_(TAB.REGISTRY, 4);
   if (!t.ok) { out.problem = 'there is no ' + TAB.REGISTRY + ' tab in this spreadsheet'; return out; }
-  var c = t.col;
+  var c = releaseHeaderColsV20_8_(t);         // round 8b: headers read as the portal reads them
   var iName = c['DISPLAY NAME'] !== undefined ? c['DISPLAY NAME'] : c['NAME'];
   var iEmail = c['EMAIL'], iRole = c['ROLE'], iActive = c['ACTIVE'];
   if (iName === undefined || iRole === undefined) {
@@ -1034,7 +1054,7 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     out.problem = TAB.DECISIONS + ' is not in this spreadsheet, so neither release key can be read (fail closed).';
     return out;
   }
-  var c = t.col;
+  var c = releaseHeaderColsV20_8_(t);         // round 8b: headers read as the portal reads them
   var col = {
     'TIMESTAMP': c['TIMESTAMP'], 'FILED BY': c['FILED BY'], 'ROLE': c['ROLE'], 'TRAINEE': c['TRAINEE'],
     'ITEM TYPE': c['ITEM TYPE'], 'DECISION': c['DECISION'],
@@ -1098,8 +1118,11 @@ function signaturesOnFileV19_(trainee, sinceMs) {
           ', or its ' + TAB.LEDGER + ' row))');
       fix = phaseStampFixV20_8_(who, role, !f.phaseAtDecision);
     }
-    if (!f.byNorm) {
-      no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
+    if (!f.byKey) {
+      // round 8b (F8): blank once one leading title is removed (R3, R9): 'Dr.' alone names nobody, and a
+      // filer key of '' would otherwise match every other '' (R4's same-person test)
+      no.push('has a blank FILED BY' + (f.by ? ' (it reads "' + f.by + '", ' + RELEASE_TITLE_ONLY_PHRASE_V20_8 + ')' : '') +
+        ', so it cannot be shown who filed it: the ' + role + ' must file again with a name');
     } else if (role === MDR) {
       // v20.8 (rule K2, R9): the Medical Director key counts only from the
       // Medical Director on record. A verified email decides when the filing
