@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 2f3efc7c
+ * Build 141cbbca
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -10119,12 +10119,13 @@ function advanceTraineeNow() {
   var eff = effText ? parseDateSafeV20_1_(effText) : new Date();
   if (!eff) { ui.alert('Could not read that date. Nothing was changed. Try again like 8/13/2026.'); return; }
 
+  // v20.8 (round 3 TR17): the rationale is typed; there is no canned one.
   var r3 = ui.prompt('Advance a trainee (3 of 3)',
-    'Rationale for the record.\nLeave BLANK for: "Phase requirements met, FTO handover accepted"',
+    'Rationale for the record. Type it (required):',
     ui.ButtonSet.OK_CANCEL);
   if (r3.getSelectedButton() !== ui.Button.OK) return;
-  var rationale = String(r3.getResponseText() || '').trim() ||
-    'Phase requirements met, FTO handover accepted';
+  var rationale = String(r3.getResponseText() || '').trim();
+  if (!rationale) { ui.alert('Type the rationale. Nothing was written.'); return; }
 
   // v20.8 (Phase 3b TR2): no default decider; refuse when Google names no one.
   var decider = sessionEmailV20_1_();
@@ -10226,13 +10227,19 @@ function workMyQueueV20_1() {
         it.trainee, it.skillId);
       if (!rationale) { skippedN++; continue; }
     } else {
+      // v20.8 (round 3 TR17): the reason is typed; a blank answer skips the
+      // item and writes nothing (there is no canned reason).
       var r2 = ui.prompt('Return : ' + it.trainee,
         'What should the FTO add? (this becomes the official reason on the record)\n' +
-        'Leave blank for: "Additional documented evidence required before sign-off"',
+        'Type the reason (required). A blank answer skips this item and writes nothing.',
         ui.ButtonSet.OK_CANCEL);
       if (r2.getSelectedButton() !== ui.Button.OK) { skippedN++; continue; }
-      rationale = String(r2.getResponseText() || '').trim() ||
-        'Additional documented evidence required before sign-off';
+      rationale = String(r2.getResponseText() || '').trim();
+      if (!rationale) {
+        skippedN++;
+        results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -10377,13 +10384,19 @@ function approveTraineeOnViewV20_1() {
         it.trainee, it.skillId);
       if (!rationale) { skippedN++; continue; }
     } else {
+      // v20.8 (round 3 TR17): the reason is typed; a blank answer skips the
+      // item and writes nothing (there is no canned reason).
       var r2 = ui.prompt('Return : ' + it.skill,
         'What should the FTO add? (this becomes the official reason on the record)\n' +
-        'Leave blank for: "Additional documented evidence required before sign-off"',
+        'Type the reason (required). A blank answer skips this item and writes nothing.',
         ui.ButtonSet.OK_CANCEL);
       if (r2.getSelectedButton() !== ui.Button.OK) { skippedN++; continue; }
-      rationale = String(r2.getResponseText() || '').trim() ||
-        'Additional documented evidence required before sign-off';
+      rationale = String(r2.getResponseText() || '').trim();
+      if (!rationale) {
+        skippedN++;
+        results.push(it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -19450,4 +19463,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '2f3efc7c';
+var SCEMS_BUILD = '141cbbca';

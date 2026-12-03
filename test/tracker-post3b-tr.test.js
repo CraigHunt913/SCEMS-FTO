@@ -710,4 +710,60 @@ ELSEWHERE12.forEach(([what, h, v]) => {
      (threw ? '   threw: ' + threw.slice(0, 80) : '   ledger ' + JSON.stringify(L) + ', 16 rows ' + r16 + ', mails ' + S.SENT.length));
 });
 
+// ================================================================= //
+section('TR17 a Return reason and an advancement rationale are typed; a blank answer writes nothing');
+// ================================================================= //
+/** skillWorld plus one OPEN request on 20 SKILL VALIDATION QUEUE for the queue tools. */
+function queueWorld17() {
+  skillWorld();
+  prodTab(TAB.SKILL_VALIDATION, [{ 'Ready since': daysAgo(9), 'TRAINEE': 'Syn Trainee Ok', 'SKILL ID': 'SYN-A', 'SKILL': 'Synthetic Skill A',
+    'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-17' }]);
+  asLeader();
+}
+const viewTab17 = () => { tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Trainee Ok']; };
+const qStatus17 = () => String((dataRows(TAB.SKILL_VALIDATION)[0] || [])[col(TAB.SKILL_VALIDATION, 'RECORD STATUS')] || '');
+[['workMyQueueV20_1', () => workMyQueueV20_1(), () => {}],
+ ['approveTraineeOnViewV20_1', () => approveTraineeOnViewV20_1(), viewTab17]].forEach(([name, run, prep]) => {
+  ['', '   '].forEach(blank => {
+    queueWorld17(); prep();
+    const u = fakeUi(['R', blank]);
+    run();
+    SpreadsheetApp.getUi = realGetUi;
+    const p2 = u.prompts[1] || '';
+    ok(dataRows(TAB.SKILL_SIGNOFF).length === 0 && qStatus17() === 'OPEN' &&
+       !/Leave blank for/.test(p2) && /Type the reason \(required\)\. A blank answer skips this item and writes nothing\./.test(p2) &&
+       u.alerts.some(a => /Skipped : 1/.test(a) && /SKIPPED: no reason was typed\. Nothing was written\./.test(a)),
+       name + ', R with a ' + (blank ? 'whitespace-only' : 'blank') + ' reason: the item is skipped, no 21 row, the request stays OPEN, ' +
+       'and the prompt offers no canned reason');
+  });
+  queueWorld17(); prep();
+  fakeUi(['R', 'Synthetic: add two more supervised reps']);
+  run();
+  SpreadsheetApp.getUi = realGetUi;
+  const r21 = dataRows(TAB.SKILL_SIGNOFF);
+  ok(r21.length === 1 && r21[0][col(TAB.SKILL_SIGNOFF, 'DECISION')] === 'Return for more evidence' &&
+     /Synthetic: add two more supervised reps/.test(r21[0][col(TAB.SKILL_SIGNOFF, 'Reason given')]),
+     name + ', R with a typed reason: recorded as before, with that reason');
+});
+// advanceTraineeNow: the decision itself is stubbed; the test is about what reaches it.
+const realApply17 = applyAdvancementV20_1;
+let applied17 = null;
+applyAdvancementV20_1 = function (n, d, e, r) { applied17 = { name: n, rationale: r }; return 'applied (stubbed)'; };
+['', '   '].forEach(blank => {
+  skillWorld(); asLeader(); applied17 = null;
+  const u = fakeUi(['Syn Trainee Ok', '', blank]);
+  advanceTraineeNow();
+  SpreadsheetApp.getUi = realGetUi;
+  ok(applied17 === null && u.alerts.some(a => a === 'Type the rationale. Nothing was written.') &&
+     !/Leave BLANK for/.test(u.prompts[2] || '') && /Type it \(required\)/.test(u.prompts[2] || ''),
+     'advanceTraineeNow with a ' + (blank ? 'whitespace-only' : 'blank') + ' rationale: refused ("Type the rationale. Nothing was written."), nothing applied, no canned rationale offered');
+});
+skillWorld(); asLeader(); applied17 = null;
+fakeUi(['Syn Trainee Ok', '', 'Synthetic: phase requirements reviewed']);
+advanceTraineeNow();
+SpreadsheetApp.getUi = realGetUi;
+ok(applied17 && applied17.name === 'Syn Trainee Ok' && applied17.rationale === 'Synthetic: phase requirements reviewed',
+   'advanceTraineeNow with a typed rationale: applied with it, as before');
+applyAdvancementV20_1 = realApply17;
+
 F.done();
