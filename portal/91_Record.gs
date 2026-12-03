@@ -208,11 +208,34 @@ function signoffReadyGateStaleV1_(row, requestId, expect) {
   var want = String(expect.requestId == null || expect.requestId === '' ?
     (requestId == null ? '' : requestId) : expect.requestId).trim();
   if (signoffExpectMismatchV1_(t, live, expect, want)) return '';
+  // R1 follow-up: a row decided since the page read it (a second tab) is
+  // refused in the full path's own words, which say exactly that, ahead of
+  // the gate, whose reading of the matrix would only imply it.
+  var decided = signoffRowDecidedV1_(t, live);
+  if (decided) return decided;
   var trainee = String(live[t.col['TRAINEE']] || '').trim();
   if (!normNameV1_(trainee)) return '';
   var skill = String(live[t.col['SKILL']] || '').trim();
   var skillId = t.col['SKILL ID'] !== undefined ? String(live[t.col['SKILL ID']] || '').trim() : '';
   return portalEvidenceGateV1_('Approve sign-off', trainee, skill, skillId, '', 'ready');
+}
+/** The refusal for a queue row decided since the page read it (another tab,
+ *  or the tracker): its RECORD STATUS is not OPEN, or a DECISION is already
+ *  on it. '' when neither, or when the column is not there to read (the full
+ *  path refuses a missing header in its own words). */
+function signoffRowDecidedV1_(t, live) {
+  if (t.col['RECORD STATUS'] !== undefined) {
+    var status = String(live[t.col['RECORD STATUS']] || '').trim();
+    if (status !== 'OPEN') return 'That row is ' + (status || 'blank') + ', not OPEN. Nothing was written.';
+  }
+  if (t.col['DECISION'] !== undefined) {
+    var already = String(live[t.col['DECISION']] || '').trim();
+    if (already) {
+      return 'A decision is already on that row (' + already +
+        '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.';
+    }
+  }
+  return '';
 }
 /** Whether an approval with this intent ('ready', 'override' or '') and
  *  reason is an override. */
@@ -326,15 +349,8 @@ function recordSignoffDecisionV1_(row, reason, requestId, decision, expect) {
       ' now holds ' + changed + '.');
   }
 
-  var status = String(live[t.col['RECORD STATUS']] || '').trim();
-  if (status !== 'OPEN') {
-    throw new Error('That row is ' + (status || 'blank') + ', not OPEN. Nothing was written.');
-  }
-  var already = String(live[t.col['DECISION']] || '').trim();
-  if (already) {
-    throw new Error('A decision is already on that row (' + already +
-      '). Nothing was written. Reload — if it is still open in the tracker, finish or clear it there.');
-  }
+  var decided = signoffRowDecidedV1_(t, live);
+  if (decided) throw new Error(decided);
 
   // One request, one permanent sign-off from the portal. Any row already on
   // the log for this REQUEST ID, whatever its decision, refuses the write.

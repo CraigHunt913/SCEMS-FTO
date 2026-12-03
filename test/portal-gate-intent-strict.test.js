@@ -307,5 +307,43 @@ MARKED.concat([['bare words (control)', 'Not a threshold override: observed on t
   });
 });
 
+/* ================================================================ */
+section('R1 follow-up  a row decided since the page read it (a second tab): the row\'s own words, before the gate and the reason');
+// The walkthrough's stale-tab step caught this: after R1 a second tab approving
+// a request another tab had just approved was answered by the gate ("the matrix
+// does not call this READY FOR VALIDATION now: it reads SIGNED OFF") instead of
+// the row's own "That row is APPROVED, not OPEN", which says what happened.
+[['a good reason', GOOD[0][1]], ['a short reason', 'ok fine'], ['blank', '']].forEach(function ([label, why]) {
+  guard(function () {
+    const rt = fresh();
+    const c = card(rt, 'Intubation');
+    const first = approve(rt, c, GOOD[0][1], 'ready', true);
+    const before = snapshot(rt);
+    const r = approve(rt, c, why, 'ready', true);
+    ok(first.ok && !r.ok && /^That row is [A-Z ]+, not OPEN\. Nothing was written\.$/.test(r.error.message) && snapshot(rt) === before,
+       'R1 follow-up, approved in another tab, approved again with ' + label + ': "That row is ..., not OPEN", nothing written (' + msg(r).slice(0, 80) + ')');
+  });
+});
+guard(function () {
+  // A DECISION on a row still OPEN (the tracker half-way through): its own words too.
+  const rt = fresh();
+  const c = card(rt, 'Intubation');
+  const g = sheet(rt, '20 SKILL VALIDATION QUEUE').grid, h = g[3].map(String);
+  g[c.row - 1][h.indexOf('DECISION')] = 'Approve sign-off';
+  setM(rt, 'Jamie Rivers', 'SK-2', 'SIGN-OFF', 'SIGNED OFF');
+  const before = snapshot(rt);
+  const r = approve(rt, c, 'ok fine', 'ready', true);
+  ok(!r.ok && /^A decision is already on that row \(Approve sign-off\)\. Nothing was written\./.test(r.error.message) && snapshot(rt) === before,
+     'R1 follow-up, a DECISION already on the OPEN row: "A decision is already on that row", nothing written (' + msg(r).slice(0, 80) + ')');
+});
+guard(function () {
+  // Control: an OPEN, undecided row whose gate closed is still the R1 refusal.
+  const rt = fresh();
+  const c = card(rt, 'Intubation');
+  setM(rt, 'Jamie Rivers', 'SK-2', 'SIGN-OFF', 'SIGNED OFF');
+  const r = approve(rt, c, 'ok fine', 'ready', true);
+  ok(!r.ok && r.error.message.indexOf(CHANGED) === 0, 'R1 follow-up control, the row OPEN and undecided, the matrix signed off: still the R1 refusal');
+});
+
 console.log('\n' + PASS + ' passed, ' + FAIL + ' failed');
 process.exit(FAIL ? 1 : 0);
