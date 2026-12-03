@@ -36,17 +36,39 @@ const phaseStartCell = v => !v.phaseStart ? '' : v.phaseStartAsText ? v.phaseSta
 const raisedCell = q => q.raised === '' || q.raised == null ? '' : q.raisedAsText ? String(q.raised)
   : q.raisedAsNumber ? Number(q.raised) : at(q.raised);
 
+/** v5 fixture notes: the vector's "masterRows" in order (PROGRAM STATUS as given), else one row for the
+ *  trainee with PROGRAM STATUS 'Active'. */
+const masterRowsOf = v => v.masterRows
+  ? v.masterRows.map(m => ({ name: m.name, level: m.level, phase: m.phase, phaseStart: m.phaseStart,
+      phaseStartAsText: m.phaseStartAsText, status: m.status == null ? '' : m.status }))
+  : [{ name: v.trainee, level: v.level, phase: v.phase, phaseStart: v.phaseStart, phaseStartAsText: v.phaseStartAsText,
+      status: 'Active' }];
+/** v5 fixture notes: 90 PERSON REGISTRY from the top-level "registry" (or the vector's own; none with noRegistryTab). */
+function registryTab(v) {
+  if (v.noRegistryTab) return;
+  tab(TAB.REGISTRY, VEC.registryHeaders, (v.registry || VEC.registry).map((p, i) => {
+    const o = { 'PERSON ID': 'SYN-R' + (i + 1), 'TYPE': 'LEADER', 'DISPLAY NAME': p.name,
+      'NORMALIZED NAME': p.normalizedName == null ? '' : p.normalizedName, 'EMAIL': p.email == null ? '' : p.email,
+      'ROLE': p.role == null ? '' : p.role, 'ACTIVE': p.active == null ? '' : p.active };
+    return VEC.registryHeaders.map(h => (o[h] === undefined ? '' : o[h]));
+  }));
+}
+
 function build(v, filings) {
   F.reset();
-  prodTab(MASTER, [{ 'Trainee': v.trainee, 'Level': v.level, 'Training officer': 'Syn Fto', 'Current Phase': v.phase,
-    'Program status': 'Active', 'Phase started': phaseStartCell(v) }]);
+  prodTab(MASTER, masterRowsOf(v).map(m => ({ 'Trainee': m.name, 'Level': m.level, 'Training officer': 'Syn Fto',
+    'Current Phase': m.phase, 'Program status': m.status, 'Phase started': phaseStartCell(m) })));
+  registryTab(v);
   // 12 DECISION QUEUE is read by position (A raised .. F decision .. I status), whatever its labels say.
   tab(QUEUE, F.PROD_HEADERS[QUEUE], (v.queue || []).map((q, i) => [raisedCell(q), q.trainee, q.item, 'Division Chief of Training',
     '=IF(A' + (5 + i) + '="","",A' + (5 + i) + '+3)', q.decision, q.decision ? 'Division Chief of Training' : '',
     q.decision ? raisedCell(q) : '', q.status])).maxRows = 300;
-  prodTab(DEC, (filings || v.filings).map(f => ({ 'TIMESTAMP': at(f.ts), 'FILED BY': f.filedBy, 'ROLE': f.role, 'TRAINEE': f.trainee,
-    'ITEM TYPE': f.itemType, 'DECISION': f.decision, 'RATIONALE': 'synthetic rationale', 'EFFECTIVE DATE': at(f.ts),
-    'PHASE AT DECISION': f.phaseAtDecision })));
+  // v5: "decisionsEmailHeader" adds that column after PHASE AT DECISION, holding each filing's "email"
+  const eh = v.decisionsEmailHeader;
+  tab(DEC, F.PROD_HEADERS[DEC].concat(eh ? [eh] : []), (filings || v.filings).map(f => F.prodRow(DEC, { 'TIMESTAMP': at(f.ts),
+    'FILED BY': f.filedBy, 'ROLE': f.role, 'TRAINEE': f.trainee, 'ITEM TYPE': f.itemType, 'DECISION': f.decision,
+    'RATIONALE': 'synthetic rationale', 'EFFECTIVE DATE': at(f.ts), 'PHASE AT DECISION': f.phaseAtDecision })
+    .concat(eh ? [f.email == null ? '' : f.email] : [])));
 }
 
 // ---------------------------------------------------------------- //
@@ -78,9 +100,14 @@ VEC.vectors.forEach(v => {
   if (r.required && !r.complete) {
     ok(String(r.why || '').trim().length > 0, v.id + '  says why the release is not complete');
   }
+  // v5 (R8, R9): the reason carries the rule's words
+  (v.whyIncludes || []).forEach(p => ok(String(r.why || '').indexOf(p) >= 0,
+    v.id + '  the reason says "' + p + '"' + (String(r.why || '').indexOf(p) >= 0 ? '' : '   got ' + JSON.stringify(r.why))));
   ok(needsDualSignoffV19_(v.trainee, 'Advancement review') === e.required,
      v.id + '  needsDualSignoffV19_ agrees with the rule (R1)');
 });
+ok(VEC.version === 5 && VEC.vectors.length === 83 && Array.isArray(VEC.registry) && VEC.registry.length >= 1,
+   'the vectors file is v5: 83 vectors and the 90 PERSON REGISTRY fixture stated once at the top');
 
 // ---------------------------------------------------------------- //
 section('Rule B\'  the reasons name the missing key');
@@ -245,6 +272,7 @@ section('Rule B\'  PHASE AT DECISION is read and stamped in the same column');
 F.reset();
 prodTab(MASTER, [{ 'Trainee': 'Syn Medic', 'Level': 'Paramedic', 'Training officer': 'Syn Fto', 'Current Phase': 'Phase 4',
   'Program status': 'Active', 'Phase started': day('2026-10-01') }]);
+registryTab(byId('V01'));                    // v5 (rule K2): the Medical Director on record
 tab(QUEUE, F.PROD_HEADERS[QUEUE], []).maxRows = 300;
 const BOTH = F.PROD_HEADERS[DEC].concat(['PHASE']);
 tab(DEC, BOTH, byId('V01').filings.map(f => [at(f.ts), f.filedBy, f.role, f.trainee, f.itemType, f.decision, 'synthetic rationale',
@@ -463,5 +491,80 @@ ok(allTest() && noAemtText(), 'V36: every mail went to the TEST inbox, and no te
      'a filing whose trainee is not on the master: the not-a-key reason says what to correct, not "an unknown phase"');
   ok(S.SYSLOG.some(l => /NOT A RELEASE KEY/.test(l.kind) && /no phase could be stamped/.test(l.detail)), 'and the log says the same');
 }
+
+// ---------------------------------------------------------------- //
+section('Rule K1  which 01 TRAINEE MASTER row is the trainee (Phase 3 D5)');
+// ---------------------------------------------------------------- //
+const DUP = 'more than one trainee row matches this name';
+const MDP = 'Medical Director filing could not be matched to the Medical Director on record';
+build(byId('V50'));
+let rec = traineeRecordV19_('Syn Medic');
+ok(rec && rec.row === 6 && rec.level === 'Paramedic' && rec.candidates === 2 && rec.ambiguous === false && rec.levelInDoubt === true,
+   'V50: traineeRecordV19_ is the one active row (row 6, Paramedic), not the cleared EMT row above it' +
+   (rec ? '' : '   got null'));
+ok(needsDualSignoffV19_('Syn Medic', 'Advancement review') === true, 'V50: needsDualSignoffV19_ reads the active row: two keys');
+build(byId('V01'));
+rec = traineeRecordV19_('Syn Medic');
+ok(rec && rec.row === 5 && rec.candidates === 1 && rec.ambiguous === false && rec.levelInDoubt === false,
+   'one row of the name: traineeRecordV19_ is that row, as before');
+build(byId('V53'));
+rec = traineeRecordV19_('Syn Medic');
+ok(rec && rec.row === 5 && rec.ambiguous === true && rec.candidates === 2,
+   'V53: two active rows: traineeRecordV19_ keeps the first row (every other caller unchanged) and says it is ambiguous');
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.required && !r.complete && !r.division && !r.medical && r.why.indexOf(DUP) >= 0 && /01 TRAINEE MASTER/.test(r.why) &&
+   /rows 5, 6/.test(r.why), 'V53: the reason names the rows: ' + r.why.slice(0, 160));
+build(byId('V54'));
+ok(needsDualSignoffV19_('Syn Medic', 'Advancement review') === true && needsDualSignoffV19_('Syn Medic', 'Phase advancement') === false,
+   'V54: no active row: two keys for an Advancement review at any phase (other items unchanged)');
+
+// D5 end to end: the old cleared EMT row above the active Paramedic used to make
+// the Division filing a one-key release that closed the queue item.
+replay(byId('V50'));
+ok(!qrow()[5] && qrow()[6] === 'AWAITING MEDICAL DIRECTOR' && !S.SENT.some(m => /Decision Recorded|Release Authorised/.test(m.subject)),
+   'V50 (D5): the Division filing alone leaves the Advancement review open, AWAITING MEDICAL DIRECTOR (it used to close it)');
+ok(S.SHEETS[DEC].g[4][8] === 'Phase 4', 'V50: the filing is stamped from the active row\'s CURRENT PHASE');
+replay(byId('V51'));
+ok(qrow()[5] === 'Released' && qrow()[6] === 'Training + Medical Director',
+   'V51: with both keys on file the release completes, read from the active row');
+replay(byId('V53'));
+last = S.SENT[S.SENT.length - 1];
+ok(!qrow()[5] && /^AWAITING /.test(qrow()[6]) && !S.SENT.some(m => /Release Authorised/.test(m.subject)) &&
+   last && last.body.indexOf(DUP) >= 0,
+   'V53: two active rows: nothing closes, and the mail says ' + JSON.stringify(DUP));
+
+// ---------------------------------------------------------------- //
+section('Rule K2  the Medical Director key is the Medical Director on record (Phase 3 D6)');
+// ---------------------------------------------------------------- //
+build(byId('V61'));
+const regBefore = JSON.stringify(S.SHEETS[TAB.REGISTRY].g);
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.division && !r.medical && r.why.indexOf(MDP) >= 0 && /90 PERSON REGISTRY/.test(r.why) && /Syn Deputy/.test(r.why),
+   'V61: a Medical Director filing by somebody not on record is not a key, and the reason says so: ' + r.why.slice(0, 200));
+ok(JSON.stringify(S.SHEETS[TAB.REGISTRY].g) === regBefore, 'V61: 90 PERSON REGISTRY is only read');
+build(byId('V76'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(!r.medical && r.why.indexOf(MDP) >= 0 && /90 PERSON REGISTRY/.test(r.why), 'V76: no registry tab: not a key, and said');
+build(byId('V73'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(!r.medical && r.why.indexOf(MDP) >= 0 && /no active Medical Director/i.test(r.why), 'V73: no active registry Medical Director: said');
+build(byId('V27'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.why.indexOf(MDP) < 0 && /blank FILED BY/.test(r.why), 'V27: a blank FILED BY keeps its own reason (no registry match is attempted)');
+build(byId('V64'));
+ok(releaseKeysV20_8_('Syn Medic').complete === true, 'V64: "Dr. " before the registry name is the Medical Director on record');
+build(byId('V81'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.sameFiler === true && /same person/i.test(r.why), 'V81: one person under both roles ("Dr." does not make a second person)');
+build(byId('V82'));
+r = releaseKeysV20_8_('Syn Medic');
+ok(r.sameFiler === true && /same person/i.test(r.why), 'V82: the same verified email on both filings is one person');
+
+replay(byId('V61'));
+last = S.SENT[S.SENT.length - 1];
+ok(!qrow()[5] && qrow()[6] === 'AWAITING MEDICAL DIRECTOR' && !S.SENT.some(m => /Release Authorised/.test(m.subject)) &&
+   /Still needed: Medical Director\./.test(last.body) && last.body.indexOf(MDP) >= 0,
+   'V61 (D6) end to end: the item stays open AWAITING MEDICAL DIRECTOR and the mail says why');
+ok(allTest(), 'V61: every mail went to the TEST inbox');
 
 F.done();

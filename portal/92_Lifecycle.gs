@@ -46,15 +46,20 @@ function nextPhaseV1_(phase) {
   return PORTAL_PHASES_V1[i + 1];
 }
 
-/** Live master row for an active (or any) trainee by exact/normalized name. */
+/** Live master row for an active (or any) trainee by exact/normalized name.
+ *  Round 8 (rule K1): when the name is on more than one row, the one row whose
+ *  PROGRAM STATUS is active (releaseRowActiveV1_); otherwise the first, as
+ *  before. It used to be the first row always, so an old cleared row above the
+ *  current one answered every release and advance as "already cleared". */
 function findTraineeOnMasterV1_(name) {
   var want = normNameV1_(name);
   if (!want) return null;
-  var list = traineesV1_();
-  for (var i = 0; i < list.length; i++) {
-    if (list[i].norm === want) return list[i];
+  var hits = traineesV1_().filter(function (t) { return t.norm === want; });
+  if (hits.length > 1) {
+    var active = hits.filter(function (t) { return releaseRowActiveV1_(t.status); });
+    if (active.length === 1) return active[0];
   }
-  return null;
+  return hits.length ? hits[0] : null;
 }
 
 /** Interface addition C (stale writes). The page sends the phase or status it
@@ -217,7 +222,9 @@ function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   // and anything unreadable leaves the keys "not on file".
   var dual = assess.dualAuth || dualAuthForV1_(rec);
   if (dual.required && !(dual.division && dual.medical)) {
-    var levelText = inNormListV1_(rec.level, DUAL_RELEASE_LEVELS_V1) ? rec.level
+    var levelText = dual.levelInDoubt ? 'LEVEL differs between the rows of this name on ' + PORTAL.TAB.MASTER +
+        ', so it is treated as ' + DUAL_RELEASE_LEVELS_V1.join(' or ')
+      : inNormListV1_(rec.level, DUAL_RELEASE_LEVELS_V1) ? rec.level
       : (rec.level ? 'level "' + rec.level + '" is not one the portal recognises, so it is treated as ' +
          DUAL_RELEASE_LEVELS_V1.join(' or ') : 'level not recorded, so it is treated as ' +
          DUAL_RELEASE_LEVELS_V1.join(' or '));

@@ -26,6 +26,10 @@ function world(masterName, opts) {
   tab(QUEUE, F.PROD_HEADERS[QUEUE], [[daysAgo(2), 'Syn Paramedic', opts.item || 'Advancement review', 'Division Chief of Training',
     '=IF(A5="","",A5+3)', '', '', '', '']]).maxRows = 300;
   prodTab(DEC, []);
+  // Rule K2 (round 8): the Medical Director key counts only from the Medical Director on record.
+  // 'Any Form User' and 'Chief Synthetic' are on record too, so the same-filer checks below still reach R4.
+  prodTab(TAB.REGISTRY, ['Doctor Synthetic', 'Any Form User', 'Chief Synthetic'].map((n, i) =>
+    ({ 'PERSON ID': 'SYN-R' + (i + 1), 'TYPE': 'LEADER', 'DISPLAY NAME': n, 'ROLE': 'Medical Director', 'ACTIVE': 'Y' })));
 }
 function file(filedBy, role, decision, item) {
   const v = [new Date(), filedBy, role, 'Syn Paramedic', item || 'Advancement review', decision, 'synthetic rationale', new Date()];

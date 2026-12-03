@@ -86,6 +86,21 @@ function dualSignoffRequiredV20_8_(level, phase) {
   return ONE_KEY_RELEASE_LEVELS_V20_8.indexOf(lvl) < 0;
 }
 
+/** v20.8 (rule B' R1 with rule K1, round 8). Does the trainee this master
+ *  record describes need two release keys? A name the master cannot resolve to
+ *  one row (rec.ambiguous: more than one row of the name and not exactly one of
+ *  them active) needs them at any phase (fail closed); when the rows of the
+ *  name disagree on LEVEL (rec.levelInDoubt) the level is treated as
+ *  unrecognised, so the active row's CURRENT PHASE alone decides. */
+function releaseRequiredForRecordV20_8_(rec) {
+  if (!rec || rec.ambiguous) return true;
+  return dualSignoffRequiredV20_8_(rec.levelInDoubt ? '' : rec.level, rec.phase);
+}
+
+/** v20.8 (rule K1). The words the release reasons use for a name that is on
+ *  01 TRAINEE MASTER more than once (release-key-vectors.json R8). */
+var DUPLICATE_TRAINEE_PHRASE_V20_8 = 'more than one trainee row matches this name';
+
 function needsDualSignoffV19_(trainee, itemType) {
   if (normalizeNameV20_1_(itemType) !== 'advancement review') return false;
   var rec = traineeRecordV19_(trainee);
@@ -93,8 +108,8 @@ function needsDualSignoffV19_(trainee, itemType) {
   // release is not a two-key one, so it is treated as one. It used to return
   // false here, which let one signature close a Paramedic release whenever a
   // name differed by a space or sat below master row 44.
-  if (!rec) return true;
-  return dualSignoffRequiredV20_8_(rec.level, rec.phase);
+  // v20.8 (rule K1, round 8): the active row of the name, not the first row.
+  return releaseRequiredForRecordV20_8_(rec);
 }
 
 /** Date and time for a release message, in the programme's time zone. */
@@ -122,14 +137,25 @@ function releaseWhenV20_8_(d) {
  *       Approved / Released, PHASE AT DECISION reads as Phase 4 (the R1
  *       reading) and FILED BY is not blank.
  *    R4 the two keys' FILED BY values must differ; if they are the same
- *       person, the Medical Director key does not count.
+ *       person, the Medical Director key does not count. v5: the same FILED BY
+ *       once one leading title is removed, or the same verified email.
  *    R5 complete = required && division && medical.
  *    R6 Raised, PHASE START DATE and TIMESTAMP are read by readableDateV20_8_
  *       (a Date, or ISO text naming a real date and time); anything else is
  *       unreadable.
+ *    R8 (rule K1, round 8) the trainee is the one active 01 TRAINEE MASTER row
+ *       of the name (traineeRecordV19_); a name on more than one row with not
+ *       exactly one active counts nothing at any phase, and a LEVEL the rows
+ *       disagree on is treated as unrecognised. The reason then includes
+ *       DUPLICATE_TRAINEE_PHRASE_V20_8.
+ *    R9 (rule K2, round 8) the Medical Director key counts only from the
+ *       Medical Director on record on 90 PERSON REGISTRY (signaturesOnFileV19_,
+ *       medicalDirectorsOnRecordV20_8_); the reason then includes
+ *       MD_NOT_ON_RECORD_PHRASE_V20_8.
  *
  *  Returns { required, division, medical, complete, why } plus, for the
- *  release messages: found, level, phase, queueRow, windowStart, windowFrom,
+ *  release messages: found, level, phase, candidates, masterRows, ambiguous,
+ *  levelInDoubt, queueRow, windowStart, windowFrom,
  *  windowBlocked ('' | 'raised' | 'phaseStart': why no window could be set),
  *  filings (newest per role, each with key / whyNot), keys (role -> filing),
  *  sameFiler. `why` names each missing key and the reason. */
@@ -149,8 +175,23 @@ function releaseKeysV20_8_(trainee) {
     return out;
   }
   out.found = true; out.level = rec.level; out.phase = rec.phase;
-  out.required = dualSignoffRequiredV20_8_(rec.level, rec.phase);
+  // v20.8 (rule K1, round 8): the master row is the active row of the name;
+  // a name that cannot be resolved to one row counts nothing (fail closed).
+  out.candidates = rec.candidates || 1; out.masterRows = rec.rows || [rec.row];
+  out.ambiguous = !!rec.ambiguous; out.levelInDoubt = !!rec.levelInDoubt;
+  var dupNote = out.candidates > 1
+    ? DUPLICATE_TRAINEE_PHRASE_V20_8 + ' on ' + TAB.MASTER + ' (rows ' + out.masterRows.join(', ') + ')' : '';
+  if (rec.ambiguous) {
+    out.why = 'No filing can count: ' + dupNote + ', and ' +
+      'none of them, or more than one, is active by PROGRAM STATUS, so the tracker cannot tell which is ' + rec.name +
+      '. Close the rows that are not the current trainee (PROGRAM STATUS), or correct the names, then either role must ' +
+      'file the Advancement review again (fail closed).';
+    return out;
+  }
+  out.required = releaseRequiredForRecordV20_8_(rec);
   if (!out.required) return out;
+  var activeRowNote = dupNote ? ' Note: ' + dupNote + '; row ' + rec.row + ', the one active row, is the trainee' +
+    (rec.levelInDoubt ? ', and as the rows disagree on LEVEL it is treated as ' + DUAL_SIGNOFF_LEVEL_V19 : '') + '.' : '';
 
   // R2 : the window. The first open Advancement row decides it; only when
   // there is no such row does PHASE START DATE stand in. An open row whose
@@ -168,7 +209,7 @@ function releaseKeysV20_8_(trainee) {
       out.why = 'No filing can count: the open Advancement review for ' + rec.name + ' on ' + TAB.QUEUE + ' row ' +
         out.queueRow + ' has no Raised time (column A) the tracker can read, so it cannot tell which filings belong ' +
         'to this review. Enter the date it was raised in column A of that row, as a date or as text such as ' +
-        '2026-11-10 or 2026-11-10T09:00 (fail closed).';
+        '2026-11-10 or 2026-11-10T09:00 (fail closed).' + activeRowNote;
       return out;
     }
     start = new Date(raised.getTime());
@@ -185,14 +226,14 @@ function releaseKeysV20_8_(trainee) {
     out.why = 'No filing can count: there is no open Advancement review on ' + TAB.QUEUE +
       ' and the PHASE START DATE on ' + TAB.MASTER + ' is blank or unreadable for ' + rec.name +
       ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + '. Enter it in ' +
-      'column J as a date or as text such as 2026-10-01 (fail closed).';
+      'column J as a date or as text such as 2026-10-01 (fail closed).' + activeRowNote;
     return out;
   }
   out.windowStart = start; out.windowFrom = from;
 
   // R3, R4
   var sig = signaturesOnFileV19_(name, start.getTime());
-  if (!sig.ok) { out.why = sig.problem; return out; }
+  if (!sig.ok) { out.why = sig.problem + activeRowNote; return out; }
   out.filings = sig.newest; out.keys = sig.keys;
   out.sameFiler = sig.sameFiler;
   out.division = !!sig.keys[TR];
@@ -208,13 +249,15 @@ function releaseKeysV20_8_(trainee) {
       why.push('no ' + role + ' key: there is no Advancement review filing in that role since ' + from);
     } else if (!f.key) {
       why.push('no ' + role + ' key: the newest Advancement review filing in that role since ' + from +
-        ' (filed by ' + (f.by || 'a blank FILED BY') + ', ' + releaseWhenV20_8_(f.when) + ') ' + f.whyNot);
+        ' (filed by ' + (f.by || 'a blank FILED BY') + ', ' + releaseWhenV20_8_(f.when) + ') ' + f.whyNot +
+        (f.sameAsDivision ? '; it was also filed by the same person as the ' + TR + ' key, and one person cannot ' +
+          'supply both keys' : ''));
     } else if (role === MDR && sig.sameFiler) {
       why.push('the ' + MDR + ' key does not count: it was filed by the same person as the ' + TR +
         ' key, and one person cannot supply both keys');
     }
   });
-  out.why = why.join('; ') + '.';
+  out.why = why.join('; ') + '.' + activeRowNote;
   return out;
 }
 

@@ -2399,6 +2399,26 @@ function masterTraineeMapV19_() {
 }
 
 /* ---- ported from zz (effective winner) ---- */
+/** The 01 TRAINEE MASTER row for a trainee name, or null when no row has it.
+ *
+ *  v20.8 (rule K1, round 8; release-key-vectors.json R8). A name can be on the
+ *  master more than once: a trainee who was cleared or closed and came back
+ *  for another level keeps the old row. Every row whose TRAINEE normalises to
+ *  the name is a candidate. One candidate is the record. With more than one,
+ *  a candidate is active when its PROGRAM STATUS (column H), normalised, does
+ *  not match INACTIVE_STATUS_RE_V20_8, and exactly one active candidate is the
+ *  record. It used to be the FIRST row of the name, so an old cleared EMT row
+ *  above the current Paramedic row made the Paramedic's Phase 4 release a
+ *  one-key release (Phase 3 D5).
+ *
+ *  Added fields: candidates (how many rows have the name), rows (their sheet
+ *  rows), ambiguous (more than one candidate and not exactly one active: the
+ *  first row is returned, as before, and the release rule treats the trainee
+ *  as unresolved) and levelInDoubt (the candidates' LEVELs differ). For a name
+ *  on one row nothing changes. Callers (each wants the current trainee):
+ *  decisionAlerts_ (phase stamp, release), traineeViewHeader, roster-sync gaps,
+ *  needsDualSignoffV19_, releaseKeysV20_8_, the handover card, snapshotFacts
+ *  and shiftProgressV19_. */
 function traineeRecordV19_(name) {
   var sh = ss().getSheetByName(TAB.MASTER);
   if (!sh) return null;
@@ -2410,24 +2430,39 @@ function traineeRecordV19_(name) {
   var rows = sh.getRange(5, 1, n, 10).getValues();
   var want = normalizeNameV20_1_(name);
   if (!want) return null;
+  var cands = [];
   for (var i = 0; i < rows.length; i++) {
-    if (normalizeNameV20_1_(rows[i][0]) === want) {
-      return {
-        row: i + 5,
-        name: String(rows[i][0]).trim(),
-        level: String(rows[i][2] || '').trim(),
-        entry: String(rows[i][3] || '').trim(),
-        fto: String(rows[i][4] || '').trim(),
-        phase: String(rows[i][6] || '').trim(),
-        status: String(rows[i][7] || '').trim(),
-        email: String(rows[i][8] || '').trim(),
-        // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
-        // unreadable. Read strictly: its only reader is the release rule.
-        phaseStart: readableDateV20_8_(rows[i][9])
-      };
-    }
+    if (normalizeNameV20_1_(rows[i][0]) === want) cands.push(i);
   }
-  return null;
+  if (!cands.length) return null;
+  var pick = cands[0], ambiguous = false, levelInDoubt = false;
+  if (cands.length > 1) {
+    var active = cands.filter(function (k) {
+      return !INACTIVE_STATUS_RE_V20_8.test(normalizeNameV20_1_(rows[k][7]));
+    });
+    if (active.length === 1) pick = active[0];
+    else ambiguous = true;
+    var lvl0 = normalizeNameV20_1_(rows[cands[0]][2]);
+    levelInDoubt = cands.some(function (k) { return normalizeNameV20_1_(rows[k][2]) !== lvl0; });
+  }
+  var r = rows[pick];
+  return {
+    row: pick + 5,
+    name: String(r[0]).trim(),
+    level: String(r[2] || '').trim(),
+    entry: String(r[3] || '').trim(),
+    fto: String(r[4] || '').trim(),
+    phase: String(r[6] || '').trim(),
+    status: String(r[7] || '').trim(),
+    email: String(r[8] || '').trim(),
+    // v20.8 (rule B' R2, R6): column J, PHASE START DATE; null when blank or
+    // unreadable. Read strictly: its only reader is the release rule.
+    phaseStart: readableDateV20_8_(r[9]),
+    candidates: cands.length,
+    rows: cands.map(function (k) { return k + 5; }),
+    ambiguous: ambiguous,
+    levelInDoubt: levelInDoubt
+  };
 }
 
 /* ---- ported from zz (effective winner) ---- */
@@ -7100,6 +7135,21 @@ function dualSignoffRequiredV20_8_(level, phase) {
   return ONE_KEY_RELEASE_LEVELS_V20_8.indexOf(lvl) < 0;
 }
 
+/** v20.8 (rule B' R1 with rule K1, round 8). Does the trainee this master
+ *  record describes need two release keys? A name the master cannot resolve to
+ *  one row (rec.ambiguous: more than one row of the name and not exactly one of
+ *  them active) needs them at any phase (fail closed); when the rows of the
+ *  name disagree on LEVEL (rec.levelInDoubt) the level is treated as
+ *  unrecognised, so the active row's CURRENT PHASE alone decides. */
+function releaseRequiredForRecordV20_8_(rec) {
+  if (!rec || rec.ambiguous) return true;
+  return dualSignoffRequiredV20_8_(rec.levelInDoubt ? '' : rec.level, rec.phase);
+}
+
+/** v20.8 (rule K1). The words the release reasons use for a name that is on
+ *  01 TRAINEE MASTER more than once (release-key-vectors.json R8). */
+var DUPLICATE_TRAINEE_PHRASE_V20_8 = 'more than one trainee row matches this name';
+
 function needsDualSignoffV19_(trainee, itemType) {
   if (normalizeNameV20_1_(itemType) !== 'advancement review') return false;
   var rec = traineeRecordV19_(trainee);
@@ -7107,8 +7157,8 @@ function needsDualSignoffV19_(trainee, itemType) {
   // release is not a two-key one, so it is treated as one. It used to return
   // false here, which let one signature close a Paramedic release whenever a
   // name differed by a space or sat below master row 44.
-  if (!rec) return true;
-  return dualSignoffRequiredV20_8_(rec.level, rec.phase);
+  // v20.8 (rule K1, round 8): the active row of the name, not the first row.
+  return releaseRequiredForRecordV20_8_(rec);
 }
 
 /** Date and time for a release message, in the programme's time zone. */
@@ -7136,14 +7186,25 @@ function releaseWhenV20_8_(d) {
  *       Approved / Released, PHASE AT DECISION reads as Phase 4 (the R1
  *       reading) and FILED BY is not blank.
  *    R4 the two keys' FILED BY values must differ; if they are the same
- *       person, the Medical Director key does not count.
+ *       person, the Medical Director key does not count. v5: the same FILED BY
+ *       once one leading title is removed, or the same verified email.
  *    R5 complete = required && division && medical.
  *    R6 Raised, PHASE START DATE and TIMESTAMP are read by readableDateV20_8_
  *       (a Date, or ISO text naming a real date and time); anything else is
  *       unreadable.
+ *    R8 (rule K1, round 8) the trainee is the one active 01 TRAINEE MASTER row
+ *       of the name (traineeRecordV19_); a name on more than one row with not
+ *       exactly one active counts nothing at any phase, and a LEVEL the rows
+ *       disagree on is treated as unrecognised. The reason then includes
+ *       DUPLICATE_TRAINEE_PHRASE_V20_8.
+ *    R9 (rule K2, round 8) the Medical Director key counts only from the
+ *       Medical Director on record on 90 PERSON REGISTRY (signaturesOnFileV19_,
+ *       medicalDirectorsOnRecordV20_8_); the reason then includes
+ *       MD_NOT_ON_RECORD_PHRASE_V20_8.
  *
  *  Returns { required, division, medical, complete, why } plus, for the
- *  release messages: found, level, phase, queueRow, windowStart, windowFrom,
+ *  release messages: found, level, phase, candidates, masterRows, ambiguous,
+ *  levelInDoubt, queueRow, windowStart, windowFrom,
  *  windowBlocked ('' | 'raised' | 'phaseStart': why no window could be set),
  *  filings (newest per role, each with key / whyNot), keys (role -> filing),
  *  sameFiler. `why` names each missing key and the reason. */
@@ -7163,8 +7224,23 @@ function releaseKeysV20_8_(trainee) {
     return out;
   }
   out.found = true; out.level = rec.level; out.phase = rec.phase;
-  out.required = dualSignoffRequiredV20_8_(rec.level, rec.phase);
+  // v20.8 (rule K1, round 8): the master row is the active row of the name;
+  // a name that cannot be resolved to one row counts nothing (fail closed).
+  out.candidates = rec.candidates || 1; out.masterRows = rec.rows || [rec.row];
+  out.ambiguous = !!rec.ambiguous; out.levelInDoubt = !!rec.levelInDoubt;
+  var dupNote = out.candidates > 1
+    ? DUPLICATE_TRAINEE_PHRASE_V20_8 + ' on ' + TAB.MASTER + ' (rows ' + out.masterRows.join(', ') + ')' : '';
+  if (rec.ambiguous) {
+    out.why = 'No filing can count: ' + dupNote + ', and ' +
+      'none of them, or more than one, is active by PROGRAM STATUS, so the tracker cannot tell which is ' + rec.name +
+      '. Close the rows that are not the current trainee (PROGRAM STATUS), or correct the names, then either role must ' +
+      'file the Advancement review again (fail closed).';
+    return out;
+  }
+  out.required = releaseRequiredForRecordV20_8_(rec);
   if (!out.required) return out;
+  var activeRowNote = dupNote ? ' Note: ' + dupNote + '; row ' + rec.row + ', the one active row, is the trainee' +
+    (rec.levelInDoubt ? ', and as the rows disagree on LEVEL it is treated as ' + DUAL_SIGNOFF_LEVEL_V19 : '') + '.' : '';
 
   // R2 : the window. The first open Advancement row decides it; only when
   // there is no such row does PHASE START DATE stand in. An open row whose
@@ -7182,7 +7258,7 @@ function releaseKeysV20_8_(trainee) {
       out.why = 'No filing can count: the open Advancement review for ' + rec.name + ' on ' + TAB.QUEUE + ' row ' +
         out.queueRow + ' has no Raised time (column A) the tracker can read, so it cannot tell which filings belong ' +
         'to this review. Enter the date it was raised in column A of that row, as a date or as text such as ' +
-        '2026-11-10 or 2026-11-10T09:00 (fail closed).';
+        '2026-11-10 or 2026-11-10T09:00 (fail closed).' + activeRowNote;
       return out;
     }
     start = new Date(raised.getTime());
@@ -7199,14 +7275,14 @@ function releaseKeysV20_8_(trainee) {
     out.why = 'No filing can count: there is no open Advancement review on ' + TAB.QUEUE +
       ' and the PHASE START DATE on ' + TAB.MASTER + ' is blank or unreadable for ' + rec.name +
       ', so the tracker cannot tell which filings belong to this ' + DUAL_SIGNOFF_PHASE_V19 + '. Enter it in ' +
-      'column J as a date or as text such as 2026-10-01 (fail closed).';
+      'column J as a date or as text such as 2026-10-01 (fail closed).' + activeRowNote;
     return out;
   }
   out.windowStart = start; out.windowFrom = from;
 
   // R3, R4
   var sig = signaturesOnFileV19_(name, start.getTime());
-  if (!sig.ok) { out.why = sig.problem; return out; }
+  if (!sig.ok) { out.why = sig.problem + activeRowNote; return out; }
   out.filings = sig.newest; out.keys = sig.keys;
   out.sameFiler = sig.sameFiler;
   out.division = !!sig.keys[TR];
@@ -7222,13 +7298,15 @@ function releaseKeysV20_8_(trainee) {
       why.push('no ' + role + ' key: there is no Advancement review filing in that role since ' + from);
     } else if (!f.key) {
       why.push('no ' + role + ' key: the newest Advancement review filing in that role since ' + from +
-        ' (filed by ' + (f.by || 'a blank FILED BY') + ', ' + releaseWhenV20_8_(f.when) + ') ' + f.whyNot);
+        ' (filed by ' + (f.by || 'a blank FILED BY') + ', ' + releaseWhenV20_8_(f.when) + ') ' + f.whyNot +
+        (f.sameAsDivision ? '; it was also filed by the same person as the ' + TR + ' key, and one person cannot ' +
+          'supply both keys' : ''));
     } else if (role === MDR && sig.sameFiler) {
       why.push('the ' + MDR + ' key does not count: it was filed by the same person as the ' + TR +
         ' key, and one person cannot supply both keys');
     }
   });
-  out.why = why.join('; ') + '.';
+  out.why = why.join('; ') + '.' + activeRowNote;
   return out;
 }
 
@@ -9359,6 +9437,52 @@ function phaseStampFixV20_8_(trainee, role, blank) {
     'and the old row stays on ' + TAB.DECISIONS + ' as the record';
 }
 
+/** v20.8 (rule K2, round 8; release-key-vectors.json R9). The words every
+ *  release reason uses when a Medical Director filing is not by the Medical
+ *  Director on record. */
+var MD_NOT_ON_RECORD_PHRASE_V20_8 = 'Medical Director filing could not be matched to the Medical Director on record';
+
+/** v20.8 (rule K2). A filer's name as the release rule compares it: the R9
+ *  reading, normalised and with ONE leading title removed (/^dr(\.\s*|\s+)/:
+ *  'Dr. Syn Turner', 'Dr.Syn Turner', 'dr syn turner' -> 'syn turner'; 'Drew
+ *  Syn' is unchanged; 'Dr. Dr. Syn' -> 'dr. syn'). */
+function releaseFilerKeyV20_8_(v) {
+  return normalizeNameV20_1_(v).replace(/^dr(\.\s*|\s+)/, '');
+}
+
+/** v20.8 (rule K2, round 8; R9). The Medical Director(s) on record: every
+ *  90 PERSON REGISTRY row (header row 4) whose ROLE normalises to 'medical
+ *  director' and whose ACTIVE normalises to '', 'y' or 'yes' (no ACTIVE column
+ *  is the registry's default Y). Columns by header: DISPLAY NAME (else NAME),
+ *  EMAIL, ROLE, ACTIVE; NORMALIZED NAME is not used. READ-ONLY.
+ *  Returns { ok, problem, rows: [{ name, nameKey, email }] }; ok is false, with
+ *  the problem in words, when no such row can be read. */
+function medicalDirectorsOnRecordV20_8_() {
+  var out = { ok: false, problem: '', rows: [] };
+  var t = readTableV20_1_(TAB.REGISTRY, 4);
+  if (!t.ok) { out.problem = 'there is no ' + TAB.REGISTRY + ' tab in this spreadsheet'; return out; }
+  var c = t.col;
+  var iName = c['DISPLAY NAME'] !== undefined ? c['DISPLAY NAME'] : c['NAME'];
+  var iEmail = c['EMAIL'], iRole = c['ROLE'], iActive = c['ACTIVE'];
+  if (iName === undefined || iRole === undefined) {
+    out.problem = TAB.REGISTRY + ' has no ' + (iName === undefined ? 'DISPLAY NAME' : 'ROLE') + ' column';
+    return out;
+  }
+  t.rows.forEach(function (r) {
+    if (normalizeNameV20_1_(r[iRole]) !== 'medical director') return;
+    var a = iActive === undefined ? '' : normalizeNameV20_1_(r[iActive]);
+    if (a !== '' && a !== 'y' && a !== 'yes') return;
+    out.rows.push({ name: cleanNameV20_1_(r[iName]), nameKey: releaseFilerKeyV20_8_(r[iName]),
+                    email: iEmail === undefined ? '' : normalizeNameV20_1_(r[iEmail]) });
+  });
+  out.ok = out.rows.length > 0;
+  if (!out.ok) {
+    out.problem = 'there is no active Medical Director on ' + TAB.REGISTRY + ' (no row whose ROLE is Medical Director ' +
+      'with ACTIVE Y or blank)';
+  }
+  return out;
+}
+
 /** v20.8 (rule B' R3, R4; releaseKeysV20_8_ is the caller and decides the
  *  window). READ-ONLY. For each release role, the NEWEST Advancement review
  *  filing on 16 DECISIONS RAW for this trainee (names normalised) whose
@@ -9372,7 +9496,10 @@ function phaseStampFixV20_8_(trainee, role, blank) {
  *  a newest filing with a blank FILED BY is not a key in its own role (the
  *  role whose filing it is must re-file with a name). Then the two keys must
  *  come from two different FILED BY values; when they are the same person,
- *  the Medical Director key does not count.
+ *  the Medical Director key does not count. v20.8 (round 8): the Medical Director's
+ *  newest filing is a key only from the Medical Director on record (rule K2,
+ *  medicalDirectorsOnRecordV20_8_), and the same person is also the same
+ *  FILED BY without a leading title, or the same verified email (R4 v5).
  *
  *  v20.8 (Phase 2d): a blank FILED BY used to void the Medical Director key
  *  whichever role's filing was blank, so a blank Division filing sent the
@@ -9387,7 +9514,7 @@ function phaseStampFixV20_8_(trainee, role, blank) {
  *  Columns are found by header (PHASE AT DECISION first, then PHASE, exactly
  *  as stampDecisionPhaseV20_6_ writes it); a missing column fails closed.
  *  Returns { ok, problem, newest: {role: filing|null}, keys: {role: filing},
- *  sameFiler }. A filing is { row, ts, when, role, by, byNorm,
+ *  sameFiler }. A filing is { row, ts, when, role, by, byNorm, byKey, email,
  *  decision, rationale, effective, phaseAtDecision, key, whyNot }. */
 function signaturesOnFileV19_(trainee, sinceMs) {
   var TR = DUAL_ROLE_TRAINING_V19, MDR = DUAL_ROLE_MEDICAL_V19;
@@ -9413,6 +9540,8 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     out.problem = TAB.DECISIONS + ' has no ' + missing.join(', ') + ' column, so the release keys cannot be read (fail closed).';
     return out;
   }
+  // v20.8 (rule K2, R9): the verified email, when the Decision Record form collects it
+  var iEmail = c['EMAIL ADDRESS'] !== undefined ? c['EMAIL ADDRESS'] : c['EMAIL'];
   out.ok = true;
   var want = normalizeNameV20_1_(trainee);
   if (!want) return out;
@@ -9429,6 +9558,8 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     if (!role) return;
     var f = { row: t.firstDataRow + i, ts: when.getTime(), when: when, role: role,
               by: cleanNameV20_1_(r[col['FILED BY']]), byNorm: normalizeNameV20_1_(r[col['FILED BY']]),
+              byKey: releaseFilerKeyV20_8_(r[col['FILED BY']]),
+              email: iEmail === undefined ? '' : normalizeNameV20_1_(r[iEmail]),
               decision: text(r, col['DECISION']), rationale: text(r, c['RATIONALE']),
               effective: c['EFFECTIVE DATE'] === undefined ? '' : r[c['EFFECTIVE DATE']],
               phaseAtDecision: text(r, col['PHASE AT DECISION']), key: false, whyNot: '' };
@@ -9436,6 +9567,7 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     if (!prev || f.ts >= prev.ts) out.newest[role] = f;        // a tie goes to the later row
   });
   var who = cleanNameV20_1_(trainee);
+  var onRecord = null;                       // 90 PERSON REGISTRY, read once and only when needed
   [TR, MDR].forEach(function (role) {
     var f = out.newest[role];
     if (!f) return;
@@ -9463,14 +9595,36 @@ function signaturesOnFileV19_(trainee, sinceMs) {
     }
     if (!f.byNorm) {
       no.push('has a blank FILED BY, so it cannot be shown who filed it: the ' + role + ' must file again with a name');
+    } else if (role === MDR) {
+      // v20.8 (rule K2, R9): the Medical Director key counts only from the
+      // Medical Director on record. A verified email decides when the filing
+      // has one; otherwise FILED BY, with one leading title ignored. It used to
+      // be any FILED BY at all under the Medical Director role (Phase 3 D6).
+      if (!onRecord) onRecord = medicalDirectorsOnRecordV20_8_();
+      var matched = onRecord.ok && onRecord.rows.some(function (p) {
+        return f.email ? (p.email !== '' && p.email === f.email) : (p.nameKey !== '' && p.nameKey === f.byKey);
+      });
+      if (!matched) {
+        no.push('is not a release key: ' + MD_NOT_ON_RECORD_PHRASE_V20_8 + ' (' + (!onRecord.ok ? onRecord.problem
+          : (f.email ? 'the verified email on the filing is not the EMAIL of an active Medical Director row on ' + TAB.REGISTRY
+            : 'FILED BY "' + f.by + '" is not the DISPLAY NAME of an active Medical Director row on ' + TAB.REGISTRY +
+              ' (a leading "Dr" is ignored)')) + '): the Medical Director on record must file the Advancement review, ' +
+          'or ' + TAB.REGISTRY + ' must be corrected');
+      }
     }
     f.key = !no.length;
     f.whyNot = no.join(', and ') + (fix ? '. ' + fix : '');
     if (f.key) out.keys[role] = f;
   });
-  if (out.keys[TR] && out.keys[MDR] && out.keys[TR].byNorm === out.keys[MDR].byNorm) {
+  // v20.8 (rule B' R4 v5): the same person is the same FILED BY once one
+  // leading title is removed, or the same verified email on both filings.
+  var samePerson = function (a, b) { return a.byKey === b.byKey || (a.email !== '' && a.email === b.email); };
+  if (out.keys[TR] && out.keys[MDR] && samePerson(out.keys[TR], out.keys[MDR])) {
     out.sameFiler = true;                  // one person filed under both roles: one key, not two
     delete out.keys[MDR];
+  } else if (out.keys[TR] && out.newest[MDR] && !out.keys[MDR] && out.newest[MDR].byNorm &&
+             samePerson(out.keys[TR], out.newest[MDR])) {
+    out.newest[MDR].sameAsDivision = true; // not a key anyway; the reason also says it is the same person
   }
   return out;
 }

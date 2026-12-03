@@ -1,20 +1,67 @@
 {
- "about": "Shared test vectors for the two-key release rule (rule B'). The tracker (signaturesOnFileV19_ / needsDualSignoffV19_) and the portal (dualReleaseRequiredV1_ / dualAuthForV1_) must both produce `expect` for every vector. All people are synthetic. Timestamps are America/New_York.",
+ "about": "Shared test vectors for the two-key release rule (rule B', v5 with rules K1 and K2). The tracker (releaseKeysV20_8_ / needsDualSignoffV19_ / signaturesOnFileV19_) and the portal (dualReleaseRequiredV1_ / dualAuthForV1_) must both produce `expect` for every vector. All people are synthetic. Timestamps are America/New_York.",
+ "version": 5,
  "rule": [
   "R1 Two keys are required when CURRENT PHASE reads as Phase 4 AND the trainee's LEVEL is not one of the one-key levels. Reads as Phase 4: the normalised CURRENT PHASE matches /^(p|phase)?\\s*0*4\\b/ (so 'Phase 4', '4', 'phase4', 'P4', 'Phase 04', 'Phase 4 (extended)' count; 'Phase 14', 'Phase 3', '4th' do not). One-key levels: LEVEL normalises to 'emt', 'advanced emt' or 'aemt' (owner decision D-2, 2026-12-02). Every other LEVEL - 'paramedic', blank, unreadable or unrecognised (e.g. 'EMT-P') - requires two keys (fail closed).",
   "R2 Window start = the Raised time (column A) of the FIRST open 12 DECISION QUEUE row, scanning from row 5 down, whose TRAINEE matches (normalised) and whose ITEM contains 'Advancement'. Open means DECISION (F), with surrounding whitespace removed (JavaScript String.trim), is empty and STATUS (I), with surrounding whitespace removed, is not 'CLOSED' ignoring case. Normalise is NOT applied to this test (a DECISION holding only U+200B is not empty; a STATUS of 'CLOSED' followed by U+200B is not CLOSED). If that first open row exists but its Raised time is unreadable, no filing counts (fail closed). If there is no open row, window start = local (America/New_York) midnight of the trainee's PHASE START DATE; a date-only text value such as '2026-10-01' is that local calendar day, and a value with a time of day still starts at local midnight of its day. If neither is known, no filing counts (fail closed). The window is inclusive: a filing at exactly the start counts.",
-  "R3 For each role (Division Chief of Training, Medical Director), take that role's filings on 16 DECISIONS RAW whose TRAINEE matches (normalised), whose ITEM TYPE normalises to 'advancement review', and whose TIMESTAMP is at or after the window start. Only the NEWEST such filing of each role counts (on equal TIMESTAMPs the row lower on the sheet is newer). It is that role's key only if DECISION normalises to 'approved' or 'released' AND PHASE AT DECISION reads as Phase 4 (the same reading as R1) AND its FILED BY is not blank. Anything else (e.g. 'Reviewed : No Action', a Phase 3 stamp, a blank stamp, a blank FILED BY) means that role has no key. Read the phase from a column headed 'PHASE AT DECISION' when present, else one headed 'PHASE'.",
-  "R4 If both roles have a key and the two FILED BY values normalise to the same text, the Medical Director key does not count (one person cannot supply both keys).",
+  "R3 For each role (Division Chief of Training, Medical Director), take that role's filings on 16 DECISIONS RAW whose TRAINEE matches (normalised), whose ITEM TYPE normalises to 'advancement review', and whose TIMESTAMP is at or after the window start. Only the NEWEST such filing of each role counts (on equal TIMESTAMPs the row lower on the sheet is newer). It is that role's key only if DECISION normalises to 'approved' or 'released' AND PHASE AT DECISION reads as Phase 4 (the same reading as R1) AND its FILED BY is not blank AND, for the Medical Director only, its filer is the Medical Director on record (R9). Anything else (e.g. 'Reviewed : No Action', a Phase 3 stamp, a blank stamp, a blank FILED BY, a Medical Director filing by somebody who is not the Medical Director on record) means that role has no key; an earlier key of that role does not survive it. Read the phase from a column headed 'PHASE AT DECISION' when present, else one headed 'PHASE'.",
+  "R4 If both roles have a key and the two filings are by the same person, the Medical Director key does not count (one person cannot supply both keys). Same person: the two FILED BY values are equal once normalised and stripped of one leading title (R9), or both filings carry the same verified email (R9: the 'Email Address' / 'Email' column, normalised, not blank).",
   "R5 complete = required && division && medical. When required is false, division/medical are not asserted (null in expect).",
   "R6 Readable date: a cell is readable as a date only when it holds a valid Date value, or text in ISO form yyyy-mm-dd, yyyy-mm-ddThh:mm or yyyy-mm-ddThh:mm:ss (local America/New_York time) that names a real calendar date and time (no roll-over: '2026-13-01' or '2026-10-00' is unreadable). Text with any leading or trailing character (spaces, tabs, U+00A0, U+FEFF) is unreadable. Anything else (other text such as '11/10' or '10/01/2026', a plain number, an invalid Date) is unreadable. This applies to the queue Raised time, PHASE START DATE and the 16 TIMESTAMP (a filing with an unreadable TIMESTAMP is ignored).",
   "R7 (portal release gate, conservative guard) When the portal's own release screen treats a trainee as being in Phase 4 but CURRENT PHASE does not read as Phase 4 under R1, the release is refused and nothing is written, with a message asking for CURRENT PHASE to be corrected on 01 TRAINEE MASTER. (Not a vector: it concerns the portal's other gate.)",
+  "R8 (rule K1, which 01 TRAINEE MASTER row is the trainee) The candidate rows are every 01 TRAINEE MASTER row (row 5 down) whose TRAINEE (column A) normalises to the requested name. No candidate: the trainee is not found; two keys are required and nothing counts (fail closed). One candidate: that row is the trainee. More than one candidate: a candidate is active when its PROGRAM STATUS (column H), normalised, contains none of 'closed', 'released', 'cleared', 'independent', 'withdraw', 'archiv' (so a blank status, 'Active' or 'Formal remediation' is active). (a) Exactly one candidate active: that row is the trainee, and its LEVEL, CURRENT PHASE and PHASE START DATE are the ones R1 and R2 read; but if the candidates' LEVELs, normalised, are not all the same, the LEVEL is in doubt and R1 treats it as unrecognised (two keys whenever that row's CURRENT PHASE reads as Phase 4; its CURRENT PHASE still decides). (b) No candidate active, or more than one: the trainee cannot be told apart, so two keys are required at any CURRENT PHASE and nothing counts (fail closed). Whenever there is more than one candidate and the release is required but not complete, the reason includes the words 'more than one trainee row matches this name'.",
+  "R9 (rule K2, the Medical Director on record) The Medical Director on record is any 90 PERSON REGISTRY row (header row 4, data from row 5; columns found by header: DISPLAY NAME, else NAME; EMAIL; ROLE; ACTIVE) whose ROLE normalises to 'medical director' and which is active: its ACTIVE cell normalises to '', 'y' or 'yes' (a blank cell, or no ACTIVE column, is the registry's default Y; 'N', 'No' or anything else is not active). The NORMALIZED NAME column is not used. A Medical Director filing's filer matches such a row when (a) 16 DECISIONS RAW has a column headed 'Email Address' (else one headed 'Email'; present only when the Decision Record form collects verified emails) and the filing's cell there is not blank (normalised): that email, normalised, equals the row's EMAIL, normalised and not blank, and FILED BY is not used; otherwise (b) FILED BY, normalised and stripped of one leading title, equals the row's DISPLAY NAME read the same way, and is not empty. Stripping one leading title: on the normalised text, remove /^dr(\\.\\s*|\\s+)/ once ('Dr. Syn Turner', 'Dr.Syn Turner' and 'dr syn turner' read 'syn turner'; 'Drew Syn' is unchanged; 'Dr. Dr. Syn' reads 'dr. syn'). Any active Medical Director row will do. No 90 PERSON REGISTRY tab, no active Medical Director row, or no match: that filing is not a key, and the reason says 'Medical Director filing could not be matched to the Medical Director on record'. The Division Chief of Training key is not checked against the registry in v5 (policy question Q10).",
   "Normalise = String; remove the stray character U+00C2 and the zero-width characters U+200B, U+200C, U+200D and U+FEFF; treat U+00A0 (no-break space) as a space; collapse internal whitespace to one space; trim; lower-case.",
-  "Fixture notes: a vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given, not a Date; otherwise store it as a Date for local midnight of that day (or the given local date-time). A queue row with \"raised\": \"\" has an empty Raised cell. Filings are written to 16 DECISIONS RAW in the listed order. A queue row with \"raisedAsText\": true stores Raised as the plain text given. A vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given. A queue row with \"raisedAsNumber\": true stores Raised as that plain number."
+  "Fixture notes: a vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given, not a Date; otherwise store it as a Date for local midnight of that day (or the given local date-time). A queue row with \"raised\": \"\" has an empty Raised cell. Filings are written to 16 DECISIONS RAW in the listed order. A queue row with \"raisedAsText\": true stores Raised as the plain text given. A vector with \"phaseStartAsText\": true stores PHASE START DATE as the plain text given. A queue row with \"raisedAsNumber\": true stores Raised as that plain number. v5: 01 TRAINEE MASTER holds one row (trainee, level, phase, phaseStart; PROGRAM STATUS 'Active') unless the vector has \"masterRows\", which are written in order (name, level, phase, phaseStart, status; a row with \"phaseStartAsText\": true holds its PHASE START DATE as the plain text given). 90 PERSON REGISTRY is written with the header \"registryHeaders\" from the top-level \"registry\" entries (DISPLAY NAME = name, EMAIL = email, ROLE = role, ACTIVE = active, NORMALIZED NAME = normalizedName or blank, PERSON ID 'SYN-R' + n, TYPE 'LEADER', other cells blank), unless the vector has its own \"registry\" array (which replaces it) or \"noRegistryTab\": true (no 90 PERSON REGISTRY tab at all). A vector with \"decisionsEmailHeader\" adds a column with that header to 16 DECISIONS RAW after PHASE AT DECISION, holding each filing's \"email\" ('' when the filing has none). A vector with \"whyIncludes\" (v5): the reason given for that vector (why) contains each of those phrases."
  ],
  "roles": {
   "division": "Division Chief of Training",
   "medical": "Medical Director"
  },
+ "registryHeaders": [
+  "PERSON ID",
+  "TYPE",
+  "DISPLAY NAME",
+  "NORMALIZED NAME",
+  "EMPLOYEE ID",
+  "EMAIL",
+  "CERT LEVEL",
+  "SHIFT",
+  "TRAINS EMT",
+  "TRAINS AEMT",
+  "TRAINS PARAMEDIC",
+  "ROLE",
+  "ACTIVE",
+  "SOURCE",
+  "CREATED",
+  "NOTES"
+ ],
+ "registry": [
+  {
+   "name": "Staging Medical Director",
+   "email": "medical.director@staging.invalid",
+   "role": "Medical Director",
+   "active": "Y"
+  },
+  {
+   "name": "Staging Division Chief",
+   "email": "division.chief@staging.invalid",
+   "role": "Division Chief of Training",
+   "active": "Y"
+  },
+  {
+   "name": "Syn Former Physician",
+   "email": "former.physician@staging.invalid",
+   "role": "Medical Director",
+   "active": "N"
+  },
+  {
+   "name": "Syn Deputy",
+   "email": "deputy@staging.invalid",
+   "role": "",
+   "active": "Y"
+  }
+ ],
  "vectors": [
   {
    "id": "V01",
@@ -1725,6 +1772,1563 @@
     "medical": true,
     "complete": true
    }
+  },
+  {
+   "id": "V50",
+   "title": "K1: an old cleared EMT row above the active Paramedic row - the Division key alone does not complete the release (Phase 3 D5)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared to Independent Practice"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V51",
+   "title": "K1: the same two rows with an open review row: both keys complete the release, read from the active row",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared to Independent Practice"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [
+    {
+     "raised": "2026-11-10T09:00:00",
+     "trainee": "Syn Medic",
+     "item": "Advancement review",
+     "decision": "",
+     "status": ""
+    }
+   ],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V52",
+   "title": "K1: the active row's PHASE START DATE sets the window, not the closed row's (an MD key filed before it does not count)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-01-05",
+     "status": "Closed / Released"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-09-15T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V53",
+   "title": "K1: two active rows of the same name cannot be told apart - nothing counts",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    },
+    {
+     "name": "syn  medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-09-01",
+     "status": ""
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V54",
+   "title": "K1: no active row of the name (two closed one-key rows) - two keys required at any phase, nothing counts",
+   "trainee": "Syn Medic",
+   "level": "EMT",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared / Independent"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Advanced EMT",
+     "phase": "Phase 3",
+     "phaseStart": "2026-01-05",
+     "status": "Withdrawn"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V55",
+   "title": "K1: 'Formal remediation' and a blank status are both active, so two rows are active - nothing counts",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Formal remediation"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": ""
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": false,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V56",
+   "title": "K1: the rows disagree on LEVEL (old closed Paramedic row, active EMT row in Phase 4) - the level is in doubt, two keys",
+   "trainee": "Syn Medic",
+   "level": "EMT",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared to Independent Practice"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V57",
+   "title": "K1: the same LEVEL disagreement with both keys on file completes the release",
+   "trainee": "Syn Medic",
+   "level": "EMT",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared to Independent Practice"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V58",
+   "title": "K1: LEVEL disagreement but the active row is in Phase 3 - not required (the active row's CURRENT PHASE decides)",
+   "trainee": "Syn Medic",
+   "level": "EMT",
+   "phase": "Phase 3",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared / Independent"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 3",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": false,
+    "division": null,
+    "medical": null,
+    "complete": false
+   }
+  },
+  {
+   "id": "V59",
+   "title": "K1: rows that differ only by U+00C2, spacing and case are the same name; the lower, active row is the trainee",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "SynÂ Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Closed / Released"
+    },
+    {
+     "name": " SYN  medic ",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V60",
+   "title": "K1: PROGRAM STATUS is normalised before it is read: 'Clo\\u200Bsed' is closed, so one row is active",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Clo​sed"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name"
+   ]
+  },
+  {
+   "id": "V61",
+   "title": "K2: a Medical Director filing by somebody who is not the Medical Director on record is not a key (Phase 3 D6)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Syn Deputy",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V62",
+   "title": "K2: the newest Medical Director filing decides - a later one by somebody else voids the real key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-14T10:00:00",
+     "filedBy": "Syn Deputy",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V63",
+   "title": "K2: an older Medical Director filing by somebody else does not matter when the newest is the real key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T09:00:00",
+     "filedBy": "Syn Deputy",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V64",
+   "title": "K2: a leading 'Dr.' on FILED BY is ignored",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Dr. Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V65",
+   "title": "K2: 'dr' with no dot, and a title on the registry name, read the same",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Dr. Syn Physician",
+     "email": "syn.physician@staging.invalid",
+     "role": "Medical Director",
+     "active": "Y"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "dr syn physician",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V66",
+   "title": "K2: 'Dr.' with no space after it is a title too",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Dr.Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V67",
+   "title": "K2: only one leading title is removed ('Dr. Dr. ...' does not match)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Dr. Dr. Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V68",
+   "title": "K2: 'Drew' is a name, not a title ('Drew Physician' does not match a registry name 'Ew Physician')",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Ew Physician",
+     "email": "ew.physician@staging.invalid",
+     "role": "Medical Director",
+     "active": "Y"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Drew Physician",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V69",
+   "title": "K2: a verified email equal to the registry EMAIL (ignoring case) is the match, whatever FILED BY says",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsEmailHeader": "Email Address",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "division.chief@staging.invalid"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "S. Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4",
+     "email": "Medical.Director@Staging.Invalid"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V70",
+   "title": "K2: a verified email that is not the registry EMAIL is not a key, even with the right FILED BY",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsEmailHeader": "Email Address",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "division.chief@staging.invalid"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4",
+     "email": "deputy@staging.invalid"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V71",
+   "title": "K2: a blank verified-email cell (column headed 'Email') falls back to FILED BY",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsEmailHeader": "Email",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": ""
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4",
+     "email": ""
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V72",
+   "title": "K2: a blank registry EMAIL never matches a verified email (FILED BY is not used once there is one)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Medical Director",
+     "email": "",
+     "role": "Medical Director",
+     "active": "Y"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "decisionsEmailHeader": "Email Address",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4",
+     "email": "medical.director@staging.invalid"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V73",
+   "title": "K2: no Medical Director row on the registry - no Medical Director key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V74",
+   "title": "K2: the registry Medical Director is inactive (ACTIVE N) - not on record",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Medical Director",
+     "email": "medical.director@staging.invalid",
+     "role": "Medical Director",
+     "active": "N"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V75",
+   "title": "K2: ACTIVE 'No' is not active either",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Medical Director",
+     "email": "medical.director@staging.invalid",
+     "role": "Medical Director",
+     "active": "No"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V76",
+   "title": "K2: no 90 PERSON REGISTRY tab at all - no Medical Director key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "noRegistryTab": true,
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V77",
+   "title": "K2: registry ROLE and ACTIVE are normalised, and a blank ACTIVE is active",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Medical Director",
+     "email": "medical.director@staging.invalid",
+     "role": " MEDICAL  director ",
+     "active": ""
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V78",
+   "title": "K2: two active Medical Director rows (an acting Medical Director) - a filing by either is the key",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Medical Director",
+     "email": "medical.director@staging.invalid",
+     "role": "Medical Director",
+     "active": "Y"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    },
+    {
+     "name": "Syn Acting Physician",
+     "email": "acting.physician@staging.invalid",
+     "role": "Medical Director",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Syn Acting Physician",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V79",
+   "title": "K2: FILED BY and the registry name are normalised (no-break space, U+200B, case)",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "STAGING Medical​ Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": true,
+    "complete": true
+   }
+  },
+  {
+   "id": "V80",
+   "title": "K2: DISPLAY NAME is the name read; the registry NORMALIZED NAME column is not used",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "registry": [
+    {
+     "name": "Staging Medical Director",
+     "normalizedName": "syn deputy",
+     "email": "medical.director@staging.invalid",
+     "role": "Medical Director",
+     "active": "Y"
+    },
+    {
+     "name": "Staging Division Chief",
+     "email": "division.chief@staging.invalid",
+     "role": "Division Chief of Training",
+     "active": "Y"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Syn Deputy",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
+  },
+  {
+   "id": "V81",
+   "title": "R4 (v5): one person under both roles - the Medical Director filing's 'Dr.' does not make it a second person",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Dr. Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "id": "V82",
+   "title": "R4 (v5): the same verified email on both filings is one person, whatever FILED BY says",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "decisionsEmailHeader": "Email Address",
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4",
+     "email": "medical.director@staging.invalid"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Staging Medical Director",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4",
+     "email": "MEDICAL.DIRECTOR@staging.invalid"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   }
+  },
+  {
+   "id": "V83",
+   "title": "K1 + K2: the old closed row does not matter to K2; with the active row, the MD key by somebody else still fails",
+   "trainee": "Syn Medic",
+   "level": "Paramedic",
+   "phase": "Phase 4",
+   "phaseStart": "2026-10-01",
+   "masterRows": [
+    {
+     "name": "Syn Medic",
+     "level": "EMT",
+     "phase": "Phase 4",
+     "phaseStart": "2025-03-01",
+     "status": "Cleared to Independent Practice"
+    },
+    {
+     "name": "Syn Medic",
+     "level": "Paramedic",
+     "phase": "Phase 4",
+     "phaseStart": "2026-10-01",
+     "status": "Active"
+    }
+   ],
+   "queue": [],
+   "filings": [
+    {
+     "ts": "2026-11-12T10:00:00",
+     "filedBy": "Staging Division Chief",
+     "role": "Division Chief of Training",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Approved",
+     "phaseAtDecision": "Phase 4"
+    },
+    {
+     "ts": "2026-11-13T10:00:00",
+     "filedBy": "Syn Deputy",
+     "role": "Medical Director",
+     "trainee": "Syn Medic",
+     "itemType": "Advancement review",
+     "decision": "Released",
+     "phaseAtDecision": "Phase 4"
+    }
+   ],
+   "expect": {
+    "required": true,
+    "division": true,
+    "medical": false,
+    "complete": false
+   },
+   "whyIncludes": [
+    "more than one trainee row matches this name",
+    "Medical Director filing could not be matched to the Medical Director on record"
+   ]
   }
  ]
 }
