@@ -704,10 +704,12 @@ function footHtml_(){
    the roster" would each be a false statement about a book nobody can read. */
 function bookErrorKind(code, msg){
   var c = String(code || '').toUpperCase();
-  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED') return c;
+  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED' ||
+      c === 'NOT_A_TRACKER') return c;
   // A server older than the code still says it in words.
   var m = String(msg || '');
   if (/drive trash|in the trash/i.test(m)) return 'BOOK_TRASHED';
+  if (/opened, but it has no .* tab/i.test(m)) return 'NOT_A_TRACKER';
   if (/not pointed at a spreadsheet/i.test(m)) return 'NOT_CONFIGURED';
   if (/tracker spreadsheet cannot be opened/i.test(m)) return 'BOOK_UNAVAILABLE';
   return '';
@@ -728,6 +730,15 @@ function paintBookError(){
       'or its sharing changed.';
     fix = 'Tell the owner of this portal. They check in Google Drive that the tracker still exists '+
       'and is shared with the account the portal runs as, then press Try again.';
+  } else if (kind === 'NOT_A_TRACKER'){
+    title = 'The portal is not pointed at the tracker';
+    what = 'The spreadsheet this portal reads opened, but it is missing a tab every screen starts from '+
+      '(01 TRAINEE MASTER or 22 FTO ROSTER). Either it is a different spreadsheet, or that tab was '+
+      'renamed or deleted. Showing an empty programme would be wrong, so nothing is shown and nothing '+
+      'can be saved.';
+    fix = 'Tell the owner of this portal. They put the tab back under its exact name '+
+      '(File &gt; Version history can restore it) or point the portal at the tracker, as the details '+
+      'below say, then press Try again.';
   } else if (kind === 'NOT_CONFIGURED'){
     title = 'Field Training is not connected to a tracker';
     what = 'This portal has not been pointed at a tracker spreadsheet, so there is nothing it can show.';

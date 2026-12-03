@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build f2791292
+ * Build fd98b1c4
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -121,7 +121,8 @@ function spreadsheetIdFromV1_(input) {
 }
 
 /** An error the page can act on: refreshV1 hands `portalCode` to the page as
- *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED'). */
+ *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED' |
+ *  'NOT_A_TRACKER'). */
 function portalBookErrorV1_(code, message) {
   var e = new Error(message);
   e.portalCode = code;
@@ -186,10 +187,46 @@ function targetBookV1_() {
         '). It may have been deleted, or its sharing changed. Nothing is shown rather ' +
         'than an empty programme. Tell the owner of this portal.');
     }
+    // Phase 3b PR1: a spreadsheet that opens is not yet the tracker.
+    if (out.book) {
+      var missing = missingCoreTabsV1_(out.book);
+      if (missing.length) { out.error = notATrackerErrorV1_(out.book, missing); out.book = null; }
+    }
   }
   if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
   if (out.error) throw out.error;
   return out.book;
+}
+
+/** Phase 3b PR1. The tabs without which a spreadsheet is not the tracker
+ *  this portal reads: who is in training (01 TRAINEE MASTER) and who trains
+ *  them (22 FTO ROSTER). Every role is resolved from them and every screen
+ *  starts from them, so a book without one of them - another spreadsheet, or
+ *  the tracker with the tab renamed or deleted - used to read as an empty
+ *  programme: "0 in training", "nobody on shift", "you are not set up yet ...
+ *  nothing is broken". */
+var PORTAL_CORE_TABS_V1 = ['01 TRAINEE MASTER', '22 FTO ROSTER'];
+
+/** The core tabs this book does not have, by name; [] when it has them all. A
+ *  tab that cannot even be looked up counts as missing. */
+function missingCoreTabsV1_(book) {
+  return PORTAL_CORE_TABS_V1.filter(function (name) {
+    try { return !book.getSheetByName(name); } catch (e) { return true; }
+  });
+}
+
+/** The NOT_A_TRACKER error: the book opened, but it is not the tracker (or
+ *  its core tab is gone). It stops every screen and every write, as a book
+ *  that cannot be opened does. */
+function notATrackerErrorV1_(book, missing) {
+  var name = '';
+  try { name = String(book.getName() || ''); } catch (e) {}
+  return portalBookErrorV1_('NOT_A_TRACKER',
+    'The spreadsheet the portal points at' + (name ? ' ("' + name + '")' : '') + ' opened, but it has no ' +
+    missing.join(' or ') + ' tab, so it is not the Field Training tracker, or that tab has been renamed ' +
+    'or deleted. Nothing is shown rather than an empty programme, and nothing can be written. The owner ' +
+    'puts the tab back under its exact name (File > Version history can restore it) or points the portal ' +
+    'at the tracker (' + PORTAL.PROPERTY_TARGET + ', or pointAtProductionReadOnly()).');
 }
 
 /** Is this file in the Drive trash? { trashed, name } when Drive says;
@@ -410,8 +447,9 @@ function START() {
     return noteV1_(L.join('\n'));
   }
 
-  var name = '(cannot open it)';
-  try { name = targetBookV1_().getName(); } catch (e) {}
+  var name = '(cannot open it)', bookErr = null;
+  try { name = targetBookV1_().getName(); } catch (e) { bookErr = e; }
+  if (bookErr && bookErr.portalCode === 'NOT_A_TRACKER') name = '(it opens, but it is not the tracker)';
   var mode = safeModeV1_();
   var live = mode === PORTAL.MODE_LIVE;
   var real = live || mode === PORTAL.MODE_PRODUCTION;
@@ -422,6 +460,18 @@ function START() {
   say('READING   ' + name);
   say('MODE      ' + mode + modeWords);
   say('YOU       ' + (whoIsAskingV1_() || 'Google is not naming this account'));
+
+  // Phase 3b PR1: it opened, but without its core tabs nothing below can be
+  // read, and every screen refuses it rather than showing an empty programme.
+  if (bookErr && bookErr.portalCode === 'NOT_A_TRACKER') {
+    say();
+    say('THIS IS NOT THE TRACKER.');
+    say(String(bookErr.message || bookErr));
+    say();
+    say('DO THIS NEXT');
+    say('  Run  productionReadinessCheck   (it lists the tabs this spreadsheet has)');
+    return noteV1_(L.join('\n'));
+  }
 
   var others = [];
   try { others = otherBookIdsV1_(); } catch (e) {}
@@ -4880,11 +4930,20 @@ function pointAtProductionReadOnly() {
       PORTAL_PROD_ID_PROPERTY + '. Nothing was changed.');
   }
 
-  var name = '';
-  try { name = SpreadsheetApp.openById(id).getName(); }
+  var name = '', opened = null;
+  try { opened = SpreadsheetApp.openById(id); name = opened.getName(); }
   catch (e) {
     throw new Error('Cannot open ' + id + ' — ' + (e.message || e) +
       '. Nothing was changed.');
+  }
+  // Phase 3b PR1: opening is not enough. A spreadsheet without the tracker's
+  // core tabs would make every screen an empty programme.
+  var lacks = missingCoreTabsV1_(opened);
+  if (lacks.length) {
+    throw new Error('"' + name + '" (' + id + ') opened, but it has no ' + lacks.join(' or ') +
+      ' tab, so it is not the Field Training tracker. Check that ' + PORTAL_PROD_ID_PROPERTY +
+      ' is the live tracker\'s address, or put the tab back under its exact name. ' +
+      'Nothing was changed.');
   }
 
   var previous = props.getProperty(PORTAL.PROPERTY_TARGET) || '(none)';
@@ -5146,6 +5205,22 @@ function productionReadinessCheck() {
   say('Mode   : ' + safeModeV1_() + (mayWriteV1_() ? '  WRITES ALLOWED' : '  read only'));
   say('You    : ' + (whoIsAskingV1_() || 'Google is not naming this account'));
   say('');
+
+  // Phase 3b PR1: every reader refuses a book without the core tabs
+  // (NOT_A_TRACKER), so list what this one has and stop.
+  var lacks = missingCoreTabsV1_(book);
+  if (lacks.length) {
+    say('NOT THE TRACKER: it opened, but it has no ' + lacks.join(' or ') + ' tab.');
+    say('Every screen refuses it and nothing can be written, rather than show an empty programme.');
+    say('');
+    say('TABS');
+    Object.keys(PORTAL.TAB).forEach(function (k) {
+      var has = false;
+      try { has = !!book.getSheetByName(PORTAL.TAB[k]); } catch (e) {}
+      say('  ' + (has ? 'ok       ' : 'MISSING  ') + PORTAL.TAB[k]);
+    });
+    return noteV1_(lines.join('\n'));
+  }
 
   say('TABS');
   // COACHING and AUDIT are the portal's own, not part of the tracker. Against
@@ -14598,11 +14673,12 @@ var PORTAL_PAGE_HTML = [
   "   the roster\" would each be a false statement about a book nobody can read. */\n",
   "function bookErrorKind(code, msg){\n",
   "  var c = String(code || '').toUpperCase();\n",
-  "  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED') return c",
-  ";\n",
+  "  if (c === 'BOOK_TRASHED' || c === 'BOOK_UNAVAILABLE' || c === 'NOT_CONFIGURED' ||\n",
+  "      c === 'NOT_A_TRACKER') return c;\n",
   "  // A server older than the code still says it in words.\n",
   "  var m = String(msg || '');\n",
   "  if (/drive trash|in the trash/i.test(m)) return 'BOOK_TRASHED';\n",
+  "  if (/opened, but it has no .* tab/i.test(m)) return 'NOT_A_TRACKER';\n",
   "  if (/not pointed at a spreadsheet/i.test(m)) return 'NOT_CONFIGURED';\n",
   "  if (/tracker spreadsheet cannot be opened/i.test(m)) return 'BOOK_UNAVAILABLE';\n",
   "  return '';\n",
@@ -14628,6 +14704,19 @@ var PORTAL_PAGE_HTML = [
   "    fix = 'Tell the owner of this portal. They check in Google Drive that the tracker stil",
   "l exists '+\n",
   "      'and is shared with the account the portal runs as, then press Try again.';\n",
+  "  } else if (kind === 'NOT_A_TRACKER'){\n",
+  "    title = 'The portal is not pointed at the tracker';\n",
+  "    what = 'The spreadsheet this portal reads opened, but it is missing a tab every screen",
+  " starts from '+\n",
+  "      '(01 TRAINEE MASTER or 22 FTO ROSTER). Either it is a different spreadsheet, or that",
+  " tab was '+\n",
+  "      'renamed or deleted. Showing an empty programme would be wrong, so nothing is shown ",
+  "and nothing '+\n",
+  "      'can be saved.';\n",
+  "    fix = 'Tell the owner of this portal. They put the tab back under its exact name '+\n",
+  "      '(File &gt; Version history can restore it) or point the portal at the tracker, as t",
+  "he details '+\n",
+  "      'below say, then press Try again.';\n",
   "  } else if (kind === 'NOT_CONFIGURED'){\n",
   "    title = 'Field Training is not connected to a tracker';\n",
   "    what = 'This portal has not been pointed at a tracker spreadsheet, so there is nothing",
@@ -17824,7 +17913,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'f2791292';
+var PORTAL_BUILD = 'fd98b1c4';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

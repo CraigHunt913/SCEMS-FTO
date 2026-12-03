@@ -8,7 +8,9 @@
  * Besides every role's main journey it walks, on each device: the Medical
  * Director's decision queue against the production-shaped 12 DECISION QUEUE
  * (fixtures prod-urgent + md-decisions), the two-key release (dual-keys),
- * and the tracker book in the Drive trash / unopenable / not configured
+ * and the tracker book in the Drive trash / unopenable / not configured, or
+ * opening but not the tracker - 01 TRAINEE MASTER renamed, or pointed at
+ * another invented spreadsheet (no-master / not-tracker, Phase 3b PR1)
  * (Staging controls > Tracker book). Round 8 adds: rule U on the urgent
  * concerns (prod-urgent), rule S for shifts (prod-shift: supervisors see a
  * count, the Division the names), the Division's read-only 17 TRAINEE
@@ -1510,7 +1512,7 @@ async function main() {
         await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
         for (const mode of ['LIVE', 'STAGING']) {
           await api(ctx, '/__staging/mode', { mode });
-          for (const state of ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed']) {
+          for (const state of ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed', 'no-master', 'not-tracker']) {
             await api(ctx, '/__staging/book', { state });
             for (const who of ['unnamed', 'stranger', 'division']) {
               CUR.role = who;
@@ -1685,13 +1687,19 @@ async function main() {
     const BOOK = {
       trashed: { title: /tracker is in the Drive trash/i, fix: /Restore/ },
       unavailable: { title: /tracker cannot be opened/i, fix: /deleted|sharing/i },
-      unconfigured: { title: /not connected to a tracker/i, fix: /Apps Script editor/i }
+      unconfigured: { title: /not connected to a tracker/i, fix: /Apps Script editor/i },
+      // Phase 3b PR1: it opens, but it is not the tracker (NOT_A_TRACKER).
+      'no-master': { title: /not pointed at the tracker/i, fix: /Version history/i },
+      'not-tracker': { title: /not pointed at the tracker/i, fix: /point the portal at the tracker/i }
     };
-    const EMPTY = /Division desk|Queue clear|in training|Tonight|My Line|Clinical review|not set up yet/i;
+    const EMPTY = /Division desk|Queue clear|in training|Tonight|My Line|Clinical review|My shift|not set up yet/i;
+    const PR1_STATES = ['no-master', 'not-tracker'];
     for (const state of Object.keys(BOOK)) {
       await step('book-' + state, async () => {
         await api(ctx, '/__staging/book', { state });
-        for (const who of (state === 'trashed' ? ['division', 'medical', 'fto', 'trainee'] : ['division', 'medical'])) {
+        for (const who of (state === 'trashed' || PR1_STATES.indexOf(state) >= 0
+          ? ['division', 'medical', 'fto', 'trainee'].concat(PR1_STATES.indexOf(state) >= 0 ? ['supervisor'] : [])
+          : ['division', 'medical'])) {
           CUR.role = who;
           await as(ctx, page, who);
           const t = await viewText(page);
@@ -1700,6 +1708,29 @@ async function main() {
           check('book-' + state + '-no-empty-desk', !EMPTY.test(t), (t.match(EMPTY) || [''])[0]);
           check('book-' + state + '-no-sideways-scroll', await noSideways(page), '');
           await shot(page, 'book-' + state);
+        }
+        if (PR1_STATES.indexOf(state) >= 0) {
+          // A write sent anyway is refused with the reason, and writes nothing.
+          CUR.role = 'division';
+          await as(ctx, page, 'division');
+          const before = JSON.stringify((await (await ctx.request.get(BASE + '/__staging/summary', { headers: { 'x-staging': '1' } })).json()).tabs || []);
+          const w = await rpcIn(page, 'refreshValidationQueueV1', []);
+          const wm = w.ok ? JSON.stringify(w.v) : String(w.m || '');
+          // no-master: the sandbox itself, where STAGING writes - only the
+          // missing tab stops it. not-tracker: another book, so the sandbox
+          // rule may refuse first; either refusal is right.
+          const why = state === 'no-master' ? /not the Field Training tracker/
+            : /not the Field Training tracker|not pointed at the remembered staging sandbox/;
+          check('book-' + state + '-write-refused', !w.ok && why.test(wm), wm.slice(0, 120));
+          const after = JSON.stringify((await (await ctx.request.get(BASE + '/__staging/summary', { headers: { 'x-staging': '1' } })).json()).tabs || []);
+          check('book-' + state + '-nothing-written', before === after && before !== '[]', '');
+          await api(ctx, '/__staging/book', { state: 'available' });
+          // Put back, Try again brings the desk back.
+          await F(page).getByRole('button', { name: /Try again/ }).click();
+          await settle(page);
+          const t2 = await viewText(page);
+          check('book-' + state + '-try-again-brings-desk-back', /Division desk/i.test(t2) && !/not pointed at the tracker/i.test(t2),
+                t2.slice(0, 80).replace(/\n/g, ' '));
         }
         await api(ctx, '/__staging/book', { state: 'available' });
       });

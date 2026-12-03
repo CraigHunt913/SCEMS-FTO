@@ -45,11 +45,20 @@ function pointAtProductionReadOnly() {
       PORTAL_PROD_ID_PROPERTY + '. Nothing was changed.');
   }
 
-  var name = '';
-  try { name = SpreadsheetApp.openById(id).getName(); }
+  var name = '', opened = null;
+  try { opened = SpreadsheetApp.openById(id); name = opened.getName(); }
   catch (e) {
     throw new Error('Cannot open ' + id + ' — ' + (e.message || e) +
       '. Nothing was changed.');
+  }
+  // Phase 3b PR1: opening is not enough. A spreadsheet without the tracker's
+  // core tabs would make every screen an empty programme.
+  var lacks = missingCoreTabsV1_(opened);
+  if (lacks.length) {
+    throw new Error('"' + name + '" (' + id + ') opened, but it has no ' + lacks.join(' or ') +
+      ' tab, so it is not the Field Training tracker. Check that ' + PORTAL_PROD_ID_PROPERTY +
+      ' is the live tracker\'s address, or put the tab back under its exact name. ' +
+      'Nothing was changed.');
   }
 
   var previous = props.getProperty(PORTAL.PROPERTY_TARGET) || '(none)';
@@ -311,6 +320,22 @@ function productionReadinessCheck() {
   say('Mode   : ' + safeModeV1_() + (mayWriteV1_() ? '  WRITES ALLOWED' : '  read only'));
   say('You    : ' + (whoIsAskingV1_() || 'Google is not naming this account'));
   say('');
+
+  // Phase 3b PR1: every reader refuses a book without the core tabs
+  // (NOT_A_TRACKER), so list what this one has and stop.
+  var lacks = missingCoreTabsV1_(book);
+  if (lacks.length) {
+    say('NOT THE TRACKER: it opened, but it has no ' + lacks.join(' or ') + ' tab.');
+    say('Every screen refuses it and nothing can be written, rather than show an empty programme.');
+    say('');
+    say('TABS');
+    Object.keys(PORTAL.TAB).forEach(function (k) {
+      var has = false;
+      try { has = !!book.getSheetByName(PORTAL.TAB[k]); } catch (e) {}
+      say('  ' + (has ? 'ok       ' : 'MISSING  ') + PORTAL.TAB[k]);
+    });
+    return noteV1_(lines.join('\n'));
+  }
 
   say('TABS');
   // COACHING and AUDIT are the portal's own, not part of the tracker. Against

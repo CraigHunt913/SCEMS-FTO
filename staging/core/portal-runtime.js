@@ -24,7 +24,12 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function (GE) {
   'use strict';
 
-  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed'];
+  var BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfigured', 'unconfirmed', 'no-master', 'not-tracker'];
+  /** Phase 3b PR1: what 'no-master' renames 01 TRAINEE MASTER to, and the
+   *  invented spreadsheet 'not-tracker' points the portal at. */
+  var NO_MASTER_TAB_NAME = '01 TRAINEE MASTER (renamed)';
+  var NOT_TRACKER_BOOK_ID = 'STG-NOT-A-TRACKER';
+  var NOT_TRACKER_BOOK_NAME = 'STG Some other spreadsheet (invented)';
   var OTHER_BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfirmed'];
 
   /** The order test/portal.test.js evals the split sources in. */
@@ -101,6 +106,23 @@
       throw new Error('The portal sources did not compile: ' + e.message);
     }
     var failNext = 0;
+
+    /** Phase 3b PR1: an invented spreadsheet that opens but is not the
+     *  tracker (a budget sheet, say). Made once; 'not-tracker' points at it. */
+    function notTrackerBook() {
+      var id = NOT_TRACKER_BOOK_ID;
+      if (state.books[id]) return state.books[id];
+      var other = { id: id, name: NOT_TRACKER_BOOK_NAME, tz: GE.DEFAULT_TZ, trashed: false,
+                    created: new GE.RealDate(), sheets: [] };
+      other.sheets.push({ sheetId: 7101, name: 'Sheet1',
+        grid: [['STAGING (invented): a spreadsheet that is not the tracker.'], ['ITEM', 'QTY'], ['Gloves', 4]],
+        maxRows: 1000, maxCols: 26, frozenRows: 0, frozenCols: 0, hidden: false,
+        validations: {}, formulas: {}, notes: {} });
+      state.books[id] = other;
+      state.drive.files[id] = { id: id, name: other.name, mimeType: 'application/vnd.google-apps.spreadsheet',
+                                parents: ['root'], trashed: false };
+      return other;
+    }
 
     function clockFn() {
       var c = state.harness.clock;
@@ -229,6 +251,13 @@
        *                   the file (a service error), so the portal cannot
        *                   confirm it is not in the trash - the non-blocking
        *                   warning every role's screen should carry;
+       *    'no-master'    the book opens, but its 01 TRAINEE MASTER tab has
+       *                   been renamed (to NO_MASTER_TAB_NAME), so it is not
+       *                   the tracker as far as the portal can tell (PR1);
+       *    'not-tracker'  PORTAL_TARGET_SPREADSHEET_ID points at another
+       *                   invented spreadsheet that opens but has none of the
+       *                   tracker's tabs (PR1; the sandbox is kept, so
+       *                   'available' can point back at it);
        *    'available'    all of the above undone.
        *  Synthetic book only: the target is always the sandbox seedStaging built. */
       setBookState: function (want) {
@@ -236,12 +265,22 @@
         if (BOOK_STATES.indexOf(s) < 0) throw new Error('Unknown book state: ' + s);
         var props = state.scriptProperties;
         var prev = state.harness.book || null;
-        var target = props.PORTAL_TARGET_SPREADSHEET_ID || (prev && prev.target) || '';
+        var target = (prev && prev.state === 'not-tracker' && prev.target) ||
+          props.PORTAL_TARGET_SPREADSHEET_ID || (prev && prev.target) || '';
         if (!target || !state.books[target]) throw new Error('There is no sandbox target book to change.');
         var book = state.books[target], file = state.drive.files[target] || null;
         book.trashed = false; delete book.unavailable;
         if (file) { file.trashed = false; delete file.unavailable; delete file.driveSilent; }
         props.PORTAL_TARGET_SPREADSHEET_ID = target;
+        var renamed = sheetByName(book, NO_MASTER_TAB_NAME);
+        if (renamed && !sheetByName(book, '01 TRAINEE MASTER')) renamed.name = '01 TRAINEE MASTER';
+        if (s === 'no-master') {
+          var master = sheetByName(book, '01 TRAINEE MASTER');
+          if (!master) throw new Error('The sandbox has no 01 TRAINEE MASTER tab to rename.');
+          master.name = NO_MASTER_TAB_NAME;
+        } else if (s === 'not-tracker') {
+          props.PORTAL_TARGET_SPREADSHEET_ID = notTrackerBook().id;
+        }
         if (s === 'trashed') { book.trashed = true; if (file) file.trashed = true; }
         else if (s === 'unavailable') { book.unavailable = true; if (file) file.unavailable = true; }
         else if (s === 'unconfigured') { delete props.PORTAL_TARGET_SPREADSHEET_ID; }

@@ -46,8 +46,9 @@ function START() {
     return noteV1_(L.join('\n'));
   }
 
-  var name = '(cannot open it)';
-  try { name = targetBookV1_().getName(); } catch (e) {}
+  var name = '(cannot open it)', bookErr = null;
+  try { name = targetBookV1_().getName(); } catch (e) { bookErr = e; }
+  if (bookErr && bookErr.portalCode === 'NOT_A_TRACKER') name = '(it opens, but it is not the tracker)';
   var mode = safeModeV1_();
   var live = mode === PORTAL.MODE_LIVE;
   var real = live || mode === PORTAL.MODE_PRODUCTION;
@@ -58,6 +59,18 @@ function START() {
   say('READING   ' + name);
   say('MODE      ' + mode + modeWords);
   say('YOU       ' + (whoIsAskingV1_() || 'Google is not naming this account'));
+
+  // Phase 3b PR1: it opened, but without its core tabs nothing below can be
+  // read, and every screen refuses it rather than showing an empty programme.
+  if (bookErr && bookErr.portalCode === 'NOT_A_TRACKER') {
+    say();
+    say('THIS IS NOT THE TRACKER.');
+    say(String(bookErr.message || bookErr));
+    say();
+    say('DO THIS NEXT');
+    say('  Run  productionReadinessCheck   (it lists the tabs this spreadsheet has)');
+    return noteV1_(L.join('\n'));
+  }
 
   var others = [];
   try { others = otherBookIdsV1_(); } catch (e) {}

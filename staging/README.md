@@ -40,6 +40,8 @@ node staging/server.js --fresh --fixtures archive                  # 17 TRAINEE 
 node staging/server.js --fresh --fixtures other-book               # a second synthetic book in PORTAL_OTHER_SPREADSHEET_IDS
 node staging/server.js --fresh --fixtures dup-names                # two people, one name; a re-enrolment; PERSON ID on 19
 node staging/server.js --fresh --book trashed                       # the tracker in the Drive trash
+node staging/server.js --fresh --book no-master                     # opens, but 01 TRAINEE MASTER renamed: NOT_A_TRACKER
+node staging/server.js --fresh --book not-tracker                   # pointed at another invented spreadsheet: NOT_A_TRACKER
 node staging/server.js --source onefile   # run portal/SCEMS_PORTAL_ONE_FILE.gs instead of the split files
 
 # 2. The single-file demo. Open the file in any browser; no server needed.
@@ -201,7 +203,9 @@ refresh, a new browser, or a server restart sees what was written.
 
 Server endpoints (all under `/__staging/`, localhost only, POSTs need
 `x-staging: 1` and a JSON body): `doget`, `rpc`, `identity`, `reset`, `mode`,
-`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured" | "unconfirmed"}`),
+`clock`, `failnext`, `book` (`{"state": "available" | "trashed" | "unavailable" | "unconfigured" | "unconfirmed" | "no-master" | "not-tracker"}`;
+the last two are the PR1 cases: a book that opens but has no `01 TRAINEE MASTER` tab, and a target that is
+another invented spreadsheet - every role gets the blocking "not pointed at the tracker" screen and every write refuses),
 `sandbox` (`{"remembered": false}` makes the portal forget which book is the sandbox, so STAGING is
 pointed at a book that is not the remembered sandbox and the server treats it as read only;
 `{"remembered": true}` puts it back), `summary`, `outbox`, `state`.

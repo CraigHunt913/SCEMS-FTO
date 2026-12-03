@@ -21,7 +21,8 @@
  *   setMode(m)         -> Promise
  *   setClock(isoOrEmpty) -> Promise
  *   failNext(n)        -> Promise
- *   setBook(state)     -> Promise   'available' | 'trashed' | 'unavailable' | 'unconfigured' | 'unconfirmed'
+ *   setBook(state)     -> Promise   'available' | 'trashed' | 'unavailable' | 'unconfigured' | 'unconfirmed' |
+ *                                  'no-master' | 'not-tracker'
  *   shiftQueue()       -> Promise   a decided row inserted at the top of 20 SKILL VALIDATION QUEUE (optional)
  * }
  */

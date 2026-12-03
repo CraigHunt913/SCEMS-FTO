@@ -32,6 +32,8 @@
  *                                                           # every request moves down a row under an open page
  *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured,
  *                                                           # unconfirmed: it opens but Drive does not answer about it)
+ *   node staging/server.js --fresh --book no-master         # it opens, but 01 TRAINEE MASTER is renamed: NOT_A_TRACKER
+ *                                                           # (or not-tracker: pointed at another invented spreadsheet)
  *   node staging/server.js --port 0 --state-dir /tmp/x   # (prints the port)
  *
  * The workbook, script properties, captured outbox and execution journal

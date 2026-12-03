@@ -100,7 +100,8 @@ function spreadsheetIdFromV1_(input) {
 }
 
 /** An error the page can act on: refreshV1 hands `portalCode` to the page as
- *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED'). */
+ *  errorCode ('NOT_CONFIGURED' | 'BOOK_UNAVAILABLE' | 'BOOK_TRASHED' |
+ *  'NOT_A_TRACKER'). */
 function portalBookErrorV1_(code, message) {
   var e = new Error(message);
   e.portalCode = code;
@@ -165,10 +166,46 @@ function targetBookV1_() {
         '). It may have been deleted, or its sharing changed. Nothing is shown rather ' +
         'than an empty programme. Tell the owner of this portal.');
     }
+    // Phase 3b PR1: a spreadsheet that opens is not yet the tracker.
+    if (out.book) {
+      var missing = missingCoreTabsV1_(out.book);
+      if (missing.length) { out.error = notATrackerErrorV1_(out.book, missing); out.book = null; }
+    }
   }
   if (typeof TAB_CACHE_V1 === 'object' && TAB_CACHE_V1) TAB_CACHE_V1[BOOK_MEMO_KEY_V1] = out;
   if (out.error) throw out.error;
   return out.book;
+}
+
+/** Phase 3b PR1. The tabs without which a spreadsheet is not the tracker
+ *  this portal reads: who is in training (01 TRAINEE MASTER) and who trains
+ *  them (22 FTO ROSTER). Every role is resolved from them and every screen
+ *  starts from them, so a book without one of them - another spreadsheet, or
+ *  the tracker with the tab renamed or deleted - used to read as an empty
+ *  programme: "0 in training", "nobody on shift", "you are not set up yet ...
+ *  nothing is broken". */
+var PORTAL_CORE_TABS_V1 = ['01 TRAINEE MASTER', '22 FTO ROSTER'];
+
+/** The core tabs this book does not have, by name; [] when it has them all. A
+ *  tab that cannot even be looked up counts as missing. */
+function missingCoreTabsV1_(book) {
+  return PORTAL_CORE_TABS_V1.filter(function (name) {
+    try { return !book.getSheetByName(name); } catch (e) { return true; }
+  });
+}
+
+/** The NOT_A_TRACKER error: the book opened, but it is not the tracker (or
+ *  its core tab is gone). It stops every screen and every write, as a book
+ *  that cannot be opened does. */
+function notATrackerErrorV1_(book, missing) {
+  var name = '';
+  try { name = String(book.getName() || ''); } catch (e) {}
+  return portalBookErrorV1_('NOT_A_TRACKER',
+    'The spreadsheet the portal points at' + (name ? ' ("' + name + '")' : '') + ' opened, but it has no ' +
+    missing.join(' or ') + ' tab, so it is not the Field Training tracker, or that tab has been renamed ' +
+    'or deleted. Nothing is shown rather than an empty programme, and nothing can be written. The owner ' +
+    'puts the tab back under its exact name (File > Version history can restore it) or points the portal ' +
+    'at the tracker (' + PORTAL.PROPERTY_TARGET + ', or pointAtProductionReadOnly()).');
 }
 
 /** Is this file in the Drive trash? { trashed, name } when Drive says;
