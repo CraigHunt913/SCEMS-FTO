@@ -1578,6 +1578,17 @@ function healthCheckV20_2() {
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }
 
+  // v20.8.1 (Phase 3c T8): first. With 01 TRAINEE MASTER unreadable every
+  // count of trainees reads 0 (the HOME counter is no longer written from it).
+  guard(function () {
+    var mp = masterReadProblemV20_8_();
+    if (mp) {
+      add('BLOCKER', mp + '. Every count of active trainees would read 0, so HOME\'s ACTIVE TRAINEES is not ' +
+        'updated and the status views, reminders and digests cannot be trusted until it is fixed: give the tab back ' +
+        'its name "' + TAB.MASTER + '" with the Trainee column in its row-4 header.', '');
+    }
+  });
+
   guard(function () {
     if (isTestMode_()) {
       add('BLOCKER', 'Delivery is in TEST MODE. Every alert — including unsafe scores and ' +

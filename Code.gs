@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 7960786b
+ * Build d3605545
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -2374,6 +2374,17 @@ function healthCheckV20_2() {
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }
 
+  // v20.8.1 (Phase 3c T8): first. With 01 TRAINEE MASTER unreadable every
+  // count of trainees reads 0 (the HOME counter is no longer written from it).
+  guard(function () {
+    var mp = masterReadProblemV20_8_();
+    if (mp) {
+      add('BLOCKER', mp + '. Every count of active trainees would read 0, so HOME\'s ACTIVE TRAINEES is not ' +
+        'updated and the status views, reminders and digests cannot be trusted until it is fixed: give the tab back ' +
+        'its name "' + TAB.MASTER + '" with the Trainee column in its row-4 header.', '');
+    }
+  });
+
   guard(function () {
     if (isTestMode_()) {
       add('BLOCKER', 'Delivery is in TEST MODE. Every alert — including unsafe scores and ' +
@@ -2852,6 +2863,18 @@ var ACTIVE_CELL_CF_MN_FALLBACK_V20_8_ = new RegExp('[' +
 /* ---------------------------------------------------------------- *
  *  Trainee master and FTO roster readers (legacy sheets, read-only)
  * ---------------------------------------------------------------- */
+
+/** v20.8.1 (Phase 3c T8). READ-ONLY. '' when 01 TRAINEE MASTER can be read
+ *  as a list of trainees; otherwise what is wrong, naming the tab: it is
+ *  missing (renamed or deleted), or its row-4 header has no trainee column.
+ *  masterTraineeRowsV20_1_ then returns no rows, which every count would
+ *  read as 0 trainees; the counters and the health check ask this first. */
+function masterReadProblemV20_8_() {
+  var t = readTableV20_1_(TAB.MASTER, 4);
+  if (!t.ok) return TAB.MASTER + ' is missing: no tab has that name (renamed or deleted?)';
+  if (t.col['TRAINEE'] === undefined) return TAB.MASTER + ' has no Trainee column in its row-4 header';
+  return '';
+}
 
 /** All trainee rows from 01 TRAINEE MASTER, header-mapped. */
 function masterTraineeRowsV20_1_() {
@@ -7850,7 +7873,10 @@ function dailyChecks(e) {
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
   // v20.8 (D-11): every master row, not the first 40.
   var masterSh = S.getSheetByName(TAB.MASTER);
-  var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
+  // v20.8.1 (Phase 3c T8): a missing (renamed) master no longer stops the whole
+  // job (breach and overdue mails included); the HOME refresh below logs the
+  // ERROR naming the tab and leaves ACTIVE TRAINEES as it was.
+  var master = masterSh ? masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues() : [];
   var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
@@ -13321,6 +13347,10 @@ function computeAnalyticsV20_1_() {
     out.weekly = weekly;
   }
 
+  // v20.8.1 (Phase 3c T8): an unreadable 01 TRAINEE MASTER is a data error,
+  // never 0 trainees: no active count and no counts that read the master.
+  var masterProblem = masterReadProblemV20_8_();
+  if (masterProblem) problems.push(masterProblem);
   var trainees = masterTraineeRowsV20_1_();
   var active = trainees.filter(function (t) { return !t.closed; });
   var byLevel = { 'EMT': 0, 'Advanced EMT': 0, 'Paramedic': 0 };
@@ -13363,7 +13393,9 @@ function computeAnalyticsV20_1_() {
     });
   }
   out.statusCounts = statusCounts;
-  return { ok: problems.length === 0, values: out, problems: problems, activeCount: active.length };
+  if (masterProblem) { out.byLevel = null; out.statusCounts = null; }
+  return { ok: problems.length === 0, values: out, problems: problems,
+           activeCount: masterProblem ? null : active.length, masterProblem: masterProblem };
 }
 
 /* ---------------------------------------------------------------- *
@@ -13586,9 +13618,10 @@ function verifyAnalyticsV20_1() {
     var shownOpenDecisions = Number(home.getRange('H7').getValue());
     L.push('');
     L.push('HOME reconciliation:');
-    var a1 = shownActive === res.activeCount;
+    var a1 = res.activeCount !== null && shownActive === res.activeCount;
     if (!a1) mismatches++;
-    L.push('  Active trainees   : recomputed ' + res.activeCount + ' (closed excluded) | HOME shows ' +
+    L.push('  Active trainees   : ' + (res.activeCount === null ? 'NOT KNOWN (' + res.masterProblem + ')'
+           : 'recomputed ' + res.activeCount + ' (closed excluded)') + ' | HOME shows ' +
            shownActive + (a1 ? '' : '   ← MISMATCH'));
     var a2 = shownOpenDecisions === work.total;
     if (!a2) mismatches++;
@@ -13619,6 +13652,14 @@ function homeCountersV20_1_() {
   if (!home) return 'HOME missing.';
   var res = computeAnalyticsV20_1_();
   var work = openWorkTotalsV20_1_();
+  if (res.masterProblem) {
+    // v20.8.1 (Phase 3c T8): never ACTIVE TRAINEES 0 from a master that cannot
+    // be read. B7 is left as it is; open decisions do not come from the master.
+    home.getRange('H7').setValue(work.total);
+    systemLog_('ERROR', 'HOME COUNTERS NOT RECONCILED : ' + TAB.MASTER + ' UNREADABLE',
+      res.masterProblem + '. ACTIVE TRAINEES (HOME B7) was left as it was, not set to 0; open decisions ' + work.total + '.');
+    return 'HOME counters: active trainees NOT set (' + res.masterProblem + '); open decisions ' + work.total + '.';
+  }
   home.getRange('B7').setValue(res.activeCount);
   home.getRange('H7').setValue(work.total);
   systemLog_('INFO', 'HOME COUNTERS RECONCILED',
@@ -20802,4 +20843,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '7960786b';
+var SCEMS_BUILD = 'd3605545';

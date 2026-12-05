@@ -535,4 +535,52 @@ s91.appendRow = function (r) { appendCalls++; return ra91(r); };
 ok(ledgerOpenV20_1_('FORM-X-R-1', 'X', 'R-1', 'Synthetic form', 'skills') === 5 && appendCalls === 0,
    'a tab the portal does not write (91, under the tracker lock) keeps its write');
 
+// ---------------------------------------------------------------- //
+section('T8  an unreadable 01 TRAINEE MASTER is an error, never ACTIVE TRAINEES 0');
+// ---------------------------------------------------------------- //
+const PEOPLE8 = [['Syn Alpha Reed', 'EMT', 'Phase 1', ''], ['Syn Bravo Reed', 'Paramedic', 'Phase 1', ''],
+  ['Syn Charlie Reed', 'EMT', 'Phase 4', 'Cleared to Independent Practice']];
+function book8() {
+  F.reset();
+  const c = tab(TAB.CONTROL, null, [], 1); c.g[4] = ['', 14];
+  prodTab(TAB.MASTER, PEOPLE8.map(p => ({ 'Trainee': p[0], 'Level': p[1], 'Current Phase': p[2], 'Program status': p[3],
+    'Training officer': 'Syn Fto Reed', 'Phase started': F.daysAgo(30) })));
+  prodTab(TAB.ENGINE, PEOPLE8.map(p => ({ 'Trainee': p[0], 'Level': p[1], 'Phase': p[2], 'Human-Set Status': p[3], 'Computed Status': 'On Track' })));
+  prodTab(TAB.EVAL, []); tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], []); prodTab(TAB.URGENT, []);
+  prodTab(TAB.SKILL_VALIDATION, []); prodTab(TAB.DECISIONS, []); prodTab(TAB.LOG, []);
+  tab('13 AUDIT - EXCEPTION LOG', ['TRAINEE'], []); tab('HOME', null, [], 1);
+  S.SHEETS.HOME.getRange('B7').setValue(7);                    // what HOME showed before
+}
+const B7 = () => S.SHEETS.HOME.g[6] ? S.SHEETS.HOME.g[6][1] : '';
+const BREAKS8 = [['01 renamed', () => { S.SHEETS[TAB.MASTER + ' (old)'] = S.SHEETS[TAB.MASTER]; delete S.SHEETS[TAB.MASTER]; },
+  /01 TRAINEE MASTER is missing/],
+  ['01 header row blank', () => { const g = S.SHEETS[TAB.MASTER].g; g[3] = g[3].map(() => ''); }, /01 TRAINEE MASTER has no Trainee column/]];
+book8();
+let a8 = computeAnalyticsV20_1_(), h8 = String(homeCountersV20_1_());
+ok(a8.ok && a8.activeCount === 2 && B7() === 2 && S.SYSLOG.some(l => l.kind === 'HOME COUNTERS RECONCILED'),
+   'control: 2 active trainees, HOME B7 2, HOME COUNTERS RECONCILED');
+BREAKS8.forEach(([label, breakIt, re]) => {
+  book8(); breakIt();
+  a8 = computeAnalyticsV20_1_();
+  ok(!a8.ok && a8.problems.some(p => re.test(p)) && a8.activeCount !== 0,
+     label + ': the analytics are not ok, the problem names the tab, and the active count is not 0');
+  h8 = String(homeCountersV20_1_());
+  ok(B7() === 7 && !S.SYSLOG.some(l => l.kind === 'HOME COUNTERS RECONCILED') &&
+     S.SYSLOG.some(l => l.lvl === 'ERROR' && /01 TRAINEE MASTER/.test(l.kind + ' ' + l.detail) && re.test(l.detail)) &&
+     /NOT set/.test(h8),
+     label + ': HOME B7 keeps 7 (not written as 0), no RECONCILED row, and an ERROR names the tab');
+  const hc8 = String(healthCheckV20_2()).split('\n').filter(x => /^(BLOCKER|WARN|INFO) /.test(x));
+  ok(hc8.length && re.test(hc8[0]) && /^BLOCKER /.test(hc8[0]), label + ': the health check reports it first, as a BLOCKER');
+});
+// The daily job: a renamed master no longer stops it, and it does not write 0.
+book8(); BREAKS8[0][1]();
+let daily8 = '';
+global.ScriptApp.getProjectTriggers = () => [{ getUniqueId: () => 'TRIG-T8', getHandlerFunction: () => 'dailyChecks',
+  getTriggerSourceId: () => '', getEventType: () => 'CLOCK' }];
+try { dailyChecks({ triggerUid: 'TRIG-T8' }); } catch (e) { daily8 = e.message; }
+global.ScriptApp.getProjectTriggers = () => [];
+ok(!/getRange|null/.test(daily8) && B7() === 7 && S.SYSLOG.some(l => l.lvl === 'ERROR' && /01 TRAINEE MASTER/.test(l.kind)) &&
+   !S.SYSLOG.some(l => l.kind === 'HOME COUNTERS RECONCILED'),
+   'dailyChecks with a renamed master runs on, leaves HOME B7 as it was and logs the ERROR' + (daily8 ? ' -- threw ' + daily8 : ''));
+
 F.done();

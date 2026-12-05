@@ -2319,7 +2319,10 @@ function dailyChecks(e) {
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
   // v20.8 (D-11): every master row, not the first 40.
   var masterSh = S.getSheetByName(TAB.MASTER);
-  var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
+  // v20.8.1 (Phase 3c T8): a missing (renamed) master no longer stops the whole
+  // job (breach and overdue mails included); the HOME refresh below logs the
+  // ERROR naming the tab and leaves ACTIVE TRAINEES as it was.
+  var master = masterSh ? masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues() : [];
   var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
