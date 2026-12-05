@@ -63,6 +63,7 @@ release log outside the repository (it quotes no names or addresses). Times are 
 | 08:00 | `previewSkillMatrixRebuildV20_8` (read only) | 196 to 253 rows; holds and sign-offs ALL KEPT |
 | 08:02 | Tracker Manage deployments | No deployment |
 | about 08:10 | `PORTAL_MEDICAL_EMAILS` updated by the owner | Value not recorded |
+| 12:34 (07:34 Eastern) | First scheduled `dailyChecks` on the new build (RELEASE.md step 6) | `SCHEDULED JOB COMPLETED`, `dailyChecks \| by its trigger \| build 615507e8`; no refused call; HOME 4 / 5 / 1; mail still routed to the TEST inbox. Read-only export at 12:50 UTC, `tools/ops/daily_check.py` verdict OK |
 
 ## Integration history (`integrate/p3b-final`, first-parent order)
 

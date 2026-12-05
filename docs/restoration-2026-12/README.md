@@ -31,7 +31,8 @@ its "Field Training" portal (a separate Apps Script web app). It is written for 
 >   worktree is present for three extra assertions).
 > - **Walkthrough:** `1,229 checks on desktop, iPad (gen 7) and iPhone 13 sizes, 0 failed, 0 console errors, 384 screenshots; 315 outside requests blocked`.
 > - **Not tested (BLOCKED):** sign-ins other than the owner's, real Google Forms submissions, real phones and tablets.
->   The first scheduled tracker run on the new build (RELEASE.md step 6) is checked after 12:50 UTC on 2026-12-05.
+>   The first scheduled tracker run on the new build (RELEASE.md step 6) passed: `dailyChecks | by its trigger | build
+>   615507e8` at 07:34 Eastern on 2026-12-05, with no refused call.
 
 ## The staging demo
 
