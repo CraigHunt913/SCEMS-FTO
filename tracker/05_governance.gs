@@ -1174,6 +1174,20 @@ var SIGNOFF_OVERRIDE_FOLDED_V20_8 = '\\[\\s*threshold\\s*override\\s*\\]';
 /** The tracker's own tag on a witnessed (direct entry) sign-off reason
  *  (recordSkillDirectV20_1): written by the tracker, so never counted. */
 var DIRECT_ENTRY_TAG_V20_8 = '[direct entry]';
+/** v20.8.1 (fix round 9b, XV-1). The tracker's own tag on the reason of a
+ *  decision the stranded migration records (applyStrandedDecisionsV20_1):
+ *  written by the tracker, so never counted either. Its letters and digits
+ *  ('migratedv201', 12) used to meet the minimum on their own. */
+var MIGRATION_TAG_V20_8 = '[migrated v20.1]';
+
+/** v20.8.1 (fix round 9b, XV-1). The reason as the reason standard reads it:
+ *  every occurrence of the tracker's own tags (DIRECT_ENTRY_TAG_V20_8 and
+ *  MIGRATION_TAG_V20_8) taken out, so only the decider's own words are
+ *  counted. Used only to decide; what is written keeps its tags. */
+function reasonWithoutTrackerTagsV20_8_(why) {
+  return String(why == null ? '' : why).split(DIRECT_ENTRY_TAG_V20_8).join(' ')
+    .split(MIGRATION_TAG_V20_8).join(' ');
+}
 
 /** s.normalize(form), or s where the runtime has no normalize. */
 function reasonNormalizeV20_8_(s, form) {
@@ -1716,6 +1730,12 @@ function healthCheckV20_2() {
   // before v20.8.1). Named here by response ID. Read-only: nothing is replayed.
   guard(function () {
     var lost = skillsResponsesNotInLedgerV20_8_();
+    // Fix round 9b (LD-1): what could not be checked is said, never read as nothing missing.
+    var notChecked9b = skillsLedgerNotCheckedV20_8_(lost);
+    if (notChecked9b) {
+      add('WARN', 'Skills form responses NOT CHECKED: ' + notChecked9b + '. So this check cannot say that no skills ' +
+        'response is missing; reconcileIngestionV20_1 lists every stored form.', 'reconcileIngestionV20_1');
+    }
     if (!lost.total) return;
     add('WARN', lost.total + ' skills form response(s) have no row on ' + TAB.LEDGER + ': they were never ' +
       'processed, so their evidence is not on ' + TAB.SKILL_EVIDENCE + ': ' +

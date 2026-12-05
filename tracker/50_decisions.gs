@@ -879,7 +879,10 @@ function recordDecisionForRowV20_1_(row, expect) {
     // here at the single writer, so every tracker path into the log applies it. A
     // reason that is only the override marker, or one letter, is refused. The
     // tracker's own [direct entry] tag (recordSkillDirectV20_1) is not counted.
-    var reason8 = signoffReasonProblemV20_8_(rationale.split(DIRECT_ENTRY_TAG_V20_8).join(' '));
+    // Fix round 9b (XV-1): nor is its [migrated v20.1] tag (the stranded
+    // migration), every occurrence of either, so a row tagged by an earlier
+    // run does not pass a later RECORD tick on the tag's letters.
+    var reason8 = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(rationale));
     if (reason8) problems.push(reason8);
     if (expiration && decisionDate && expiration.getTime() < decisionDate.getTime()) {
       problems.push('EXPIRATION is before DECISION DATE');
@@ -1227,6 +1230,10 @@ function previewStrandedDecisionsV20_1() {
     else if (!onMaster[tn]) flags.push('TRAINEE NOT ON THE ACTIVE MASTER — treated as closed; Division Chief confirmation required');
     var prior = requestId && idx.byRequestId[requestId] ? idx.byRequestId[requestId] : [];
     if (prior.length) flags.push('log already holds ' + prior.map(function (p) { return p.decision; }).join('+') + ' for this request');
+    // Fix round 9b (XV-1): the apply step refuses a reason the standard refuses
+    // (the tracker's own tags not counted), and leaves that row untagged.
+    var reason9b = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(rationale));
+    if (reason9b) flags.push('REASON REFUSED : ' + reason9b + '. Apply does not record or tag this row.');
     L.push('row ' + row + ' | ' + requestId + ' | ' + trainee + ' | ' +
       String(r[t.col['SKILL']] || '').slice(0, 30) + ' | ' + decision + ' by ' + decidedBy +
       ' @ ' + dateKeyV20_1_(date));
@@ -1301,8 +1308,15 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
       // round 6 TR34: the row still holds the request read above, or it is left alone
       if (rid && String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() !== rid) return false;
       var current = String(sh.getRange(row, rat).getValue() || '');
-      if (current.indexOf('[migrated v20.1]') < 0) {
-        sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
+      // Fix round 9b (XV-1): the reason standard first, on the decider's own
+      // words (the tracker's tags are never counted), and the tag only after
+      // it passes. A reason it refuses is left exactly as the decider wrote it:
+      // a tag on a row that was not recorded would read as migrated when it
+      // was not. The single writer applies the same standard again.
+      var refused9b = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(current.trim()));
+      if (refused9b) return { refused: refused9b };
+      if (current.indexOf(MIGRATION_TAG_V20_8) < 0) {
+        sh.getRange(row, rat).setValue(current + '  ' + MIGRATION_TAG_V20_8);
       }
       return true;
     }); } catch (eT) {
@@ -1312,6 +1326,14 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     }
     if (!tagged) {
       skipped.push('row ' + row + ' ' + trainee + ' (request ' + rid + ' is no longer on that row; nothing written. Run this again)');
+      return;
+    }
+    if (tagged.refused) {
+      // the single writer's refusal, in its words, and logged as it logs one
+      var refusedMsg = 'Row ' + row + ' NOT recorded: ' + tagged.refused + '. Nothing written; its reason on ' +
+        TAB.SKILL_VALIDATION + ' was left as it was, not tagged ' + MIGRATION_TAG_V20_8 + '.';
+      systemLog_('WARN', 'SKILL DECISION BLOCKED', rid + ' | ' + refusedMsg);
+      done.push(refusedMsg);
       return;
     }
     try { done.push(recordDecisionForRowV20_1_(row)); }

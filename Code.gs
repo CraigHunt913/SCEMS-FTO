@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 373411ef
+ * Build 62994357
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1971,6 +1971,20 @@ var SIGNOFF_OVERRIDE_FOLDED_V20_8 = '\\[\\s*threshold\\s*override\\s*\\]';
 /** The tracker's own tag on a witnessed (direct entry) sign-off reason
  *  (recordSkillDirectV20_1): written by the tracker, so never counted. */
 var DIRECT_ENTRY_TAG_V20_8 = '[direct entry]';
+/** v20.8.1 (fix round 9b, XV-1). The tracker's own tag on the reason of a
+ *  decision the stranded migration records (applyStrandedDecisionsV20_1):
+ *  written by the tracker, so never counted either. Its letters and digits
+ *  ('migratedv201', 12) used to meet the minimum on their own. */
+var MIGRATION_TAG_V20_8 = '[migrated v20.1]';
+
+/** v20.8.1 (fix round 9b, XV-1). The reason as the reason standard reads it:
+ *  every occurrence of the tracker's own tags (DIRECT_ENTRY_TAG_V20_8 and
+ *  MIGRATION_TAG_V20_8) taken out, so only the decider's own words are
+ *  counted. Used only to decide; what is written keeps its tags. */
+function reasonWithoutTrackerTagsV20_8_(why) {
+  return String(why == null ? '' : why).split(DIRECT_ENTRY_TAG_V20_8).join(' ')
+    .split(MIGRATION_TAG_V20_8).join(' ');
+}
 
 /** s.normalize(form), or s where the runtime has no normalize. */
 function reasonNormalizeV20_8_(s, form) {
@@ -2513,6 +2527,12 @@ function healthCheckV20_2() {
   // before v20.8.1). Named here by response ID. Read-only: nothing is replayed.
   guard(function () {
     var lost = skillsResponsesNotInLedgerV20_8_();
+    // Fix round 9b (LD-1): what could not be checked is said, never read as nothing missing.
+    var notChecked9b = skillsLedgerNotCheckedV20_8_(lost);
+    if (notChecked9b) {
+      add('WARN', 'Skills form responses NOT CHECKED: ' + notChecked9b + '. So this check cannot say that no skills ' +
+        'response is missing; reconcileIngestionV20_1 lists every stored form.', 'reconcileIngestionV20_1');
+    }
     if (!lost.total) return;
     add('WARN', lost.total + ' skills form response(s) have no row on ' + TAB.LEDGER + ': they were never ' +
       'processed, so their evidence is not on ' + TAB.SKILL_EVIDENCE + ': ' +
@@ -5069,19 +5089,75 @@ function formBoundLedgerGapsV20_8_(ledger, hist8) {
  *  that could not get the script lock before v20.8.1 left exactly this.
  *  formBoundLedgerGapsV20_8_ decides (reconcileIngestionV20_1's logic).
  *  Returns { total, items: [{ formId, title, rid }], ledgerOk }. Nothing is
- *  replayed: a person runs replayResponseV20_1 for each. */
+ *  replayed: a person runs replayResponseV20_1 for each.
+ *
+ *  Fix round 9b (LD-1): also what was NOT checked, so no caller says nothing
+ *  is missing when it did not look: `notChecked` [{ formId, title, why }], one
+ *  per skills form not checked (it could not be opened or read, or 91 could
+ *  not be read), `ledgerProblem` (why 91 could not be read, or ''), and
+ *  `notConfigured` (true when no stored form is, or may be, a skills form).
+ *  A form that cannot be opened is named by its title when the form gave it
+ *  or 91 holds it for that form ID (an earlier response). With neither, it may
+ *  be a skills form unless every skills title already has a readable form.
+ *  skillsLedgerNotCheckedV20_8_ words it. Still writes nothing. */
 function skillsResponsesNotInLedgerV20_8_() {
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
-  var out = { total: 0, items: [], ledgerOk: !!ledger.ok };
-  if (!ledger.ok) return out;
+  var out = { total: 0, items: [], ledgerOk: !!ledger.ok,
+    ledgerProblem: ledger.ok ? '' : TAB.LEDGER + ' could not be read (' + (ledger.problem || 'unreadable') + ')',
+    notChecked: [], notConfigured: false };
   var skills = formBoundTriggerPlanV20_2_().filter(function (p) { return p.handler === 'onSkillsGridSubmitV20'; })
     .map(function (p) { return p.title; });
-  formBoundLedgerGapsV20_8_(ledger, null).forEach(function (g) {
-    if (g.unreadable || skills.indexOf(g.title) < 0) return;
+  var ledgerTitle = {};
+  if (ledger.ok && ledger.col['FORM ID'] !== undefined && ledger.col['FORM TITLE'] !== undefined) {
+    ledger.rows.forEach(function (r) {
+      var fid = String(r[ledger.col['FORM ID']] || '').trim(), ft = String(r[ledger.col['FORM TITLE']] || '').trim();
+      if (fid && ft) ledgerTitle[fid] = ft;
+    });
+  }
+  var groups = formBoundLedgerGapsV20_8_(ledger, null);
+  var readable = {};
+  groups.forEach(function (g) { if (!g.unreadable && skills.indexOf(g.title) >= 0) readable[g.title] = true; });
+  var everySkillsTitleReadable = skills.every(function (t) { return readable[t]; });
+  var skillsForms = 0;
+  groups.forEach(function (g) {
+    if (g.unreadable) {
+      var title = g.title || ledgerTitle[g.formId] || '';
+      if (title ? skills.indexOf(title) < 0 : everySkillsTitleReadable) return;
+      skillsForms++;
+      out.notChecked.push({ formId: g.formId, title: title, why: 'the form could not be read (' + g.unreadable + ')' });
+      return;
+    }
+    if (skills.indexOf(g.title) < 0) return;
+    skillsForms++;
+    if (!ledger.ok) { out.notChecked.push({ formId: g.formId, title: g.title, why: out.ledgerProblem }); return; }
     g.missing.forEach(function (rid) { out.items.push({ formId: g.formId, title: g.title, rid: String(rid) }); });
   });
+  out.notConfigured = !skillsForms;
   out.total = out.items.length;
   return out;
+}
+
+/** Fix round 9b (LD-1). READ-ONLY. What skillsResponsesNotInLedgerV20_8_ (its
+ *  result `lost`) could not check, as one sentence with no closing period, for
+ *  the health check, dailyChecks and the exception report; '' when every
+ *  skills form was checked. Forms are named by title (a form whose title could
+ *  not be read, by form ID), never by anything about a person. */
+function skillsLedgerNotCheckedV20_8_(lost) {
+  if (!lost) return '';
+  if (lost.notConfigured) {
+    return 'no skills form is configured (none of the stored forms is a skills form): no skills form response ' +
+      'was checked for a row on ' + TAB.LEDGER + (lost.ledgerProblem ? '; ' + lost.ledgerProblem + ' as well' : '');
+  }
+  var nc = lost.notChecked || [];
+  if (!nc.length) return '';
+  var byWhy = {}, order = [];
+  nc.forEach(function (x) {
+    var why = String(x.why || '').slice(0, 160);
+    if (!byWhy[why]) { byWhy[why] = []; order.push(why); }
+    byWhy[why].push(x.title || 'a stored form whose title could not be read (form ' + x.formId + '; it may be a skills form)');
+  });
+  return nc.length + ' skills form(s) could not be checked for responses with no row on ' + TAB.LEDGER + ': ' +
+    order.map(function (w) { return byWhy[w].join(', ') + ' — ' + w; }).join('; ');
 }
 
 /** (internal, read-only) TIMESTAMPs (ms) of HANDOVER CARD rows on 93 ACCESS LOG. */
@@ -5580,7 +5656,20 @@ function ingestionExceptionReportV20_1() {
     });
     if (lost.total > 15) L.push('   …and ' + (lost.total - 15) + ' more (reconcileIngestionV20_1 lists them per form).');
   }
-  if (!any) L.push('None. Every received response reached a terminal success state.');
+  // Fix round 9b (LD-1): a skills form that could not be checked is said here,
+  // and the closing line no longer claims every response for it.
+  var notChecked9b = skillsLedgerNotCheckedV20_8_(lost);
+  if (notChecked9b) {
+    if (!lost.total) {
+      L.push('NOT IN LEDGER (skills form responses never processed; their evidence is not on ' +
+        TAB.SKILL_EVIDENCE + ') : none found in what was checked');
+    }
+    L.push('   NOT CHECKED : ' + notChecked9b + '. reconcileIngestionV20_1 lists every stored form.');
+  }
+  if (!any && notChecked9b) {
+    L.push('None found in what was checked: every ledger row reached a terminal success state. Not every received ' +
+      'response was checked: see NOT CHECKED above.');
+  } else if (!any) L.push('None. Every received response reached a terminal success state.');
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
@@ -8083,6 +8172,11 @@ function dailyChecks(e) {
     if (lostSk.total) systemLog_('WARN', 'SKILLS RESPONSES NOT PROCESSED', lostSk.total +
       ' skills form response(s) have no row on ' + TAB.LEDGER + ', so their evidence is not on ' + TAB.SKILL_EVIDENCE +
       '. Nothing was replayed. ingestionExceptionReportV20_1 lists them with the replay call for each.');
+    // Fix round 9b (LD-1): one WARN when some skills form could not be checked, so a
+    // run with nothing above is never read as nothing missing. No mail.
+    var notCheckedSk = skillsLedgerNotCheckedV20_8_(lostSk);
+    if (notCheckedSk) systemLog_('WARN', 'SKILLS LEDGER CHECK NOT MADE', notCheckedSk +
+      '. So this run cannot say that no skills response is missing. Nothing was replayed.');
   } catch (eL) { systemLog_('WARN', 'SKILLS LEDGER CHECK FAILED', String(eL)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
@@ -10531,7 +10625,10 @@ function recordDecisionForRowV20_1_(row, expect) {
     // here at the single writer, so every tracker path into the log applies it. A
     // reason that is only the override marker, or one letter, is refused. The
     // tracker's own [direct entry] tag (recordSkillDirectV20_1) is not counted.
-    var reason8 = signoffReasonProblemV20_8_(rationale.split(DIRECT_ENTRY_TAG_V20_8).join(' '));
+    // Fix round 9b (XV-1): nor is its [migrated v20.1] tag (the stranded
+    // migration), every occurrence of either, so a row tagged by an earlier
+    // run does not pass a later RECORD tick on the tag's letters.
+    var reason8 = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(rationale));
     if (reason8) problems.push(reason8);
     if (expiration && decisionDate && expiration.getTime() < decisionDate.getTime()) {
       problems.push('EXPIRATION is before DECISION DATE');
@@ -10879,6 +10976,10 @@ function previewStrandedDecisionsV20_1() {
     else if (!onMaster[tn]) flags.push('TRAINEE NOT ON THE ACTIVE MASTER — treated as closed; Division Chief confirmation required');
     var prior = requestId && idx.byRequestId[requestId] ? idx.byRequestId[requestId] : [];
     if (prior.length) flags.push('log already holds ' + prior.map(function (p) { return p.decision; }).join('+') + ' for this request');
+    // Fix round 9b (XV-1): the apply step refuses a reason the standard refuses
+    // (the tracker's own tags not counted), and leaves that row untagged.
+    var reason9b = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(rationale));
+    if (reason9b) flags.push('REASON REFUSED : ' + reason9b + '. Apply does not record or tag this row.');
     L.push('row ' + row + ' | ' + requestId + ' | ' + trainee + ' | ' +
       String(r[t.col['SKILL']] || '').slice(0, 30) + ' | ' + decision + ' by ' + decidedBy +
       ' @ ' + dateKeyV20_1_(date));
@@ -10953,8 +11054,15 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
       // round 6 TR34: the row still holds the request read above, or it is left alone
       if (rid && String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() !== rid) return false;
       var current = String(sh.getRange(row, rat).getValue() || '');
-      if (current.indexOf('[migrated v20.1]') < 0) {
-        sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
+      // Fix round 9b (XV-1): the reason standard first, on the decider's own
+      // words (the tracker's tags are never counted), and the tag only after
+      // it passes. A reason it refuses is left exactly as the decider wrote it:
+      // a tag on a row that was not recorded would read as migrated when it
+      // was not. The single writer applies the same standard again.
+      var refused9b = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(current.trim()));
+      if (refused9b) return { refused: refused9b };
+      if (current.indexOf(MIGRATION_TAG_V20_8) < 0) {
+        sh.getRange(row, rat).setValue(current + '  ' + MIGRATION_TAG_V20_8);
       }
       return true;
     }); } catch (eT) {
@@ -10964,6 +11072,14 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     }
     if (!tagged) {
       skipped.push('row ' + row + ' ' + trainee + ' (request ' + rid + ' is no longer on that row; nothing written. Run this again)');
+      return;
+    }
+    if (tagged.refused) {
+      // the single writer's refusal, in its words, and logged as it logs one
+      var refusedMsg = 'Row ' + row + ' NOT recorded: ' + tagged.refused + '. Nothing written; its reason on ' +
+        TAB.SKILL_VALIDATION + ' was left as it was, not tagged ' + MIGRATION_TAG_V20_8 + '.';
+      systemLog_('WARN', 'SKILL DECISION BLOCKED', rid + ' | ' + refusedMsg);
+      done.push(refusedMsg);
       return;
     }
     try { done.push(recordDecisionForRowV20_1_(row)); }
@@ -20943,4 +21059,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '373411ef';
+var SCEMS_BUILD = '62994357';

@@ -2493,6 +2493,11 @@ function dailyChecks(e) {
     if (lostSk.total) systemLog_('WARN', 'SKILLS RESPONSES NOT PROCESSED', lostSk.total +
       ' skills form response(s) have no row on ' + TAB.LEDGER + ', so their evidence is not on ' + TAB.SKILL_EVIDENCE +
       '. Nothing was replayed. ingestionExceptionReportV20_1 lists them with the replay call for each.');
+    // Fix round 9b (LD-1): one WARN when some skills form could not be checked, so a
+    // run with nothing above is never read as nothing missing. No mail.
+    var notCheckedSk = skillsLedgerNotCheckedV20_8_(lostSk);
+    if (notCheckedSk) systemLog_('WARN', 'SKILLS LEDGER CHECK NOT MADE', notCheckedSk +
+      '. So this run cannot say that no skills response is missing. Nothing was replayed.');
   } catch (eL) { systemLog_('WARN', 'SKILLS LEDGER CHECK FAILED', String(eL)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }

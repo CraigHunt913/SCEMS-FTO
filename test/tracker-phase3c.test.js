@@ -12,6 +12,10 @@
 //   T8  an unreadable 01 TRAINEE MASTER is an error, never 0 trainees
 //   T9  Recent activity says why ' ACCEPTED' is not counted
 //   (T2 is in test/console-and-file.test.js.)
+//   Fix round 9b (the integration check of 4e4823a):
+//   XV-1  the stranded migration's own [migrated v20.1] tag is never counted
+//         as the decider's words, and a refused row is left untagged
+//   LD-1  the skills NOT IN LEDGER check says what it could not check
 //
 //   node test/tracker-phase3c.test.js
 process.env.TZ = 'America/New_York';
@@ -760,5 +764,188 @@ ok(res9.every(r => r !== 'NOT COUNTED : ACCEPTED') &&
    'the two rows with spaces around ACCEPTED say why they are not counted');
 ok(res9.indexOf('ACCEPTED') >= 0 && res9.indexOf('NOT COUNTED : Accepted') >= 0 && res9.indexOf('NOT COUNTED : no validation result') >= 0,
    'every other label is unchanged');
+
+// ---------------------------------------------------------------- //
+section("XV-1  the stranded migration's own [migrated v20.1] tag is never counted as the decider's words");
+// ---------------------------------------------------------------- //
+// On 4e4823a applyStrandedDecisionsV20_1 appended '  [migrated v20.1]' to the
+// 20 reason before calling the single writer, whose reason standard took out
+// only [direct entry]: 'migratedv201' (12) met the minimum of 8, so a reason of
+// 'x' or only the override marker was written to 21, and a row tagged once
+// passed a later RECORD tick. signWorld (T4) is the single writer's world.
+const q20 = h => S.SHEETS[TAB.SKILL_VALIDATION].g[4][F.PROD_HEADERS[TAB.SKILL_VALIDATION].indexOf(h)];
+function strandedRun9b(decision, reason, readiness) {
+  signWorld(decision, reason, readiness);
+  S.SYSLOG = [];
+  return String(applyStrandedDecisionsV20_1('RECORD STRANDED'));
+}
+let out9b = strandedRun9b('Revoke sign-off', 'x', 'READY FOR VALIDATION');
+ok(signed().length === 0 && out9b.indexOf('Row 5 NOT recorded: ' + signoffReasonProblemV20_8_('x') + '.') >= 0,
+   'stranded migration: a Revoke whose own reason is "x" is refused with the reason standard\'s words, and nothing is written to 21');
+ok(q20('Reason for the decision') === 'x' && q20('RECORD STATUS') === 'OPEN' && /not tagged \[migrated v20\.1\]\./.test(out9b),
+   'its 20 reason is left exactly as the decider wrote it (not tagged, still OPEN), and the run says so for that row');
+ok(S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && l.lvl === 'WARN' && /^REQ-SYN-T4 \| Row 5 NOT recorded: /.test(l.detail)) &&
+   S.SYSLOG.some(l => l.kind === 'STRANDED DECISIONS MIGRATED' && l.detail === '1 processed, 0 skipped') &&
+   /^STRANDED DECISION MIGRATION\n\nRecorded\/attempted:\nRow 5 NOT recorded: /.test(out9b),
+   'the refusal is logged as the single writer logs one, under the run\'s per-row results and its 18 summary row');
+out9b = strandedRun9b('Return for more evidence', 'x', 'IN PROGRESS');
+ok(signed().length === 0 && /Row 5 NOT recorded: the reason needs at least 8 letters or digits/.test(out9b) &&
+   q20('Reason for the decision') === 'x', 'a Return whose own reason is "x" is refused the same way, untagged');
+out9b = strandedRun9b('Approve sign-off', '[THRESHOLD OVERRIDE]', 'IN PROGRESS');
+ok(signed().length === 0 && /Row 5 NOT recorded: the reason is only the \[THRESHOLD OVERRIDE\] marker/.test(out9b) &&
+   q20('Reason for the decision') === '[THRESHOLD OVERRIDE]' && q20('RECORD STATUS') === 'OPEN',
+   'an Approve whose reason is only the override marker is refused, untagged');
+// A row tagged by an earlier run (on 4e4823a, or by a refusal for another reason) gains nothing from its tag.
+signWorld('Revoke sign-off', 'x  [migrated v20.1]', 'READY FOR VALIDATION');
+let tick9b = String(recordDecisionForRowV20_1_(5));
+ok(signed().length === 0 && /^Row 5 NOT recorded: the reason needs at least 8 letters or digits/.test(tick9b),
+   'a later RECORD tick (the single writer) on a row already tagged [migrated v20.1] is refused: the tag is not counted');
+out9b = strandedRun9b('Revoke sign-off', 'x  [migrated v20.1]', 'READY FOR VALIDATION');
+ok(signed().length === 0 && /Row 5 NOT recorded: /.test(out9b) && q20('Reason for the decision') === 'x  [migrated v20.1]',
+   'and a second migration run refuses it too, leaving the cell as it was (no second tag)');
+signWorld('Revoke sign-off', 'x [migrated v20.1] [direct entry] [migrated v20.1]', 'READY FOR VALIDATION');
+tick9b = String(recordDecisionForRowV20_1_(5));
+ok(signed().length === 0 && /^Row 5 NOT recorded: /.test(tick9b),
+   'every occurrence of either tracker tag is taken out before the reason is counted');
+// Controls: a reason in the decider's own words is recorded, with the tag exactly as before.
+out9b = strandedRun9b('Approve sign-off', 'Observed directly on two calls.', 'READY FOR VALIDATION');
+ok(signed().length === 1 && signed()[0][RC('Reason given')] === 'Observed directly on two calls.  [migrated v20.1]' &&
+   q20('Reason for the decision') === 'Observed directly on two calls.  [migrated v20.1]' && q20('RECORD STATUS') === 'RECORDED' &&
+   /Recorded SD-/.test(out9b), 'control: a real reason is migrated and written to 21 carrying the tag exactly as before');
+out9b = strandedRun9b('Approve sign-off', '[THRESHOLD OVERRIDE] Observed on two calls', 'IN PROGRESS');
+ok(signed().length === 1 &&
+   signed()[0][RC('Reason given')] === '[THRESHOLD OVERRIDE] (matrix read "IN PROGRESS") Observed on two calls  [migrated v20.1]',
+   'control: an override with the decider\'s own words is migrated exactly as before');
+// The read-only preview flags what the apply step will refuse.
+signWorld('Revoke sign-off', 'x', 'READY FOR VALIDATION');
+let prev9b = String(previewStrandedDecisionsV20_1());
+ok(/FLAG: REASON REFUSED : the reason needs at least 8 letters or digits.*Apply does not record or tag this row\./.test(prev9b) &&
+   q20('Reason for the decision') === 'x' && signed().length === 0,
+   'previewStrandedDecisionsV20_1 flags a reason the apply step refuses, and writes nothing');
+signWorld('Revoke sign-off', 'Observed directly on two calls.', 'READY FOR VALIDATION');
+prev9b = String(previewStrandedDecisionsV20_1());
+ok(!/REASON REFUSED/.test(prev9b) && /1 stranded decision\(s\)/.test(prev9b), 'control: no such flag on a real reason');
+ok(typeof MIGRATION_TAG_V20_8 !== 'undefined' && MIGRATION_TAG_V20_8 === '[migrated v20.1]' &&
+   String(applyStrandedDecisionsV20_1).indexOf('[migrated v20.1]') < 0 &&
+   /setValue\(current \+ '  ' \+ MIGRATION_TAG_V20_8\)/.test(String(applyStrandedDecisionsV20_1)),
+   'the tag is one constant next to DIRECT_ENTRY_TAG_V20_8, and the migration writes it from there');
+
+// ---------------------------------------------------------------- //
+section('LD-1  the skills NOT IN LEDGER check says what it could not check');
+// ---------------------------------------------------------------- //
+// On 4e4823a skillsResponsesNotInLedgerV20_8_ dropped a form it could not
+// read, and returned { total: 0 } when 91 could not be read or no skills form
+// was configured; its three callers then said nothing (the exception report
+// closed with 'None. Every received response reached a terminal success state.').
+const ldResp = skillsResponse('R-SYN-LD1-A', '2026-08-18');
+const ldForm = (id, title, resps, responsesThrow) => ({ getId: () => id, getTitle: () => title,
+  getResponses: () => { if (responsesThrow) throw new Error('synthetic: responses unreadable'); return resps; },
+  getResponse: rid => resps.find(r => r.getId() === rid) || null });
+const ldLedger = (fid, rid, title, state) => ({ 'LEDGER KEY': 'FORM-' + fid + '-' + rid, 'FORM ID': fid, 'RESPONSE ID': rid,
+  'FORM TITLE': title, 'KIND': 'skills', 'STATE': state || 'PROCESSED' });
+function ldWorld(forms, ledgerRows) {
+  F.reset();
+  if (ledgerRows) prodTab(TAB.LEDGER, ledgerRows);
+  tab(TAB.SKILL_EVIDENCE, SKILL_EVIDENCE_HEADERS_V19.concat(SKILL_EVIDENCE_V20_1_EXTRA), []);
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Larch', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active',
+    'Training officer': 'Syn Fto Quill' }]);
+  prodTab(TAB.FTO_ROSTER, [{ 'FTO NAME': 'Syn Fto Quill', 'TRAINS EMT': 'Y', 'TRAINS AEMT': 'Y', 'TRAINS PARAMEDIC': 'Y', 'ACTIVE': 'Y' }]);
+  const ctl9 = tab(TAB.CONTROL, null, [], 1); ctl9.g[4] = ['', 14];
+  prodTab(TAB.EVAL, []); tab(TAB.QUEUE, F.PROD_HEADERS[TAB.QUEUE], []); prodTab(TAB.URGENT, []);
+  prodTab(TAB.DECISIONS, []); tab('13 AUDIT - EXCEPTION LOG', ['TRAINEE'], []);
+  S.PROPS.FORM_IDS = JSON.stringify(forms.map(f => f.id));
+  forms.forEach(f => { if (f.form) S.FORMS[f.id] = f.form; });
+}
+/** Every surface, each on a fresh copy of the world `build` makes. */
+function ldRun(build) {
+  const r = {};
+  build(); r.lost = skillsResponsesNotInLedgerV20_8_();
+  build(); r.hc = String(healthCheckV20_2());
+  build(); r.xr = String(ingestionExceptionReportV20_1());
+  build(); r.rec = String(reconcileIngestionV20_1());
+  build(); S.SYSLOG = []; S.SENT = [];
+  global.ScriptApp.getProjectTriggers = () => [{ getUniqueId: () => 'TRIG-LD1-DAILY', getHandlerFunction: () => 'dailyChecks',
+    getTriggerSourceId: () => '', getEventType: () => 'CLOCK' }];
+  r.dailyThrew = '';
+  try { dailyChecks({ triggerUid: 'TRIG-LD1-DAILY' }); } catch (e) { r.dailyThrew = String(e); }
+  global.ScriptApp.getProjectTriggers = () => [];
+  r.notMade = S.SYSLOG.filter(l => l.kind === 'SKILLS LEDGER CHECK NOT MADE');
+  r.skillsRows = S.SYSLOG.filter(l => /SKILLS/.test(l.kind)).map(l => l.lvl + ' | ' + l.kind + ' | ' + l.detail);
+  r.mail = S.SENT.filter(m => /NOT CHECKED|could not be checked|SKILLS LEDGER/i.test(String(m.subject) + ' ' + String(m.body)));
+  r.hcLines = r.hc.split('\n').filter(l => /NOT CHECKED/.test(l));
+  return r;
+}
+const NONE_LINE = 'None. Every received response reached a terminal success state.';
+const XR_HEAD = 'NOT IN LEDGER (skills form responses never processed; their evidence is not on ' + TAB.SKILL_EVIDENCE + ')';
+
+// A skills form that cannot be opened, title unknown to the form and to 91.
+let ld = ldRun(() => ldWorld([{ id: 'SKF-GONE' }], []));
+ok(ld.lost.notChecked && ld.lost.notChecked.length === 1 && ld.lost.notChecked[0].formId === 'SKF-GONE' &&
+   /could not be read \(Error: no form\)/.test(ld.lost.notChecked[0].why) && ld.lost.total === 0,
+   'skillsResponsesNotInLedgerV20_8_ returns the form it could not read, with the reason');
+ok(ld.hcLines.length === 1 && /^WARN  Skills form responses NOT CHECKED: 1 skills form\(s\) could not be checked/.test(ld.hcLines[0]) &&
+   /form SKF-GONE; it may be a skills form\) — the form could not be read \(Error: no form\)/.test(ld.hcLines[0]),
+   'health check: one WARN line with how many skills forms were not checked and why');
+ok(ld.notMade.length === 1 && ld.notMade[0].lvl === 'WARN' && /^1 skills form\(s\) could not be checked/.test(ld.notMade[0].detail) &&
+   /could not be read \(Error: no form\)/.test(ld.notMade[0].detail) && ld.mail.length === 0 && ld.dailyThrew === '',
+   "dailyChecks: one WARN row on 18, 'SKILLS LEDGER CHECK NOT MADE', with the count and the reason, and no mail");
+ok(ld.xr.indexOf(XR_HEAD + ' : none found in what was checked\n   NOT CHECKED : 1 skills form(s) could not be checked') >= 0 &&
+   ld.xr.indexOf(NONE_LINE) < 0 && /\nNone found in what was checked: every ledger row reached a terminal success state\. Not every received response was checked: see NOT CHECKED above\.$/.test(ld.xr),
+   "exception report: a NOT CHECKED line under NOT IN LEDGER, and no unqualified '" + NONE_LINE + "'");
+ok(ld.rec === 'INGESTION RECONCILIATION — READ ONLY\n\nLedger states: \n\n  UNREADABLE form SKF-GONE : Error: no form\n\nNo missing downstream responses detected.',
+   'reconcileIngestionV20_1 is unchanged (it already listed the UNREADABLE form)');
+
+// The same form, named by the title 91 holds for it from an earlier response.
+ld = ldRun(() => ldWorld([{ id: 'SKF-OLD' }], [ldLedger('SKF-OLD', 'R-OLD', FORM_TITLES.SKILLS_EMT)]));
+ok(ld.hcLines.length === 1 && ld.hcLines[0].indexOf(': ' + FORM_TITLES.SKILLS_EMT + ' — the form could not be read (Error: no form)') >= 0 &&
+   ld.notMade.length === 1 && ld.notMade[0].detail.indexOf(FORM_TITLES.SKILLS_EMT + ' — the form could not be read') >= 0 &&
+   /NOT CHECKED : 1 skills form\(s\)/.test(ld.xr) && ld.xr.indexOf(NONE_LINE) < 0,
+   'a form that cannot be opened is named by its title when 91 holds it (from an earlier response)');
+// A skills form that opens but whose responses cannot be read.
+ld = ldRun(() => ldWorld([{ id: 'SKF-T1', form: ldForm('SKF-T1', FORM_TITLES.SKILLS_EMT, [ldResp], true) }], []));
+ok(ld.hcLines.length === 1 && ld.hcLines[0].indexOf(FORM_TITLES.SKILLS_EMT + ' — the form could not be read (Error: synthetic: responses unreadable)') >= 0 &&
+   ld.notMade.length === 1 && /NOT CHECKED : /.test(ld.xr) && ld.xr.indexOf(NONE_LINE) < 0,
+   'a skills form whose responses cannot be read is not checked, and every surface says so, by title');
+// 91 INGESTION LEDGER cannot be read.
+ld = ldRun(() => ldWorld([{ id: 'SKF-T1', form: ldForm('SKF-T1', FORM_TITLES.SKILLS_EMT, [ldResp]) }], null));
+ok(ld.lost.ledgerOk === false && ld.hcLines.length === 1 &&
+   ld.hcLines[0].indexOf('1 skills form(s) could not be checked for responses with no row on ' + TAB.LEDGER + ': ' +
+     FORM_TITLES.SKILLS_EMT + ' — ' + TAB.LEDGER + ' could not be read (missing sheet)') >= 0 &&
+   ld.notMade.length === 1 && /could not be read \(missing sheet\)/.test(ld.notMade[0].detail),
+   '91 unreadable: the health check and dailyChecks say the skills forms could not be checked, and why');
+// No skills form configured.
+ld = ldRun(() => ldWorld([{ id: 'HOF-1', form: ldForm('HOF-1', FORM_TITLES.HANDOVER, []) }], []));
+ok(ld.lost.notConfigured === true && ld.hcLines.length === 1 && /NOT CHECKED: no skills form is configured/.test(ld.hcLines[0]) &&
+   ld.notMade.length === 1 && /^no skills form is configured/.test(ld.notMade[0].detail) &&
+   /NOT CHECKED : no skills form is configured/.test(ld.xr) && ld.xr.indexOf(NONE_LINE) < 0,
+   'no skills form configured: said on all three surfaces, never read as nothing missing');
+// A lost response on one form and another form not checked: both are said.
+ld = ldRun(() => ldWorld([{ id: 'SKF-T1', form: ldForm('SKF-T1', FORM_TITLES.SKILLS_EMT, [ldResp]) }, { id: 'SKF-GONE' }], []));
+ok(ld.lost.total === 1 && ld.hcLines.length === 1 && /1 skills form response\(s\) have no row on 91 INGESTION LEDGER/.test(ld.hc) &&
+   ld.skillsRows.length === 2 && ld.notMade.length === 1 &&
+   ld.xr.indexOf(XR_HEAD + ' : 1\n   ' + FORM_TITLES.SKILLS_EMT + ' | response R-SYN-LD1-A') >= 0 &&
+   /replayResponseV20_1\("SKF-T1","R-SYN-LD1-A"\)\n   NOT CHECKED : 1 skills form\(s\) could not be checked/.test(ld.xr),
+   'a response found missing and a form not checked are both reported (one NOT PROCESSED row, one NOT MADE row)');
+
+// Controls: every skills form readable. The output is the 4e4823a output, byte for byte.
+ld = ldRun(() => ldWorld([{ id: 'SKF-T1', form: ldForm('SKF-T1', FORM_TITLES.SKILLS_EMT, [ldResp]) }],
+  [ldLedger('SKF-T1', 'R-SYN-LD1-A', FORM_TITLES.SKILLS_EMT)]));
+ok(ld.xr === 'INGESTION EXCEPTIONS\n\n' + NONE_LINE && ld.hcLines.length === 0 && ld.skillsRows.length === 0,
+   'control: a readable skills form with its response processed: the report still closes with the same line, nothing else is said');
+ok(Array.isArray(ld.lost.notChecked) && ld.lost.notChecked.length === 0 && ld.lost.notConfigured === false &&
+   typeof skillsLedgerNotCheckedV20_8_ === 'function' && skillsLedgerNotCheckedV20_8_(ld.lost) === '',
+   'and the check itself reports every skills form checked (nothing NOT CHECKED, a skills form configured)');
+ld = ldRun(() => ldWorld([{ id: 'SKF-T1', form: ldForm('SKF-T1', FORM_TITLES.SKILLS_EMT, [ldResp]) }], []));
+ok(ld.xr === 'INGESTION EXCEPTIONS\n\n' + XR_HEAD + ' : 1\n   ' + FORM_TITLES.SKILLS_EMT +
+     ' | response R-SYN-LD1-A  → replayResponseV20_1("SKF-T1","R-SYN-LD1-A")' &&
+   ld.hcLines.length === 0 && ld.skillsRows.length === 1 && /^WARN \| SKILLS RESPONSES NOT PROCESSED \| 1 skills form response/.test(ld.skillsRows[0]),
+   'control: a readable skills form with a lost response is reported exactly as on 4e4823a');
+ld = ldRun(() => ldWorld([{ id: 'SKF-C', form: ldForm('SKF-C', FORM_TITLES.SKILLS_COMBINED, []) },
+  { id: 'SKF-E', form: ldForm('SKF-E', FORM_TITLES.SKILLS_EMT, []) }, { id: 'SKF-A', form: ldForm('SKF-A', FORM_TITLES.SKILLS_AEMT, []) },
+  { id: 'SKF-P', form: ldForm('SKF-P', FORM_TITLES.SKILLS_PMD, []) }, { id: 'HOF-1', form: ldForm('HOF-1', FORM_TITLES.HANDOVER, []) },
+  { id: 'HUB-GONE' }], []));
+ok(ld.xr === 'INGESTION EXCEPTIONS\n\n' + NONE_LINE && ld.hcLines.length === 0 && ld.skillsRows.length === 0 &&
+   /UNREADABLE form HUB-GONE/.test(ld.rec),
+   'control: every skills title has a readable form, so a form that cannot be opened is not taken for a skills form (output unchanged)');
 
 F.done();
