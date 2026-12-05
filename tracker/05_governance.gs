@@ -1109,6 +1109,14 @@ function approvalRationalePromptV20_2_(ui, title, trainee, skillId) {
   if (r.getSelectedButton() !== ui.Button.OK) return '';
   var text = String(r.getResponseText() || '').trim();
   if (!text) return '';
+  // v20.8.1 (Phase 3c T4): the reason standard, before anything is drafted or
+  // written; a reason that fails it is skipped, as a blank one is.
+  var problem8 = signoffReasonProblemV20_8_(text);
+  if (problem8) {
+    ui.alert('Not recorded : ' + title, 'Not recorded: ' + problem8 + '.\n\nNothing was written. ' +
+      'This one is skipped; it stays on the queue.', ui.ButtonSet.OK);
+    return '';
+  }
   if (!ready && text.indexOf(OVERRIDE_MARKER_V20_2) < 0) {
     text = OVERRIDE_MARKER_V20_2 + ' ' + text;
   }
@@ -1124,9 +1132,124 @@ function evidenceGateProblemV20_2_(decision, trainee, skillId, rationale) {
   var readiness = skillReadinessNowV20_2_(trainee, skillId);
   if (readiness === 'READY FOR VALIDATION') return '';
   if (String(rationale || '').indexOf(OVERRIDE_MARKER_V20_2) >= 0) return '';
+  // v20.8.1 (Phase 3c T4): the refusal asks for the decider's own words; the
+  // marker alone is refused by the reason standard (signoffReasonProblemV20_8_).
   return 'evidence gate: this skill reads "' + (readiness || 'not on the matrix') +
     '", not READY FOR VALIDATION. Approving anyway is allowed but must be ' +
-    'deliberate — add the override through the menu so the record shows it';
+    'deliberate: put ' + OVERRIDE_MARKER_V20_2 + ' in front of the reason and say why, in your own ' +
+    'words, what you relied on instead of the thresholds (the guided queue adds the marker for you)';
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8.1 (Phase 3c T4). The reason standard on 21 SKILL SIGN-OFF LOG
+ *
+ *  Ported from the portal (portal/91_Record.gs: signoffReasonProblemV1_ and
+ *  its helpers), with the same rule, so the log has one reason standard
+ *  whichever project writes it. The tracker accepted a reason that was only
+ *  the [THRESHOLD OVERRIDE] marker, or one letter; the portal refuses both.
+ *  The reason is counted on the decider's own words only: every bracketed
+ *  override marker is taken out (matched on the NFKC form, lower-cased, with
+ *  the invisible characters below read as nothing: any case, any spacing,
+ *  full-width brackets and letters), the rest is put in NFC, the invisible
+ *  characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) and all
+ *  whitespace are removed, and then only letters (\p{L}) and decimal digits
+ *  (\p{Nd}), any script, are counted. At least 8. The refusals are worded
+ *  for the tracker's single writer ('Row N NOT recorded: ...').
+ * ---------------------------------------------------------------- */
+var SIGNOFF_REASON_MIN_V20_8 = 8;
+var SIGNOFF_REASON_INVISIBLE_V20_8 = /[​-‍⁠﻿Â­]/g;
+var SIGNOFF_REASON_INVISIBLE_ONE_V20_8 = /^[​-‍⁠﻿Â­]$/;
+var SIGNOFF_OVERRIDE_FOLDED_V20_8 = '\\[\\s*threshold\\s*override\\s*\\]';
+/** The tracker's own tag on a witnessed (direct entry) sign-off reason
+ *  (recordSkillDirectV20_1): written by the tracker, so never counted. */
+var DIRECT_ENTRY_TAG_V20_8 = '[direct entry]';
+
+/** s.normalize(form), or s where the runtime has no normalize. */
+function reasonNormalizeV20_8_(s, form) {
+  if (typeof s.normalize !== 'function') return s;
+  try { return s.normalize(form); } catch (e) { return s; }
+}
+
+/** Letters and decimal digits, any script (built at call time: a parser with
+ *  no Unicode property escapes gets explicit ranges, not a syntax error). */
+function reasonLettersReV20_8_() {
+  try { return new RegExp('[\\p{L}\\p{Nd}]', 'gu'); } catch (e) {
+    return new RegExp('[0-9A-Za-z\\u00AA\\u00B5\\u00BA\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F' +
+      '\\u0370-\\u03FF\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]', 'g');
+  }
+}
+
+/** [start, end) of each override marker typed in s, in s's own positions
+ *  (the portal's overrideMarkerSpansV1_). */
+function overrideMarkerSpansV20_8_(s) {
+  s = String(s == null ? '' : s);
+  var folded = '', from = [], to = [];
+  for (var i = 0; i < s.length;) {
+    var c = s.charCodeAt(i);
+    var n = c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF ? 2 : 1;
+    var ch = s.substr(i, n);
+    var f = SIGNOFF_REASON_INVISIBLE_ONE_V20_8.test(ch) ? '' : reasonNormalizeV20_8_(ch, 'NFKC').toLowerCase();
+    for (var k = 0; k < f.length; k++) { folded += f.charAt(k); from.push(i); to.push(i + n); }
+    i += n;
+  }
+  var re = new RegExp(SIGNOFF_OVERRIDE_FOLDED_V20_8, 'g'), m, spans = [];
+  while ((m = re.exec(folded))) spans.push([from[m.index], to[m.index + m[0].length - 1]]);
+  return spans;
+}
+
+/** The reason with every override marker taken out, with the spaces or tabs
+ *  that directly follow each one (the portal's overrideStrippedV1_). */
+function overrideStrippedV20_8_(why) {
+  var s = String(why == null ? '' : why);
+  for (;;) {
+    var spans = overrideMarkerSpansV20_8_(s);
+    if (!spans.length) return s;
+    var out = '', at = 0;
+    for (var j = 0; j < spans.length; j++) {
+      out += s.slice(at, spans[j][0]);
+      at = spans[j][1];
+      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === ' ')) at++;
+    }
+    s = out + s.slice(at);
+  }
+}
+
+/** The reason as it is counted: markers out, NFC, invisible characters and
+ *  all whitespace removed (the portal's reasonOwnWordsV1_). */
+function reasonOwnWordsV20_8_(why) {
+  return reasonNormalizeV20_8_(overrideStrippedV20_8_(why), 'NFC')
+    .replace(SIGNOFF_REASON_INVISIBLE_V20_8, '').replace(/\s+/g, '');
+}
+
+/** '' when the reason is the decider's own words, at least the minimum long;
+ *  otherwise the refusal, worded to ask for the reason in the decider's own
+ *  words. The same decisions, in the same order, as the portal's
+ *  signoffReasonProblemV1_. */
+function signoffReasonProblemV20_8_(why) {
+  var raw = String(why == null ? '' : why);
+  var visible = raw.replace(SIGNOFF_REASON_INVISIBLE_V20_8, '');
+  var own = reasonOwnWordsV20_8_(raw);
+  var letters = (own.match(reasonLettersReV20_8_()) || []).length;
+  var record = ' (it goes on the permanent record in the decider\'s name)';
+  var ask = 'type why, in your own words' + record;
+  if (!own && overrideMarkerSpansV20_8_(raw).length) {
+    return 'the reason is only the ' + OVERRIDE_MARKER_V20_2 + ' marker: type why, in your own words, ' +
+      'next to the marker' + record;
+  }
+  if (!own) {
+    if (visible === raw) return 'RATIONALE is empty: ' + ask;           // blank, or spaces only
+    return 'the reason has no words in it, only spaces or invisible characters: ' + ask;
+  }
+  if (!letters) {
+    return 'the reason has no words in it, only punctuation, symbols or invisible characters: ' + ask;
+  }
+  if (letters < SIGNOFF_REASON_MIN_V20_8) {
+    return 'the reason needs at least ' + SIGNOFF_REASON_MIN_V20_8 + ' letters or digits of the decider\'s own ' +
+      'words (the ' + OVERRIDE_MARKER_V20_2 + ' marker, punctuation, symbols, spaces and invisible characters do ' +
+      'not count): ' + ask;
+  }
+  return '';
 }
 
 /* ---------------------------------------------------------------- *

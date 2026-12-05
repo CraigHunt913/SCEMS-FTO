@@ -1474,6 +1474,10 @@ function recordSkillDirectV20_1() {
   if (r4.getSelectedButton() !== ui.Button.OK) return;
   var rationale = String(r4.getResponseText() || '').trim();
   if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
+  // v20.8.1 (Phase 3c T4): the reason standard on the typed words, before the
+  // tracker's own [direct entry] tag is added and before anything is written.
+  var problem8 = signoffReasonProblemV20_8_(rationale);
+  if (problem8) { ui.alert('Not recorded: ' + problem8 + '.\n\nNothing was written.'); return; }
   if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
 
   // honest duplicate check across the whole sign-off log, IDs or not

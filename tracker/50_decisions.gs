@@ -875,7 +875,12 @@ function recordDecisionForRowV20_1_(row, expect) {
     if (!decidedBy) problems.push('DECIDED BY is empty');
     if (!decisionDate) problems.push('DECISION DATE is empty or unreadable');
     if (decisionDate && !notFutureV20_1_(decisionDate)) problems.push('DECISION DATE is in the future');
-    if (!rationale) problems.push('RATIONALE is empty');
+    // v20.8.1 (Phase 3c T4): the portal's reason standard (signoffReasonProblemV20_8_),
+    // here at the single writer, so every tracker path into the log applies it. A
+    // reason that is only the override marker, or one letter, is refused. The
+    // tracker's own [direct entry] tag (recordSkillDirectV20_1) is not counted.
+    var reason8 = signoffReasonProblemV20_8_(rationale.split(DIRECT_ENTRY_TAG_V20_8).join(' '));
+    if (reason8) problems.push(reason8);
     if (expiration && decisionDate && expiration.getTime() < decisionDate.getTime()) {
       problems.push('EXPIRATION is before DECISION DATE');
     }
@@ -1795,6 +1800,13 @@ function workMyQueueV20_1() {
         results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
         continue;
       }
+      // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
+      var rp8 = signoffReasonProblemV20_8_(rationale);
+      if (rp8) {
+        skippedN++;
+        results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: ' + rp8 + '. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -1978,6 +1990,13 @@ function approveTraineeOnViewV20_1() {
       if (!rationale) {
         skippedN++;
         results.push(it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
+      // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
+      var rp9 = signoffReasonProblemV20_8_(rationale);
+      if (rp9) {
+        skippedN++;
+        results.push(it.skill + ' SKIPPED: ' + rp9 + '. Nothing was written.');
         continue;
       }
     }

@@ -228,4 +228,132 @@ ok(cui.prompts.length === 1 && /^Closed Syn Trainee Bravo\./.test(menuOut) &&
    JSON.stringify(archived()) === '["Syn Trainee Bravo"]' && released().length === 0,
    'the menu (Close / release a trainee) still asks for the name and closes the one typed');
 
+// ---------------------------------------------------------------- //
+section('T4  one reason standard on 21 SKILL SIGN-OFF LOG: the portal\'s rule, ported');
+// ---------------------------------------------------------------- //
+// The portal's own functions, loaded from portal/91_Record.gs in a separate
+// context (its file holds only declarations at the top level).
+const vm = require('vm');
+const PORTAL_CTX = {};
+vm.createContext(PORTAL_CTX);
+vm.runInContext(require('fs').readFileSync(require('path').join(F.ROOT, 'portal', '91_Record.gs'), 'utf8'), PORTAL_CTX);
+const portalProblem = why => PORTAL_CTX.signoffReasonProblemV1_(why, 'TYPE WHY');
+const portalKind = m => !m ? 'ok' : /only the \[THRESHOLD OVERRIDE\] marker/.test(m) ? 'marker'
+  : m === 'TYPE WHY' ? 'blank' : /only spaces or invisible/.test(m) ? 'invisible'
+  : /only punctuation, symbols/.test(m) ? 'punctuation' : /At least 8 letters or digits/.test(m) ? 'short' : 'other: ' + m;
+const trackerProblem = why => (typeof signoffReasonProblemV20_8_ === 'function' ? signoffReasonProblemV20_8_(why) : 'MISSING');
+const trackerKind = m => !m ? 'ok' : /only the \[THRESHOLD OVERRIDE\] marker/.test(m) ? 'marker'
+  : /^RATIONALE is empty/.test(m) ? 'blank' : /only spaces or invisible/.test(m) ? 'invisible'
+  : /only punctuation, symbols/.test(m) ? 'punctuation' : /at least 8 letters or digits/.test(m) ? 'short' : 'other: ' + m;
+const ZW = '​';
+const REASON_VECTORS = [
+  '', '   ', '\t', ZW.repeat(8), '­­', 'Â⁠﻿',
+  '[THRESHOLD OVERRIDE]', ' [THRESHOLD OVERRIDE] ', '[threshold override]', '[ Threshold  Override ]',
+  '［THRESHOLD OVERRIDE］', '[THRESHOLD' + ZW + 'OVERRIDE]', '[THRESHOLD OVERRIDE][THRESHOLD OVERRIDE]',
+  '[THRESHOLD OVERRIDE] x', '[THRESHOLD OVERRIDE] seen it', '[THRESHOLD OVERRIDE] Observed on two calls',
+  'THRESHOLD OVERRIDE', 'x', 'ok', 'seen it!', '!!!!!!!!', '........', '1234567', '12345678', 'abc' + ZW + 'defg', 'abcdefgh',
+  'éééééééé', '①②③④⑤⑥⑦⑧',
+  'ⅠⅡⅢⅣⅤⅥⅦⅧ', '日本語の理由です',
+  'ＡＢＣＤＥＦＧＨ', 'Observed directly on two calls.', '  Observed twice ',
+  '𝐀𝐁𝐂𝐃 abcd', 'ab cd ef g', 'ab cd ef gh'];
+let parity = 0;
+const parityMiss = [];
+REASON_VECTORS.forEach(v => {
+  const pk = portalKind(portalProblem(v)), tk = trackerKind(trackerProblem(v));
+  if (pk === tk) parity++; else parityMiss.push(JSON.stringify(v) + ' portal ' + pk + ' / tracker ' + tk);
+});
+ok(parity === REASON_VECTORS.length,
+   'on ' + REASON_VECTORS.length + ' vectors the tracker refuses exactly what the portal refuses, for the same reason' +
+   (parityMiss.length ? ' -- differ: ' + parityMiss.join('; ') : ''));
+ok(REASON_VECTORS.filter(v => portalKind(portalProblem(v)) === 'ok').length >= 8 &&
+   REASON_VECTORS.filter(v => portalKind(portalProblem(v)) !== 'ok').length >= 20, 'the vectors cover both sides');
+ok(/in your own words/.test(trackerProblem('[THRESHOLD OVERRIDE]')) && /in your own words/.test(trackerProblem('x')),
+   'the refusal asks for the reason in the decider\'s own words');
+
+// The single writer to 21: every tracker path (RECORD tick, recordPending, guided queue, tab 23, witnessed skill).
+const ACTOR = String(CONFIG.MD_EMAIL).trim().toLowerCase();
+function signWorld(decision, reason, readiness) {
+  F.reset();
+  S.ACTIVE = ACTOR; S.EFFECTIVE = ACTOR;
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Medic Rowan', 'Level': 'Paramedic', 'Current Phase': 'Phase 2', 'Program status': 'Active' }]);
+  tab(TAB.SKILLS, ['TRAINEE', 'SKILL ID', 'SKILL', 'READINESS'], [['Syn Medic Rowan', 'SYN-04', 'Synthetic skill', readiness]]);
+  const yest = F.daysAgo(1);
+  prodTab(TAB.SKILL_VALIDATION, [{ 'Ready since': yest, 'TRAINEE': 'Syn Medic Rowan', 'SKILL ID': 'SYN-04', 'DOMAIN': 'Synthetic',
+    'SKILL': 'Synthetic skill', 'DECISION': decision, 'DECIDED BY': decision ? 'Staging Medical Director' : '',
+    'DECISION DATE': decision ? yest : '',
+    'Reason for the decision': reason, 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'REQ-SYN-T4' }]);
+  prodTab(TAB.SKILL_SIGNOFF, []);
+}
+const signed = () => nonblank(TAB.SKILL_SIGNOFF);
+const RC = h => F.PROD_HEADERS[TAB.SKILL_SIGNOFF].indexOf(h);
+signWorld('Approve sign-off', '[THRESHOLD OVERRIDE]', 'IN PROGRESS');
+let msgT4 = String(recordDecisionForRowV20_1_(5));
+ok(/NOT recorded/.test(msgT4) && /only the \[THRESHOLD OVERRIDE\] marker/.test(msgT4) && signed().length === 0,
+   'an override whose reason is only the marker is refused, and nothing is written to 21');
+ok(S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && /marker/.test(l.detail)), 'the refusal is logged');
+signWorld('Approve sign-off', 'x', 'READY FOR VALIDATION');
+msgT4 = String(recordDecisionForRowV20_1_(5));
+ok(/NOT recorded/.test(msgT4) && /at least 8 letters or digits/.test(msgT4) && signed().length === 0,
+   'a one-letter reason is refused');
+signWorld('Return for more evidence', ZW.repeat(8), 'IN PROGRESS');
+msgT4 = String(recordDecisionForRowV20_1_(5));
+ok(/NOT recorded/.test(msgT4) && signed().length === 0, 'a return whose reason is only invisible characters is refused');
+signWorld('Approve sign-off', 'x [direct entry]', 'READY FOR VALIDATION');
+msgT4 = String(recordDecisionForRowV20_1_(5));
+ok(/NOT recorded/.test(msgT4) && signed().length === 0, "the tracker's own [direct entry] tag is not counted as the decider's words");
+signWorld('Approve sign-off', '[THRESHOLD OVERRIDE] Observed on two calls', 'IN PROGRESS');
+msgT4 = String(recordDecisionForRowV20_1_(5));
+ok(/^Recorded /.test(msgT4) && signed().length === 1 &&
+   signed()[0][RC('Reason given')] === '[THRESHOLD OVERRIDE] (matrix read "IN PROGRESS") Observed on two calls',
+   'an override with the decider\'s own words is recorded as before, stamped with what the matrix read');
+signWorld('Approve sign-off', 'Directly observed and verified.', 'READY FOR VALIDATION');
+msgT4 = String(recordDecisionForRowV20_1_(5));
+ok(/^Recorded /.test(msgT4) && signed().length === 1 && signed()[0][RC('Reason given')] === 'Directly observed and verified.',
+   'a plain approval with a reason is recorded unchanged');
+
+// The guided queue's approval prompt refuses before anything is drafted.
+function promptUi(answer) {
+  const log = { alerts: [] };
+  return { log, ui: { ButtonSet: { YES_NO: 'BS_YES_NO', OK_CANCEL: 'BS_OK_CANCEL', OK: 'BS_OK' }, Button: { YES: 'YES', OK: 'OK' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).filter(x => typeof x === 'string' && !/^BS_/.test(x)).join(' :: '));
+      return 'YES'; },
+    prompt: () => ({ getSelectedButton: () => 'OK', getResponseText: () => answer }) } };
+}
+signWorld('', '', 'IN PROGRESS');
+let pu = promptUi('[THRESHOLD OVERRIDE]');
+ok(approvalRationalePromptV20_2_(pu.ui, 'Syn Medic Rowan — Synthetic skill', 'Syn Medic Rowan', 'SYN-04') === '' &&
+   pu.log.alerts.some(a => /Not recorded/.test(a) && /in your own words/.test(a)),
+   'the approval prompt refuses a marker-only reason and says why (the item is skipped, nothing drafted)');
+pu = promptUi('Observed on two calls');
+ok(approvalRationalePromptV20_2_(pu.ui, 'Syn Medic Rowan — Synthetic skill', 'Syn Medic Rowan', 'SYN-04') ===
+   '[THRESHOLD OVERRIDE] Observed on two calls', 'a real reason is still marked as an override, as before');
+ok(/in your own words/.test(evidenceGateProblemV20_2_('Approve sign-off', 'Syn Medic Rowan', 'SYN-04', 'looks fine to me')),
+   'the evidence gate refusal asks for the reason in the decider\'s own words');
+
+// The guided queue's Return reason: refused before any draft is written to the queue row.
+function seqUi(answers) {
+  const log = { alerts: [], prompts: [] }; let i = 0;
+  SpreadsheetApp.getUi = () => ({ ButtonSet: { YES_NO: 'BS_YES_NO', OK_CANCEL: 'BS_OK_CANCEL', OK: 'BS_OK' },
+    Button: { YES: 'YES', NO: 'NO', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).filter(x => typeof x === 'string' && !/^BS_/.test(x)).join(' :: '));
+      return 'YES'; },
+    prompt: function (t) { log.prompts.push(String(t)); const a = answers[i++];
+      return { getSelectedButton: () => (a === undefined ? 'CANCEL' : 'OK'), getResponseText: () => a || '' }; } });
+  return log;
+}
+signWorld('', '', 'IN PROGRESS');
+const QV = h => S.SHEETS[TAB.SKILL_VALIDATION].g[4][F.PROD_HEADERS[TAB.SKILL_VALIDATION].indexOf(h)];
+let qlog = seqUi(['R', 'x']);
+workMyQueueV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(signed().length === 0 && !String(QV('DECISION') || '') && !String(QV('DECIDED BY') || '') && QV('RECORD STATUS') === 'OPEN' &&
+   qlog.alerts.some(a => /SKIPPED: the reason needs at least 8 letters or digits/.test(a)),
+   '"Work my queue": a one-letter Return reason is skipped with the reason; no draft, no 21 row');
+signWorld('', '', 'IN PROGRESS');
+qlog = seqUi(['R', 'Needs two more supervised attempts on the road.']);
+workMyQueueV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(signed().length === 1 && signed()[0][RC('DECISION')] === 'Return for more evidence',
+   'control: a Return with a real reason is recorded');
+
 F.done();
