@@ -478,6 +478,35 @@ function armQueueRecordBoxesV20_8_(sheet, firstRow, count) {
   } catch (e) { systemLog_('WARN', 'QUEUE CHECKBOXES NOT ARMED', String(e)); }
 }
 
+/** v20.8.1 (Phase 3c T7). The tabs the portal also appends to, under its own
+ *  project's lock: one row to these goes in with Sheet.appendRow
+ *  (appendRowsHeaderMappedV20_1_). A function: TAB is defined after this file. */
+function sharedAppendTabsV20_8_() {
+  return [TAB.SKILL_VALIDATION, TAB.SKILL_SIGNOFF, TAB.ARCHIVE, TAB.ASSIGNMENTS];
+}
+
+/** v20.8.1 (Phase 3c T7). READ-ONLY. The row an appendRow of `row` landed on:
+ *  searched from the bottom up (another execution may have appended after it),
+ *  matching the cells in `cols` (the required headers' columns; a Date
+ *  matches by its time). 0 when it is not found in the last 200 rows. */
+function appendedRowV20_8_(sh, headerRow, row, cols) {
+  var keys = (cols || []).filter(function (c) { return c !== undefined && c >= 0; });
+  var last = sh.getLastRow();
+  if (!keys.length || last <= headerRow) return 0;
+  var from = Math.max(headerRow + 1, last - 199);
+  var vals = sh.getRange(from, 1, last - from + 1, Math.max(sh.getLastColumn(), row.length)).getValues();
+  var same = function (a, b) {
+    if (a instanceof Date || b instanceof Date) {
+      return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+    }
+    return String(a == null ? '' : a) === String(b == null ? '' : b);
+  };
+  for (var i = vals.length - 1; i >= 0; i--) {
+    if (keys.every(function (c) { return same(vals[i][c], row[c]); })) return from + i;
+  }
+  return 0;
+}
+
 /** Appends objects as rows in ONE setValues call, mapping by header name.
  *  Refuses (throws) if any required header is absent — it never invents
  *  columns and never clears anything. Strings are sanitized. Returns the
@@ -509,6 +538,26 @@ function appendRowsHeaderMappedV20_1_(sheetName, headerRow, objects, requiredHea
   // as empty and must never be written over.
   var lastUsed = sheetName === TAB.SKILL_VALIDATION
     ? lastRealRowV20_8_(sh, headerRow || 4, t.rows) : sh.getLastRow();
+  // v20.8.1 (Phase 3c T7): the portal appends to 20, 21, 17 and 92 under its
+  // own project's lock, which does not exclude this one. Between the
+  // getLastRow above and a setValues below, a portal row could land on the
+  // row this write then overwrites (a permanent sign-off the portal had
+  // already reported as written). One row to one of those tabs is therefore
+  // written with Sheet.appendRow, a single atomic append that lands below
+  // whatever is there. On 20 only when no padding sits below the last real
+  // row: with padding, the row still goes directly under the last real row
+  // (B-15), where the portal's appendRow (below the padding) never lands.
+  if (out.length === 1 && sharedAppendTabsV20_8_().indexOf(sheetName) >= 0 &&
+      (sheetName !== TAB.SKILL_VALIDATION || lastUsed >= sh.getLastRow())) {
+    sh.appendRow(out[0]);
+    var at = appendedRowV20_8_(sh, headerRow || 4, out[0], (requiredHeaders || []).map(function (h) {
+      return t.col[String(h).toUpperCase()]; }));
+    if (sheetName === TAB.SKILL_VALIDATION) {
+      if (at) armQueueRecordBoxesV20_8_(sh, at, 1);
+      else systemLog_('WARN', 'QUEUE CHECKBOXES NOT ARMED', 'the appended row could not be found again; tick RECORD is not armed on it');
+    }
+    return { firstRow: at || sh.getLastRow(), count: 1 };
+  }
   var start = Math.max(lastUsed + 1, (headerRow || 4) + 1);
   var needed = start + out.length - 1;
   if (sh.getMaxRows() < needed) sh.insertRowsAfter(sh.getMaxRows(), needed - sh.getMaxRows() + 20);

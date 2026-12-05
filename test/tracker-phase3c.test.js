@@ -454,4 +454,85 @@ ok(cards().length === 1 && lr.length === 1 && lr[0][LC('STATE')] === 'PROCESSED'
 resolveAuthorizedActorV20_1_ = saved6.actor; actorMayViewTraineeV20_1_ = saved6.may; resolveTraineeV20_1_ = saved6.res;
 handoverHtmlV19_ = saved6.html; badgeBlobV19_ = saved6.badge; appendRowsHeaderMappedV20_1_ = saved6.append; ledgerSetV20_1_ = saved6.set;
 
+// ---------------------------------------------------------------- //
+section('T7  one row to a tab the portal also appends to cannot overwrite a portal row');
+// ---------------------------------------------------------------- //
+/** Injects the portal's own appendRow (another project, another lock) at the latest moment the
+ *  tracker's write allows: when it asks for its write range after reading getLastRow (a
+ *  getLastRow-then-setValues write), or just before its own appendRow. */
+function injectPortalAppend(sh, portalRow, atAnyWriteRange) {
+  const st = { injected: false, landedAt: 0 };
+  const realLast = sh.getLastRow.bind(sh), realRange = sh.getRange.bind(sh), realAppend = sh.appendRow.bind(sh);
+  let seen = null;
+  sh.getLastRow = function () { seen = realLast(); return seen; };
+  sh.getRange = function (r, c, nr, nc) {
+    if (!st.injected && typeof r === 'number' && seen !== null && nr === 1 && c === 1 &&
+        (r === seen + 1 || (atAnyWriteRange && r > 4))) {
+      st.injected = true; realAppend(portalRow); st.landedAt = realLast();
+    }
+    return realRange(r, c, nr, nc);
+  };
+  sh.appendRow = function (row) {
+    if (!st.injected) { st.injected = true; realAppend(portalRow); st.landedAt = realLast(); }
+    return realAppend(row);
+  };
+  return st;
+}
+const keyCol = (name, h) => S.SHEETS[name].g[3].map(x => String(x).toUpperCase()).indexOf(h);
+const T7_CASES = [
+  [TAB.SKILL_SIGNOFF, () => prodTab(TAB.SKILL_SIGNOFF, [{ 'DECISION ID': 'SD-OLD-1', 'TRAINEE': 'Syn Trainee Alder', 'DECISION': 'Approve sign-off', 'REQUEST ID': 'QR-OLD-1' }]),
+    'DECISION ID', { 'DECISION ID': 'SD-T-1', 'TRAINEE': 'Syn Trainee Alder', 'DECISION': 'Approve sign-off', 'REQUEST ID': 'QR-T-1' },
+    ['DECISION ID', 'TRAINEE', 'DECISION', 'REQUEST ID'], 'SD-P-1'],
+  [TAB.ARCHIVE, () => prodTab(TAB.ARCHIVE, [{ 'DATE ARCHIVED': F.daysAgo(30), 'TRAINEE': 'Syn Trainee Old' }]),
+    'TRAINEE', { 'DATE ARCHIVED': new Date(), 'TRAINEE': 'Syn Trainee Alder', 'FINAL STATUS': 'Closed / Released' },
+    ['DATE ARCHIVED', 'TRAINEE'], 'Syn Trainee Portal'],
+  [TAB.ASSIGNMENTS, () => tab(TAB.ASSIGNMENTS, ASSIGNMENT_HEADERS_V20_1, [ASSIGNMENT_HEADERS_V20_1.map(h => (h === 'ASSIGNMENT ID' ? 'AS-OLD-1' : h === 'TRAINEE' ? 'Syn Trainee Old' : ''))]),
+    'ASSIGNMENT ID', { 'ASSIGNMENT ID': 'AS-T-1', 'TRAINEE': 'Syn Trainee Alder', 'PHASE': 'Phase 3', 'STATUS': 'ACTIVE' },
+    ['ASSIGNMENT ID', 'TRAINEE'], 'AS-P-1'],
+  [TAB.SKILL_VALIDATION, () => prodTab(TAB.SKILL_VALIDATION, [{ 'TRAINEE': 'Syn Trainee Old', 'SKILL': 'Synthetic skill', 'SKILL ID': 'SYN-01',
+      'RECORD STATUS': 'RECORDED', 'REQUEST ID': 'QR-OLD-1' }]),
+    'REQUEST ID', { 'TRAINEE': 'Syn Trainee Alder', 'SKILL': 'Synthetic skill', 'SKILL ID': 'SYN-02', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'QR-T-1' },
+    ['TRAINEE', 'SKILL', 'SKILL ID', 'RECORD STATUS', 'REQUEST ID'], 'QR-P-1']
+];
+T7_CASES.forEach(([name, build, key, obj, req, portalKey]) => {
+  F.reset(); build();
+  const sh = S.SHEETS[name], kc = keyCol(name, key);
+  const portalRow = sh.g[3].map((h, i) => (i === kc ? portalKey : String(h).toUpperCase() === 'TRAINEE' ? 'Syn Trainee Portal' : ''));
+  const st = injectPortalAppend(sh, portalRow);
+  let res = null, threwA = '';
+  try { res = appendRowsHeaderMappedV20_1_(name, 4, [obj], req); } catch (e) { threwA = e.message; }
+  const keys = sh.g.slice(4).filter(r => r && r.some(v => v !== '' && v != null && v !== false)).map(r => r[kc]);
+  ok(!threwA && st.injected && keys.indexOf(portalKey) >= 0 && keys.indexOf(obj[key]) >= 0 && keys.length === 3 &&
+     res && sh.g[res.firstRow - 1][kc] === obj[key],
+     name + ': a portal append landing between the tracker\'s read and its write is kept, the tracker\'s row is added after it, ' +
+     'and the row number it reports is its own' + (threwA ? ' -- threw ' + threwA : ' -- keys ' + JSON.stringify(keys)));
+});
+// 20: the tracker's appended request gets its RECORD box armed on its own row.
+F.reset(); T7_CASES[3][1]();
+let q7 = S.SHEETS[TAB.SKILL_VALIDATION];
+const recCol = keyCol(TAB.SKILL_VALIDATION, 'RECORD'), ridCol7 = keyCol(TAB.SKILL_VALIDATION, 'REQUEST ID');
+let r7 = appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [T7_CASES[3][3]], T7_CASES[3][4]);
+ok(r7.firstRow === 6 && q7.g[5][ridCol7] === 'QR-T-1' && q7.g[5][recCol] === false, '20: the appended request is on row 6 with its RECORD box armed');
+// 20 with checkbox padding below the last real row: the request still goes directly under the last real row (B-15),
+// where the portal's appendRow (below the padding) never lands.
+F.reset(); T7_CASES[3][1]();
+q7 = S.SHEETS[TAB.SKILL_VALIDATION];
+for (let i = 0; i < 3; i++) { const pad = new Array(q7.g[3].length).fill(''); pad[recCol] = false; q7.g.push(pad); }   // rows 6-8: unticked boxes
+const st7 = injectPortalAppend(q7, q7.g[3].map((h, i) => (i === ridCol7 ? 'QR-P-1' : String(h).toUpperCase() === 'TRAINEE' ? 'Syn Trainee Portal' : '')), true);
+r7 = appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [T7_CASES[3][3]], T7_CASES[3][4]);
+ok(r7.firstRow === 6 && q7.g[5][ridCol7] === 'QR-T-1' && st7.landedAt === 9 && q7.g[8][ridCol7] === 'QR-P-1',
+   '20 with padding: the request goes under the last real row (row 6, B-15) and the portal row (row 9, below the padding) is kept');
+// Several rows at once, and tabs the portal does not write, keep the one-setValues write.
+F.reset(); prodTab(TAB.SKILL_SIGNOFF, []);
+let appendCalls = 0; const s21 = S.SHEETS[TAB.SKILL_SIGNOFF], ra21 = s21.appendRow.bind(s21);
+s21.appendRow = function (r) { appendCalls++; return ra21(r); };
+appendRowsHeaderMappedV20_1_(TAB.SKILL_SIGNOFF, 4, [{ 'DECISION ID': 'SD-A', 'TRAINEE': 'x', 'DECISION': 'd', 'REQUEST ID': 'a' },
+  { 'DECISION ID': 'SD-B', 'TRAINEE': 'x', 'DECISION': 'd', 'REQUEST ID': 'b' }], ['DECISION ID']);
+ok(appendCalls === 0 && nonblank(TAB.SKILL_SIGNOFF).length === 2, 'several rows at once: one setValues, as before');
+F.reset(); prodTab(TAB.LEDGER, []);
+const s91 = S.SHEETS[TAB.LEDGER], ra91 = s91.appendRow.bind(s91); appendCalls = 0;
+s91.appendRow = function (r) { appendCalls++; return ra91(r); };
+ok(ledgerOpenV20_1_('FORM-X-R-1', 'X', 'R-1', 'Synthetic form', 'skills') === 5 && appendCalls === 0,
+   'a tab the portal does not write (91, under the tracker lock) keeps its write');
+
 F.done();
