@@ -810,8 +810,19 @@ function permanentDecidedByV20_8_(typed, authority) {
  *  recorded when either changed after that read (queueDatesUnchangedV20_8_:
  *  compared as dates by getTime(), a blank equal only to a blank). The record
  *  then holds the five decision cells the tick or the run saw. The guided
- *  loops pass no dates (their own draft wrote today's), so they are unchanged. */
-function recordDecisionForRowV20_1_(row, expect) {
+ *  loops pass no dates (their own draft wrote today's), so they are unchanged.
+ *
+ *  Fix round 9b-2 (RV9B-1): `migrate` is given only by the stranded migration
+ *  (applyStrandedDecisionsV20_1), as { requestId: the REQUEST ID it read }.
+ *  The migration's tag (MIGRATION_TAG_V20_8) is then added to the row's reason
+ *  on 20 here, under this lock, only once every check below has passed, and
+ *  only while the row still holds that REQUEST ID. A row refused for any
+ *  reason (the reason standard, authority, the evidence gate, the dates, the
+ *  write hold, a missing REQUEST ID) is left exactly as it was, and the
+ *  refusal says so. The 21 record carries the tag exactly as before. Until
+ *  9b-2 the migration wrote the tag before this function ran its checks, so a
+ *  row refused here kept a tag that read as migrated when it was not. */
+function recordDecisionForRowV20_1_(row, expect, migrate) {
   return withScriptLockV20_1_('recordDecision', 30000, function () {
     var t = queueTableV20_1_();
     if (!t.ok) return 'Queue not found.';
@@ -866,6 +877,19 @@ function recordDecisionForRowV20_1_(row, expect) {
     var rationale = String(r[t.col['RATIONALE']] || '').trim();
     var status = String(r[t.col['RECORD STATUS']] || '').trim();
     var requestId = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '';
+    // Fix round 9b-2 (RV9B-1): what the migration's refusal says about the reason on 20.
+    var migrateRaw = migrate ? String(r[t.col['RATIONALE']] || '') : '';
+    var migrateNote = !migrate ? '' : ' Nothing written; its reason on ' + TAB.SKILL_VALIDATION + ' was left as it was' +
+      (migrateRaw.indexOf(MIGRATION_TAG_V20_8) >= 0 ? '' : ', not tagged ' + MIGRATION_TAG_V20_8) + '.';
+    // round 6 TR34, kept for the tag now written here: the row still holds the
+    // request the migration read, or it is left alone.
+    var migrateRid = migrate ? String(migrate.requestId || '').trim() : '';
+    if (migrateRid && requestId !== migrateRid) {
+      var movedMsg = 'Row ' + row + ' NOT recorded: request ' + migrateRid + ' is no longer on that row.' +
+        migrateNote + ' Run this again.';
+      systemLog_('WARN', 'SKILL DECISION BLOCKED', migrateRid + ' | ' + movedMsg);
+      return movedMsg;
+    }
 
     if (!trainee) return 'Row ' + row + ': empty row; nothing to record.';
     if (status !== 'OPEN') return 'Row ' + row + ' is ' + (status || 'blank') + ', not OPEN. Nothing recorded.';
@@ -879,7 +903,11 @@ function recordDecisionForRowV20_1_(row, expect) {
     // here at the single writer, so every tracker path into the log applies it. A
     // reason that is only the override marker, or one letter, is refused. The
     // tracker's own [direct entry] tag (recordSkillDirectV20_1) is not counted.
-    var reason8 = signoffReasonProblemV20_8_(rationale.split(DIRECT_ENTRY_TAG_V20_8).join(' '));
+    // Fix round 9b (XV-1): nor is its [migrated v20.1] tag (the stranded
+    // migration), every occurrence of either, so a row tagged by an earlier
+    // run does not pass a later RECORD tick on the tag's letters.
+    // Fix round 9b-2 (RV9B-6): a refusal says when a tag was not counted.
+    var reason8 = trackerReasonProblemV20_8_(rationale);
     if (reason8) problems.push(reason8);
     if (expiration && decisionDate && expiration.getTime() < decisionDate.getTime()) {
       problems.push('EXPIRATION is before DECISION DATE');
@@ -907,9 +935,19 @@ function recordDecisionForRowV20_1_(row, expect) {
     var evGate = evidenceGateProblemV20_2_(decision, trainee, skillId, rationale);
     if (evGate) problems.push(evGate);
     if (problems.length) {
-      var msg = 'Row ' + row + ' NOT recorded: ' + problems.join('; ') + '.';
+      var msg = 'Row ' + row + ' NOT recorded: ' + problems.join('; ') + '.' + migrateNote;
       systemLog_('WARN', 'SKILL DECISION BLOCKED', requestId + ' | ' + msg);
       return msg;
+    }
+    // Fix round 9b-2 (RV9B-1): the stranded migration's tag, only now that every
+    // check has passed, written as the migration wrote it before (two spaces and
+    // the tag after the reason, once), and recorded with it.
+    if (migrate) {
+      if (migrateRaw.indexOf(MIGRATION_TAG_V20_8) < 0) {
+        migrateRaw += '  ' + MIGRATION_TAG_V20_8;
+        sh.getRange(row, t.col['RATIONALE'] + 1).setValue(migrateRaw);
+      }
+      rationale = migrateRaw.trim();
     }
 
     var idx = signoffIndexV20_1_();
@@ -1205,7 +1243,7 @@ function previewStrandedDecisionsV20_1() {
   var holdOf = writeHoldLookupV20_8_();
   var idx = signoffIndexV20_1_();
   var L = ['STRANDED DECISION MIGRATION PREVIEW — READ ONLY. Nothing was written.', ''];
-  var n = 0;
+  var n = 0, refusedN = 0;
   t.rows.forEach(function (r, i) {
     var trainee = cleanNameV20_1_(r[t.col['TRAINEE']]);
     if (!trainee) return;
@@ -1227,14 +1265,24 @@ function previewStrandedDecisionsV20_1() {
     else if (!onMaster[tn]) flags.push('TRAINEE NOT ON THE ACTIVE MASTER — treated as closed; Division Chief confirmation required');
     var prior = requestId && idx.byRequestId[requestId] ? idx.byRequestId[requestId] : [];
     if (prior.length) flags.push('log already holds ' + prior.map(function (p) { return p.decision; }).join('+') + ' for this request');
+    // Fix round 9b (XV-1): the apply step refuses a reason the standard refuses
+    // (the tracker's own tags not counted), and leaves that row untagged.
+    var reason9b = trackerReasonProblemV20_8_(rationale);
+    if (reason9b) flags.push('REASON REFUSED : ' + reason9b + '. Apply does not record or tag this row.');
     L.push('row ' + row + ' | ' + requestId + ' | ' + trainee + ' | ' +
       String(r[t.col['SKILL']] || '').slice(0, 30) + ' | ' + decision + ' by ' + decidedBy +
       ' @ ' + dateKeyV20_1_(date));
-    L.push('   proposed: record with the ORIGINAL decider, date, and rationale, annotated "migrated v20.1"');
+    // Fix round 9b-2 (RV9B-5): a row whose reason apply refuses is not proposed for recording.
+    if (reason9b) refusedN++;
+    L.push(reason9b ? '   proposed: NONE — apply refuses this reason (FLAG below); the row is left as it is, not recorded'
+      : '   proposed: record with the ORIGINAL decider, date, and rationale, annotated "migrated v20.1"');
     flags.forEach(function (f) { L.push('   FLAG: ' + f); });
   });
   L.push('');
-  L.push(n ? n + ' stranded decision(s). Apply with applyStrandedDecisionsV20_1("RECORD STRANDED")' +
+  L.push(n ? n + ' stranded decision(s)' +
+             (refusedN ? ', ' + refusedN + ' of them with a reason apply refuses (REASON REFUSED above: ' +
+               'apply does not record or tag those)' : '') +
+             '. Apply with applyStrandedDecisionsV20_1("RECORD STRANDED")' +
              ' — rows flagged for a closed trainee are SKIPPED unless the second argument is' +
              ' "INCLUDE CLOSED" after Division Chief confirmation.'
            : 'Nothing stranded.');
@@ -1294,27 +1342,29 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
       return;
     }
     var sh = t.sheet;
-    var rat = t.col['RATIONALE'] + 1;
     var rid = t.col['REQUEST ID'] !== undefined ? String(r[t.col['REQUEST ID']] || '').trim() : '';
-    var tagged;
-    try { tagged = withScriptLockV20_1_('strandedTag', 30000, function () {
+    var still;
+    try { still = withScriptLockV20_1_('strandedTag', 30000, function () {
       // round 6 TR34: the row still holds the request read above, or it is left alone
-      if (rid && String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() !== rid) return false;
-      var current = String(sh.getRange(row, rat).getValue() || '');
-      if (current.indexOf('[migrated v20.1]') < 0) {
-        sh.getRange(row, rat).setValue(current + '  [migrated v20.1]');
-      }
-      return true;
+      return !rid || String(sh.getRange(row, t.col['REQUEST ID'] + 1).getValue() || '').trim() === rid;
     }); } catch (eT) {
       // round 6b TR41: a busy lock fails this row only, as a busy record does; the run goes on to its summary
       done.push('row ' + row + ' FAILED: ' + eT + ' (nothing written)');
       return;
     }
-    if (!tagged) {
+    if (!still) {
       skipped.push('row ' + row + ' ' + trainee + ' (request ' + rid + ' is no longer on that row; nothing written. Run this again)');
       return;
     }
-    try { done.push(recordDecisionForRowV20_1_(row)); }
+    // Fix round 9b (XV-1) and 9b-2 (RV9B-1): the '  [migrated v20.1]' tag
+    // (MIGRATION_TAG_V20_8) is no longer written here, before the single
+    // writer's checks. The single writer adds it under its own lock only when
+    // every check passes (the reason standard on the decider's own words, the
+    // tracker's tags never counted; authority; the evidence gate; the dates;
+    // the write hold), still on the request read above. A row it refuses, for
+    // any of these, is reported here in its words and left exactly as it was:
+    // a tag on a row that was not recorded would read as migrated when it was not.
+    try { done.push(recordDecisionForRowV20_1_(row, null, { requestId: rid })); }
     catch (e2) { done.push('row ' + row + ' FAILED: ' + e2); }
   });
   var msg = 'STRANDED DECISION MIGRATION\n\nRecorded/attempted:\n' +
@@ -1831,7 +1881,8 @@ function workMyQueueV20_1() {
         continue;
       }
       // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
-      var rp8 = signoffReasonProblemV20_8_(rationale);
+      // Fix round 9b-2 (RV9B-2): the tracker's tags not counted, as at the single writer.
+      var rp8 = trackerReasonProblemV20_8_(rationale);
       if (rp8) {
         skippedN++;
         results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: ' + rp8 + '. Nothing was written.');
@@ -2023,7 +2074,8 @@ function approveTraineeOnViewV20_1() {
         continue;
       }
       // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
-      var rp9 = signoffReasonProblemV20_8_(rationale);
+      // Fix round 9b-2 (RV9B-2): the tracker's tags not counted, as at the single writer.
+      var rp9 = trackerReasonProblemV20_8_(rationale);
       if (rp9) {
         skippedN++;
         results.push(it.skill + ' SKIPPED: ' + rp9 + '. Nothing was written.');

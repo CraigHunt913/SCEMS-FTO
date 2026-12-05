@@ -939,19 +939,111 @@ function formBoundLedgerGapsV20_8_(ledger, hist8) {
  *  that could not get the script lock before v20.8.1 left exactly this.
  *  formBoundLedgerGapsV20_8_ decides (reconcileIngestionV20_1's logic).
  *  Returns { total, items: [{ formId, title, rid }], ledgerOk }. Nothing is
- *  replayed: a person runs replayResponseV20_1 for each. */
+ *  replayed: a person runs replayResponseV20_1 for each.
+ *
+ *  Fix round 9b (LD-1): also what was NOT checked, so no caller says nothing
+ *  is missing when it did not look: `notChecked` [{ formId, title, why }], one
+ *  per skills form not checked (it could not be opened or read, or 91 could
+ *  not be read), `ledgerProblem` (why 91 could not be read, or ''), and
+ *  `notConfigured` (true when no stored form is, or may be, a skills form).
+ *  A form that cannot be opened is named by its title when the form gave it
+ *  or 91 holds it for that form ID (an earlier response).
+ *
+ *  Fix round 9b-2 (RV9B-3, RV9B-4): a form that cannot be read and has no title
+ *  on record (from the form or on 91) is not counted as a skills form. It is
+ *  listed with `maybe: true`, and only while some skills title has no other
+ *  stored form (`unmatchedSkillsTitles`, the titles it may be): when every
+ *  skills title has a stored form that is readable or named, it is not a
+ *  skills form and nothing changes. `formsStored` is how many forms FORM_IDS
+ *  lists (0 when it is unset, empty or not valid JSON).
+ *  skillsLedgerNotCheckedV20_8_ words it. Still writes nothing. */
 function skillsResponsesNotInLedgerV20_8_() {
   var ledger = readTableV20_1_(TAB.LEDGER, 4);
-  var out = { total: 0, items: [], ledgerOk: !!ledger.ok };
-  if (!ledger.ok) return out;
+  var out = { total: 0, items: [], ledgerOk: !!ledger.ok,
+    ledgerProblem: ledger.ok ? '' : TAB.LEDGER + ' could not be read (' + (ledger.problem || 'unreadable') + ')',
+    notChecked: [], notConfigured: false, unmatchedSkillsTitles: [], formsStored: 0 };
   var skills = formBoundTriggerPlanV20_2_().filter(function (p) { return p.handler === 'onSkillsGridSubmitV20'; })
     .map(function (p) { return p.title; });
-  formBoundLedgerGapsV20_8_(ledger, null).forEach(function (g) {
-    if (g.unreadable || skills.indexOf(g.title) < 0) return;
+  var ledgerTitle = {};
+  if (ledger.ok && ledger.col['FORM ID'] !== undefined && ledger.col['FORM TITLE'] !== undefined) {
+    ledger.rows.forEach(function (r) {
+      var fid = String(r[ledger.col['FORM ID']] || '').trim(), ft = String(r[ledger.col['FORM TITLE']] || '').trim();
+      if (fid && ft) ledgerTitle[fid] = ft;
+    });
+  }
+  var groups = formBoundLedgerGapsV20_8_(ledger, null);
+  out.formsStored = groups.length;
+  var titleOf = function (g) { return g.unreadable ? (g.title || ledgerTitle[g.formId] || '') : g.title; };
+  // a skills title is accounted for when a stored form has it, read from the form or from 91
+  var accounted = {};
+  groups.forEach(function (g) { var t9 = titleOf(g); if (skills.indexOf(t9) >= 0) accounted[t9] = true; });
+  var unmatched = skills.filter(function (t9) { return !accounted[t9]; });
+  var skillsForms = 0;
+  groups.forEach(function (g) {
+    if (g.unreadable) {
+      var title = titleOf(g);
+      if (title ? skills.indexOf(title) < 0 : !unmatched.length) return;
+      skillsForms++;
+      var nc9 = { formId: g.formId, title: title, why: 'the form could not be read (' + g.unreadable + ')' };
+      if (!title) nc9.maybe = true;
+      out.notChecked.push(nc9);
+      return;
+    }
+    if (skills.indexOf(g.title) < 0) return;
+    skillsForms++;
+    if (!ledger.ok) { out.notChecked.push({ formId: g.formId, title: g.title, why: out.ledgerProblem }); return; }
     g.missing.forEach(function (rid) { out.items.push({ formId: g.formId, title: g.title, rid: String(rid) }); });
   });
+  if (out.notChecked.some(function (x) { return x.maybe; })) out.unmatchedSkillsTitles = unmatched;
+  out.notConfigured = !skillsForms;
   out.total = out.items.length;
   return out;
+}
+
+/** Fix round 9b (LD-1). READ-ONLY. What skillsResponsesNotInLedgerV20_8_ (its
+ *  result `lost`) could not check, as one sentence with no closing period, for
+ *  the health check, dailyChecks and the exception report; '' when every
+ *  skills form was checked. Forms are named by title (a form whose title could
+ *  not be read, by form ID), never by anything about a person.
+ *  Fix round 9b-2: a form with no title on record is counted as a stored form
+ *  that may be a skills form, never as a skills form (RV9B-3), and an empty
+ *  FORM_IDS is said as such (RV9B-4). */
+function skillsLedgerNotCheckedV20_8_(lost) {
+  if (!lost) return '';
+  if (lost.notConfigured) {
+    return (lost.formsStored === 0
+      ? 'FORM_IDS lists no stored form (it is unset, empty or not valid JSON), so no skills form is configured'
+      : 'no skills form is configured (none of the stored forms is a skills form)') +
+      ': no skills form response was checked for a row on ' + TAB.LEDGER +
+      (lost.ledgerProblem ? '; ' + lost.ledgerProblem + ' as well' : '');
+  }
+  var nc = lost.notChecked || [];
+  if (!nc.length) return '';
+  var grouped = function (list, nameOf) {
+    var byWhy = {}, order = [];
+    list.forEach(function (x) {
+      var why = String(x.why || '').slice(0, 160);
+      if (!byWhy[why]) { byWhy[why] = []; order.push(why); }
+      byWhy[why].push(nameOf(x));
+    });
+    return order.map(function (w) { return byWhy[w].join(', ') + ' — ' + w; }).join('; ');
+  };
+  var firm = nc.filter(function (x) { return !x.maybe; }), maybe = nc.filter(function (x) { return x.maybe; });
+  var parts = [];
+  if (firm.length) {
+    parts.push(firm.length + ' skills form(s) could not be checked for responses with no row on ' + TAB.LEDGER + ': ' +
+      grouped(firm, function (x) { return x.title; }));
+  }
+  if (maybe.length) {
+    var titles = lost.unmatchedSkillsTitles || [];
+    parts.push(maybe.length + ' stored form(s) could not be read and have no title on record (from the form or on ' +
+      TAB.LEDGER + '), and no other stored form has ' + (titles.length === 1 ? 'the title ' : 'any of the titles ') +
+      titles.join(', ') + ', so ' + (maybe.length === 1 ? 'it' : 'one of them') + ' may be ' +
+      (titles.length === 1 ? 'that skills form' : 'one of those skills forms') +
+      ', whose responses were then not checked for a row on ' + TAB.LEDGER + ': ' +
+      grouped(maybe, function (x) { return 'form ' + x.formId; }));
+  }
+  return parts.join('; ');
 }
 
 /** (internal, read-only) TIMESTAMPs (ms) of HANDOVER CARD rows on 93 ACCESS LOG. */
@@ -1450,7 +1542,23 @@ function ingestionExceptionReportV20_1() {
     });
     if (lost.total > 15) L.push('   …and ' + (lost.total - 15) + ' more (reconcileIngestionV20_1 lists them per form).');
   }
-  if (!any) L.push('None. Every received response reached a terminal success state.');
+  // Fix round 9b (LD-1): a skills form that could not be checked is said here,
+  // and the closing line no longer claims every response for it.
+  var notChecked9b = skillsLedgerNotCheckedV20_8_(lost);
+  if (notChecked9b) {
+    if (!lost.total) {
+      L.push('NOT IN LEDGER (skills form responses never processed; their evidence is not on ' +
+        TAB.SKILL_EVIDENCE + ') : none found in what was checked');
+    }
+    // Fix round 9b-2 (RV9B-4): with no stored form, reconcileIngestionV20_1 lists none.
+    L.push('   NOT CHECKED : ' + notChecked9b + '. ' + (lost.formsStored === 0
+      ? 'formEstateReport shows which of the expected forms FORM_IDS lists.'
+      : 'reconcileIngestionV20_1 lists every stored form.'));
+  }
+  if (!any && notChecked9b) {
+    L.push('None found in what was checked: every ledger row reached a terminal success state. Not every received ' +
+      'response was checked: see NOT CHECKED above.');
+  } else if (!any) L.push('None. Every received response reached a terminal success state.');
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;

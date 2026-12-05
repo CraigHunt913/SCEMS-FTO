@@ -1122,7 +1122,9 @@ function approvalRationalePromptV20_2_(ui, title, trainee, skillId) {
   if (!text) return '';
   // v20.8.1 (Phase 3c T4): the reason standard, before anything is drafted or
   // written; a reason that fails it is skipped, as a blank one is.
-  var problem8 = signoffReasonProblemV20_8_(text);
+  // Fix round 9b-2 (RV9B-2): the tracker's own tags are not counted here
+  // either, as at the single writer, so this check refuses what it refuses.
+  var problem8 = trackerReasonProblemV20_8_(text);
   if (problem8) {
     ui.alert('Not recorded : ' + title, 'Not recorded: ' + problem8 + '.\n\nNothing was written. ' +
       'This one is skipped; it stays on the queue.', ui.ButtonSet.OK);
@@ -1174,6 +1176,36 @@ var SIGNOFF_OVERRIDE_FOLDED_V20_8 = '\\[\\s*threshold\\s*override\\s*\\]';
 /** The tracker's own tag on a witnessed (direct entry) sign-off reason
  *  (recordSkillDirectV20_1): written by the tracker, so never counted. */
 var DIRECT_ENTRY_TAG_V20_8 = '[direct entry]';
+/** v20.8.1 (fix round 9b, XV-1). The tracker's own tag on the reason of a
+ *  decision the stranded migration records (applyStrandedDecisionsV20_1):
+ *  written by the tracker, so never counted either. Its letters and digits
+ *  ('migratedv201', 12) used to meet the minimum on their own. */
+var MIGRATION_TAG_V20_8 = '[migrated v20.1]';
+
+/** v20.8.1 (fix round 9b, XV-1). The reason as the reason standard reads it:
+ *  every occurrence of the tracker's own tags (DIRECT_ENTRY_TAG_V20_8 and
+ *  MIGRATION_TAG_V20_8) taken out, so only the decider's own words are
+ *  counted. Used only to decide; what is written keeps its tags. */
+function reasonWithoutTrackerTagsV20_8_(why) {
+  return String(why == null ? '' : why).split(DIRECT_ENTRY_TAG_V20_8).join(' ')
+    .split(MIGRATION_TAG_V20_8).join(' ');
+}
+
+/** Fix round 9b-2 (RV9B-2, RV9B-6). The reason standard as every tracker path
+ *  applies it: signoffReasonProblemV20_8_ on reasonWithoutTrackerTagsV20_8_,
+ *  so a pre-check that promises "nothing was written" refuses exactly what the
+ *  single writer refuses. '' when the reason passes. When the reason held one
+ *  of the tracker's own tags, the refusal also says that tag was not counted
+ *  (a reason that is only a tag otherwise reads "RATIONALE is empty" next to a
+ *  cell that visibly holds the tag). */
+function trackerReasonProblemV20_8_(why) {
+  var raw = String(why == null ? '' : why);
+  var problem = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(raw));
+  if (!problem) return '';
+  var tags = [DIRECT_ENTRY_TAG_V20_8, MIGRATION_TAG_V20_8].filter(function (g) { return raw.indexOf(g) >= 0; });
+  if (!tags.length) return problem;
+  return problem + '; the tracker\'s own tag ' + tags.join(' and ') + ' is not the decider\'s words and is not counted';
+}
 
 /** s.normalize(form), or s where the runtime has no normalize. */
 function reasonNormalizeV20_8_(s, form) {
@@ -1716,6 +1748,15 @@ function healthCheckV20_2() {
   // before v20.8.1). Named here by response ID. Read-only: nothing is replayed.
   guard(function () {
     var lost = skillsResponsesNotInLedgerV20_8_();
+    // Fix round 9b (LD-1): what could not be checked is said, never read as nothing missing.
+    var notChecked9b = skillsLedgerNotCheckedV20_8_(lost);
+    if (notChecked9b) {
+      // Fix round 9b-2 (RV9B-4): with no stored form, reconcileIngestionV20_1 lists none.
+      var noForms9b = lost.formsStored === 0;
+      add('WARN', 'Skills form responses NOT CHECKED: ' + notChecked9b + '. So this check cannot say that no skills ' +
+        'response is missing; ' + (noForms9b ? 'formEstateReport shows which of the expected forms FORM_IDS lists.'
+          : 'reconcileIngestionV20_1 lists every stored form.'), noForms9b ? 'formEstateReport' : 'reconcileIngestionV20_1');
+    }
     if (!lost.total) return;
     add('WARN', lost.total + ' skills form response(s) have no row on ' + TAB.LEDGER + ': they were never ' +
       'processed, so their evidence is not on ' + TAB.SKILL_EVIDENCE + ': ' +
