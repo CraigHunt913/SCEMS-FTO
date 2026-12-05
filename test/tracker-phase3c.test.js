@@ -16,6 +16,7 @@
 //   XV-1  the stranded migration's own [migrated v20.1] tag is never counted
 //         as the decider's words, and a refused row is left untagged
 //   LD-1  the skills NOT IN LEDGER check says what it could not check
+//   Fix round 9b-2 (review of round 9b): RV9B-1 to RV9B-6
 //
 //   node test/tracker-phase3c.test.js
 process.env.TZ = 'America/New_York';
@@ -826,10 +827,13 @@ ok(/FLAG: REASON REFUSED : the reason needs at least 8 letters or digits.*Apply 
 signWorld('Revoke sign-off', 'Observed directly on two calls.', 'READY FOR VALIDATION');
 prev9b = String(previewStrandedDecisionsV20_1());
 ok(!/REASON REFUSED/.test(prev9b) && /1 stranded decision\(s\)/.test(prev9b), 'control: no such flag on a real reason');
+// Fix round 9b-2 (RV9B-1): the tag is written by the single writer, from the constant, only after its checks.
+const codeOnly9b = fn => String(fn).replace(/\/\/.*$/gm, '');   // the source without its line comments
 ok(typeof MIGRATION_TAG_V20_8 !== 'undefined' && MIGRATION_TAG_V20_8 === '[migrated v20.1]' &&
-   String(applyStrandedDecisionsV20_1).indexOf('[migrated v20.1]') < 0 &&
-   /setValue\(current \+ '  ' \+ MIGRATION_TAG_V20_8\)/.test(String(applyStrandedDecisionsV20_1)),
-   'the tag is one constant next to DIRECT_ENTRY_TAG_V20_8, and the migration writes it from there');
+   codeOnly9b(applyStrandedDecisionsV20_1).indexOf('[migrated v20.1]') < 0 && !/setValue/.test(codeOnly9b(applyStrandedDecisionsV20_1)) &&
+   codeOnly9b(recordDecisionForRowV20_1_).indexOf('[migrated v20.1]') < 0 &&
+   /migrateRaw \+= '  ' \+ MIGRATION_TAG_V20_8;/.test(codeOnly9b(recordDecisionForRowV20_1_)),
+   'the tag is one constant next to DIRECT_ENTRY_TAG_V20_8, and it is written from there (by the single writer, for the migration)');
 
 // ---------------------------------------------------------------- //
 section('LD-1  the skills NOT IN LEDGER check says what it could not check');
@@ -884,13 +888,14 @@ let ld = ldRun(() => ldWorld([{ id: 'SKF-GONE' }], []));
 ok(ld.lost.notChecked && ld.lost.notChecked.length === 1 && ld.lost.notChecked[0].formId === 'SKF-GONE' &&
    /could not be read \(Error: no form\)/.test(ld.lost.notChecked[0].why) && ld.lost.total === 0,
    'skillsResponsesNotInLedgerV20_8_ returns the form it could not read, with the reason');
-ok(ld.hcLines.length === 1 && /^WARN  Skills form responses NOT CHECKED: 1 skills form\(s\) could not be checked/.test(ld.hcLines[0]) &&
-   /form SKF-GONE; it may be a skills form\) — the form could not be read \(Error: no form\)/.test(ld.hcLines[0]),
-   'health check: one WARN line with how many skills forms were not checked and why');
-ok(ld.notMade.length === 1 && ld.notMade[0].lvl === 'WARN' && /^1 skills form\(s\) could not be checked/.test(ld.notMade[0].detail) &&
+// Fix round 9b-2 (RV9B-3): a form with no title on record is counted as a stored form that may be a skills form.
+ok(ld.hcLines.length === 1 && /^WARN  Skills form responses NOT CHECKED: 1 stored form\(s\) could not be read and have no title on record/.test(ld.hcLines[0]) &&
+   /so it may be one of those skills forms, whose responses were then not checked for a row on 91 INGESTION LEDGER: form SKF-GONE — the form could not be read \(Error: no form\)/.test(ld.hcLines[0]),
+   'health check: one WARN line with how many forms were not checked and why');
+ok(ld.notMade.length === 1 && ld.notMade[0].lvl === 'WARN' && /^1 stored form\(s\) could not be read and have no title on record/.test(ld.notMade[0].detail) &&
    /could not be read \(Error: no form\)/.test(ld.notMade[0].detail) && ld.mail.length === 0 && ld.dailyThrew === '',
    "dailyChecks: one WARN row on 18, 'SKILLS LEDGER CHECK NOT MADE', with the count and the reason, and no mail");
-ok(ld.xr.indexOf(XR_HEAD + ' : none found in what was checked\n   NOT CHECKED : 1 skills form(s) could not be checked') >= 0 &&
+ok(ld.xr.indexOf(XR_HEAD + ' : none found in what was checked\n   NOT CHECKED : 1 stored form(s) could not be read and have no title on record') >= 0 &&
    ld.xr.indexOf(NONE_LINE) < 0 && /\nNone found in what was checked: every ledger row reached a terminal success state\. Not every received response was checked: see NOT CHECKED above\.$/.test(ld.xr),
    "exception report: a NOT CHECKED line under NOT IN LEDGER, and no unqualified '" + NONE_LINE + "'");
 ok(ld.rec === 'INGESTION RECONCILIATION — READ ONLY\n\nLedger states: \n\n  UNREADABLE form SKF-GONE : Error: no form\n\nNo missing downstream responses detected.',
@@ -925,7 +930,7 @@ ld = ldRun(() => ldWorld([{ id: 'SKF-T1', form: ldForm('SKF-T1', FORM_TITLES.SKI
 ok(ld.lost.total === 1 && ld.hcLines.length === 1 && /1 skills form response\(s\) have no row on 91 INGESTION LEDGER/.test(ld.hc) &&
    ld.skillsRows.length === 2 && ld.notMade.length === 1 &&
    ld.xr.indexOf(XR_HEAD + ' : 1\n   ' + FORM_TITLES.SKILLS_EMT + ' | response R-SYN-LD1-A') >= 0 &&
-   /replayResponseV20_1\("SKF-T1","R-SYN-LD1-A"\)\n   NOT CHECKED : 1 skills form\(s\) could not be checked/.test(ld.xr),
+   /replayResponseV20_1\("SKF-T1","R-SYN-LD1-A"\)\n   NOT CHECKED : 1 stored form\(s\) could not be read and have no title on record/.test(ld.xr),
    'a response found missing and a form not checked are both reported (one NOT PROCESSED row, one NOT MADE row)');
 
 // Controls: every skills form readable. The output is the 4e4823a output, byte for byte.
@@ -948,5 +953,252 @@ ld = ldRun(() => ldWorld([{ id: 'SKF-C', form: ldForm('SKF-C', FORM_TITLES.SKILL
 ok(ld.xr === 'INGESTION EXCEPTIONS\n\n' + NONE_LINE && ld.hcLines.length === 0 && ld.skillsRows.length === 0 &&
    /UNREADABLE form HUB-GONE/.test(ld.rec),
    'control: every skills title has a readable form, so a form that cannot be opened is not taken for a skills form (output unchanged)');
+
+// ---------------------------------------------------------------- //
+section('9b-2 RV9B-1  the migration tags a row only when the single writer records it, whatever the refusal');
+// ---------------------------------------------------------------- //
+// On 4e4823a (and on round 9b) applyStrandedDecisionsV20_1 wrote '  [migrated v20.1]' to the 20 reason
+// before the single writer ran its other checks (authority, evidence gate, dates), so a row refused for any
+// of them kept a tag that read as migrated when it was not. The tag is now written by the single writer,
+// under its lock, once every check has passed, and only while the row still holds the request read.
+const Q20 = h => F.PROD_HEADERS[TAB.SKILL_VALIDATION].indexOf(h);
+const NOT_TAGGED_9B2 = ' Nothing written; its reason on ' + TAB.SKILL_VALIDATION + ' was left as it was, not tagged [migrated v20.1].';
+function refusedUntagged9b2(label, decision, reason, readiness, change, expectRe) {
+  signWorld(decision, reason, readiness);
+  if (change) change(S.SHEETS[TAB.SKILL_VALIDATION].g[4]);
+  S.SYSLOG = [];
+  const out = String(applyStrandedDecisionsV20_1('RECORD STRANDED'));
+  const row5 = out.split('\n').filter(l => /^Row 5 /.test(l))[0] || '';
+  ok(signed().length === 0 && q20('Reason for the decision') === reason && q20('RECORD STATUS') === 'OPEN' &&
+     expectRe.test(row5) && row5.slice(-NOT_TAGGED_9B2.length) === NOT_TAGGED_9B2 &&
+     S.SYSLOG.some(l => l.kind === 'SKILL DECISION BLOCKED' && l.detail === 'REQ-SYN-T4 | ' + row5),
+     'stranded migration, ' + label + ': nothing written to 21, the 20 reason left exactly as typed (no tag, still OPEN), ' +
+     'and the run says so for that row' + (row5 ? '' : ' -- ' + out.slice(0, 300)));
+}
+refusedUntagged9b2('evidence gate (an Approve on an IN PROGRESS skill with no override marker)', 'Approve sign-off',
+  'Observed directly on two calls.', 'IN PROGRESS', null, /^Row 5 NOT recorded: evidence gate: this skill reads "IN PROGRESS"/);
+refusedUntagged9b2('authority (the acting account is not a decision-maker)', 'Approve sign-off', 'Observed directly on two calls.',
+  'READY FOR VALIDATION', () => { S.ACTIVE = S.EFFECTIVE = 'syn.nobody@example.invalid'; }, /^Row 5 NOT recorded: authority check failed: /);
+refusedUntagged9b2('a DECISION DATE in the future', 'Approve sign-off', 'Observed directly on two calls.', 'READY FOR VALIDATION',
+  r => { r[Q20('DECISION DATE')] = new Date(Date.now() + 5 * 86400e3); }, /^Row 5 NOT recorded: DECISION DATE is in the future\./);
+refusedUntagged9b2('an unreadable DECISION DATE', 'Revoke sign-off', 'Re-checked on a ride-along; still unsafe.', 'READY FOR VALIDATION',
+  r => { r[Q20('DECISION DATE')] = 'not a date'; }, /^Row 5 NOT recorded: DECISION DATE is empty or unreadable\./);
+refusedUntagged9b2('EXPIRATION before DECISION DATE', 'Approve sign-off', 'Observed directly on two calls.', 'READY FOR VALIDATION',
+  r => { r[Q20('EXPIRATION')] = F.daysAgo(5); }, /^Row 5 NOT recorded: EXPIRATION is before DECISION DATE\./);
+// RV9B-6: the refusal names every problem the single writer finds, the reason among them, in one run.
+refusedUntagged9b2('a one-letter reason and an unauthorized account together', 'Revoke sign-off', 'x', 'READY FOR VALIDATION',
+  () => { S.ACTIVE = S.EFFECTIVE = 'syn.nobody@example.invalid'; },
+  /^Row 5 NOT recorded: the reason needs at least 8 letters or digits.*; authority check failed: /);
+// A busy single-writer lock: the row fails, and it is left untagged (on 4e4823a the tag was already written).
+{
+  signWorld('Revoke sign-off', 'Re-checked on a ride-along; still unsafe.', 'READY FOR VALIDATION');
+  const w9 = withScriptLockV20_1_;
+  withScriptLockV20_1_ = function (l, ms, fn) {
+    if (l === 'recordDecision') throw new Error('Could not obtain the script lock for "recordDecision" within 30000 ms.');
+    return w9(l, ms, fn);
+  };
+  let out = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } finally { withScriptLockV20_1_ = w9; }
+  ok(signed().length === 0 && q20('Reason for the decision') === 'Re-checked on a ride-along; still unsafe.' && q20('RECORD STATUS') === 'OPEN' &&
+     out.indexOf('row 5 FAILED: Error: Could not obtain the script lock for "recordDecision" within 30000 ms.') >= 0,
+     'a busy record lock fails the row and leaves its reason untagged');
+}
+// TR34 for the tag in its new place: the queue moves between the migration's read and the single writer's lock.
+{
+  signWorld('Revoke sign-off', 'Re-checked on a ride-along; still unsafe.', 'READY FOR VALIDATION');
+  const w9 = withScriptLockV20_1_;
+  let moved = false;
+  withScriptLockV20_1_ = function (l, ms, fn) {
+    if (l === 'recordDecision' && !moved) { moved = true; S.SHEETS[TAB.SKILL_VALIDATION].g[4][Q20('REQUEST ID')] = 'REQ-SYN-OTHER'; }
+    return w9(l, ms, fn);
+  };
+  let out = '';
+  try { out = String(applyStrandedDecisionsV20_1('RECORD STRANDED')); } finally { withScriptLockV20_1_ = w9; }
+  ok(moved && signed().length === 0 && q20('Reason for the decision') === 'Re-checked on a ride-along; still unsafe.' &&
+     out.indexOf('Row 5 NOT recorded: request REQ-SYN-T4 is no longer on that row.' + NOT_TAGGED_9B2 + ' Run this again.') >= 0,
+     'a request that moves off its row before the record is neither recorded nor tagged (the row now holds another request)');
+}
+// Controls, the same on 4e4823a: a recorded row carries the tag exactly as before; an exact duplicate is tagged and corrected.
+signWorld('Revoke sign-off', '  Re-checked on a ride-along; still unsafe.  ', 'READY FOR VALIDATION');
+let out9b2 = String(applyStrandedDecisionsV20_1('RECORD STRANDED'));
+ok(signed().length === 1 && signed()[0][RC('Reason given')] === 'Re-checked on a ride-along; still unsafe.    [migrated v20.1]' &&
+   q20('Reason for the decision') === '  Re-checked on a ride-along; still unsafe.    [migrated v20.1]' && q20('RECORD STATUS') === 'REVOKED' &&
+   /Recorded SD-/.test(out9b2), 'control: a recorded row\'s 20 cell and 21 reason carry the tag exactly as the migration wrote them before');
+signWorld('Revoke sign-off', 'Re-checked on a ride-along; still unsafe.', 'READY FOR VALIDATION');
+prodTab(TAB.SKILL_SIGNOFF, [{ 'DECISION ID': 'SD-SYN-DUP', 'TIMESTAMP': F.daysAgo(1), 'TRAINEE': 'Syn Medic Rowan', 'SKILL ID': 'SYN-04',
+  'SKILL': 'Synthetic skill', 'DECISION': 'Revoke sign-off', 'DECIDED BY': 'Staging Medical Director', 'DECISION DATE': F.daysAgo(1),
+  'Reason given': 'Re-checked on a ride-along; still unsafe.  [migrated v20.1]', 'REQUEST ID': 'REQ-SYN-T4' }]);
+out9b2 = String(applyStrandedDecisionsV20_1('RECORD STRANDED'));
+ok(signed().length === 1 && /this exact decision is already recorded \(SD-SYN-DUP\)\. Status corrected; no duplicate written\./.test(out9b2) &&
+   q20('Reason for the decision') === 'Re-checked on a ride-along; still unsafe.  [migrated v20.1]' && q20('RECORD STATUS') === 'REVOKED',
+   'control: a row whose exact decision is already on 21 is tagged and its status corrected, as before');
+ok(String(recordDecisionForRowV20_1_).indexOf('migrate') > 0 && recordDecisionForRowV20_1_.length === 3,
+   'the single writer takes the migration\'s request as a third argument; its other callers pass none and are unchanged');
+
+// ---------------------------------------------------------------- //
+section('9b-2 RV9B-6  a reason that is only a tracker tag is refused with words that say the tag is not counted');
+// ---------------------------------------------------------------- //
+out9b2 = strandedRun9b('Revoke sign-off', '   [migrated v20.1]', 'READY FOR VALIDATION');
+ok(signed().length === 0 && q20('Reason for the decision') === '   [migrated v20.1]' &&
+   out9b2.indexOf('Row 5 NOT recorded: ' + signoffReasonProblemV20_8_('') + '; the tracker\'s own tag [migrated v20.1] is not the ' +
+     'decider\'s words and is not counted. Nothing written; its reason on ' + TAB.SKILL_VALIDATION + ' was left as it was.') >= 0,
+   'stranded migration: a reason of spaces and the tag is refused, the refusal says the tag is not counted, the cell is unchanged');
+signWorld('Revoke sign-off', '[migrated v20.1]', 'READY FOR VALIDATION');
+let tick9b2 = String(recordDecisionForRowV20_1_(5));
+ok(signed().length === 0 && /^Row 5 NOT recorded: RATIONALE is empty: .*; the tracker's own tag \[migrated v20\.1\] is not the decider's words and is not counted\.$/.test(tick9b2),
+   'a RECORD tick on a reason that is only the tag: refused, and the refusal names the tag');
+signWorld('Revoke sign-off', 'x [direct entry]', 'READY FOR VALIDATION');
+tick9b2 = String(recordDecisionForRowV20_1_(5));
+ok(signed().length === 0 && /the tracker's own tag \[direct entry\] is not the decider's words and is not counted\.$/.test(tick9b2),
+   'and the same for the [direct entry] tag');
+ok(typeof trackerReasonProblemV20_8_ === 'function' && trackerReasonProblemV20_8_('x') === signoffReasonProblemV20_8_('x') &&
+   trackerReasonProblemV20_8_('Observed directly on two calls.') === '' &&
+   trackerReasonProblemV20_8_('Observed directly on two calls. [direct entry]') === '',
+   'trackerReasonProblemV20_8_: without a tag the refusal is the reason standard\'s own words; a real reason with a tag passes');
+
+// ---------------------------------------------------------------- //
+section('9b-2 RV9B-2  every pre-check that promises "nothing was written" leaves the tracker\'s tags out, as the single writer does');
+// ---------------------------------------------------------------- //
+// approvalRationalePromptV20_2_ (guided queue and tab 23 Approve)
+signWorld('', '', 'READY FOR VALIDATION');
+pu = promptUi('ok [migrated v20.1]');
+ok(approvalRationalePromptV20_2_(pu.ui, 'Syn Medic Rowan — Synthetic skill', 'Syn Medic Rowan', 'SYN-04') === '' &&
+   pu.log.alerts.some(a => /Not recorded: the reason needs at least 8 letters or digits/.test(a) && /\[migrated v20\.1\] is not the decider's words/.test(a)),
+   'the approval prompt refuses "ok [migrated v20.1]" before anything is drafted, and says the tag is not counted');
+pu = promptUi('Observed directly on two calls.');
+ok(approvalRationalePromptV20_2_(pu.ui, 'Syn Medic Rowan — Synthetic skill', 'Syn Medic Rowan', 'SYN-04') === 'Observed directly on two calls.',
+   'control: a real reason is returned unchanged');
+// workMyQueueV20_1 Return
+signWorld('', '', 'IN PROGRESS');
+qlog = seqUi(['R', 'ok [direct entry]']);
+workMyQueueV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(signed().length === 0 && !String(QV('DECISION') || '') && !String(QV('DECIDED BY') || '') && !String(QV('Reason for the decision') || '') &&
+   QV('RECORD STATUS') === 'OPEN' && qlog.alerts.some(a => /SKIPPED: the reason needs at least 8 letters or digits/.test(a)),
+   '"Work my queue": a Return reason "ok [direct entry]" is skipped before a draft is written (no draft left on the row)');
+// approveTraineeOnViewV20_1 (tab 23) Return
+signWorld('', '', 'IN PROGRESS');
+tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Medic Rowan'];
+qlog = seqUi(['R', 'ok [migrated v20.1]']);
+approveTraineeOnViewV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(signed().length === 0 && !String(QV('DECISION') || '') && !String(QV('Reason for the decision') || '') && QV('RECORD STATUS') === 'OPEN' &&
+   qlog.alerts.some(a => /SKIPPED: the reason needs at least 8 letters or digits/.test(a)),
+   'tab 23: a Return reason "ok [migrated v20.1]" is skipped before a draft is written, and nothing reaches 21');
+signWorld('', '', 'IN PROGRESS');
+tab(TAB.TRAINEE_SKILLS, [], []); S.SHEETS[TAB.TRAINEE_SKILLS].g[3] = ['', '', 'Syn Medic Rowan'];
+qlog = seqUi(['R', 'Needs two more supervised attempts on the road.']);
+approveTraineeOnViewV20_1();
+SpreadsheetApp.getUi = realGetUi;
+ok(signed().length === 1 && signed()[0][RC('DECISION')] === 'Return for more evidence', 'control: tab 23 still records a Return with a real reason');
+// recordSkillDirectV20_1 (a witnessed skill)
+const CAT_H9 = ['SKILL ID', 'DOMAIN', 'SKILL', 'EMT', 'AEMT', 'PARAMEDIC', 'ACTIVE', 'CONTEXT', 'MIN SUCCESS', 'MIN INDEPENDENT',
+  'MIN DATES', 'MIN FTOS', 'AUTHORITY', 'STANDARD', 'EFFECTIVE', 'RETIRE', 'STATUS'];
+const SKILLS_H9 = ['TRAINEE', 'SKILL', 'DOMAIN', 'LEVEL', 'EVENTS', 'SUCCESSFUL', 'READINESS', 'SIGN-OFF', 'EXPIRATION', 'SKILL ID',
+  'I REPS', 'LAST EVENT', 'DISTINCT DATES', 'DISTINCT FTOS'];
+function witnessed9b2(reason) {
+  F.reset();
+  S.ACTIVE = S.EFFECTIVE = String(CONFIG.TCO_EMAIL); S.UI = true;
+  prodTab(TAB.MASTER, [{ 'Trainee': 'Syn Trainee Ok', 'Level': 'EMT', 'Current Phase': 'Phase 2', 'Program status': 'Active', 'Phase started': F.daysAgo(30) }]);
+  tab(TAB.CATALOG, CAT_H9, [['SYN-A', 'Assessment', 'Synthetic Skill A', 'Y', 'Y', 'Y', 'Y', '', 3, 1, 2, 1, '', '', '', '', 'APPROVED']]);
+  prodTab(TAB.SKILL_VALIDATION, []); prodTab(TAB.SKILL_SIGNOFF, []); prodTab(TAB.SKILL_EVIDENCE, []);
+  tab(TAB.SKILLS, SKILLS_H9, [['Syn Trainee Ok', 'Synthetic Skill A', 'Assessment', 'EMT', 3, 3, 'READY FOR VALIDATION', '', '', 'SYN-A', 1, '', 3, 2]]);
+  const proto = Object.getPrototypeOf(S.SHEETS[TAB.SKILLS]);
+  ['setHiddenGridlines', 'setFrozenColumns', 'setColumnWidth', 'setColumnWidths', 'setRowHeight', 'setRowHeights', 'setTabColor']
+    .forEach(m => { if (!proto[m]) proto[m] = function () { return this; }; });
+  // every alert is answered OK (the confirm step asks OK / CANCEL); the four prompts answer in turn
+  const log = { alerts: [] }, answers = ['Syn Trainee Ok', 'SYN-A', '', reason];
+  SpreadsheetApp.getUi = () => ({ ButtonSet: { YES_NO: 'BS_YES_NO', OK_CANCEL: 'BS_OK_CANCEL', OK: 'BS_OK' },
+    Button: { YES: 'YES', NO: 'NO', OK: 'OK', CANCEL: 'CANCEL' },
+    alert: function () { log.alerts.push(Array.prototype.slice.call(arguments).filter(x => typeof x === 'string' && !/^BS_/.test(x)).join(' :: '));
+      return 'OK'; },
+    prompt: function () { const a = answers.shift();
+      return { getSelectedButton: () => (a === undefined ? 'CANCEL' : 'OK'), getResponseText: () => a || '' }; } });
+  let threw = '';
+  try { recordSkillDirectV20_1(); } catch (e) { threw = String(e); }
+  SpreadsheetApp.getUi = realGetUi; S.UI = false;
+  return { log, threw, v20: nonblank(TAB.SKILL_VALIDATION), s21: nonblank(TAB.SKILL_SIGNOFF) };
+}
+let w9b2 = witnessed9b2('ok [migrated v20.1]');
+ok(w9b2.threw === '' && w9b2.v20.length === 0 && w9b2.s21.length === 0 &&
+   w9b2.log.alerts.some(a => /^Not recorded: the reason needs at least 8 letters or digits.*\[migrated v20\.1\] is not the decider's words.*\n\nNothing was written\.$/.test(a)),
+   'a witnessed skill with the reason "ok [migrated v20.1]": refused before anything is written (no OPEN row left on 20, nothing on 21)' +
+   (w9b2.threw ? ' -- ' + w9b2.threw : ''));
+w9b2 = witnessed9b2('ok [direct entry]');
+ok(w9b2.threw === '' && w9b2.v20.length === 0 && w9b2.s21.length === 0 && w9b2.log.alerts.some(a => /^Not recorded: /.test(a)),
+   'and with "ok [direct entry]": no OPEN row is left on 20');
+w9b2 = witnessed9b2('Watched the whole assessment');
+ok(w9b2.v20.length === 1 && w9b2.s21.length === 1 &&
+   w9b2.s21[0][RC('Reason given')] === 'Watched the whole assessment [direct entry]', 'control: a witnessed skill with a real reason is recorded, tagged as before');
+
+// ---------------------------------------------------------------- //
+section('9b-2 RV9B-5  the stranded preview does not propose recording a row whose reason apply refuses');
+// ---------------------------------------------------------------- //
+signWorld('Revoke sign-off', 'x', 'READY FOR VALIDATION');
+let prev9b2 = String(previewStrandedDecisionsV20_1());
+ok(prev9b2.indexOf('   proposed: NONE — apply refuses this reason (FLAG below); the row is left as it is, not recorded\n   FLAG: REASON REFUSED : ') >= 0 &&
+   prev9b2.indexOf('proposed: record with the ORIGINAL decider') < 0 &&
+   prev9b2.indexOf('\n1 stranded decision(s), 1 of them with a reason apply refuses (REASON REFUSED above: apply does not record or tag those). ' +
+     'Apply with applyStrandedDecisionsV20_1("RECORD STRANDED")') >= 0,
+   'a refused reason: the proposed line says NONE, and the closing count says how many apply will refuse');
+signWorld('Revoke sign-off', 'Re-checked on a ride-along; still unsafe.', 'READY FOR VALIDATION');
+prev9b2 = String(previewStrandedDecisionsV20_1());
+ok(prev9b2.indexOf('   proposed: record with the ORIGINAL decider, date, and rationale, annotated "migrated v20.1"') >= 0 &&
+   /\n1 stranded decision\(s\)\. Apply with applyStrandedDecisionsV20_1\("RECORD STRANDED"\) — rows flagged for a closed trainee are SKIPPED unless the second argument is "INCLUDE CLOSED" after Division Chief confirmation\.$/.test(prev9b2),
+   'control: a real reason is proposed and counted exactly as before');
+
+// ---------------------------------------------------------------- //
+section('9b-2 RV9B-3  a form with no title on record is never counted as a skills form');
+// ---------------------------------------------------------------- //
+// Round 9b took a form that cannot be read and has no title on record for a skills form, and counted it as one:
+// "1 skills form(s) could not be checked: a stored form whose title could not be read (...; it may be a skills form)",
+// and with the whole estate unreadable the count could pass the four skills forms. It is now counted as a stored
+// form that may be one, named with the skills titles that have no other stored form.
+const SK4 = [FORM_TITLES.SKILLS_COMBINED, FORM_TITLES.SKILLS_EMT, FORM_TITLES.SKILLS_AEMT, FORM_TITLES.SKILLS_PMD];
+ld = ldRun(() => ldWorld([{ id: 'SKF-E', form: ldForm('SKF-E', FORM_TITLES.SKILLS_EMT, []) }, { id: 'SKF-A', form: ldForm('SKF-A', FORM_TITLES.SKILLS_AEMT, []) },
+  { id: 'SKF-P', form: ldForm('SKF-P', FORM_TITLES.SKILLS_PMD, []) }, { id: 'HOF-1', form: ldForm('HOF-1', FORM_TITLES.HANDOVER, []) }, { id: 'F-GONE' }], []));
+const MAYBE1 = '1 stored form(s) could not be read and have no title on record (from the form or on ' + TAB.LEDGER + '), and no other stored form has ' +
+  'the title ' + FORM_TITLES.SKILLS_COMBINED + ', so it may be that skills form, whose responses were then not checked for a row on ' + TAB.LEDGER +
+  ': form F-GONE — the form could not be read (Error: no form)';
+ok(ld.hcLines.length === 1 && ld.hcLines[0] === 'WARN  Skills form responses NOT CHECKED: ' + MAYBE1 + '. So this check cannot say that no skills ' +
+     'response is missing; reconcileIngestionV20_1 lists every stored form.' &&
+   ld.notMade.length === 1 && ld.notMade[0].detail.indexOf(MAYBE1 + '. So this run cannot say') === 0 &&
+   ld.xr.indexOf('   NOT CHECKED : ' + MAYBE1 + '. reconcileIngestionV20_1 lists every stored form.') >= 0 &&
+   !/skills form\(s\) could not be checked/.test(ld.hc + ld.xr + ld.notMade[0].detail),
+   'one skills title with no stored form and one form that cannot be read or named: said as a stored form that may be that skills form, never as a skills form');
+ld = ldRun(() => ldWorld(['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9'].map(id => ({ id })), []));
+ok(ld.hcLines.length === 1 && ld.hcLines[0].indexOf('NOT CHECKED: 9 stored form(s) could not be read and have no title on record') >= 0 &&
+   ld.hcLines[0].indexOf('no other stored form has any of the titles ' + SK4.join(', ') + ', so one of them may be one of those skills forms') >= 0 &&
+   ld.hcLines[0].indexOf('form U1, form U2, form U3, form U4, form U5, form U6, form U7, form U8, form U9 — the form could not be read (Error: no form)') >= 0 &&
+   !/\d+ skills form\(s\)/.test(ld.hc + ld.xr) && ld.notMade.length === 1,
+   'nine forms that cannot be read: nine stored forms, never "9 skills form(s)" (there are four skills titles)');
+ld = ldRun(() => ldWorld([{ id: 'SKF-C', form: ldForm('SKF-C', FORM_TITLES.SKILLS_COMBINED, []) }, { id: 'SKF-OLD' },
+  { id: 'SKF-A', form: ldForm('SKF-A', FORM_TITLES.SKILLS_AEMT, []) }, { id: 'SKF-P', form: ldForm('SKF-P', FORM_TITLES.SKILLS_PMD, []) },
+  { id: 'F-GONE' }], [ldLedger('SKF-OLD', 'R-OLD', FORM_TITLES.SKILLS_EMT)]));
+ok(ld.hcLines.length === 1 && ld.hcLines[0] === 'WARN  Skills form responses NOT CHECKED: 1 skills form(s) could not be checked for responses with no row on ' +
+     TAB.LEDGER + ': ' + FORM_TITLES.SKILLS_EMT + ' — the form could not be read (Error: no form). So this check cannot say that no skills ' +
+     'response is missing; reconcileIngestionV20_1 lists every stored form.' && ld.lost.notChecked.length === 1,
+   'a skills title held by a form 91 names is accounted for: a form with no title on record is then not taken for a skills form');
+
+// ---------------------------------------------------------------- //
+section('9b-2 RV9B-4  an empty FORM_IDS is said as such, with where to look');
+// ---------------------------------------------------------------- //
+[['unset', () => { delete S.PROPS.FORM_IDS; }], ['not valid JSON', () => { S.PROPS.FORM_IDS = '[not json'; }], ['an empty list', () => { S.PROPS.FORM_IDS = '[]'; }]]
+  .forEach(([how, set]) => {
+    ld = ldRun(() => { ldWorld([], [ldLedger('SKF-E', 'R-OLD', FORM_TITLES.SKILLS_EMT)]); set(); });
+    const NONE9 = 'FORM_IDS lists no stored form (it is unset, empty or not valid JSON), so no skills form is configured: no skills form ' +
+      'response was checked for a row on ' + TAB.LEDGER;
+    ok(ld.lost.formsStored === 0 && ld.hcLines.length === 1 &&
+       ld.hc.indexOf('WARN  Skills form responses NOT CHECKED: ' + NONE9 + '. So this check cannot say that no skills response is missing; ' +
+         'formEstateReport shows which of the expected forms FORM_IDS lists.\n        run: formEstateReport()') >= 0 &&
+       ld.xr.indexOf('   NOT CHECKED : ' + NONE9 + '. formEstateReport shows which of the expected forms FORM_IDS lists.') >= 0 &&
+       ld.xr.indexOf('reconcileIngestionV20_1 lists every stored form') < 0 &&
+       ld.notMade.length === 1 && ld.notMade[0].detail.indexOf(NONE9 + '.') === 0,
+       'FORM_IDS ' + how + ': the WARN line, the NOT CHECKED line and the 18 row say FORM_IDS lists no form, and point to formEstateReport');
+  });
+ld = ldRun(() => ldWorld([{ id: 'HOF-1', form: ldForm('HOF-1', FORM_TITLES.HANDOVER, []) }], []));
+ok(ld.lost.formsStored === 1 && /NOT CHECKED: no skills form is configured \(none of the stored forms is a skills form\)/.test(ld.hcLines[0]) &&
+   /reconcileIngestionV20_1 lists every stored form\.$/.test(ld.hcLines[0]),
+   'stored forms, none of them a skills form: formsStored counts them, and the wording is round 9b\'s (reconcileIngestionV20_1 lists them)');
 
 F.done();

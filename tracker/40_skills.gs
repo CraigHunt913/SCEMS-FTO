@@ -1490,9 +1490,12 @@ function recordSkillDirectV20_1() {
   if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
   // v20.8.1 (Phase 3c T4): the reason standard on the typed words, before the
   // tracker's own [direct entry] tag is added and before anything is written.
-  var problem8 = signoffReasonProblemV20_8_(rationale);
+  // Fix round 9b-2 (RV9B-2): a tracker tag typed into the reason is not
+  // counted here either, as at the single writer, so a reason it will refuse
+  // never leaves an OPEN row on 20.
+  var problem8 = trackerReasonProblemV20_8_(rationale);
   if (problem8) { ui.alert('Not recorded: ' + problem8 + '.\n\nNothing was written.'); return; }
-  if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
+  if (rationale.indexOf(DIRECT_ENTRY_TAG_V20_8) < 0) rationale += ' ' + DIRECT_ENTRY_TAG_V20_8;
 
   // honest duplicate check across the whole sign-off log, IDs or not
   var idx = signoffIndexV20_1_();
