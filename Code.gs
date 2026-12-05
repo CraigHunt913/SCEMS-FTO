@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build d3605545
+ * Build 57fc5aa6
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -13188,6 +13188,12 @@ function traineeEventsV19_(name) {
 /** Phase 3b T-N7. What the RESULT column of Recent activity says for a row. */
 function traineeEventResultV20_8_(e) {
   if (e.accepted) return EV_ACCEPTED_V19;
+  // v20.8.1 (Phase 3c T9): a result that reads ACCEPTED only once trimmed (spaces
+  // around it) is not counted, as the matrix needs the exact text; the label said
+  // 'NOT COUNTED : ACCEPTED', which contradicts itself. Wording only.
+  if (e.result === EV_ACCEPTED_V19) {
+    return 'NOT COUNTED : the result reads ' + EV_ACCEPTED_V19 + ' with extra spaces; only exactly ' + EV_ACCEPTED_V19 + ' counts';
+  }
   return 'NOT COUNTED : ' + (e.result || 'no validation result');
 }
 
@@ -20843,4 +20849,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'd3605545';
+var SCEMS_BUILD = '57fc5aa6';

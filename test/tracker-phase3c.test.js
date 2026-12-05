@@ -4,6 +4,14 @@
 //
 //   T1  a skills submission that cannot get the script lock leaves a trace,
 //       and skills responses with no ledger row are named (read-only)
+//   T3  the TRAINEES Release tick releases the ticked trainee only
+//   T4  one reason standard on 21 SKILL SIGN-OFF LOG (the portal's rule)
+//   T5  an object triggerUid is refused and logged, never thrown
+//   T6  the handover handler writes 91 and 93 under the script lock
+//   T7  one row to a tab the portal also appends to cannot overwrite its row
+//   T8  an unreadable 01 TRAINEE MASTER is an error, never 0 trainees
+//   T9  Recent activity says why ' ACCEPTED' is not counted
+//   (T2 is in test/console-and-file.test.js.)
 //
 //   node test/tracker-phase3c.test.js
 process.env.TZ = 'America/New_York';
@@ -582,5 +590,20 @@ global.ScriptApp.getProjectTriggers = () => [];
 ok(!/getRange|null/.test(daily8) && B7() === 7 && S.SYSLOG.some(l => l.lvl === 'ERROR' && /01 TRAINEE MASTER/.test(l.kind)) &&
    !S.SYSLOG.some(l => l.kind === 'HOME COUNTERS RECONCILED'),
    'dailyChecks with a renamed master runs on, leaves HOME B7 as it was and logs the ERROR' + (daily8 ? ' -- threw ' + daily8 : ''));
+
+// ---------------------------------------------------------------- //
+section("T9  Recent activity no longer labels a row 'NOT COUNTED : ACCEPTED'");
+// ---------------------------------------------------------------- //
+F.reset();
+prodTab(TAB.SKILL_EVIDENCE, [' ACCEPTED', 'ACCEPTED ', 'ACCEPTED', 'Accepted', ''].map((v, i) => ({ 'EVENT ID': 'EV-T9-' + i,
+  'SHIFT DATE': F.daysAgo(10 - i), 'TRAINEE': 'Syn Trainee Wren', 'SKILL ID': 'SYN-09', 'SKILL': 'Synthetic skill', 'Accepted?': v })));
+const ev9 = traineeEventsV19_('Syn Trainee Wren');
+const res9 = ev9.map(traineeEventResultV20_8_);
+ok(ev9.length === 5 && ev9.filter(e => e.accepted).length === 1, 'counting is unchanged: only the exact ACCEPTED row counts');
+ok(res9.every(r => r !== 'NOT COUNTED : ACCEPTED') &&
+   res9.filter(r => /^NOT COUNTED : the result reads ACCEPTED with extra spaces; only exactly ACCEPTED counts$/.test(r)).length === 2,
+   'the two rows with spaces around ACCEPTED say why they are not counted');
+ok(res9.indexOf('ACCEPTED') >= 0 && res9.indexOf('NOT COUNTED : Accepted') >= 0 && res9.indexOf('NOT COUNTED : no validation result') >= 0,
+   'every other label is unchanged');
 
 F.done();
