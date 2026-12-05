@@ -582,7 +582,7 @@ function reviewFormResponseUnlockedV1_(tabName, sheetRow, reason) {
   var row = String(sheetRow == null ? '' : sheetRow).trim();
   var why = String(reason || '').trim();
   if (!tab || !row || row === '0') throw new Error('Missing response identity.');
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why you are clearing this from the desk. It goes on the record.');
   }
   if (reviewedFormKeysV1_()[tab + '|' + row]) {

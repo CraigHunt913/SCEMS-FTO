@@ -325,8 +325,8 @@ Three things it gets right that are easy to get wrong:
 Not a one-cell edit. A training officer's name is in the roster, in every
 trainee's `ASSIGNED FTO`, in every evaluation, every skill logged, every
 sign-off. The portal pairs trainees to their officer **by name**, so changing
-one and not the rest means her trainees quietly drop off her list with nothing
-to show it happened.
+one and not the rest means that officer's trainees quietly drop off the list
+with nothing to show it happened.
 
 Set `PORTAL_RENAME`:
 
@@ -335,7 +335,18 @@ Syn Renamed Bravo -> Syn Renamed Alpha
 ```
 
 Then run **`applyRename()`**. One step. It changes every cell whose whole value
-is that name, prints each one, and `undoRename()` puts them all back.
+is that name, prints each one, and `undoRename()` puts them all back. `START`
+lists what a rename that is set would change before it is run.
+
+It also renames the person's row on `90 PERSON REGISTRY` (`DISPLAY NAME`, and
+`NORMALIZED NAME` in lower case), because a `19 SKILL EVIDENCE LOG` row that
+carries a `PERSON ID` is counted, by the tracker and by the portal, for the
+registry's name of that ID. Only a `TRAINEE` or `FTO` row is changed, and only
+when exactly one row of that type has the old name. Two such rows refuse the
+whole rename (nothing is changed, and it says which rows); a `LEADER` row is
+never changed here. `START` and `CHECK_EVERYTHING` say when a `PERSON ID` used
+on 19 belongs to a registry name that is on no trainee master, not on
+`17 TRAINEE ARCHIVE` and not on `22 FTO ROSTER`.
 
 What it leaves alone, deliberately:
 

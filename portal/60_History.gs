@@ -106,6 +106,42 @@ function dayKeyV1_(d) {
     ? d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() : '';
 }
 
+/** Phase 3c P5 (acceptance check 12, and check 1: never a silent nothing).
+ *  Why a source's rows could not be read for anybody, or '' when they could:
+ *  its tab is not in this spreadsheet, or it has no column naming the trainee
+ *  (URGENT, EVIDENCE and SIGNOFF have no positional fallback). submissionsFromV1_
+ *  gives [] in both cases, which a record or a report must not present as
+ *  "none on file". The read is the cached one submissionsFromV1_ makes. */
+function sourceUnreadV1_(source) {
+  var t = readTabAllV1_(source.tab);
+  // PORTAL COACHING is the portal's own tab, made by goLive: in PRODUCTION
+  // (read only, before goLive) its absence is not a fault (coachingUnreadV1_).
+  if (!t.ok && source.tab === PORTAL.TAB.COACHING && safeModeV1_() === PORTAL.MODE_PRODUCTION) return '';
+  if (!t.ok) return source.tab + ' could not be read';
+  if (colIndexV1_(t, source.who) < 0) {
+    return source.tab + ' has no column naming the trainee, so no row on it could be matched to this trainee';
+  }
+  return '';
+}
+
+/** The sources in `only` (every source when not given) that could not be
+ *  read, as { key, title, tab, why }. */
+function unreadSourcesV1_(only) {
+  var out = [];
+  PORTAL_SOURCES.forEach(function (src) {
+    if (only && only.indexOf(src.key) < 0) return;
+    var why = sourceUnreadV1_(src);
+    if (why) out.push({ key: src.key, title: src.title, tab: src.tab, why: why });
+  });
+  return out;
+}
+
+/** One 'Not in this report:' / 'Not in this record:' line, in the words the
+ *  skills matrix's line uses (U1-a). */
+function unreadSourceLineV1_(u) {
+  return u.title + ': ' + u.why + '. Nothing from it is listed here; this is not a finding that there is none.';
+}
+
 /** Every submission in one tab belonging to one person, newest first.
  *  Undated rows sort last rather than being dropped. */
 function submissionsFromV1_(source, norm) {
@@ -391,7 +427,10 @@ function recordForV1_(name, only) {
     sections: sections,
     timeline: timeline,
     total: total,
-    duplicates: duplicates
+    duplicates: duplicates,
+    // Phase 3c P5: the categories in scope that could not be read at all, so
+    // the record and the printed report say so instead of leaving them out.
+    unread: unreadSourcesV1_(only)
   };
 }
 
@@ -413,6 +452,9 @@ function freshnessForV1_(name) {
   var norm = normNameV1_(name);
   return PORTAL_SOURCES.filter(function (s) { return !s.restricted; })
     .map(function (src) {
+      // Phase 3c P2/P5: a source that could not be read is 'not read', never 'never'.
+      var why = sourceUnreadV1_(src);
+      if (why) return { key: src.key, title: src.title, count: null, ago: 'not read', when: '', unread: why };
       var list = submissionsFromV1_(src, norm);
       return { key: src.key, title: src.title, count: list.length,
                ago: list.length ? daysAgoTextV1_(list[0].when) : 'never',

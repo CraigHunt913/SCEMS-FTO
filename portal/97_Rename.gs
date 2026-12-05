@@ -4,8 +4,8 @@
  * It happens, and in this system it is not a one-cell edit. A training
  * officer's name is written into the roster, into every trainee's ASSIGNED
  * FTO, into every evaluation, every skill logged, every sign-off. Change one
- * of them and the rest stop matching: her trainees quietly drop off her list,
- * because the portal pairs them to her by name.
+ * of them and the rest stop matching: that officer's trainees quietly drop off
+ * the officer's list, because the portal pairs them by name.
  *
  * So this changes them together, or not at all.
  *
@@ -21,6 +21,11 @@
  *   typed and submitted. It is reported and left exactly as it is.
  *
  *   Touch the logs. Same reason.
+ *
+ * Phase 3c P3: the person's row on 90 PERSON REGISTRY follows the rename when
+ * exactly one row of that role (TYPE TRAINEE or FTO) carries the old name; a
+ * name on more than one such row refuses the whole rename, and nothing is
+ * guessed (renameRegistryPlanV1_).
  *
  * undoRename() puts every cell back, and only where it still holds what was
  * written into it.
@@ -112,8 +117,184 @@ function renamePlanV1_() {
     });
   } catch (e) {}
 
+  // Phase 3c P3: the 90 PERSON REGISTRY row that follows the rename (listed,
+  // written and logged like every other cell), or the refusal.
+  var reg = renameRegistryPlanV1_(plan.pairs);
+  plan.registry = reg;
+  if (reg.problem) {
+    plan.problem = reg.problem;
+    plan.cells = [];
+    return plan;
+  }
+  reg.cells.forEach(function (c) { plan.cells.push(c); });
+
   plan.cells.sort(renameOrderV1_);
   return plan;
+}
+
+/* ---------------- the registry follows a rename (Phase 3c P3) ----------------
+   A 19 SKILL EVIDENCE LOG row that carries a TRAINEE PERSON ID belongs to the
+   90 PERSON REGISTRY name of that ID: the tracker's matrix counts it under
+   that name (evidenceRowOwnersV20_8_) and the portal's record shows it under
+   that name (evidenceTraineeByPersonIdV1_). portal-2.12.0 joined evidence
+   that way, and a rename that changed 01 and 19 but not the registry then
+   left every such row with the old name: the renamed trainee's record lost
+   its EVIDENCE section and the matrix counted 0 for them. */
+
+/** The registry TYPEs a rename speaks for. LEADER rows (titles, and the
+ *  Medical Director on record that rule K2 reads) are never changed here. */
+var RENAME_REGISTRY_TYPES_V1 = ['TRAINEE', 'FTO'];
+
+/** For each pair, and each TYPE above, the registry rows whose DISPLAY NAME or
+ *  NORMALIZED NAME is the old name (as normNameV1_ reads it):
+ *    exactly one    its DISPLAY NAME becomes the new name and its NORMALIZED
+ *                   NAME the new name as the tracker keys it (lower case),
+ *                   each only where it held the old name;
+ *    more than one  the rename is refused (problem), and nothing is changed;
+ *    none           nothing on the registry changes, and the run says so.
+ *  { cells, lines, problem }. Reads only. */
+function renameRegistryPlanV1_(pairs) {
+  var out = { cells: [], lines: [], problem: '' };
+  var tab = PERSON_REGISTRY_TAB_V1;
+  var t = readTabV1_(tab);
+  if (!t.ok || !(pairs || []).length) return out;   // no registry: nothing on it to follow
+  var cId = t.col['PERSON ID'], cType = t.col['TYPE'];
+  var cDisp = t.col['DISPLAY NAME'], cNorm = t.col['NORMALIZED NAME'];
+  if (cType === undefined || (cDisp === undefined && cNorm === undefined)) {
+    out.lines.push(tab + ' has no TYPE, or no DISPLAY NAME and NORMALIZED NAME, column, so nothing on it was changed.');
+    return out;
+  }
+  var cell = function (r, c) { return c === undefined ? '' : (r[c] == null ? '' : r[c]); };
+  var refusals = [];
+  pairs.forEach(function (pair) {
+    var want = normNameV1_(pair.from);
+    var byType = Object.create(null), others = [];
+    t.rows.forEach(function (r, i) {
+      if (normNameV1_(cell(r, cDisp)) !== want && normNameV1_(cell(r, cNorm)) !== want) return;
+      var type = String(cell(r, cType)).trim();
+      var hit = { row: realRowV1_(t, i), id: String(cell(r, cId)).trim(), type: type,
+                  disp: String(cell(r, cDisp)), norm: String(cell(r, cNorm)) };
+      if (RENAME_REGISTRY_TYPES_V1.indexOf(type) >= 0) (byType[type] = byType[type] || []).push(hit);
+      else others.push(hit);
+    });
+    var any = false;
+    RENAME_REGISTRY_TYPES_V1.forEach(function (type) {
+      var hits = byType[type] || [];
+      if (!hits.length) return;
+      any = true;
+      if (hits.length > 1) {
+        refusals.push(hits.length + ' rows of TYPE ' + type + ' on ' + tab + ' are named "' + pair.from + '" (' +
+          hits.map(function (h) { return 'row ' + h.row + (h.id ? ', PERSON ID ' + h.id : ''); }).join('; ') + ')');
+        return;
+      }
+      var h = hits[0], changes = [];
+      if (cDisp !== undefined && normNameV1_(h.disp) === want) {
+        out.cells.push({ tab: tab, row: h.row, col: cDisp + 1, header: t.headers[cDisp] || 'DISPLAY NAME',
+                         was: h.disp, now: pair.to, registry: true });
+        changes.push((t.headers[cDisp] || 'DISPLAY NAME') + ' "' + h.disp + '" -> "' + pair.to + '"');
+      }
+      if (cNorm !== undefined && normNameV1_(h.norm) === want) {
+        out.cells.push({ tab: tab, row: h.row, col: cNorm + 1, header: t.headers[cNorm] || 'NORMALIZED NAME',
+                         was: h.norm, now: normNameV1_(pair.to), registry: true });
+        changes.push((t.headers[cNorm] || 'NORMALIZED NAME') + ' "' + h.norm + '" -> "' + normNameV1_(pair.to) + '"');
+      }
+      out.lines.push(tab + ' row ' + h.row + (h.id ? ' (PERSON ID ' + h.id + ', ' + type + ')' : ' (' + type + ')') +
+        ': ' + changes.join('; '));
+    });
+    others.forEach(function (h) {
+      out.lines.push(tab + ' row ' + h.row + (h.id ? ' (PERSON ID ' + h.id + ')' : '') + ' is TYPE ' +
+        (h.type || '(blank)') + ' and is named "' + pair.from + '" too. It is not changed here: only TRAINEE and ' +
+        'FTO rows follow a rename. Change it by hand if it is this person.');
+    });
+    if (!any) {
+      out.lines.push(tab + ': no TRAINEE or FTO row is named "' + pair.from + '", so nothing on it needs to change.');
+    }
+  });
+  if (refusals.length) {
+    out.problem = 'THE RENAME WAS NOT MADE. Nothing was changed.\n\n' + refusals.join('\n') + '.\n\n' +
+      'A ' + PORTAL.TAB.EVIDENCE + ' row that carries a PERSON ID is counted for the ' + tab + ' name of that ID, so ' +
+      'the rename has to change that person\'s registry row too, and which of those rows is this person cannot be ' +
+      'told from the name. It is not guessed. Correct ' + tab + ' so that one row of that TYPE carries this name, ' +
+      'then run it again.';
+    out.cells = [];
+  }
+  return out;
+}
+
+/** What a rename that is set would do, for START: one line per pair, the
+ *  cell count, and the registry change. [] when nothing is set or left. */
+function renamePreviewLinesV1_(plan) {
+  var p = plan || renamePlanV1_();
+  if (!p.pairs.length || (!p.cells.length && !p.problem)) return [];
+  var out = p.pairs.map(function (x) { return x.from + ' -> ' + x.to; });
+  if (p.problem) return out.concat([p.problem]);
+  var byTab = Object.create(null);
+  p.cells.forEach(function (c) { byTab[c.tab] = (byTab[c.tab] || 0) + 1; });
+  out.push(p.cells.length + ' cell(s) would change: ' +
+    Object.keys(byTab).map(function (k) { return byTab[k] + ' on ' + k; }).join(', ') + '.');
+  return out.concat((p.registry && p.registry.lines) || []);
+}
+
+/** Phase 3c P3 (read only, START and CHECK_EVERYTHING). Every PERSON ID used
+ *  on 19 SKILL EVIDENCE LOG whose 90 PERSON REGISTRY TRAINEE name (the name
+ *  the tracker counts the row for) is on no trainee master, not on 17 TRAINEE
+ *  ARCHIVE and not on 22 FTO ROSTER. Those rows are on nobody's skills matrix
+ *  and in nobody's record: what a rename that missed the registry leaves
+ *  behind. A trainee who left is on 17 TRAINEE ARCHIVE, so a normal book,
+ *  archived trainees included, gives nothing. { list: [{ personId, name,
+ *  rows }], why }: why says the check could not be made (list empty). */
+function registryNameGapsV1_() {
+  var out = { list: [], why: '' };
+  var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
+  if (!ev.ok) return out;
+  var pidCol = -1;
+  ev.headers.forEach(function (h, ci) { if (pidCol < 0 && /^person\s+id$/i.test(String(h || '').trim())) pidCol = ci; });
+  if (pidCol < 0) return out;
+  var byPid = evidenceTraineeByPersonIdV1_();
+  var used = Object.create(null);   // no prototype (P11)
+  ev.rows.forEach(function (r) {
+    var pid = String(r[pidCol] == null ? '' : r[pidCol]).trim();
+    if (pid && byPid[pid]) used[pid] = (used[pid] || 0) + 1;
+  });
+  var pids = Object.keys(used);
+  if (!pids.length) return out;
+
+  var arch = readTabV1_(PORTAL_ARCHIVE_TAB_V1);
+  var ai = arch.ok ? headerIndexV1_(arch, ['TRAINEE', 'TRAINEE NAME', 'NAME']) : -1;
+  if (ai < 0) {
+    out.why = PORTAL_ARCHIVE_TAB_V1 + (arch.ok ? ' has no column naming the trainee' : ' could not be read') +
+      ', so whether each PERSON ID on ' + PORTAL.TAB.EVIDENCE + ' belongs to somebody on file was not checked.';
+    return out;
+  }
+  var known = Object.create(null);   // no prototype (P11)
+  arch.rows.forEach(function (r) { var n = normNameV1_(r[ai]); if (n) known[n] = true; });
+  traineesV1_().forEach(function (t) { if (t.norm) known[t.norm] = true; });
+  rosterPeopleV1_(true).forEach(function (p) { if (p.norm) known[p.norm] = true; });
+
+  var shown = Object.create(null);   // no prototype (P11)
+  var reg = readTabV1_(PERSON_REGISTRY_TAB_V1);
+  if (reg.ok && reg.col['PERSON ID'] !== undefined && reg.col['DISPLAY NAME'] !== undefined) {
+    reg.rows.forEach(function (r) {
+      var id = String(r[reg.col['PERSON ID']] || '').trim();
+      if (id && !shown[id]) shown[id] = String(r[reg.col['DISPLAY NAME']] || '').trim();
+    });
+  }
+  pids.sort().forEach(function (pid) {
+    if (known[byPid[pid]]) return;
+    out.list.push({ personId: pid, name: shown[pid] || byPid[pid], rows: used[pid] });
+  });
+  return out;
+}
+
+/** The registryNameGapsV1_ finding in words, or '' when there is none. */
+function registryNameGapsLineV1_(gaps) {
+  var g = gaps || registryNameGapsV1_();
+  if (!g.list.length) return '';
+  return g.list.length + ' PERSON ID(s) used on ' + PORTAL.TAB.EVIDENCE + ' belong to a ' + PERSON_REGISTRY_TAB_V1 +
+    ' name that is on no trainee master, not on ' + PORTAL_ARCHIVE_TAB_V1 + ' and not on ' + PORTAL.TAB.ROSTER + ': ' +
+    g.list.map(function (x) {
+      return '"' + x.name + '" (PERSON ID ' + x.personId + ', ' + x.rows + ' row' + (x.rows === 1 ? '' : 's') + ')';
+    }).join('; ');
 }
 
 /** The order the cells must be written in, which is not alphabetical.
@@ -227,6 +408,13 @@ function applyRename() {
   say(done + ' cell(s) changed:');
   Object.keys(byTab).forEach(function (t) { say('  ' + byTab[t] + '   ' + t); });
 
+  // Phase 3c P3: the registry row that followed the rename, said in full.
+  if (p.registry && p.registry.lines.length) {
+    say();
+    say(PERSON_REGISTRY_TAB_V1.toUpperCase());
+    p.registry.lines.forEach(function (x) { say('  ' + x); });
+  }
+
   if (refused.length) {
     say();
     say('THE SHEET REFUSED  (' + refused.length + ')');
@@ -272,8 +460,8 @@ function applyRename() {
   refreshDropdownsNoteV1_(L);
   say();
   say('The portal matches trainees to their training officer by name, so this');
-  say('had to change everywhere at once or her trainees would have dropped off');
-  say('her list. Run START to check nothing is left over.');
+  say('had to change everywhere at once or that officer\'s trainees would have');
+  say('dropped off the list. Run START to check nothing is left over.');
   say();
   say('To put it back: undoRename()');
   return noteV1_(L.join('\n'));

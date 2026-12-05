@@ -31,6 +31,11 @@
   var NOT_TRACKER_BOOK_ID = 'STG-NOT-A-TRACKER';
   var NOT_TRACKER_BOOK_NAME = 'STG Some other spreadsheet (invented)';
   var OTHER_BOOK_STATES = ['available', 'trashed', 'unavailable', 'unconfirmed'];
+  /** Phase 3c P1/P2/P5: tracker tabs the harness may rename (and put back) in
+   *  the sandbox, to show each screen saying the tab was not read. None of
+   *  them is a core tab, so the book is still the tracker. */
+  var RENAMEABLE_TABS = ['02 FTO SHIFT EVAL RAW', '03 SELF-REFLECTION RAW', '20 SKILL VALIDATION QUEUE', 'PORTAL COACHING'];
+  var RENAMED_SUFFIX = ' (renamed)';
 
   /** The order test/portal.test.js evals the split sources in. */
   var PORTAL_FILE_ORDER = ['00_Config', '01_Start', '10_Identity', '20_Data', '30_WebApp', '40_Forms',
@@ -293,6 +298,24 @@
         return { state: s, target: target };
       },
       bookState: function () { return (state.harness.book && state.harness.book.state) || 'available'; },
+
+      /** Phase 3c: rename one of RENAMEABLE_TABS in the sandbox target book
+       *  (state 'renamed': its name + RENAMED_SUFFIX) or give it back its name
+       *  ('present'), as somebody editing the tracker might. Synthetic sandbox
+       *  book only. */
+      setTabState: function (tab, want) {
+        var name = String(tab || ''), s = String(want || 'present');
+        if (RENAMEABLE_TABS.indexOf(name) < 0) throw new Error('Not a tab the harness renames: ' + name);
+        if (s !== 'renamed' && s !== 'present') throw new Error('state must be renamed or present');
+        var target = state.scriptProperties.PORTAL_TARGET_SPREADSHEET_ID;
+        var book = target && state.books[target];
+        if (!book) throw new Error('There is no sandbox target book to change.');
+        var here = sheetByName(book, name), away = sheetByName(book, name + RENAMED_SUFFIX);
+        if (s === 'renamed' && here) here.name = name + RENAMED_SUFFIX;
+        if (s === 'present' && away && !here) away.name = name;
+        if (opts.onCommit) opts.onCommit(state, { kind: 'harness', fn: 'setTabState ' + name + ' ' + s });
+        return { tab: name, state: sheetByName(book, name) ? 'present' : (sheetByName(book, name + RENAMED_SUFFIX) ? 'renamed' : 'absent') };
+      },
 
       /** The second (synthetic) spreadsheet the 'other-book' fixture lists in
        *  PORTAL_OTHER_SPREADSHEET_IDS, made unreadable the same ways as the
@@ -977,6 +1000,7 @@
     identityByKey: identityByKey,
     createRuntime: createRuntime,
     seedStaging: seedStaging,
+    RENAMEABLE_TABS: RENAMEABLE_TABS,
     topLevelFunctionNames: topLevelFunctionNames
   };
 }));

@@ -1,6 +1,6 @@
 /**
- * SCEMS FIELD TRAINING PORTAL — portal-2.12.0
- * Build b7fd621a
+ * SCEMS FIELD TRAINING PORTAL — portal-2.12.1
+ * Build d77a0df9
  *
  * The whole portal in one file. Paste it into a new Apps Script project
  * and there is nothing else to add: the page is in here too, as a string
@@ -34,7 +34,7 @@
  */
 
 var PORTAL = Object.freeze({
-  VERSION: 'portal-2.12.0',
+  VERSION: 'portal-2.12.1',
   PROPERTY_TARGET: 'PORTAL_TARGET_SPREADSHEET_ID',
   PROPERTY_MODE: 'PORTAL_MODE',
   /** Short link people should open (Sites page or county vanity). */
@@ -680,6 +680,38 @@ function START() {
     }
   } catch (e) {}
 
+  // Phase 3c P3: a rename that is set and still has something to do, shown
+  // before it is run - including the 90 PERSON REGISTRY row that follows it,
+  // or why it cannot be made.
+  try {
+    var rnp = renamePlanV1_();
+    var rnLines = renamePreviewLinesV1_(rnp);
+    if (rnLines.length) {
+      todo.push(rnp.problem
+        ? { what: 'the rename set in ' + PORTAL_RENAME_PROPERTY + ' cannot be made: ' + rnLines[0],
+            run: '(nothing - this one needs a person)', why: rnLines.slice(1).join(' ') }
+        : { what: 'a rename is set in ' + PORTAL_RENAME_PROPERTY + ': ' +
+              rnp.pairs.map(function (x) { return x.from + ' -> ' + x.to; }).join('; '),
+            run: 'applyRename',
+            why: rnLines.slice(rnp.pairs.length).join(' ') + ' undoRename puts it back.' });
+    }
+  } catch (e) {}
+
+  // Phase 3c P3: a PERSON ID on 19 SKILL EVIDENCE LOG whose registry name is
+  // nobody on file (read only; a rename that missed the registry leaves this).
+  try {
+    var gapLine = registryNameGapsLineV1_();
+    if (gapLine) {
+      todo.push({ what: gapLine,
+        run: '(nothing - this one needs a person)',
+        why: 'The tracker counts a ' + PORTAL.TAB.EVIDENCE + ' row that carries a PERSON ID for the ' +
+             PERSON_REGISTRY_TAB_V1 + ' name of that ID, so these rows are on nobody\'s skills matrix and in ' +
+             'nobody\'s record. A rename that changed ' + PORTAL.TAB.MASTER + ' but not ' + PERSON_REGISTRY_TAB_V1 +
+             ' leaves this behind: put the person\'s current name in DISPLAY NAME and NORMALIZED NAME on that ' +
+             'registry row (or undoRename). This check changes nothing.' });
+    }
+  } catch (e) {}
+
   // somebody waiting to be retired
   try {
     var rp = retirePlanV1_();
@@ -951,6 +983,10 @@ function FINISH() {
         did.push('    Some cells were refused by a dropdown. Run applyRename() on its');
         did.push('    own to read the detail. undoRename() reverses what did go in.');
       }
+    } else if (rp.problem && rp.pairs.length) {
+      // Phase 3c P3: refused (two registry rows of the name): said, not skipped silently.
+      did.push('The rename set in ' + PORTAL_RENAME_PROPERTY + ' was NOT made, and nothing of it was changed.');
+      did.push('    Run START to read why.');
     }
   } catch (e) {}
 
@@ -2863,6 +2899,10 @@ function clearanceAssessmentV1_(trainee) {
   }
 
   try {
+    // Phase 3c P1: a queue that was not read is a caution beside the release,
+    // never silence. canClear is the rule as it was: this says what is not known.
+    var queueWhy = queueUnreadV1_();
+    if (queueWhy) out.warnings.push('Skill sign-offs still waiting on Division: not known. ' + queueWhy);
     var waiting = openQueueV1_().filter(function (q) {
       return q.norm === trainee.norm && !q.decision;
     });
@@ -2956,6 +2996,10 @@ function capFindingV1_(s) {
 function openQueueV1_() {
   var t = readTabAllV1_(PORTAL.TAB.QUEUE);
   if (!t.ok) return [];
+  // Phase 3c P1: without its TRAINEE or RECORD STATUS column no request can be
+  // read as anybody's open one (queueUnreadV1_ says why): none is listed, and
+  // the screens say "Not known" - not requests that name nobody.
+  if (t.col['TRAINEE'] === undefined || t.col['RECORD STATUS'] === undefined) return [];
   var out = [];
   t.rows.forEach(function (r, i) {
     if (String(r[t.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
@@ -2998,17 +3042,81 @@ function openQueueV1_() {
 var EVAL_TRAINEE_HEADERS_V1 = ['TRAINEE', 'TRAINEE NAME', 'NAME'];
 var EVAL_DATE_HEADERS_V1    = ['SHIFT DATE', 'DATE', 'TIMESTAMP'];
 
-/** What is wrong with the evaluation tab, in a sentence, or ''. */
+/** What is wrong with the evaluation tab, in a sentence, or ''.
+ *  Phase 3c P2 (acceptance check 1): it names the fix as well, and every
+ *  role's screen carries it (evalUnreadV1_), not only the Division desk. */
 function evalHeaderProblemV1_() {
   var t = readTabAllV1_(PORTAL.TAB.EVAL);
-  if (!t.ok) return PORTAL.TAB.EVAL + ' is not in this spreadsheet.';
+  if (!t.ok) {
+    return PORTAL.TAB.EVAL + ' is not in this spreadsheet, so no shift evaluation can be read: when anybody was ' +
+      'last evaluated, and how many evaluations they have, is not known. If the tab was renamed, the owner of the ' +
+      'tracker gives it back its name, ' + PORTAL.TAB.EVAL + '.';
+  }
   var missing = [];
   if (headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1) < 0) missing.push('one naming the trainee');
   if (headerIndexV1_(t, EVAL_DATE_HEADERS_V1) < 0) missing.push('one holding the date');
   return missing.length
     ? PORTAL.TAB.EVAL + ' is missing ' + missing.join(' and ') + ', so nothing on ' +
-      'these screens can say when anybody was last evaluated. Nothing is being guessed at.'
+      'these screens can say when anybody was last evaluated. Nothing is being guessed at. If a header in ' +
+      'row ' + PORTAL.HEADER_ROW + ' was changed, the owner of the tracker puts it back.'
     : '';
+}
+
+/* ---------------- a tab that was not read is said, never a zero (Phase 3c P1, P2) ----------------
+   Acceptance check 1: an unreadable or renamed tab is reported, never shown as
+   zeros. 05 SKILLS PROGRESS (PT-PJ9, 'Not read'), 04 ('Not known') and 12
+   DECISION QUEUE (PJ3, 'Not known') already were. 20 SKILL VALIDATION QUEUE,
+   02 FTO SHIFT EVAL RAW and PORTAL COACHING were not: renamed, the Division
+   desk said 'Queue clear', the FTO saw every trainee 'never evaluated', the
+   supervisor every trainee 'hot', and the trainee 'No evaluation on file
+   yet', with no word on any of those screens. Each helper below is '' when
+   its tab was read (no rows is then a real answer), and otherwise one
+   sentence that names the tab and what the owner does about it. The reads
+   are the cached ones the screens make anyway. */
+
+/** Why 20 SKILL VALIDATION QUEUE was not read, or ''. openQueueV1_ needs its
+ *  TRAINEE and RECORD STATUS columns: without either, no row reads as OPEN. */
+function queueUnreadV1_() {
+  var tab = PORTAL.TAB.QUEUE;
+  var t = readTabAllV1_(tab);
+  if (!t.ok) {
+    return tab + ' is not in this spreadsheet, so no skill sign-off request can be read: whether one is waiting ' +
+      'is not known. If the tab was renamed, the owner of the tracker gives it back its name, ' + tab + '.';
+  }
+  var missing = ['TRAINEE', 'RECORD STATUS'].filter(function (h) { return t.col[h] === undefined; });
+  return missing.length
+    ? tab + ' has no ' + missing.join(' or ') + ' column, so no skill sign-off request can be read: whether ' +
+      'one is waiting is not known. If a header in row ' + PORTAL.HEADER_ROW + ' was changed, the owner of the ' +
+      'tracker puts ' + missing.join(' and ') + ' back.'
+    : '';
+}
+
+/** Why 02 FTO SHIFT EVAL RAW was not read, or '' (never throws for a tab). */
+function evalUnreadV1_() {
+  return evalHeaderProblemV1_();
+}
+
+/** Why PORTAL COACHING was not read, or ''. The portal makes this tab itself
+ *  (setUpStaging, goLive, the first note filed), so its absence is said only
+ *  where it should be there: in LIVE or STAGING. In PRODUCTION (read only,
+ *  before goLive) it is not made yet, which is not a fault. */
+function coachingUnreadV1_() {
+  var tab = PORTAL.TAB.COACHING;
+  var t = readTabAllV1_(tab);
+  if (t.ok) {
+    return t.col['TRAINEE'] === undefined
+      ? tab + ' has no TRAINEE column, so no coaching note can be matched to anybody: whether one is waiting is ' +
+        'not known. If a header in row ' + PORTAL.HEADER_ROW + ' was changed, the owner of the portal puts TRAINEE back.'
+      : '';
+  }
+  if (safeModeV1_() === PORTAL.MODE_PRODUCTION) return '';
+  return tab + ' is not in this spreadsheet, so no coaching note can be read: whether one is waiting is not ' +
+    'known. If the tab was renamed, the owner of the portal gives it back its name, ' + tab + '.';
+}
+
+/** The reasons above, in one list, '' left out. */
+function unreadListV1_(list) {
+  return (list || []).filter(function (w) { return !!w; });
 }
 
 function lastEvalForV1_(norm) {
@@ -3060,6 +3168,10 @@ function traineePayloadV1_(viewer) {
   var waiting = openQueueV1_().filter(function (q) { return q.norm === me.norm; });
   var coaching = coachingForV1_(me.norm);
   var heat = evalHeatForV1_(me.norm);
+  // Phase 3c P1, P2: a tab that was not read is said, and its counts are
+  // 'Not known' (null), never the zeros an empty read gives.
+  var queueWhy = queueUnreadV1_(), evalWhy = evalUnreadV1_(), coachWhy = coachingUnreadV1_();
+  if (evalWhy) heat = { count: null, days: null, avg: null, lastEval: 'Not known' };
   var freshness = safeFormsV1_(function () { return freshnessForV1_(me.name); });
   var day = dayInPhaseV1_(me);
   var unacked = coaching.filter(function (c) { return !c.acknowledged; });
@@ -3071,6 +3183,12 @@ function traineePayloadV1_(viewer) {
     lastEval: heat.lastEval,
     evalCount: heat.count,
     evalAvg: heat.avg,
+    // Phase 3c: why each of these was not read ('' when it was), and the same
+    // sentences in warnings, which every role's screen shows.
+    evalUnread: evalWhy,
+    queueUnread: queueWhy,
+    coachingUnread: coachWhy,
+    warnings: unreadListV1_([evalWhy, queueWhy, coachWhy]),
     signed: signed, applicable: skills.length,
     percent: skills.length ? Math.round(signed / skills.length * 100) : 0,
     waiting: waiting.map(function (q) { return { skill: q.skill, since: daysAgoTextV1_(q.since) }; }),
@@ -3091,20 +3209,28 @@ function ftoPayloadV1_(viewer) {
     return !t.closed && sameNameV1_(t.fto, viewer.name); });
   // Rule K1: a name on more than one active row is one notice, nothing of either row.
   var noticed = Object.create(null);   // no prototype (P11)
+  // Phase 3c P1, P2: an evaluation tab or queue that was not read gives 'Not
+  // known' (null) on each trainee, and the reason in warnings - not 'never
+  // evaluated' and '0 evals' on everybody, nor 0 waiting on Division.
+  var evalWhy = evalUnreadV1_(), queueWhy = queueUnreadV1_();
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
     name: viewer.name,
+    evalUnread: evalWhy,
+    queueUnread: queueWhy,
+    warnings: unreadListV1_([evalWhy, queueWhy]),
     trainees: mine.map(function (t) {
       if (traineeK1V1_(t.name).ambiguous) {
         if (noticed[t.norm]) return null;
         noticed[t.norm] = true;
         return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '' };
       }
-      var heat = evalHeatForV1_(t.norm);
+      var heat = evalWhy ? { count: null, days: null, avg: null, lastEval: 'Not known' } : evalHeatForV1_(t.norm);
       var waiting = openQueueV1_().filter(function (q) { return q.norm === t.norm && !q.decision; });
       var urgency = '';
       if (!t.setupComplete) urgency = 'soon';
+      else if (heat.days === null) urgency = '';        // not read: nothing is due on a guess
       else if (heat.days < 0 || heat.days > 7) urgency = 'due';
       else if (heat.days > 4) urgency = 'soon';
       return {
@@ -3114,7 +3240,7 @@ function ftoPayloadV1_(viewer) {
         evalCount: heat.count,
         evalAvg: heat.avg,
         daysSinceEval: heat.days,
-        waitingCount: waiting.length,
+        waitingCount: queueWhy ? null : waiting.length,
         urgency: urgency,
         setupComplete: t.setupComplete,
         forms: null,
@@ -3161,7 +3287,7 @@ function strandedTraineesV1_() {
     .map(function (x) {
       return { name: x.t.name, level: x.t.level, phase: x.t.phase,
                fto: String(x.t.fto || ''), why: x.why,
-               lastEval: daysAgoTextV1_(lastEvalForV1_(x.t.norm)) };
+               lastEval: evalUnreadV1_() ? 'Not known' : daysAgoTextV1_(lastEvalForV1_(x.t.norm)) };
     });
 }
 
@@ -3177,6 +3303,10 @@ function divisionPayloadV1_() {
     return hb - ha;
   });
   var staged = queueAll.filter(function (q) { return !!q.decision; });
+  // Phase 3c P1: 20 SKILL VALIDATION QUEUE not read is 'Not known' on the
+  // desk, with the reason, as PJ3 does for 12 DECISION QUEUE - never 'Queue
+  // clear' or 'Ready to clear for the truck' over a queue nobody read.
+  var queueWhy = queueUnreadV1_();
 
   // A trainee whose officer does not resolve is not "set up", whatever else
   // is filled in. Counting them as complete is how they went missing.
@@ -3222,14 +3352,18 @@ function divisionPayloadV1_() {
   // per-trainee skills used to run here for every active person — that is why
   // Division felt frozen on open. Inbox + person sheet load those on demand.
   var releaseReady = [];
+  // Phase 3c P2: 02 FTO SHIFT EVAL RAW not read gives no 'never evaluated' or
+  // 'N days since an evaluation' finding (the desk's warning says why).
+  var evalWhy = evalUnreadV1_();
   var people = active.map(function (t) {
-    var last = lastEvalForV1_(t.norm);
-    var days = last ? Math.floor((new Date() - last) / 86400000) : -1;
+    var last = evalWhy ? null : lastEvalForV1_(t.norm);
+    var days = evalWhy ? null : (last ? Math.floor((new Date() - last) / 86400000) : -1);
     var why = '';
     if (ftoProblemV1_(t)) why = ftoProblemV1_(t);
     else if (/not responding|remediation|concern/i.test(t.status)) why = t.status;
-    else if (days < 0) why = 'never evaluated';
-    else if (days > 14) why = days + ' days since an evaluation';
+    // days null: not read - no evaluation finding on a guess.
+    else if (days !== null && days < 0) why = 'never evaluated';
+    else if (days !== null && days > 14) why = days + ' days since an evaluation';
     else if (!t.setupComplete) why = 'record incomplete';
     var ack = why ? liveAckForV1_(t.norm, why, acks) : null;
     var move = why ? nextMoveFromFindingV1_(why, t.name) : null;
@@ -3294,13 +3428,15 @@ function divisionPayloadV1_() {
         requestId: q.requestId, row: q.row, from: q.from
       };
     }); })(Object.create(null)),
-    queueCount: open.length,
+    queueCount: queueWhy ? null : open.length,
+    queueRead: !queueWhy,
+    queueWhy: queueWhy,
     staged: staged.map(function (q) {
       return { trainee: q.trainee, skill: q.skill, decision: q.decision,
                by: q.decidedBy, since: daysAgoTextV1_(q.since) };
     }),
     canAssignFto: mayWriteV1_(),
-    warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
+    warnings: [evalWhy, queueWhy].concat(dd.warnings).filter(function (w) { return !!w; }),
     decisions: dd.decisions.slice(0, 25),
     decisionsTotal: dd.total,
     decisionsOwnTotal: dd.own || 0,
@@ -3603,14 +3739,19 @@ function supervisorPayloadV1_(viewer) {
     if (!sh) { noShift++; return false; }
     return !!shift && normNameV1_(sh) === shift;
   });
+  // Phase 3c P2: an evaluation tab that was not read gives 'Not known' on
+  // each trainee and the reason in warnings - not 'never evaluated' (and
+  // 'hot') for everybody on the shift.
+  var evalWhy = evalUnreadV1_();
   var trainees = mine.map(function (t) {
     if (k1Rows[t.norm].length > 1) {
       return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '', why: '' };
     }
-    var heat = evalHeatForV1_(t.norm);
+    var heat = evalWhy ? { count: null, days: null, avg: null, lastEval: 'Not known' } : evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
-    if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; }
+    if (heat.days === null) { /* not read: nothing is said about evaluations on a guess */ }
+    else if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; }
     else if (heat.days > 14) { why = heat.days + 'd silent'; urgency = 'due'; }
     else if (heat.days > 7) { why = heat.days + 'd since eval'; urgency = 'soon'; }
     var ftoWhy = ftoProblemV1_(t);
@@ -3639,9 +3780,10 @@ function supervisorPayloadV1_(viewer) {
     shift: shift ? viewer.shift : 'Shift not set',
     shiftScoped: !!shift,
     shiftUnread: !shift,
-    warnings: shift ? [] : ['Your shift setting could not be read: the portal\'s supervisor list (PORTAL_SUPERVISORS) ' +
+    evalUnread: evalWhy,
+    warnings: (shift ? [] : ['Your shift setting could not be read: the portal\'s supervisor list (PORTAL_SUPERVISORS) ' +
       'gives your shift as blank, spaces or invisible characters, so no trainees are listed here. Ask the owner of ' +
-      'this portal to set it.'],
+      'this portal to set it.']).concat(unreadListV1_([evalWhy])),
     noShiftCount: noShift,
     hotCount: hot,
     trainees: trainees,
@@ -3770,7 +3912,8 @@ function medicalPayloadV1_(viewer) {
   return {
     cases: cases.slice(0, 20),
     total: cases.length,
-    warnings: open.warnings.concat(dq.warnings),
+    // Phase 3c P2: 02 not read is said here too (what raised an item is read from it).
+    warnings: open.warnings.concat(dq.warnings).concat(unreadListV1_([evalUnreadV1_()])),
     decisions: dq.decisions.slice(0, 20),
     decisionsTotal: dq.decisions.length
   };
@@ -3939,6 +4082,16 @@ function decisionEvidenceV1_(item, ambiguous) {
 
   if (kind) {
     var t = readTabAllV1_(PORTAL.TAB.EVAL);
+    // Phase 3c P2: the evaluation tab, or its trainee column, not read is said
+    // under "What raised it" - not an item that silently lost what raised it.
+    var evalNote = !t.ok
+      ? PORTAL.TAB.EVAL + ' is not in this spreadsheet, so the shift evaluation that raised this item cannot be ' +
+        'shown. If the tab was renamed, the owner of the tracker gives it back its name, ' + PORTAL.TAB.EVAL + '.'
+      : (headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1) < 0
+        ? PORTAL.TAB.EVAL + ' has no column naming the trainee, so the shift evaluation that raised this item ' +
+          'cannot be found. Nothing is being guessed at.'
+        : '');
+    if (evalNote) out.push({ label: 'Shift evaluation not read', when: '', summary: evalNote });
     if (t.ok) {
       var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
       var iTs = headerIndexV1_(t, ['TIMESTAMP', 'SHIFT DATE', 'DATE']);
@@ -4600,7 +4753,7 @@ function acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId) {
   var why = String(note || '').trim();
   if (!who) throw new Error('No name was given.');
   if (!what) throw new Error('There is no finding on that person to acknowledge.');
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Say what you are doing about it. It goes on the record in your name, ' +
       'and an acknowledgment with nothing in it is how a problem gets buried.');
   }
@@ -4698,6 +4851,9 @@ function recordV1(traineeName) {
   // A listed other spreadsheet that was left out (trashed, cannot be opened,
   // a tab that failed to read) is said on this screen too, never by file id.
   rec.warnings = otherBookWarningsV1_();
+  // Phase 3c P5: a category whose tab could not be read is said, not left out
+  // (the screen shows these as 'Not in this record').
+  rec.unreadLines = (rec.unread || []).map(unreadSourceLineV1_);
   auditV1_('RECORD OPENED', viewer.email, name + ' | ' + scope.join(','));
   return rec;
 }
@@ -6104,6 +6260,22 @@ function productionReadinessCheck() {
     if (hoLine) say('  Not counted: ' + hoLine);
   } catch (e) {}
 
+  // Phase 3c P3 (read only): a PERSON ID on 19 SKILL EVIDENCE LOG whose 90
+  // PERSON REGISTRY name is nobody on file - what a rename that missed the
+  // registry leaves behind. Archived trainees are on file (17 TRAINEE ARCHIVE).
+  try {
+    var gaps = registryNameGapsV1_();
+    var gapLine = registryNameGapsLineV1_(gaps);
+    if (gapLine) {
+      say('  ' + gapLine + '.');
+      say('  The tracker counts those rows for that registry name, so they are on nobody\'s');
+      say('  skills matrix and in nobody\'s record. Put the person\'s current name on that');
+      say('  ' + PERSON_REGISTRY_TAB_V1 + ' row (DISPLAY NAME and NORMALIZED NAME), or undoRename.');
+    } else if (gaps.why) {
+      say('  Not checked: ' + gaps.why);
+    }
+  } catch (e) {}
+
   return noteV1_(lines.join('\n'));
 }
 
@@ -6420,6 +6592,42 @@ function dayKeyV1_(d) {
     ? d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() : '';
 }
 
+/** Phase 3c P5 (acceptance check 12, and check 1: never a silent nothing).
+ *  Why a source's rows could not be read for anybody, or '' when they could:
+ *  its tab is not in this spreadsheet, or it has no column naming the trainee
+ *  (URGENT, EVIDENCE and SIGNOFF have no positional fallback). submissionsFromV1_
+ *  gives [] in both cases, which a record or a report must not present as
+ *  "none on file". The read is the cached one submissionsFromV1_ makes. */
+function sourceUnreadV1_(source) {
+  var t = readTabAllV1_(source.tab);
+  // PORTAL COACHING is the portal's own tab, made by goLive: in PRODUCTION
+  // (read only, before goLive) its absence is not a fault (coachingUnreadV1_).
+  if (!t.ok && source.tab === PORTAL.TAB.COACHING && safeModeV1_() === PORTAL.MODE_PRODUCTION) return '';
+  if (!t.ok) return source.tab + ' could not be read';
+  if (colIndexV1_(t, source.who) < 0) {
+    return source.tab + ' has no column naming the trainee, so no row on it could be matched to this trainee';
+  }
+  return '';
+}
+
+/** The sources in `only` (every source when not given) that could not be
+ *  read, as { key, title, tab, why }. */
+function unreadSourcesV1_(only) {
+  var out = [];
+  PORTAL_SOURCES.forEach(function (src) {
+    if (only && only.indexOf(src.key) < 0) return;
+    var why = sourceUnreadV1_(src);
+    if (why) out.push({ key: src.key, title: src.title, tab: src.tab, why: why });
+  });
+  return out;
+}
+
+/** One 'Not in this report:' / 'Not in this record:' line, in the words the
+ *  skills matrix's line uses (U1-a). */
+function unreadSourceLineV1_(u) {
+  return u.title + ': ' + u.why + '. Nothing from it is listed here; this is not a finding that there is none.';
+}
+
 /** Every submission in one tab belonging to one person, newest first.
  *  Undated rows sort last rather than being dropped. */
 function submissionsFromV1_(source, norm) {
@@ -6705,7 +6913,10 @@ function recordForV1_(name, only) {
     sections: sections,
     timeline: timeline,
     total: total,
-    duplicates: duplicates
+    duplicates: duplicates,
+    // Phase 3c P5: the categories in scope that could not be read at all, so
+    // the record and the printed report say so instead of leaving them out.
+    unread: unreadSourcesV1_(only)
   };
 }
 
@@ -6727,6 +6938,9 @@ function freshnessForV1_(name) {
   var norm = normNameV1_(name);
   return PORTAL_SOURCES.filter(function (s) { return !s.restricted; })
     .map(function (src) {
+      // Phase 3c P2/P5: a source that could not be read is 'not read', never 'never'.
+      var why = sourceUnreadV1_(src);
+      if (why) return { key: src.key, title: src.title, count: null, ago: 'not read', when: '', unread: why };
       var list = submissionsFromV1_(src, norm);
       return { key: src.key, title: src.title, count: list.length,
                ago: list.length ? daysAgoTextV1_(list[0].when) : 'never',
@@ -8430,7 +8644,7 @@ function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reas
   if (['BOTH_STAND', 'KEEP_ROW', 'NOT_A_CONFLICT'].indexOf(dec) < 0) {
     throw new Error('Pick how this pair stands: both, one row, or not a conflict.');
   }
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why. It goes on the permanent record in your name.');
   }
 
@@ -8803,6 +9017,10 @@ function traineeReportHtmlV1(traineeName) {
     leftOut = leftOut.concat(['Skills: ' + PORTAL.TAB.SKILLS + ' ' + matrixUnread +
       '. No skill is counted or listed here; this is not a finding that none are signed off.']);
   }
+  // Phase 3c P5: a whole record category whose tab could not be read, or has
+  // no column naming the trainee, is said here - it used to drop out of the
+  // report without a word, under a footer that says nothing was edited.
+  (rec.unread || []).forEach(function (u) { leftOut = leftOut.concat([unreadSourceLineV1_(u)]); });
   // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
   // The book opened and its rows are in this report, so it is a note, in the
   // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.
@@ -9490,6 +9708,18 @@ function refuseIfDivisionTraineeAmbiguousV1_(name) {
 var PORTAL_REASON_MIN_V1 = 8;
 var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
 var PORTAL_REASON_LETTERS_V1 = /[\p{L}\p{Nd}]/gu;
+/** Phase 3c P4 (the portal side of DEC-6). How many characters of a typed
+ *  reason can be seen: the invisible characters signoffReasonProblemV1_
+ *  ignores (PORTAL_REASON_INVISIBLE_V1) and every format character (\p{Cf}:
+ *  the zero-width and direction marks) taken out, then trimmed. Every other
+ *  reason the portal requires - advance, release, close, Settle, clearing a
+ *  form response from the desk, an acknowledgement, a coaching note - is
+ *  measured with it, so eight zero-width spaces are not a reason. The minimum
+ *  is what it was (8); spaces between words still count, as they did. What is
+ *  stored is what was typed. */
+function reasonVisibleLengthV1_(why) {
+  return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '').replace(/\p{Cf}/gu, '').trim().length;
+}
 /* The override marker (review F1): '[', THRESHOLD, OVERRIDE, ']'. The
  * brackets are required: the words alone are the person's own words, never
  * the marker. Matched character by character on the Unicode NFKC form,
@@ -10851,7 +11081,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   var who = String(traineeName || '').trim();
   var text = String(note || '').trim();
   if (!normNameV1_(who)) throw new Error('Pick a trainee.');   // a name that cleans to '' is none (P1)
-  if (text.length < 8) {
+  if (reasonVisibleLengthV1_(text) < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
   refuseIfTraineeAmbiguousV1_(who);     // rule K1: two active rows of the name, nothing is written
@@ -11601,7 +11831,7 @@ function advanceTraineePhaseV1(traineeName, reason, expectedPhase) {
 function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var viewer = requireDivisionWritableV1_('advance a phase');
   var why = String(reason || '').trim();
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why you are advancing them. It goes on the permanent record in your name.');
   }
   var who = String(traineeName || '').trim();
@@ -11697,7 +11927,7 @@ function releaseTraineeV1(traineeName, reason, expectedStatus) {
 function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('clear a trainee for independent duty');
   var why = String(reason || '').trim();
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why they are cleared. It goes on the permanent record in your name.');
   }
   var who = String(traineeName || '').trim();
@@ -11817,7 +12047,7 @@ function closeTraineeV1(traineeName, reason, expectedStatus) {
 function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('close a trainee out of training');
   var why = String(reason || '').trim();
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why training is ending. It goes on the permanent record in your name.');
   }
   var who = String(traineeName || '').trim();
@@ -11896,7 +12126,10 @@ function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   put('OPENED', new Date());
   put('SOURCE', 'advancement by ' + by + ' (Field Training)');
   put('NOTES', why);
-  sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  // Phase 3c P6: appendRow, which Sheets does in one step. The tracker appends
+  // to this tab too; reading getLastRow() and then writing the row after it
+  // is two steps, and a row the tracker appended in between was overwritten.
+  sh.appendRow(row);
   return 'written';
 }
 
@@ -11925,7 +12158,9 @@ function writeReleaseArchiveV1_(rec, by, why, finalStatus, notes) {
       Object.keys(payload).forEach(function (h) {
         if (t.col[h] !== undefined) row[t.col[h]] = payload[h];
       });
-      sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+      // Phase 3c P6: appendRow (one step), as above - the tracker's close
+      // appends to 17 TRAINEE ARCHIVE as well.
+      sh.appendRow(row);
       return;
     }
   }
@@ -13116,7 +13351,7 @@ function reviewFormResponseUnlockedV1_(tabName, sheetRow, reason) {
   var row = String(sheetRow == null ? '' : sheetRow).trim();
   var why = String(reason || '').trim();
   if (!tab || !row || row === '0') throw new Error('Missing response identity.');
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why you are clearing this from the desk. It goes on the record.');
   }
   if (reviewedFormKeysV1_()[tab + '|' + row]) {
@@ -14004,8 +14239,8 @@ function undoRosterEmails() {
  * It happens, and in this system it is not a one-cell edit. A training
  * officer's name is written into the roster, into every trainee's ASSIGNED
  * FTO, into every evaluation, every skill logged, every sign-off. Change one
- * of them and the rest stop matching: her trainees quietly drop off her list,
- * because the portal pairs them to her by name.
+ * of them and the rest stop matching: that officer's trainees quietly drop off
+ * the officer's list, because the portal pairs them by name.
  *
  * So this changes them together, or not at all.
  *
@@ -14021,6 +14256,11 @@ function undoRosterEmails() {
  *   typed and submitted. It is reported and left exactly as it is.
  *
  *   Touch the logs. Same reason.
+ *
+ * Phase 3c P3: the person's row on 90 PERSON REGISTRY follows the rename when
+ * exactly one row of that role (TYPE TRAINEE or FTO) carries the old name; a
+ * name on more than one such row refuses the whole rename, and nothing is
+ * guessed (renameRegistryPlanV1_).
  *
  * undoRename() puts every cell back, and only where it still holds what was
  * written into it.
@@ -14112,8 +14352,184 @@ function renamePlanV1_() {
     });
   } catch (e) {}
 
+  // Phase 3c P3: the 90 PERSON REGISTRY row that follows the rename (listed,
+  // written and logged like every other cell), or the refusal.
+  var reg = renameRegistryPlanV1_(plan.pairs);
+  plan.registry = reg;
+  if (reg.problem) {
+    plan.problem = reg.problem;
+    plan.cells = [];
+    return plan;
+  }
+  reg.cells.forEach(function (c) { plan.cells.push(c); });
+
   plan.cells.sort(renameOrderV1_);
   return plan;
+}
+
+/* ---------------- the registry follows a rename (Phase 3c P3) ----------------
+   A 19 SKILL EVIDENCE LOG row that carries a TRAINEE PERSON ID belongs to the
+   90 PERSON REGISTRY name of that ID: the tracker's matrix counts it under
+   that name (evidenceRowOwnersV20_8_) and the portal's record shows it under
+   that name (evidenceTraineeByPersonIdV1_). portal-2.12.0 joined evidence
+   that way, and a rename that changed 01 and 19 but not the registry then
+   left every such row with the old name: the renamed trainee's record lost
+   its EVIDENCE section and the matrix counted 0 for them. */
+
+/** The registry TYPEs a rename speaks for. LEADER rows (titles, and the
+ *  Medical Director on record that rule K2 reads) are never changed here. */
+var RENAME_REGISTRY_TYPES_V1 = ['TRAINEE', 'FTO'];
+
+/** For each pair, and each TYPE above, the registry rows whose DISPLAY NAME or
+ *  NORMALIZED NAME is the old name (as normNameV1_ reads it):
+ *    exactly one    its DISPLAY NAME becomes the new name and its NORMALIZED
+ *                   NAME the new name as the tracker keys it (lower case),
+ *                   each only where it held the old name;
+ *    more than one  the rename is refused (problem), and nothing is changed;
+ *    none           nothing on the registry changes, and the run says so.
+ *  { cells, lines, problem }. Reads only. */
+function renameRegistryPlanV1_(pairs) {
+  var out = { cells: [], lines: [], problem: '' };
+  var tab = PERSON_REGISTRY_TAB_V1;
+  var t = readTabV1_(tab);
+  if (!t.ok || !(pairs || []).length) return out;   // no registry: nothing on it to follow
+  var cId = t.col['PERSON ID'], cType = t.col['TYPE'];
+  var cDisp = t.col['DISPLAY NAME'], cNorm = t.col['NORMALIZED NAME'];
+  if (cType === undefined || (cDisp === undefined && cNorm === undefined)) {
+    out.lines.push(tab + ' has no TYPE, or no DISPLAY NAME and NORMALIZED NAME, column, so nothing on it was changed.');
+    return out;
+  }
+  var cell = function (r, c) { return c === undefined ? '' : (r[c] == null ? '' : r[c]); };
+  var refusals = [];
+  pairs.forEach(function (pair) {
+    var want = normNameV1_(pair.from);
+    var byType = Object.create(null), others = [];
+    t.rows.forEach(function (r, i) {
+      if (normNameV1_(cell(r, cDisp)) !== want && normNameV1_(cell(r, cNorm)) !== want) return;
+      var type = String(cell(r, cType)).trim();
+      var hit = { row: realRowV1_(t, i), id: String(cell(r, cId)).trim(), type: type,
+                  disp: String(cell(r, cDisp)), norm: String(cell(r, cNorm)) };
+      if (RENAME_REGISTRY_TYPES_V1.indexOf(type) >= 0) (byType[type] = byType[type] || []).push(hit);
+      else others.push(hit);
+    });
+    var any = false;
+    RENAME_REGISTRY_TYPES_V1.forEach(function (type) {
+      var hits = byType[type] || [];
+      if (!hits.length) return;
+      any = true;
+      if (hits.length > 1) {
+        refusals.push(hits.length + ' rows of TYPE ' + type + ' on ' + tab + ' are named "' + pair.from + '" (' +
+          hits.map(function (h) { return 'row ' + h.row + (h.id ? ', PERSON ID ' + h.id : ''); }).join('; ') + ')');
+        return;
+      }
+      var h = hits[0], changes = [];
+      if (cDisp !== undefined && normNameV1_(h.disp) === want) {
+        out.cells.push({ tab: tab, row: h.row, col: cDisp + 1, header: t.headers[cDisp] || 'DISPLAY NAME',
+                         was: h.disp, now: pair.to, registry: true });
+        changes.push((t.headers[cDisp] || 'DISPLAY NAME') + ' "' + h.disp + '" -> "' + pair.to + '"');
+      }
+      if (cNorm !== undefined && normNameV1_(h.norm) === want) {
+        out.cells.push({ tab: tab, row: h.row, col: cNorm + 1, header: t.headers[cNorm] || 'NORMALIZED NAME',
+                         was: h.norm, now: normNameV1_(pair.to), registry: true });
+        changes.push((t.headers[cNorm] || 'NORMALIZED NAME') + ' "' + h.norm + '" -> "' + normNameV1_(pair.to) + '"');
+      }
+      out.lines.push(tab + ' row ' + h.row + (h.id ? ' (PERSON ID ' + h.id + ', ' + type + ')' : ' (' + type + ')') +
+        ': ' + changes.join('; '));
+    });
+    others.forEach(function (h) {
+      out.lines.push(tab + ' row ' + h.row + (h.id ? ' (PERSON ID ' + h.id + ')' : '') + ' is TYPE ' +
+        (h.type || '(blank)') + ' and is named "' + pair.from + '" too. It is not changed here: only TRAINEE and ' +
+        'FTO rows follow a rename. Change it by hand if it is this person.');
+    });
+    if (!any) {
+      out.lines.push(tab + ': no TRAINEE or FTO row is named "' + pair.from + '", so nothing on it needs to change.');
+    }
+  });
+  if (refusals.length) {
+    out.problem = 'THE RENAME WAS NOT MADE. Nothing was changed.\n\n' + refusals.join('\n') + '.\n\n' +
+      'A ' + PORTAL.TAB.EVIDENCE + ' row that carries a PERSON ID is counted for the ' + tab + ' name of that ID, so ' +
+      'the rename has to change that person\'s registry row too, and which of those rows is this person cannot be ' +
+      'told from the name. It is not guessed. Correct ' + tab + ' so that one row of that TYPE carries this name, ' +
+      'then run it again.';
+    out.cells = [];
+  }
+  return out;
+}
+
+/** What a rename that is set would do, for START: one line per pair, the
+ *  cell count, and the registry change. [] when nothing is set or left. */
+function renamePreviewLinesV1_(plan) {
+  var p = plan || renamePlanV1_();
+  if (!p.pairs.length || (!p.cells.length && !p.problem)) return [];
+  var out = p.pairs.map(function (x) { return x.from + ' -> ' + x.to; });
+  if (p.problem) return out.concat([p.problem]);
+  var byTab = Object.create(null);
+  p.cells.forEach(function (c) { byTab[c.tab] = (byTab[c.tab] || 0) + 1; });
+  out.push(p.cells.length + ' cell(s) would change: ' +
+    Object.keys(byTab).map(function (k) { return byTab[k] + ' on ' + k; }).join(', ') + '.');
+  return out.concat((p.registry && p.registry.lines) || []);
+}
+
+/** Phase 3c P3 (read only, START and CHECK_EVERYTHING). Every PERSON ID used
+ *  on 19 SKILL EVIDENCE LOG whose 90 PERSON REGISTRY TRAINEE name (the name
+ *  the tracker counts the row for) is on no trainee master, not on 17 TRAINEE
+ *  ARCHIVE and not on 22 FTO ROSTER. Those rows are on nobody's skills matrix
+ *  and in nobody's record: what a rename that missed the registry leaves
+ *  behind. A trainee who left is on 17 TRAINEE ARCHIVE, so a normal book,
+ *  archived trainees included, gives nothing. { list: [{ personId, name,
+ *  rows }], why }: why says the check could not be made (list empty). */
+function registryNameGapsV1_() {
+  var out = { list: [], why: '' };
+  var ev = readTabV1_(PORTAL.TAB.EVIDENCE);
+  if (!ev.ok) return out;
+  var pidCol = -1;
+  ev.headers.forEach(function (h, ci) { if (pidCol < 0 && /^person\s+id$/i.test(String(h || '').trim())) pidCol = ci; });
+  if (pidCol < 0) return out;
+  var byPid = evidenceTraineeByPersonIdV1_();
+  var used = Object.create(null);   // no prototype (P11)
+  ev.rows.forEach(function (r) {
+    var pid = String(r[pidCol] == null ? '' : r[pidCol]).trim();
+    if (pid && byPid[pid]) used[pid] = (used[pid] || 0) + 1;
+  });
+  var pids = Object.keys(used);
+  if (!pids.length) return out;
+
+  var arch = readTabV1_(PORTAL_ARCHIVE_TAB_V1);
+  var ai = arch.ok ? headerIndexV1_(arch, ['TRAINEE', 'TRAINEE NAME', 'NAME']) : -1;
+  if (ai < 0) {
+    out.why = PORTAL_ARCHIVE_TAB_V1 + (arch.ok ? ' has no column naming the trainee' : ' could not be read') +
+      ', so whether each PERSON ID on ' + PORTAL.TAB.EVIDENCE + ' belongs to somebody on file was not checked.';
+    return out;
+  }
+  var known = Object.create(null);   // no prototype (P11)
+  arch.rows.forEach(function (r) { var n = normNameV1_(r[ai]); if (n) known[n] = true; });
+  traineesV1_().forEach(function (t) { if (t.norm) known[t.norm] = true; });
+  rosterPeopleV1_(true).forEach(function (p) { if (p.norm) known[p.norm] = true; });
+
+  var shown = Object.create(null);   // no prototype (P11)
+  var reg = readTabV1_(PERSON_REGISTRY_TAB_V1);
+  if (reg.ok && reg.col['PERSON ID'] !== undefined && reg.col['DISPLAY NAME'] !== undefined) {
+    reg.rows.forEach(function (r) {
+      var id = String(r[reg.col['PERSON ID']] || '').trim();
+      if (id && !shown[id]) shown[id] = String(r[reg.col['DISPLAY NAME']] || '').trim();
+    });
+  }
+  pids.sort().forEach(function (pid) {
+    if (known[byPid[pid]]) return;
+    out.list.push({ personId: pid, name: shown[pid] || byPid[pid], rows: used[pid] });
+  });
+  return out;
+}
+
+/** The registryNameGapsV1_ finding in words, or '' when there is none. */
+function registryNameGapsLineV1_(gaps) {
+  var g = gaps || registryNameGapsV1_();
+  if (!g.list.length) return '';
+  return g.list.length + ' PERSON ID(s) used on ' + PORTAL.TAB.EVIDENCE + ' belong to a ' + PERSON_REGISTRY_TAB_V1 +
+    ' name that is on no trainee master, not on ' + PORTAL_ARCHIVE_TAB_V1 + ' and not on ' + PORTAL.TAB.ROSTER + ': ' +
+    g.list.map(function (x) {
+      return '"' + x.name + '" (PERSON ID ' + x.personId + ', ' + x.rows + ' row' + (x.rows === 1 ? '' : 's') + ')';
+    }).join('; ');
 }
 
 /** The order the cells must be written in, which is not alphabetical.
@@ -14227,6 +14643,13 @@ function applyRename() {
   say(done + ' cell(s) changed:');
   Object.keys(byTab).forEach(function (t) { say('  ' + byTab[t] + '   ' + t); });
 
+  // Phase 3c P3: the registry row that followed the rename, said in full.
+  if (p.registry && p.registry.lines.length) {
+    say();
+    say(PERSON_REGISTRY_TAB_V1.toUpperCase());
+    p.registry.lines.forEach(function (x) { say('  ' + x); });
+  }
+
   if (refused.length) {
     say();
     say('THE SHEET REFUSED  (' + refused.length + ')');
@@ -14272,8 +14695,8 @@ function applyRename() {
   refreshDropdownsNoteV1_(L);
   say();
   say('The portal matches trainees to their training officer by name, so this');
-  say('had to change everywhere at once or her trainees would have dropped off');
-  say('her list. Run START to check nothing is left over.');
+  say('had to change everywhere at once or that officer\'s trainees would have');
+  say('dropped off the list. Run START to check nothing is left over.');
   say();
   say('To put it back: undoRename()');
   return noteV1_(L.join('\n'));
@@ -16841,7 +17264,7 @@ var PORTAL_PAGE_HTML = [
   "Html_(d.notice));\n",
   "  var h = hero('My Line', d.name,\n",
   "    lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));\n",
-  "  h += noticeRow(d.warnings);\n",
+  "  h += noticeRow(d.warnings, unreadOf_(d));\n",
   "\n",
   "  h += '<div class=\"panel\">'+\n",
   "       '<div class=\"lab\">Where you are</div>'+\n",
@@ -16852,8 +17275,12 @@ var PORTAL_PAGE_HTML = [
   "       '</div>'+\n",
   "       phaseTrackHtml(d.phase)+\n",
   "       '<div class=\"stats\">'+\n",
-  "       '<div><div class=\"n\">'+esc(String(d.evalCount||0))+'</div><div class=\"l\">shifts eva",
-  "luated</div></div>'+\n",
+  "       // Phase 3c P2: 02 FTO SHIFT EVAL RAW not read is \"Not read\", never 0.\n",
+  "       (d.evalCount === null\n",
+  "         ? '<div><div class=\"n\" style=\"font-size:1.1rem;color:var(--warn)\">Not read</div><",
+  "div class=\"l\">shifts evaluated</div></div>'\n",
+  "         : '<div><div class=\"n\">'+esc(String(d.evalCount||0))+'</div><div class=\"l\">shifts",
+  " evaluated</div></div>')+\n",
   "       '<div><div class=\"n\">'+(d.evalAvg!=null?esc(String(d.evalAvg)):'—')+'</div><div cla",
   "ss=\"l\">average</div></div>'+\n",
   "       // Joint review UI-PRE-1: 05 SKILLS PROGRESS not read is \"Not read\", never 0.\n",
@@ -17100,13 +17527,16 @@ var PORTAL_PAGE_HTML = [
   "/* ---------------- fto — Tonight ---------------- */\n",
   "function paintFto(d){\n",
   "  var hot = (d.trainees||[]).filter(function(t){ return t.urgency==='due'; }).length;\n",
+  "  // Phase 3c P2: evaluations not read is never \"Shift quiet\" / \"Nothing overdue\".\n",
+  "  var evalUnread = !!d.evalUnread;\n",
   "  // End-of-shift first: one job — file for whoever is overdue.\n",
   "  var h = hero('Tonight',\n",
-  "    hot ? (hot === 1 ? 'One file due' : hot + ' files due') : 'Shift quiet',\n",
+  "    hot ? (hot === 1 ? 'One file due' : hot + ' files due') : (evalUnread ? 'Evaluations n",
+  "ot read' : 'Shift quiet'),\n",
   "    (d.trainees||[]).length+(d.trainees.length===1?' person':' people')+' on your line'+\n",
   "    (hot ? ' &middot; <span style=\"color:var(--gold)\">start with the one below</span>' : '",
   "'));\n",
-  "  h += noticeRow(d.warnings);\n",
+  "  h += noticeRow(d.warnings, unreadOf_(d));\n",
   "  if (!d.trainees.length){\n",
   "    h += '<div class=\"note n-info\"><b>Nobody on your line</b>When Training assigns someone",
   " to you, they land here after the shift.</div>';\n",
@@ -17138,7 +17568,7 @@ var PORTAL_PAGE_HTML = [
   "         '<span class=\"go\">&rsaquo;</span></button>';\n",
   "    list = list.slice(1);\n",
   "    if (list.length) h += sec('Also on your line', list.length);\n",
-  "  } else if (!hot){\n",
+  "  } else if (!hot && !evalUnread){\n",
   "    h += '<div class=\"note n-ok\"><b>Nothing overdue</b>Tap a name if you rode with them to",
   "night anyway.</div>';\n",
   "  }\n",
@@ -17148,7 +17578,8 @@ var PORTAL_PAGE_HTML = [
   "    var chip = t.urgency==='due'\n",
   "      ? '<span class=\"chip c-stop\">'+(t.daysSinceEval<0?'Never evaluated':(t.daysSinceEval",
   "+'d silent'))+'</span>'\n",
-  "      : (t.urgency==='soon' ? '<span class=\"chip c-warn\">Due soon</span>' : '');\n",
+  "      : (t.urgency==='soon' ? '<span class=\"chip c-warn\">Due soon</span>'\n",
+  "      : (t.evalCount === null ? '<span class=\"chip c-mute\">Evals not read</span>' : ''));\n",
   "    h += '<button class=\"card act\"'+spine(t.urgency||'')+' onclick=\"openTrainee('+i+')\">'+",
   "\n",
   "      '<span class=\"bd\">'+\n",
@@ -17156,7 +17587,8 @@ var PORTAL_PAGE_HTML = [
   ")+chip+'</span>'+\n",
   "      '<span class=\"m\">'+esc(t.phase||'no phase')+\n",
   "      (t.dayInPhase!=null?' &middot; day '+t.dayInPhase:'')+\n",
-  "      ' &middot; '+esc(String(t.evalCount||0))+' evals'+\n",
+  "      ' &middot; '+(t.evalCount === null ? 'evals not read' : esc(String(t.evalCount||0))+",
+  "' evals')+\n",
   "      (t.evalAvg!=null?' &middot; avg '+t.evalAvg:'')+'</span>'+\n",
   "      (t.setupComplete?'':'<span class=\"flag\">Setup incomplete — tell Training Division</s",
   "pan>')+\n",
@@ -17276,9 +17708,12 @@ var PORTAL_PAGE_HTML = [
   "  h += freshRow(t.freshness);\n",
   "  h += '<div class=\"panel\">'+\n",
   "       kv('Last evaluation', esc(t.lastEval))+\n",
-  "       kv('Evals on file', esc(String(t.evalCount||0))+\n",
+  "       // Phase 3c P1, P2: a tab that was not read is \"Not read\" / \"Not known\", never 0.\n",
+  "       kv('Evals on file', t.evalCount === null ? 'Not read' : esc(String(t.evalCount||0))",
+  "+\n",
   "          (t.evalAvg!=null?' &middot; avg '+esc(String(t.evalAvg)):''))+\n",
-  "       kv('Waiting on Division', esc(String(t.waitingCount||0)))+\n",
+  "       kv('Waiting on Division', t.waitingCount === null ? 'Not known' : esc(String(t.wait",
+  "ingCount||0)))+\n",
   "       kv('Setup', t.setupComplete ? '<span class=\"chip c-ok\">Complete</span>'\n",
   "                                   : '<span class=\"chip c-warn\">Incomplete</span>')+'</div",
   ">';\n",
@@ -17323,12 +17758,13 @@ var PORTAL_PAGE_HTML = [
   "    detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });\n",
   "  }\n",
   "  why = why.trim();\n",
-  "  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || sendHeld_();\n",
+  "  if (el('coach-go')) el('coach-go').disabled = reasonVisibleLen_(why) < 8 || sendHeld_();",
+  "\n",
   "}\n",
   "function submitCoaching(name){\n",
   "  if (writeBlocked_()) return;\n",
   "  var note = (el('coach-note') && el('coach-note').value || '').trim();\n",
-  "  if (note.length < 8) { alert('Type the coaching note.'); return; }\n",
+  "  if (reasonVisibleLen_(note) < 8) { alert('Type the coaching note.'); return; }\n",
   "  var w = beginWrite_();\n",
   "  var b = el('coach-go');\n",
   "  if (b) { b.disabled = true; b.textContent = 'Saving…'; }\n",
@@ -17466,6 +17902,7 @@ var PORTAL_PAGE_HTML = [
   "  var sub = 'Queue clear';\n",
   "  if (q.length === 1) sub = '1 sign-off waiting';\n",
   "  else if (q.length > 1) sub = q.length + ' sign-offs waiting';\n",
+  "  else if (d.queueRead === false) sub = 'Sign-offs waiting: not known';\n",
   "  else if (showReady) sub = readyNow.length ? 'Ready to clear for the truck' : 'Waiting on",
   " an authorisation';\n",
   "\n",
@@ -17557,7 +17994,8 @@ var PORTAL_PAGE_HTML = [
   "function paintDivWaiting_(d, q, ready, showReady){\n",
   "  var h = '';\n",
   "  if (!q.length){\n",
-  "    h += (d.decisionsRead === false ? '' : divUrgentNoMasterHeadline_(d)) || divWaitingHea",
+  "    h += divQueueUnreadHeadline_(d) ||\n",
+  "         (d.decisionsRead === false ? '' : divUrgentNoMasterHeadline_(d)) || divWaitingHea",
   "dline_(d);\n",
   "  } else {\n",
   "    var lead = q[0];\n",
@@ -17592,6 +18030,17 @@ var PORTAL_PAGE_HTML = [
   "    }\n",
   "  }\n",
   "  return h;\n",
+  "}\n",
+  "/* Phase 3c P1 (acceptance check 1): 20 SKILL VALIDATION QUEUE could not be\n",
+  "   read, so no sign-off request was listed. That is \"Not known\", with the\n",
+  "   server's reason (it names the tab and the fix), never \"Nothing waiting\" or\n",
+  "   \"No sign-off waiting\". '' when the queue was read. */\n",
+  "function divQueueUnreadHeadline_(d){\n",
+  "  if (d.queueRead !== false) return '';\n",
+  "  return '<div class=\"note n-warn\" data-queue-unread=\"1\"><b>Not known</b>It is not known w",
+  "hether a skill sign-off is '+\n",
+  "         'waiting: '+esc(d.queueWhy || '20 SKILL VALIDATION QUEUE could not be read.')+'</",
+  "div>';\n",
   "}\n",
   "/* Joint review UI-PR3-1: the Decide tab's headline when no sign-off waits.\n",
   "   \"Nothing waiting\" only when 12 DECISION QUEUE was read and nothing open on\n",
@@ -18424,7 +18873,7 @@ var PORTAL_PAGE_HTML = [
   "  var t = S.ctx || {};\n",
   "  if (!t.name) return;\n",
   "  var why = (el('adv-why') && el('adv-why').value || '').trim();\n",
-  "  if (why.length < 8) { alert('Type why you are advancing them.'); return; }\n",
+  "  if (reasonVisibleLen_(why) < 8) { alert('Type why you are advancing them.'); return; }\n",
   "  var w = beginWrite_();\n",
   "  var b = el('adv-go');\n",
   "  if (b) { b.disabled = true; b.textContent = 'Saving…'; }\n",
@@ -18536,8 +18985,8 @@ var PORTAL_PAGE_HTML = [
   "  var t = S.ctx || {};\n",
   "  if (!t.name) return;\n",
   "  var why = (el('rel-why') && el('rel-why').value || '').trim();\n",
-  "  if (why.length < 8) { alert('Type why they are cleared for independent partner duty.'); ",
-  "return; }\n",
+  "  if (reasonVisibleLen_(why) < 8) { alert('Type why they are cleared for independent partn",
+  "er duty.'); return; }\n",
   "  if (!confirm('Clear '+(t.name||'this trainee')+' for independent partner duty? This cann",
   "ot be undone from Field Training.')) return;\n",
   "  var w = beginWrite_();\n",
@@ -18585,7 +19034,7 @@ var PORTAL_PAGE_HTML = [
   "  var t = S.ctx || {};\n",
   "  if (!t.name) return;\n",
   "  var why = (el('close-why') && el('close-why').value || '').trim();\n",
-  "  if (why.length < 8) { alert('Type why training is ending.'); return; }\n",
+  "  if (reasonVisibleLen_(why) < 8) { alert('Type why training is ending.'); return; }\n",
   "  if (!confirm('Close '+(t.name||'this trainee')+' out of training? They will stop getting",
   " Monday updates.')) return;\n",
   "  var w = beginWrite_();\n",
@@ -18613,7 +19062,7 @@ var PORTAL_PAGE_HTML = [
   "  if (kind === 'rel') { id = 'rel-why'; btn = 'rel-go'; }\n",
   "  if (kind === 'close') { id = 'close-why'; btn = 'close-go'; }\n",
   "  var why = (el(id) && el(id).value || '').trim();\n",
-  "  if (el(btn)) el(btn).disabled = why.length < 8 || sendHeld_();\n",
+  "  if (el(btn)) el(btn).disabled = reasonVisibleLen_(why) < 8 || sendHeld_();\n",
   "}\n",
   "function openAck(name, finding){\n",
   "  // The person sheet keeps its own context in `prev`; Back puts it back (as for the recor",
@@ -18650,7 +19099,7 @@ var PORTAL_PAGE_HTML = [
   "function sendAck(){\n",
   "  if (writeBlocked_()) return;\n",
   "  var why = el('ackwhy').value.trim();\n",
-  "  if (why.length < 8) { alert('Say what you are doing about it.'); return; }\n",
+  "  if (reasonVisibleLen_(why) < 8) { alert('Say what you are doing about it.'); return; }\n",
   "  var w = beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recordin",
   "g…';\n",
   "  var wkind = 'ack|' + S.ctx.name + '|' + S.ctx.finding;\n",
@@ -19152,6 +19601,21 @@ var PORTAL_PAGE_HTML = [
   "(/\\s+/g, '');\n",
   "  return (own.match(REASON_LETTERS_) || []).length >= 8;\n",
   "}\n",
+  "/* Phase 3c P4: every other reason (advance, release, close, Settle, clearing\n",
+  "   a form response, an acknowledgement, a coaching note) is measured as the\n",
+  "   server measures it (reasonVisibleLengthV1_): the invisible characters and\n",
+  "   the format characters (\\p{Cf}) do not count; spaces between words still do.\n",
+  "   The minimum is what it was. The server decides; this only keeps the button\n",
+  "   from offering what it would refuse. */\n",
+  "var REASON_FORMAT_ = (function(){\n",
+  "  try { return new RegExp('\\\\p{Cf}', 'gu'); }\n",
+  "  catch (e) { return /[\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u180E\\u200B-\\u200F\\u202A-\\u20",
+  "2E\\u2060-\\u2064\\u2066-\\u206F\\uFEFF\\uFFF9-\\uFFFB]/g; }\n",
+  "})();\n",
+  "function reasonVisibleLen_(why){\n",
+  "  return String(why == null ? '' : why).replace(REASON_INVISIBLE_, '').replace(REASON_FORM",
+  "AT_, '').trim().length;\n",
+  "}\n",
   "function staleRefusal_(msg){\n",
   "  var m = String(msg || '').replace(/^(?:Error|Exception):\\s*/, '');\n",
   "  for (var i = 0; i < STALE_REFUSALS_.length; i++) if (STALE_REFUSALS_[i].test(m)) return ",
@@ -19225,11 +19689,14 @@ var PORTAL_PAGE_HTML = [
   "/* ---------------- supervisor — shift strip ---------------- */\n",
   "function paintSupervisor(d){\n",
   "  var hot = d.hotCount || 0;\n",
+  "  // Phase 3c P2: evaluations not read is never \"all quiet\", and no tile reads \"Clear\".\n",
+  "  var evalUnread = !!d.evalUnread;\n",
   "  var h = hero('My shift', d.shift,\n",
   "    (d.trainees||[]).length+' on the line'+\n",
-  "    (hot ? ' &middot; <span style=\"color:var(--gold)\">'+hot+' hot tonight</span>' : ' &mid",
-  "dot; all quiet'));\n",
-  "  h += noticeRow(d.warnings);\n",
+  "    (hot ? ' &middot; <span style=\"color:var(--gold)\">'+hot+' hot tonight</span>' : (evalU",
+  "nread ? '' : ' &middot; all quiet'))+\n",
+  "    (evalUnread ? ' &middot; evaluations not read' : ''));\n",
+  "  h += noticeRow(d.warnings, unreadOf_(d));\n",
   "  // Rule S: a trainee with no recorded shift is on no shift's list. Never a\n",
   "  // silent 0: the count is said (no names - the Training Division has them).\n",
   "  var noShift = Number(d.noShiftCount) || 0;\n",
@@ -19263,7 +19730,10 @@ var PORTAL_PAGE_HTML = [
   "'</div>'+\n",
   "           (t.why ? '<div class=\"flag\">'+esc(t.nextMove && t.nextMove.title ? t.nextMove.t",
   "itle : t.why)+'</div>'\n",
-  "                  : '<div class=\"m\" style=\"margin-top:8px;color:var(--ok)\">Clear</div>')+\n",
+  "                  : (evalUnread ? '<div class=\"m\" style=\"margin-top:8px\">Evaluations not r",
+  "ead</div>'\n",
+  "                                : '<div class=\"m\" style=\"margin-top:8px;color:var(--ok)\">C",
+  "lear</div>'))+\n",
   "           '</div>';\n",
   "    });\n",
   "    h += '</div>';\n",
@@ -19659,12 +20129,23 @@ var PORTAL_PAGE_HTML = [
   "   whether the tracker is in the trash - not a missing column, so it does not\n",
   "   go under warnRow's red \"Cannot read the record\". The words are the\n",
   "   server's own. */\n",
-  "function noticeRow(list){\n",
+  "function noticeRow(list, unread){\n",
   "  var h = '';\n",
   "  (list||[]).forEach(function(w){\n",
-  "    if (w) h += '<div class=\"note n-info\"><b>Note</b>'+esc(w)+'</div>';\n",
+  "    if (!w) return;\n",
+  "    // Phase 3c P1, P2: a tab this screen could not read (the server's own\n",
+  "    // sentence, sent again as evalUnread / queueUnread / coachingUnread) is\n",
+  "    // said as \"Not read\", amber; every other notice stays a plain Note.\n",
+  "    if ((unread||[]).indexOf(w) >= 0) h += '<div class=\"note n-warn\" data-unread=\"1\"><b>No",
+  "t read</b>'+esc(w)+'</div>';\n",
+  "    else h += '<div class=\"note n-info\"><b>Note</b>'+esc(w)+'</div>';\n",
   "  });\n",
   "  return h;\n",
+  "}\n",
+  "/* Phase 3c: the reasons a payload gives for a tab it could not read. */\n",
+  "function unreadOf_(d){\n",
+  "  return [d && d.evalUnread, d && d.queueUnread, d && d.coachingUnread].filter(function(x)",
+  "{ return !!x; });\n",
   "}\n",
   "\n",
   "/* Division and the Medical Director get warnings of both kinds in one list:\n",
@@ -19699,7 +20180,7 @@ var PORTAL_PAGE_HTML = [
   "  if (!list || !list.length) return '';\n",
   "  var h = '<div class=\"fresh\">';\n",
   "  list.forEach(function(f){\n",
-  "    var never = f.ago === 'never';\n",
+  "    var never = f.ago === 'never' || f.ago === 'not read';\n",
   "    h += '<span class=\"'+(never?'never':'')+'\">'+esc(f.title)+' <b>'+esc(f.ago)+'</b>'+\n",
   "         (f.count>1 ? ' <span style=\"color:var(--ink-3)\">('+f.count+')</span>' : '')+'</sp",
   "an>';\n",
@@ -19838,7 +20319,8 @@ var PORTAL_PAGE_HTML = [
   "  var p = c.form || c.formMeta;\n",
   "  if (!p) return;\n",
   "  var why = (el('formReviewWhy') && el('formReviewWhy').value || '').trim();\n",
-  "  if (why.length < 8) { alert('Type why you are clearing this from the desk.'); return; }\n",
+  "  if (reasonVisibleLen_(why) < 8) { alert('Type why you are clearing this from the desk.')",
+  "; return; }\n",
   "  var w = beginWrite_();\n",
   "  var b = el('fw-go');\n",
   "  if (b) { b.disabled = true; b.textContent = 'Saving…'; }\n",
@@ -20007,7 +20489,7 @@ var PORTAL_PAGE_HTML = [
   "function syncSettleBtns(){\n",
   "  var why = (el('settleWhy') && el('settleWhy').value || '').trim();\n",
   "  if (S.ctx) S.ctx.whyText = why;\n",
-  "  var ok = why.length >= 8 && !sendHeld_();\n",
+  "  var ok = reasonVisibleLen_(why) >= 8 && !sendHeld_();\n",
   "  var keepOk = ok && S.ctx && Number(S.ctx.keepRow) > 0;\n",
   "  if (el('sbBoth')) el('sbBoth').disabled = !ok;\n",
   "  if (el('sbNot')) el('sbNot').disabled = !ok;\n",
@@ -20020,8 +20502,8 @@ var PORTAL_PAGE_HTML = [
   "  var p = c.settle || c.settleMeta;\n",
   "  if (!p) return;\n",
   "  var why = (el('settleWhy') && el('settleWhy').value || '').trim();\n",
-  "  if (why.length < 8) { alert('Type why. It goes on the permanent record in your name.'); ",
-  "return; }\n",
+  "  if (reasonVisibleLen_(why) < 8) { alert('Type why. It goes on the permanent record in yo",
+  "ur name.'); return; }\n",
   "  if (decision === 'KEEP_ROW' && !(Number(c.keepRow) > 0)) {\n",
   "    alert('Pick which row stands first.'); return;\n",
   "  }\n",
@@ -20127,12 +20609,17 @@ var PORTAL_PAGE_HTML = [
   ")+'</div>';\n",
   "  // A listed other spreadsheet left out of this record (D11) is said here too.\n",
   "  h += warningsHtml_(r.warnings);\n",
+  "  // Phase 3c P5: a category whose tab could not be read is said, not left out.\n",
+  "  (r.unreadLines || []).forEach(function(w){\n",
+  "    h += '<div class=\"note n-warn\" data-unread=\"1\"><b>Not in this record</b>'+esc(w)+'</di",
+  "v>';\n",
+  "  });\n",
   "  if (r.duplicates) h += '<div class=\"note n-warn\"><b>'+r.duplicates+\n",
   "    ' possible duplicate'+(r.duplicates===1?'':'s')+'</b>Two submissions of the same kind ",
   "on the '+\n",
   "    'same day. Both are kept and both are shown. Which one stands is your call.</div>';\n",
-  "  if (!r.sections.length) h += '<div class=\"note n-info\"><b>Nothing on file</b>No submissi",
-  "ons '+\n",
+  "  if (!r.sections.length && !(r.unreadLines || []).length) h += '<div class=\"note n-info\">",
+  "<b>Nothing on file</b>No submissions '+\n",
   "    'have been recorded for this person yet.</div>';\n",
   "\n",
   "  r.sections.forEach(function(part){\n",
@@ -20431,7 +20918,7 @@ var PORTAL_PAGE_HTML = [
  * Or run portalPasteCheck from the Run dropdown; it says so either way.
  * ====================================================================== */
 
-var PORTAL_BUILD = 'b7fd621a';
+var PORTAL_BUILD = 'd77a0df9';
 
 function portalPasteCheck() {
   var msg = (typeof PORTAL_PAGE_HTML === 'string' && PORTAL_PAGE_HTML.length > 1000)

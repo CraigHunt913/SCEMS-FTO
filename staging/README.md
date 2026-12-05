@@ -209,7 +209,10 @@ the last two are the PR1 cases: a book that opens but has no `01 TRAINEE MASTER`
 another invented spreadsheet - every role gets the blocking "not pointed at the tracker" screen and every write refuses),
 `sandbox` (`{"remembered": false}` makes the portal forget which book is the sandbox, so STAGING is
 pointed at a book that is not the remembered sandbox and the server treats it as read only;
-`{"remembered": true}` puts it back), `summary`, `outbox`, `state`.
+`{"remembered": true}` puts it back), `tab` (`{"tab": "02 FTO SHIFT EVAL RAW" | "03 SELF-REFLECTION RAW" |
+"20 SKILL VALIDATION QUEUE" | "PORTAL COACHING", "state": "renamed" | "present"}` renames that tab in the sandbox,
+or gives it back its name: every screen that reads it says it was not read - "Not known" / "Not read", the tab
+and the fix - and none shows zeros or an all-clear), `summary`, `outbox`, `state`.
 
 ## Layout
 
