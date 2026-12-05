@@ -5,6 +5,10 @@ explicit approval first (see "Approval request" at the end).
 
 ## Before you start: owner decisions
 
+- **The tracker spreadsheet must not be in the Drive trash.** A read-only check on 2026-12-04 found it in the trash
+  again (after its 7:34 AM Eastern daily run that day). Restore it first (drive.google.com → Trash → right-click
+  "SCEMS Field Training Tracker Master*****" → Restore). The old copy, with underscores in its name, is a
+  different file.
 - **One owner item blocks the paste.** The owner must have seen the value of the portal property
   `PORTAL_OTHER_SPREADSHEET_IDS` (owner question P68). Portal step 2 stops there. The owner's approval of this
   release is also required.
@@ -43,9 +47,16 @@ Apps Script source (BLOCKED). That is why step 0 saves it before anything is pas
      `ROLLBACK tracker Code.gs v20.7.1 (date)`.
    - **Portal:** open the "SCEMS Portal" Apps Script project.
      - Check the file list the same way.
-     - Copy `Code.gs` into a Doc named `ROLLBACK portal Code.gs 2.11.0 (date)`.
+     - Copy `Code.gs` into a Doc named `ROLLBACK portal Code.gs (date)`.
      - Then Deploy → Manage deployments. Write down the **version number** shown on the active web-app deployment.
        This is the one-click rollback.
+     - Check that the active web-app deployment's URL is the portal link people use (the one behind the QR codes).
+       If it is not, stop and report: the portal is then served by another project.
+     - **What the editor holds is not what the portal serves.** A read-only Drive export on 2026-12-04 found that
+       the "SCEMS Portal" editor holds a copy of the *tracker* code (v20.7.1: one `Code.gs` and `appsscript.json`),
+       not portal code. The portal's audit rows show portal-2.11.0 in use until 2026-09-11, so the live portal is
+       the saved deployment version, and the tracker code was pasted into the editor after that. The version number
+       you write down is therefore the portal's only real rollback; the Doc copy only restores what the editor held.
      - **Portal script properties:** Project Settings (the gear icon) → Script properties. Copy every property whose
        name starts with `PORTAL_`, name and value, into the same ROLLBACK Doc. Keep that Doc private: never put these
        values in the repository, an issue or a chat. A deployment version does not include script properties, so this
