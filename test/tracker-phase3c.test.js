@@ -356,4 +356,37 @@ SpreadsheetApp.getUi = realGetUi;
 ok(signed().length === 1 && signed()[0][RC('DECISION')] === 'Return for more evidence',
    'control: a Return with a real reason is recorded');
 
+// ---------------------------------------------------------------- //
+section('T5  an object triggerUid is refused and logged, never thrown');
+// ---------------------------------------------------------------- //
+const ENTRY_POINTS = ['dailyChecks', 'weeklyRollup', 'traineeStatusCards', 'supervisorDigest', 'systemHeartbeat',
+  'monthlySnapshot', 'onHubFormSubmit', 'onSheetEdit', 'onSkillsGridSubmitV20', 'onHandoverSubmitV19'];
+const SYS93 = () => (S.SHEETS[TAB.ACCESS] ? S.SHEETS[TAB.ACCESS].g.slice(4).filter(r => r && r[0]) : []);
+const SYS18 = () => S.SHEETS[TAB.LOG].g.slice(4).filter(r => r && r[2]);
+const realSystemLog = systemLog_;
+let t5ok = 0;
+const t5bad = [];
+ENTRY_POINTS.forEach(fn => {
+  [{ toString: 'x' }, { valueOf: 'x', toString: 'y' }, ['7001']].forEach(uid => {
+    F.reset();
+    systemLog_ = function (lvl, kind, detail) {                 // the real writer, onto a real 18 tab
+      const sh = S.SHEETS[TAB.LOG]; sh.g.push([new Date(), lvl, kind, String(detail), '']); return true; };
+    prodTab(TAB.LOG, []); F.tab(TAB.ACCESS, ACCESS_HEADERS_V20_1, []);
+    S.ACTIVE = ''; S.EFFECTIVE = 'owner@example.invalid'; S.UI = false;   // a google.script.run call, no one named
+    let out = '', threw = '';
+    try { out = String(eval(fn)({ triggerUid: uid })); } catch (e) { threw = e.message; }
+    const a = SYS93(), l = SYS18().filter(r => /REFUSED/.test(String(r[2])));
+    if (!threw && /^REFUSED : /.test(out) && a.length === 1 && a[0][ACCESS_HEADERS_V20_1.indexOf('AUTHORIZED')] === 'NO' && l.length === 1) t5ok++;
+    else t5bad.push(fn + ' ' + JSON.stringify(uid) + ': ' + (threw ? 'threw ' + threw : out.slice(0, 40) + ' 93+' + a.length + ' 18+' + l.length));
+  });
+});
+systemLog_ = realSystemLog;
+ok(t5ok === ENTRY_POINTS.length * 3,
+   'all ' + ENTRY_POINTS.length + ' trigger entry points refuse an object triggerUid like any other bad uid: REFUSED, one 93 row ' +
+   '(AUTHORIZED NO) and one 18 refusal row' + (t5bad.length ? ' -- ' + t5bad.join('; ') : ''));
+let verdictT5 = null;
+try { verdictT5 = triggerEventVerdictV20_8_('dailyChecks', { triggerUid: { toString: 'x' } }); } catch (e) { verdictT5 = { threw: e.message }; }
+ok(verdictT5.genuine === false && /could not be read as text/.test(verdictT5.why),
+   'triggerEventVerdictV20_8_ never throws: it says the uid could not be read' + (verdictT5.threw ? ' -- threw ' + verdictT5.threw : ''));
+
 F.done();

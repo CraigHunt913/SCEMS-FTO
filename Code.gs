@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build f662c95d
+ * Build cf83b299
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -950,15 +950,26 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  triggers could not be read)', 'its triggerUid is the trigger of <other>,
  *  not of <handler>' or CLOCK_CALL_NO_TRIGGER_V20_8. Never throws. */
 function triggerEventVerdictV20_8_(handler, e) {
-  var uid = e && typeof e === 'object' ? e.triggerUid : undefined;
-  if (uid === undefined || uid === null || String(uid) === '') return { genuine: false, why: 'no triggerUid' };
+  // v20.8.1 (Phase 3c T5): reading the event and turning its triggerUid into
+  // text are inside a try. An object uid such as {"toString":"x"} cannot be
+  // converted, and String(uid) threw here, so all ten trigger entry points
+  // threw before their refusal was logged to 93 ACCESS LOG and 18 SYSTEM LOG.
+  // Such a call is now refused like any other bad uid.
+  var uid, uidText;
+  try {
+    uid = e && typeof e === 'object' ? e.triggerUid : undefined;
+    uidText = uid === undefined || uid === null ? '' : String(uid);
+  } catch (eU) {
+    return { genuine: false, why: 'its triggerUid could not be read as text' };
+  }
+  if (uidText === '') return { genuine: false, why: 'no triggerUid' };
   var ts = [];
   try { ts = ScriptApp.getProjectTriggers() || []; }
   catch (err) { return { genuine: false, why: 'its triggerUid could not be checked (the project triggers could not be read)' }; }
   var other = '';
   for (var i = 0; i < ts.length; i++) {
     try {
-      if (String(ts[i].getUniqueId()) !== String(uid)) continue;
+      if (String(ts[i].getUniqueId()) !== uidText) continue;
       var h = ts[i].getHandlerFunction();
       if (h === handler) return { genuine: true, why: '' };
       if (!other) other = String(h);
@@ -20713,4 +20724,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'f662c95d';
+var SCEMS_BUILD = 'cf83b299';
