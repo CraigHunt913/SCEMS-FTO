@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 57fc5aa6
+ * Build aa0aa6e0
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -20641,9 +20641,9 @@ var SUPERSEDED_BLOCKS_V19 = [
     by: 'v19.15.0 handover, HTML', note: 'delete the plain text one' }
 ];
 
-var SCEMS_VERSION = 'v20.8.0';
+var SCEMS_VERSION = 'v20.8.1';
 
-var SCEMS_WRITER_VERSION = 'SCEMS v20.8.0';
+var SCEMS_WRITER_VERSION = 'SCEMS v20.8.1';
 
 var CONFIG = Object.freeze({
 
@@ -20849,4 +20849,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '57fc5aa6';
+var SCEMS_BUILD = 'aa0aa6e0';

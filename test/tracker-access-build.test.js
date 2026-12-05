@@ -88,6 +88,6 @@ let rh = '';
 try { rh = String(runtimeHealthCheckV20_1()); } catch (e) { rh = 'THREW ' + e.message; }
 ok(rh.split('\n')[0].indexOf(label) >= 0, 'runtimeHealthCheckV20_1 prints it on its first line' +
    (/^THREW/.test(rh) ? ' — ' + rh.slice(0, 120) : ''));
-ok(SCEMS_VERSION === 'v20.8.0', 'the version itself is unchanged (v20.8.0)');
+ok(SCEMS_VERSION === 'v20.8.1', 'the version itself is unchanged by this check (v20.8.1)');
 
 F.done();
