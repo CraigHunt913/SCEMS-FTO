@@ -801,8 +801,9 @@ let tick9b = String(recordDecisionForRowV20_1_(5));
 ok(signed().length === 0 && /^Row 5 NOT recorded: the reason needs at least 8 letters or digits/.test(tick9b),
    'a later RECORD tick (the single writer) on a row already tagged [migrated v20.1] is refused: the tag is not counted');
 out9b = strandedRun9b('Revoke sign-off', 'x  [migrated v20.1]', 'READY FOR VALIDATION');
-ok(signed().length === 0 && /Row 5 NOT recorded: /.test(out9b) && q20('Reason for the decision') === 'x  [migrated v20.1]',
-   'and a second migration run refuses it too, leaving the cell as it was (no second tag)');
+ok(signed().length === 0 && /Row 5 NOT recorded: /.test(out9b) && q20('Reason for the decision') === 'x  [migrated v20.1]' &&
+   /was left as it was\.\n/.test(out9b) && !/not tagged/.test(out9b),
+   'and a second migration run refuses it too, leaving the cell as it was (no second tag, and no claim that it is untagged)');
 signWorld('Revoke sign-off', 'x [migrated v20.1] [direct entry] [migrated v20.1]', 'READY FOR VALIDATION');
 tick9b = String(recordDecisionForRowV20_1_(5));
 ok(signed().length === 0 && /^Row 5 NOT recorded: /.test(tick9b),

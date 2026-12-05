@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 62994357
+ * Build a03fecf2
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -11060,7 +11060,7 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
       // a tag on a row that was not recorded would read as migrated when it
       // was not. The single writer applies the same standard again.
       var refused9b = signoffReasonProblemV20_8_(reasonWithoutTrackerTagsV20_8_(current.trim()));
-      if (refused9b) return { refused: refused9b };
+      if (refused9b) return { refused: refused9b, hadTag: current.indexOf(MIGRATION_TAG_V20_8) >= 0 };
       if (current.indexOf(MIGRATION_TAG_V20_8) < 0) {
         sh.getRange(row, rat).setValue(current + '  ' + MIGRATION_TAG_V20_8);
       }
@@ -11077,7 +11077,7 @@ function applyStrandedDecisionsV20_1(confirmToken, includeClosedToken) {
     if (tagged.refused) {
       // the single writer's refusal, in its words, and logged as it logs one
       var refusedMsg = 'Row ' + row + ' NOT recorded: ' + tagged.refused + '. Nothing written; its reason on ' +
-        TAB.SKILL_VALIDATION + ' was left as it was, not tagged ' + MIGRATION_TAG_V20_8 + '.';
+        TAB.SKILL_VALIDATION + ' was left as it was' + (tagged.hadTag ? '' : ', not tagged ' + MIGRATION_TAG_V20_8) + '.';
       systemLog_('WARN', 'SKILL DECISION BLOCKED', rid + ' | ' + refusedMsg);
       done.push(refusedMsg);
       return;
@@ -21059,4 +21059,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '62994357';
+var SCEMS_BUILD = 'a03fecf2';
