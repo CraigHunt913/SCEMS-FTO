@@ -715,6 +715,36 @@ global.ScriptApp.getProjectTriggers = () => [];
 ok(!/getRange|null/.test(daily8) && B7() === 7 && S.SYSLOG.some(l => l.lvl === 'ERROR' && /01 TRAINEE MASTER/.test(l.kind)) &&
    !S.SYSLOG.some(l => l.kind === 'HOME COUNTERS RECONCILED'),
    'dailyChecks with a renamed master runs on, leaves HOME B7 as it was and logs the ERROR' + (daily8 ? ' -- threw ' + daily8 : ''));
+// Fix-up (review of T8): what the daily job then says. With no master no FTO and
+// no phase is known: the overdue mail says so (never 'FTO: unassigned'), and the
+// approved-advancement check is skipped with a WARN instead of run on nothing.
+function daily8With(breakIt) {
+  book8();
+  S.SHEETS[TAB.ENGINE].g.slice(4).forEach(r => { if (r && r[0]) r[8] = 30; });     // 30 days since the last evaluation
+  prodTab(TAB.DECISIONS, [{ 'TIMESTAMP': F.daysAgo(5), 'FILED BY': 'Syn Leader Reed', 'TRAINEE': 'Syn Alpha Reed',
+    'ITEM TYPE': 'Advancement review', 'DECISION': 'Approved', 'RATIONALE': 'Synthetic thresholds met.', 'PHASE AT DECISION': 'Phase 1' }]);
+  if (breakIt) breakIt();
+  global.ScriptApp.getProjectTriggers = () => [{ getUniqueId: () => 'TRIG-T8', getHandlerFunction: () => 'dailyChecks',
+    getTriggerSourceId: () => '', getEventType: () => 'CLOCK' }];
+  let threw8 = ''; try { dailyChecks({ triggerUid: 'TRIG-T8' }); } catch (e) { threw8 = e.message; }
+  global.ScriptApp.getProjectTriggers = () => [];
+  const overdue = S.SENT.filter(m => /Overdue : No Evaluation/.test(m.subject))[0];
+  return { threw8, overdue: overdue ? String(overdue.body) : '',
+           stuck: S.SENT.filter(m => /Advancement Approved but Phase Not Updated/.test(m.subject)).length,
+           skipped: S.SYSLOG.filter(l => l.kind === 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED') };
+}
+let d8 = daily8With(null);
+ok(!d8.threw8 && /Syn Alpha Reed : last evaluation 30 days ago \(FTO: Syn Fto Reed\)/.test(d8.overdue) && d8.stuck === 1 &&
+   d8.skipped.length === 0, 'control: the overdue mail names the FTO, and the stale advancement is mailed');
+BREAKS8.forEach(([label, breakIt, re]) => {
+  d8 = daily8With(breakIt);
+  ok(!d8.threw8 && /Syn Alpha Reed : last evaluation 30 days ago \(FTO: not known\)/.test(d8.overdue) &&
+     !/unassigned/.test(d8.overdue) && /The FTO of each is not known: /.test(d8.overdue) && re.test(d8.overdue),
+     label + ": the overdue mail still goes, says each FTO is not known and why, and never says 'unassigned'" +
+     (d8.threw8 ? ' -- threw ' + d8.threw8 : ''));
+  ok(d8.stuck === 0 && d8.skipped.length === 1 && d8.skipped[0].lvl === 'WARN' && re.test(d8.skipped[0].detail),
+     label + ': the approved-advancement check is skipped with a WARN naming the master, not run on an empty map');
+});
 
 // ---------------------------------------------------------------- //
 section("T9  Recent activity no longer labels a row 'NOT COUNTED : ACCEPTED'");

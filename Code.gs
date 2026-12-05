@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 520f9c5e
+ * Build 373411ef
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -7913,6 +7913,10 @@ function dailyChecks(e) {
   // job (breach and overdue mails included); the HOME refresh below logs the
   // ERROR naming the tab and leaves ACTIVE TRAINEES as it was.
   var master = masterSh ? masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues() : [];
+  // Fix-up (review of T8): with the master unreadable, no FTO and no phase is
+  // known. The overdue mail says so (never 'FTO: unassigned') and the
+  // advancement check below is skipped with a WARN, not run on an empty map.
+  var masterProblem = masterReadProblemV20_8_();
   var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
@@ -7932,13 +7936,14 @@ function dailyChecks(e) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
       overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' +
-        (ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
+        (masterProblem ? 'not known' : ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
     sendMail_(CONFIG.TCO_EMAIL,
       'Overdue : No Evaluation in Over ' + threshold + ' Days : ' + overdue.length + ' Trainee(s)',
-      'Active trainees require current records.\n\n' + overdue.join('\n') + '\n\nSubmit via the Field Training Hub.');
+      'Active trainees require current records.\n\n' + overdue.join('\n') + '\n\nSubmit via the Field Training Hub.' +
+      (masterProblem ? '\n\nThe FTO of each is not known: ' + masterProblem + '.' : ''));
   }
 
   var ev = S.getSheetByName(TAB.EVAL);
@@ -8037,7 +8042,10 @@ function dailyChecks(e) {
   var dcol = { 'TIMESTAMP': dc['TIMESTAMP'], 'TRAINEE': dc['TRAINEE'], 'ITEM TYPE': dc['ITEM TYPE'],
                'DECISION': dc['DECISION'], 'PHASE AT DECISION': decisionPhaseColumnV20_8_(dc) };
   var dmissing = Object.keys(dcol).filter(function (k) { return dcol[k] === undefined; });
-  if (dect.ok && dect.rows.length && dmissing.length) {
+  if (dect.ok && dect.rows.length && masterProblem) {
+    systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
+      masterProblem + ', so approved advancements were not compared with it');
+  } else if (dect.ok && dect.rows.length && dmissing.length) {
     systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
       TAB.DECISIONS + ' has no ' + dmissing.join(', ') + ' column, so approved advancements were not compared with ' + TAB.MASTER);
   } else if (dect.ok && dect.rows.length) {
@@ -20935,4 +20943,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '520f9c5e';
+var SCEMS_BUILD = '373411ef';
