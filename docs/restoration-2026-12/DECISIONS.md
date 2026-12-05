@@ -11,6 +11,8 @@ the code keeps the conservative option.
 | --- | --- | --- | --- |
 | D-1 | 2026-12-02 | **Use the deployed line.** The repair is based on the code that was deployed (`a0d3996`). The working branch was fast-forwarded from `002ab23`; nothing was replaced. | The repair must start from the code that actually ran in production. |
 | D-2 | 2026-12-02 | **Two keys for Paramedic only.** A Paramedic release needs both the Training Division key and the Medical Director key. An Advanced EMT is released on the Training Division key alone. Both projects use the level list `['Paramedic']`. | The owner's answer to policy question Q1, given with the Medical Director present. |
+| D-3 | 2026-12-05 | **Professional field-training language.** Words people see use the direct language of established EMS field training programmes, not casual phrases. "Ready for the truck", "Ready to clear for the truck" and "Not ready for the truck yet" are not used; the lifecycle is worded along the lines of "released from field training" and "all field training requirements completed at a satisfactory level". Terms are being checked against published field training programmes before any text changes. | The owner's instruction. |
+| D-4 | 2026-12-05 | **"Skills", not "skills matrix".** Words people see say "skills" (for example "skills progress", "skills signed off"), not "matrix" or "skill matrix". | The owner's instruction. |
 
 Tests that asserted that an Advanced EMT needs two keys were changed to assert D-2. Each change is declared in the
 test.
