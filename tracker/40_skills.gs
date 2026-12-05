@@ -1232,27 +1232,28 @@ function onSkillsGridSubmitV20(e) {
     // a skills submission that could not get the lock leaves a durable trace
     // instead of vanishing. Rethrown, so the execution still shows as failed.
     if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
-      skillsLockBusyV20_8_(key, formId, responseId, formTitle, lockErr);
+      formBoundLockBusyV20_8_('skills', key, formId, responseId, formTitle, lockErr);
     }
     throw lockErr;
   }
 }
 
-/** v20.8.1 (Phase 3c T1). A skills submission whose handler could not get the
- *  script lock in 30 s: nothing was expanded, nothing was written to
- *  19 SKILL EVIDENCE LOG and no follow-up ran. Leaves the same trace the hub
- *  forms leave (hubLockBusyV20_8_), without taking the lock:
+/** v20.8.1 (Phase 3c T1, T6). A form-bound submission (kind 'skills':
+ *  onSkillsGridSubmitV20; 'handover': onHandoverSubmitV19) whose handler could
+ *  not get the script lock in 30 s: nothing was processed and no follow-up
+ *  ran. Leaves the same trace the hub forms leave (hubLockBusyV20_8_), without
+ *  taking the lock:
  *    - a ledger row in state FAILED naming the form and the response ID
  *      (appendRow, one atomic append; a row already there for this key is
- *      left as it is),
+ *      left as it is; no row when there is no response ID to key it by),
  *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
  *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
  *      so TEST mode routes it to the test inbox), naming the replay call.
  *  Nothing is replayed here. Every step is best-effort and independent. */
-function skillsLockBusyV20_8_(key, formId, responseId, formTitle, err) {
+function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) {
   var existing = 0, existingState = '';
   try {
-    existing = ledgerFindV20_1_(key);
+    existing = key ? ledgerFindV20_1_(key) : 0;
     if (existing) {
       var lt = readTableV20_1_(TAB.LEDGER, 4);
       existingState = String(lt.sheet.getRange(existing, lt.col['STATE'] + 1).getValue() || '');
@@ -1264,18 +1265,21 @@ function skillsLockBusyV20_8_(key, formId, responseId, formTitle, err) {
     return;
   }
   var replay = 'replayResponseV20_1("' + formId + '","' + responseId + '")';
-  var detail = 'LOCK BUSY : not processed. Nothing was written to ' + TAB.SKILL_EVIDENCE +
-    ' and no follow-up ran. Reprocess with ' + replay + '.';
+  var handover = kind === 'handover';
+  var notDone = handover
+    ? 'No handover card was sent and nothing was written to ' + TAB.ACCESS + '.'
+    : 'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran.';
+  var detail = 'LOCK BUSY : not processed. ' + notDone + ' Reprocess with ' + replay + '.';
   // The same accepted race as hubLockBusyV20_8_: this append is not under the
   // lock. If it is lost, the ERROR and the mail below still record the loss,
-  // and the response stays listed as NOT IN LEDGER by reconcileIngestionV20_1,
-  // ingestionExceptionReportV20_1 and the health check.
+  // and a skills response stays listed as NOT IN LEDGER by
+  // reconcileIngestionV20_1, ingestionExceptionReportV20_1 and the health check.
   try {
-    if (!existing) {
+    if (key && !existing) {
       var t = readTableV20_1_(TAB.LEDGER, 4);
       if (t.ok) {
         var obj = { 'LEDGER KEY': key, 'FORM ID': formId || '', 'RESPONSE ID': responseId || '',
-          'FORM TITLE': formTitle || '', 'KIND': 'skills', 'RECEIVED AT': new Date(), 'STATE': 'FAILED',
+          'FORM TITLE': formTitle || '', 'KIND': kind, 'RECEIVED AT': new Date(), 'STATE': 'FAILED',
           'DETAIL': detail, 'EVENTS WRITTEN': '', 'PROCESSED AT': new Date(), 'WRITER VERSION': SCEMS_WRITER_VERSION };
         t.sheet.appendRow(t.headers.map(function (h) {
           var k = String(h || '').toUpperCase();
@@ -1284,19 +1288,22 @@ function skillsLockBusyV20_8_(key, formId, responseId, formTitle, err) {
       }
     }
   } catch (e2) { Logger.log('ledger write failed: ' + e2); }
-  systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', 'skills | "' + (formTitle || '(unknown form)') +
-    '" response ' + (responseId || '?') + ' | ' + key + ' | ' + err);
+  systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', kind + ' | "' + (formTitle || '(unknown form)') +
+    '" response ' + (responseId || '?') + ' | ' + (key || '(no ledger key)') + ' | ' + err);
   try {
     sendMail_(CONFIG.TCO_EMAIL,
-      'ACTION REQUIRED : Form Submission Not Processed : ' + (formTitle || 'skills'),
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (formTitle || kind),
       'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
-      'Form        : ' + (formTitle || '(unknown)') + '  [skills]\n' +
+      'Form        : ' + (formTitle || '(unknown)') + '  [' + kind + ']\n' +
       'Response ID : ' + (responseId || '(unknown)') + '\n' +
-      'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
-      'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran: no rejection notice ' +
-      'and no unsafe-outcome alert was sent for it. Reprocessing it sends any of those then.\n\n' +
+      'Ledger key  : ' + (key ? key + '  (state FAILED on 91 INGESTION LEDGER)' : '(none: no response ID)') + '\n\n' +
+      (handover
+        ? notDone + ' Reprocessing it sends the card then, after the same identity and scope checks.\n\n'
+        : notDone + ' No rejection notice and no unsafe-outcome alert was sent for it. ' +
+          'Reprocessing it sends any of those then.\n\n') +
       'To reprocess it, run from the script editor:\n   ' + replay + '\n' +
-      'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.');
+      (handover ? 'It sends nothing when the card for this response was already delivered.'
+                : 'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.'));
   } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
 }
 

@@ -278,6 +278,28 @@ function verifyLevelFormsV20_1() {
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
   var deny8 = eventTriggerOnlyV20_8_('onHandoverSubmitV19', e); if (deny8) return deny8;
+  // v20.8.1 (Phase 3c T6): the handler writes 91 INGESTION LEDGER and
+  // 93 ACCESS LOG, and ran without the script lock: a locked skills or hub
+  // execution could take the same ledger row, and the handover's row (its
+  // duplicate guard) was lost. It now runs under the lock, and a busy lock
+  // leaves the same trace as the skills handler (formBoundLockBusyV20_8_).
+  var lkFormId = '', lkRespId = '';
+  try { lkFormId = String(e.source.getId() || ''); } catch (eS0) {}
+  try { lkRespId = String(e.response.getId() || ''); } catch (eR0) {}
+  try {
+    withScriptLockV20_1_('onHandoverSubmitV19', 30000, function () { onHandoverSubmitLockedV20_8_(e); });
+  } catch (lockErr) {
+    if (/^Could not obtain the script lock for "onHandoverSubmitV19"/.test(String(lockErr && lockErr.message))) {
+      formBoundLockBusyV20_8_('handover', lkRespId ? 'FORM-' + lkFormId + '-' + lkRespId : '', lkFormId, lkRespId,
+        FORM_TITLES.HANDOVER, lockErr);
+    }
+    throw lockErr;
+  }
+}
+
+/** v20.8.1 (Phase 3c T6). The body of onHandoverSubmitV19, unchanged, run
+ *  under the script lock after the handler's trigger check. */
+function onHandoverSubmitLockedV20_8_(e) {
   // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
   // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
   // can see a delivered card and a replay of one is skipped, not re-sent.

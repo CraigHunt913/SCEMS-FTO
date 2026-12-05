@@ -389,4 +389,69 @@ try { verdictT5 = triggerEventVerdictV20_8_('dailyChecks', { triggerUid: { toStr
 ok(verdictT5.genuine === false && /could not be read as text/.test(verdictT5.why),
    'triggerEventVerdictV20_8_ never throws: it says the uid could not be read' + (verdictT5.threw ? ' -- threw ' + verdictT5.threw : ''));
 
+// ---------------------------------------------------------------- //
+section('T6  the handover handler writes 91 and 93 under the script lock');
+// ---------------------------------------------------------------- //
+const saved6 = { actor: resolveAuthorizedActorV20_1_, may: actorMayViewTraineeV20_1_, res: resolveTraineeV20_1_,
+  html: handoverHtmlV19_, badge: badgeBlobV19_, append: appendRowsHeaderMappedV20_1_, set: ledgerSetV20_1_ };
+resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: ['FTO'], person: { name: 'Syn Fto Quill', email: 'fto.quill@example.invalid' } });
+actorMayViewTraineeV20_1_ = () => true;
+resolveTraineeV20_1_ = () => ({ ok: true, record: { name: 'Syn Trainee Larch' }, personId: '', ambiguous: [], reason: '' });
+handoverHtmlV19_ = () => '<p>synthetic card</p>';
+badgeBlobV19_ = () => null;
+const writesOutsideLock = [];
+appendRowsHeaderMappedV20_1_ = function (name) {
+  if (!LOCK_HELD_V20_1_.held) writesOutsideLock.push('append ' + name);
+  return saved6.append.apply(this, arguments);
+};
+ledgerSetV20_1_ = function () {
+  if (!LOCK_HELD_V20_1_.held) writesOutsideLock.push('ledgerSet');
+  return saved6.set.apply(this, arguments);
+};
+function handoverWorld6() {
+  F.reset();
+  prodTab(TAB.LEDGER, []); prodTab(TAB.LOG, []);
+  F.tab(TAB.ACCESS, ACCESS_HEADERS_V20_1, []);
+  const items = [['Your name', 'Syn Fto Quill'], ['Trainee you are covering', 'Syn Trainee Larch'], ['Reason', 'coverage']].map(([t, v]) =>
+    ({ getItem: () => ({ getTitle: () => t }), getResponse: () => v }));
+  const resp = { getId: () => 'R-SYN-HO-1', getItemResponses: () => items, getRespondentEmail: () => 'fto.quill@example.invalid',
+    getTimestamp: () => new Date() };
+  const form = { getId: () => 'HO-FORM-T6', getTitle: () => FORM_TITLES.HANDOVER, getResponses: () => [resp],
+    getResponse: id => (id === 'R-SYN-HO-1' ? resp : null) };
+  S.FORMS['HO-FORM-T6'] = form; S.PROPS.FORM_IDS = JSON.stringify(['HO-FORM-T6']);
+  return { resp, form };
+}
+const cards = () => S.SENT.filter(m => /Handover Card :/.test(m.subject || ''));
+let h6 = handoverWorld6();
+writesOutsideLock.length = 0;
+onHandoverSubmitV19({ response: h6.resp, source: h6.form });
+lr = nonblank(TAB.LEDGER);
+ok(cards().length === 1 && lr.length === 1 && lr[0][LC('STATE')] === 'PROCESSED' && nonblank(TAB.ACCESS).length === 1,
+   'a handover is processed as before: one card, its ledger row PROCESSED, one 93 row');
+ok(writesOutsideLock.length === 0,
+   'every 91 INGESTION LEDGER and 93 ACCESS LOG write of the handler happens while it holds the script lock' +
+   (writesOutsideLock.length ? ' -- outside: ' + writesOutsideLock.join(', ') : ''));
+
+// While another execution holds the lock (a skills or hub submission), the handover does not race it for a ledger row.
+h6 = handoverWorld6();
+S.LOCK_FREE = false;
+threw = '';
+try { onHandoverSubmitV19({ response: h6.resp, source: h6.form }); } catch (e) { threw = e.message; }
+S.LOCK_FREE = true;
+lr = nonblank(TAB.LEDGER);
+ok(/Could not obtain the script lock for "onHandoverSubmitV19"/.test(threw), 'a busy lock is reported (the execution is marked failed)');
+ok(cards().length === 0 && nonblank(TAB.ACCESS).length === 0, 'no card is sent and nothing is written to 93 ACCESS LOG');
+ok(lr.length === 1 && lr[0][LC('STATE')] === 'FAILED' && lr[0][LC('KIND')] === 'handover' &&
+   lr[0][LC('LEDGER KEY')] === 'FORM-HO-FORM-T6-R-SYN-HO-1' && /replayResponseV20_1\("HO-FORM-T6","R-SYN-HO-1"\)/.test(lr[0][LC('DETAIL')]),
+   'the same trace as a skills submission: a FAILED ledger row (one atomic append) naming the replay call');
+ok(S.SYSLOG.some(l => l.lvl === 'ERROR' && l.kind === 'FORM NOT PROCESSED : LOCK BUSY' && /^handover \| /.test(l.detail)) &&
+   S.SENT.filter(m => /ACTION REQUIRED : Form Submission Not Processed/.test(m.subject)).length === 1,
+   "the ERROR 'FORM NOT PROCESSED : LOCK BUSY' and the ACTION REQUIRED mail");
+S.SENT = []; S.SYSLOG = [];
+replayResponseV20_1('HO-FORM-T6', 'R-SYN-HO-1');
+lr = nonblank(TAB.LEDGER);
+ok(cards().length === 1 && lr.length === 1 && lr[0][LC('STATE')] === 'PROCESSED', 'the replay sends the card once and reuses the row');
+resolveAuthorizedActorV20_1_ = saved6.actor; actorMayViewTraineeV20_1_ = saved6.may; resolveTraineeV20_1_ = saved6.res;
+handoverHtmlV19_ = saved6.html; badgeBlobV19_ = saved6.badge; appendRowsHeaderMappedV20_1_ = saved6.append; ledgerSetV20_1_ = saved6.set;
+
 F.done();
