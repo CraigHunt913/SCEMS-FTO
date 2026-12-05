@@ -5,23 +5,33 @@ its "Field Training" portal (a separate Apps Script web app). It is written for 
 
 ## Readiness
 
-> The tracker v20.8.0 (build `615507e8`) and portal-2.12.0 (build `b7fd621a`), both from commit
-> `6ca45b9`, have been tested in staging only.
+> **Released on 2026-12-05.** The owner pasted tracker v20.8.0 (build `615507e8`) and portal-2.12.0 (build
+> `b7fd621a`), both from commit `6ca45b9`, following [RELEASE.md](RELEASE.md). The portal kept its link (a new version
+> of the existing deployment). The owner's screenshots show the portal footer `portal-2.12.0 build b7fd621a`, the
+> tracker health check on `v20.8.0 build 615507e8` and the matrix preview reading ALL KEPT. A read-only export taken
+> after the paste shows the tracker's first-run row and no change to any record.
 >
+> - **Independent re-verification (Phase 3c), 2026-12-05:** run on the released code after the release. Checks 1, 2,
+>   3, 5, 6, 11 and 12 **FAIL** and check 15 is BLOCKED for independent verification; the other eight pass in staging
+>   ([ACCEPTANCE.md](ACCEPTANCE.md)). Nothing it found has changed or lost a record. The failures are code defects
+>   that need an unusual situation (a renamed tab, a busy lock, a renamed trainee), wrong tracker screens, and
+>   production views that wait for owner actions. Fixes are being made on the repair branch
+>   ([DEFECTS.md](DEFECTS.md) section 3.9); each needs the owner's approval before it reaches production.
+> - **Avoid until the fix release:** the Release tick box on the TRAINEES tab (P3C-T3); the TRAINEES "Concerns"
+>   column, which misses urgent concerns (P3C-T2: use the portal's Division desk or tab `04`); and the portal's
+>   "fix a name everywhere" tool for a trainee (P3C-P3). Renaming an FTO is not affected.
+> - **Portal sign-in (P3C-ID1, inferred, high):** the portal runs as the owner's personal Google account. In that
+>   set-up Google does not tell the portal who any other visitor is, so other people will most likely see the
+>   portal's "Google is not telling this portal which account you are signed in with" screen. `PORTAL AUDIT` names
+>   one account in 50 rows. The release did not cause this; it needs an owner decision
+>   ([OWNER-QUESTIONS.md](OWNER-QUESTIONS.md) P72). The Medical Director's first visit will confirm it either way.
 > - **Tested in:** the staging emulator in Node, with Playwright in Chromium on desktop (1366 x 900), iPad and
 >   iPhone 13 profiles, using synthetic data; plus read-only exports of production, used for counts only.
-> - **Suite:** `97 files, 10,417 assertions passed, 0 failed`.
+> - **Suite:** `97 files, 10,414 assertions passed, 0 failed` in the published repository (10,417 when a sibling
+>   worktree is present for three extra assertions).
 > - **Walkthrough:** `1,229 checks on desktop, iPad (gen 7) and iPhone 13 sizes, 0 failed, 0 console errors, 384 screenshots; 315 outside requests blocked`.
-> - **Acceptance checks:** see [ACCEPTANCE.md](ACCEPTANCE.md). The planned final independent re-verification of the
->   whole table on this commit did not run (the repair agents reached the account's usage limit); every round was
->   independently reviewed, and the lead re-ran the suite, the walkthrough and the scans on this commit.
-> - **Not tested (BLOCKED):** live Apps Script, real Google Forms, production roles and sign-ins, real phones and
->   tablets.
->
-> Nothing is deployed. Production is untouched except the owner's own restore of the workbook on 2026-12-02.
-> Production still runs tracker v20.7.1 and portal-2.11.0. The release needs the owner's approval and follows
-> [RELEASE.md](RELEASE.md). The one owner item that blocks the paste is at the top of RELEASE.md; the other owner
-> actions are in [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md).
+> - **Not tested (BLOCKED):** sign-ins other than the owner's, real Google Forms submissions, real phones and tablets.
+>   The first scheduled tracker run on the new build (RELEASE.md step 6) is checked after 12:50 UTC on 2026-12-05.
 
 ## The staging demo
 

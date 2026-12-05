@@ -1,7 +1,12 @@
 # Production release and rollback: tracker v20.8.0 and portal 2.12.0
 
-Status: **NOT RELEASED.** None of these steps has been done in production. Every step needs the owner's
-explicit approval first (see "Approval request" at the end).
+Status: **RELEASED on 2026-12-05 by the owner**, with the owner's explicit approval, from commit `6ca45b9`. Portal:
+pasted 07:41 UTC, deployed as a new version of the existing deployment at about 07:48 UTC (same link), footer seen at
+07:50 UTC. Tracker: pasted at about 07:53 UTC, health check `v20.8.0 build 615507e8` at 07:58 UTC, matrix preview ALL
+KEPT at 08:00 UTC; the tracker project has no web-app deployment. Step 6 (the first scheduled run) is checked after
+12:50 UTC on 2026-12-05. The steps below are kept as the record of what was done and as the rollback reference.
+The independent re-verification after the release found defects that a fix release will address
+(DEFECTS.md section 3.9); that fix release needs its own approval.
 
 ## Before you start: owner decisions
 

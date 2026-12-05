@@ -28,11 +28,41 @@ Run these from the repository root at `6ca45b9`. They need Node; the walkthrough
 | Commit | `6ca45b9` |
 | Tracker build | v20.8.0 build `615507e8` |
 | Portal build | portal-2.12.0 build `b7fd621a` |
-| Suite | `97 files, 10,417 assertions passed, 0 failed` |
+| Suite | `97 files, 10,417 assertions passed, 0 failed` (10,414 in the published tree, which lacks the sibling worktree three assertions need) |
 | Walkthrough | `1,229 checks on desktop, iPad (gen 7) and iPhone 13 sizes, 0 failed, 0 console errors, 384 screenshots; 315 outside requests blocked` |
 | Release-key parity | `91 shared vectors: tracker-release-keys 439 and portal-release-keys 547 assertions passed, 0 failed` |
 | PII hash scan | `0 production identifiers new to the repository, on all 5 read-only exports. Ten strings already in the pushed tree appear in more files: 9 known synthetic false positives and 1 two-word label that the deployed v20.7.1 Code.gs already contains` |
 | Pronoun pass | `80 wording replacements in 21 files (commit 6ca45b9); scan of lines added since a0d3996 finds only a header-row variable named he` |
+
+## Phase 3c: independent re-verification of the released code (2026-12-05)
+
+| Item | Result |
+| --- | --- |
+| Code verified | `6ca45b9` (tracker v20.8.0 build `615507e8`, portal-2.12.0 build `b7fd621a`); both build checks report up to date in each agent's own detached checkout |
+| Agents | 19: six verifiers (checks -1 to 15), one critic, twelve refuters (one per PASS); all completed |
+| Suite, re-run by the verifiers | 97 of 97 files exit 0, 10,414 assertions passed, 0 failed (published tree) |
+| Portal data-source probes | 540 probes (12 identities x 15 book states x 3 modes), 1,620 refused write attempts, 0 failures |
+| Walkthrough, re-run | 1,229 checks, 0 failed, 0 console errors; the check 13 refuter's own render run 228 checks, 0 failed |
+| Production, read-only | Drive metadata (tracker not trashed, all 9 forms present); exports before and after the paste: 59 tabs, the paste added only HOME H3, one `18` row and one `93` row |
+| Results | ACCEPTANCE.md; defects in DEFECTS.md section 3.9 |
+| Kept outside the repository | The verifier, critic and refuter reports, reproduction scripts and logs are in the lead's scratch area (they read the private exports); the repository holds only the counts above |
+
+## Release record (2026-12-05)
+
+The owner carried out RELEASE.md step by step and sent screenshots; the lead checked each one and kept a timestamped
+release log outside the repository (it quotes no names or addresses). Times are UTC.
+
+| Time | Step | Seen |
+| --- | --- | --- |
+| 07:14 | Tracker restored from the Drive trash (it had been trashed again) | Drive metadata `trashed: false` |
+| 07:41 | Portal `Code.gs` pasted | `portalPasteCheck`: portal-2.12.0, build `b7fd621a` |
+| about 07:48 | Portal deployed as a new version of the existing deployment | Same link |
+| 07:50 | Portal footer on the live link | `portal-2.12.0 build b7fd621a`; the Division desk loads |
+| about 07:53 | Tracker `Code.gs` pasted | SCEMS menu present after reload |
+| 07:58 | Tracker health check | `v20.8.0 build 615507e8`; delivery mode TEST (unchanged) |
+| 08:00 | `previewSkillMatrixRebuildV20_8` (read only) | 196 to 253 rows; holds and sign-offs ALL KEPT |
+| 08:02 | Tracker Manage deployments | No deployment |
+| about 08:10 | `PORTAL_MEDICAL_EMAILS` updated by the owner | Value not recorded |
 
 ## Integration history (`integrate/p3b-final`, first-parent order)
 

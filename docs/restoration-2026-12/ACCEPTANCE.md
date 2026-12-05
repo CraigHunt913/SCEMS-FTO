@@ -1,8 +1,9 @@
 # Acceptance checks
 
 This file holds the acceptance results for the restoration: check -1 (reconciliation preview), check 0 (release
-safety) and checks 1 to 15. The final table is for the code at `6ca45b9` (tracker v20.8.0 build
-`615507e8`, portal-2.12.0 build `b7fd621a`). The earlier results are kept below as history.
+safety) and checks 1 to 15. The current table is the independent re-verification (Phase 3c) of the released code at
+`6ca45b9` (tracker v20.8.0 build `615507e8`, portal-2.12.0 build `b7fd621a`), run on 2026-12-05. The earlier results,
+including the lead's combined table from before the release, are kept below as history.
 
 ## Result words
 
@@ -21,12 +22,51 @@ A check can have parts with different results, for example "PASS (staging); live
   demo is checked on the desktop and iPhone 13 profiles only. Safari and Firefox were not tried. All people and data
   are synthetic.
 - **Stubs:** the test harnesses in `test/`, which run the real `Code.gs` and portal files with stubbed Google
-  services. Suite on the final commit: `97 files, 10,417 assertions passed, 0 failed`.
+  services. Suite on the final commit: `97 files, 10,414 assertions passed, 0 failed` in the published repository;
+  10,417 when a sibling worktree is present for three extra assertions.
 - **Read-only production exports:** spreadsheet exports of the production tracker and of the old copy (the twin),
   taken on 2026-12-02 and at 13:20 UTC on 2026-12-03. They are used for counts only. See [EVIDENCE.md](EVIDENCE.md).
-- **Live:** none. Nothing is deployed, and production is untouched except the owner's own restore.
+- **Live:** the owner released both projects on 2026-12-05 (RELEASE.md). The repair agents cannot open the live
+  projects or the portal link; live facts come from the owner's screenshots (seen by the lead) and from read-only
+  Drive metadata and exports.
 
-## Results on the final commit
+## Results on the released commit (Phase 3c, 2026-12-05)
+
+Code: `6ca45b9` (tracker v20.8.0 build `615507e8`, portal-2.12.0 build `b7fd621a`), released on 2026-12-05.
+
+**How these results were reached.** Six independent verifiers each re-checked part of the table from their own
+detached checkout, a critic rated every check from their reports, and one refuter per PASS tried to break it
+(19 agents, run after the release). No result was produced by weakening a test, simulating a role, or touching
+production; production was read only through Drive metadata and exports, counts only. A refuter's FAIL replaces
+the critic's PASS. The defects behind each FAIL are in [DEFECTS.md](DEFECTS.md) section 3.9.
+
+| Check | Result | Environment | Evidence | What fails or stays open |
+| --- | --- | --- | --- | --- |
+| -1 Reconciliation preview | PASS (staging) | Stubs and the staging emulator over the read-only exports, in memory | Each tracker preview writes only its own `93` grant row, sends no mail and changes no trigger; an independent recount matches every category; the refuter's cell-by-cell diff of every tab agreed | Running the previews on the live tracker and deciding the corrections (owner action 13) |
+| 0 Release safety | PASS (staging) | Stubs; staging; read-only exports before and after the paste | The paste added exactly three writes in production: HOME H3, one `18` row (liveness started, build `615507e8`) and one `93` row (the owner's health check); every existing row on `18` and `93` is byte-identical; no header, width or hidden-state change | Residuals RT-24 to RT-29; P3C-D1 and P3C-D2 (two writes the release notes did not name) |
+| 1 App opens its data source | **FAIL** | Staging (emulator and Chromium) | Trashed, unavailable, unconfigured, wrong or empty books and a missing or renamed `01` or `22` all give a named error, no numbers and every write refused (540 probes, 0 failures). The refuter found that a renamed `20` shows the Training Division "No sign-off waiting", and a renamed `02` shows trainees, FTOs and supervisors zeros, with no warning (P3C-P1, P3C-P2) | Production has every tab today. The live trash screen: BLOCKED |
+| 2 Authorisation in both projects | **FAIL** (low) | Staging; stubs | Every coded rule holds and nothing unauthorised succeeds. A forged trigger call carrying an object instead of an id throws before its refusal is logged to `93` (P3C-T5); it fails closed and only spreadsheet editors can reach it | Sign-in for anyone but the owner (P3C-ID1, inferred high risk): BLOCKED until a non-owner opens the portal; P56, P57 |
+| 3 Records correctly associated | **FAIL** | Staging; stubs; read-only exports | Rule K1 holds. New in this release: after the portal's rename tool renames a trainee, their skill evidence stops counting and leaves their portal record (P3C-P3). It has not happened in production (the tool has renamed FTOs only) | Production items the build cannot associate (owner action 21) |
+| 4 Writes reach their destination | PASS (staging) | Staging with production header rows; stubs | Every portal write and hub form route lands in the right production column and survives a restart and a new session (34 of 34 on each portal source) | A live synthetic submission per form: BLOCKED; P71 |
+| 5 No lost or duplicate records | **FAIL** | Stubs and staging with injected lock contention | The portal side holds (its three unlocked writes are fixed). On the tracker side, a skills form submission that meets a busy lock is not processed and leaves no trace (P3C-T1); a portal row on a shared tab can be overwritten by a tracker append at the same instant (P3C-T7, P3C-P6); the handover handler writes its ledger row without the lock (P3C-T6) | Historical duplicates on `03` and `16` (P3B-4, owner action 13); live concurrency: BLOCKED |
+| 6 Skills match the evidence | **FAIL** (production view) | Stubs; independent recount of the export after the paste | The code computes the right matrix, and the preview keeps every hold and sign-off. Production `05` still shows the old matrix: 57 rows missing for 2 active trainees and 45 rows with counts no accepted evidence supports | The governed rebuild (owner action 13), or the automatic rebuild at the first skills event |
+| 7 Urgent concerns | PASS (staging) | Staging; stubs | TEST mode sends every mail to the test inbox; concerns stay open until resolved; the Medical Director sees blank-trainee concerns; the Training Division sees tab-`12` items with overdue wording | The open urgent concern of 2026-07-13 for the Training Division and the Medical Director |
+| 8 Medical Director workflow | PASS (staging) | Staging (emulator, Chromium) | The Medical Director's access is enforced on the server and the review completes through the real form handler | The Medical Director's own sign-in (P3C-ID1): BLOCKED |
+| 9 Decisions carry actor, time and evidence | PASS (staging) | Staging | Sign-off rows carry trainee, skill, decision, a verified actor, time and the typed reason | Three neighbouring defects found by the refuter, all older than this release: P3C-T3, P3C-T4, P3C-P4 |
+| 10 Approval rules enforced | PASS (staging) | Stubs; staging; Chromium | Two keys for a Paramedic release, one for EMT and Advanced EMT (D-2); the evidence gate; stale-write refusals; Division-only advance, close and release; the clinical-disagreement closure fix holds | Live: BLOCKED |
+| 11 Dashboards reconcile | **FAIL** | Stubs; read-only exports | The new code writes the right HOME and ANALYTICS figures in stubs | Production still showed figures written by the old build (HOME 10 / 13 / 0 against 4 / 5 / 1) until the first v20.8 daily run; `10 TRAINING DIVISION DASH` shows 12 active against 4 (owner action 15); the supervisor digest reaches no shift supervisor (owner action 20); a renamed `01` makes the tracker's HOME show zeros (P3C-T8) |
+| 12 Exports and printing | **FAIL** | Stubs; staging | The portal report prints and pages correctly. The tracker's trainee file (built by the Release and Open file ticks) and the TRAINEES "Concerns" column read the wrong column of tab `04`, so a trainee's urgent concerns are missing (P3C-T2); the portal report drops a whole category without a note when its tab is missing (P3C-P5) | Printing from a real browser and pop-up blockers: BLOCKED |
+| 13 Desktop and mobile | PASS (staging) | Staging, Chromium: desktop, iPad (gen 7), iPhone 13; renders at 1280, 820 and 320 px | 1,229 checks, 0 failed, 0 console errors, 384 screenshots; the refuter's own render run 228 checks, 0 failed | Real phones and tablets: BLOCKED |
+| 14 Production forms and history intact | PASS (staging) | Read-only exports and Drive metadata; stubs | All 9 forms exist and are not trashed; no form, sheet name, header row or historical record changed with the paste | Form links and response counts (Forms API, owner action 2) and sheet protections: BLOCKED |
+| 15 Deployed URL serves the tested build | BLOCKED (independent); owner's screenshots show it | Live, owner's screenshots seen by the lead | Portal footer `portal-2.12.0 build b7fd621a` on the live link at 07:50 UTC; tracker health check `v20.8.0 build 615507e8`; the export shows the liveness row for build `615507e8` | An independent look at the live link and at Manage deployments; the first scheduled run (RELEASE.md step 6) |
+
+**What the FAILs mean for people now.** No record was changed or lost. Three things should be avoided until the
+fix release: the TRAINEES Release tick (P3C-T3), the TRAINEES "Concerns" column (P3C-T2) and the portal's rename tool
+for a trainee (P3C-P3). The portal sign-in finding (P3C-ID1) is an owner decision (OWNER-QUESTIONS.md P72).
+
+## History
+
+### The lead's combined table before the release (2026-12-04)
 
 Code: `6ca45b9` on `claude/scems-tracker-restore-zi7ouh` (tracker v20.8.0 build `615507e8`, portal-2.12.0 build
 `b7fd621a`). Suite: 97 files, 10,417 assertions passed, 0 failed. Walkthrough: 1,229 checks on desktop, iPad (gen 7) and iPhone 13 sizes, 0 failed, 0 console errors, 384 screenshots; 315 outside requests blocked.
@@ -63,8 +103,6 @@ below was produced by weakening a test, simulating a role, or touching productio
 **Release gates.** The code is ready for the owner's release decision, not released. Before the paste: the owner's
 approval, and owner question P68 (`PORTAL_OTHER_SPREADSHEET_IDS`). After it: RELEASE.md steps 5 and 6, and owner
 action 13 before the portal goes LIVE for skill approvals.
-
-## History
 
 ### Phase 3 (independent verification of `6e95dc1`)
 

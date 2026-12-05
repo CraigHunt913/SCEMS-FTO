@@ -2,9 +2,10 @@
 
 Prepared 2026-12-02 for the project owner and for audit. Updated 2026-12-03 to cover repair rounds 5 to 8, the
 Phase 3 independent verification, the round 8b cleanup, the Phase 3b re-verification and the post-3b fix rounds.
+Updated 2026-12-05 with the release and the Phase 3c re-verification (section 3.9).
 Code described: branch `claude/scems-tracker-restore-zi7ouh` at commit `6ca45b9`, which integrates the post-3b tracker, portal,
 identity and joint branches (tracker v20.8.0 build `615507e8`, portal portal-2.12.0 build `b7fd621a`).
-**Nothing in this register has been deployed to production.**
+**The owner released `6ca45b9` to production on 2026-12-05** (RELEASE.md). The section 3.9 fixes are not released.
 
 ---
 
@@ -13,7 +14,7 @@ identity and joint branches (tracker v20.8.0 build `615507e8`, portal portal-2.1
 **Scope.** This register lists the defects recorded in the Phase 1 results, in the implementation and review result
 files of the eight repair rounds that followed (an independent review ran after each round), and in the Phase 3
 independent verification, in the round 8b cleanup and its reviews (section 3.6), and in the Phase 3b re-verification
-and the post-3b fix rounds with their reviews (sections 3.7 and 3.8), for the Field Training tracker
+and the post-3b fix rounds with their reviews (sections 3.7 and 3.8), and the Phase 3c findings on the released code (section 3.9), for the Field Training tracker
 and its "Field Training" portal. The repair started from the code line that was actually deployed (commit `a0d3996`,
 owner decision D-1 of 2026-12-02). The last versions seen writing to production were tracker v20.7.1 and
 portal-2.11.0. Facts the lead checked directly (F1 to F13) and the owner's decisions are folded in where they apply.
@@ -1677,14 +1678,14 @@ Severity: Not rated (identity review notes) · Workflow: form intake, evidence �
 - **Owner:** actions 4 and 26.
 
 #### P3B-7: A lost page-problem row is not retried
-Severity: Low (verifier v1, check 1) · Workflow: system log · **Status: Not fixed (no post-3b item covered it)**
+Severity: Low (verifier v1, check 1) · Workflow: system log · **Status: Fixed by TR-TR33 (section 3.8); Phase 3c re-ran the case**
 - **Was wrong:** the tracker's `logPortalPageProblemV20_8_` sets its 10-minute "already logged" cache key even when
   the write to `18 SYSTEM LOG` failed and fell back to the script log, for example while the bound book is
   unavailable. The row for that page problem is lost, and later loads in the same 10 minutes do not retry it.
 - **Fix:** none yet.
 
 #### P3B-8: The paste and deploy instructions named the old version
-Severity: Medium (verifier v5, check 15; release process) · Workflow: release · **Status: Not fixed (the lead replaces both documents in the documentation update)**
+Severity: Medium (verifier v5, check 15; release process) · Workflow: release · **Status: Fixed in the documentation commits after `6ca45b9` (Phase 3c confirmed)**
 - **Was wrong:** `portal/PASTE.md` said the current version was portal-2.11.0 and that `portalPasteCheck` should print
   it, and it linked the old branch. `DEPLOY.md` named the old `Code.gs` branch. The build check (P3-D16) depends on
   these steps.
@@ -3586,14 +3587,135 @@ differ.
 | RI-23 | JI28: when the "renames" advice is chosen, it names no column. With two status-like columns and a stale known one, it can steer the owner to rename the stale one | Advice text only; the book stays left out until the owner acts; production has 1 status-like label per master |
 | RI-24 | JI29: the "empty" test for the advice does not cover U+2060 or U+00AD | Advice text only; production has 0 such cells |
 
+### 3.9 Phase 3c: independent re-verification of the released code (2026-12-05)
+
+**What Phase 3c was.** After the owner released `6ca45b9` on 2026-12-05, six independent verifiers re-checked the
+acceptance table from their own detached checkouts, a critic rated each check, and one refuter per PASS tried to
+break it (19 agents). They used stubs, the staging emulator, Chromium, read-only Drive metadata and read-only
+exports (counts only). The results are in [ACCEPTANCE.md](ACCEPTANCE.md). Checks 1, 2, 3, 5, 6, 11 and 12 FAIL.
+Every item below was reproduced; none has changed or lost a production record so far. "Older" means the same fault
+is in the deployed line `a0d3996`; "new" means this release introduced it.
+
+**Confirmed fixed by Phase 3c (re-run, not assumed):** ID-PR1, ID-JI5, P3B-7 (TR-TR33), P3-D11, I4 (portal write
+locks), D8, D2, the clinical-disagreement closure (TR-TN1), the C3 false roll-back alarm, TR-TN7, TR-TN8, ID-I7,
+P3B-8.
+
+#### P3C-T1: A skills form submission that meets a busy lock is not processed and leaves no trace
+Severity: Medium (refuter, check 5) · Workflow: skills ingestion · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** the four skills forms share one handler that waits 30 seconds for the tracker's lock. If the lock stays busy, the response stays on its form tab but is never copied to `19`, and no ledger row, log row or mail says so. The health check and the exception report do not show it; only the editor-only reconcile does. B-04 fixed this for the hub forms only. Production `18 SYSTEM LOG` holds 36 lock time-outs (August 2026), so the lock has been busy that long before. Older.
+- **Fix:** the same trace as B-04 (a FAILED ledger row, an ERROR row and the ACTION REQUIRED notice through the TEST-mode helpers), and the health check and exception report name skills responses that are not in the ledger. No automatic re-ingestion.
+- **Found by:** check 5 refuter, `skills-vs-hub-lockbusy.js`
+
+#### P3C-T2: The TRAINEES "Concerns" column and the trainee file read the wrong column of tab 04
+Severity: Medium (refuter, check 12) · Workflow: tracker screens and the release file · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** both match urgent concerns by the fourth column of `04 URGENT CONCERNS RAW`, which is the reporter's role; the trainee is in the fifth. A trainee with an urgent concern shows a blank Concerns cell, and the file built by the Open file and Release ticks says "Urgent concerns: None filed". The repository test passed because its fixture put the trainee in the fourth column. Older (since v20.3).
+- **Fix:** read the trainee column by its header, as the urgent-concern alerts already do; the test fixture uses the production layout and checks that the trainee's own concern appears.
+- **Found by:** check 12 refuter, `trainee-file-urgent.js`
+
+#### P3C-T3: The TRAINEES Release tick can close a different trainee, or log a release that did not happen
+Severity: Medium (refuter, check 9) · Workflow: trainee lifecycle · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** the tick calls the close routine with the ticked name, but that routine takes no name and asks for one again. A different typed name is the one archived and cleared; a blank or cancelled prompt closes nobody, yet the log says "TRAINEE RELEASED VIA CONSOLE" for the ticked trainee. Production has 11 live Release tick boxes and 0 such events. Older.
+- **Fix:** the tick acts on the ticked trainee only, after a Yes/No confirmation that names them, and the event is written only after the close succeeded. Whether a tracker close should also require a typed reason, as the portal's does, is owner question P73.
+- **Found by:** check 9 refuter, `probeC.js`
+
+#### P3C-T4: A tracker override approval can be recorded with no reason of the decider's own
+Severity: Low to medium (refuter, check 9) · Workflow: sign-off decisions · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** the tracker accepts a reason that is only the "[THRESHOLD OVERRIDE]" marker, or one letter, for an approval made against the evidence gate. The portal refuses the same input. Production has 0 such reasons. Older.
+- **Fix:** the tracker applies the portal's existing reason rule to every path into `21`.
+- **Found by:** check 9 refuter, `probe9.js` A1
+
+#### P3C-T5: A forged trigger call with an object id is refused without a log row
+Severity: Low (critic, check 2) · Workflow: access log · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** converting the id to text throws before the refusal is logged, in all 10 trigger entry points. Nothing unauthorised runs, and only spreadsheet editors can reach it (the tracker has no web app). New with TRK-SEC.
+- **Fix:** the check never throws; the call is refused and logged to `93` and `18` like any other bad id.
+- **Found by:** verifier v1 and the critic, `c2-objuid.js`
+
+#### P3C-T6: The handover-card handler writes the ledger without the lock
+Severity: Low (refuter, check 5) · Workflow: ingestion ledger · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** a handover card processed at the same moment as a locked skills or hub submission can be given the same `91` row, so one ledger entry is overwritten. Older.
+- **Fix:** the handler takes the lock, with the same busy-lock trace as P3C-T1.
+- **Found by:** check 5 refuter, `ledger-handover-race.js`
+
+#### P3C-T7: A tracker append can overwrite a portal row written at the same instant
+Severity: Low (refuter, check 5) · Workflow: shared tabs 17, 20, 21, 92 · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** the tracker finds the last row and then writes below it; the portal appends to the same tabs under its own project's lock. A portal append landing between the two steps is overwritten. On `21` that loses a permanent sign-off the portal has already reported as written. Separate from the queue sort race (P71). Older.
+- **Fix:** single-row appends to the shared tabs use the spreadsheet's own append, which is atomic; the portal does the same (P3C-P6).
+- **Found by:** check 5 refuter, `xproject-21-append.js`
+
+#### P3C-T8: A renamed trainee master makes the tracker's HOME show zeros
+Severity: Low (critic, checks 1 and 11) · Workflow: HOME and the health check · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** if `01 TRAINEE MASTER` is renamed or its header row loses the trainee column, the daily job writes 0 active trainees to HOME and the health check says nothing. The portal already reports this shape as an error. Older.
+- **Fix:** no counters are written from an unreadable master; an ERROR names the tab and the health check shows it first.
+- **Found by:** the Phase 3c critic
+
+#### P3C-T9: Recent activity can label a row "NOT COUNTED : ACCEPTED"
+Severity: Nit (verifier v3) · Workflow: skill views · **Status: Wording; in the fix round if plainly misleading**
+- **Was wrong:** a `19` row whose result is "ACCEPTED" with a stray space is rightly not counted, but the label reads as a contradiction and does not say why. Production has 0 such rows.
+- **Fix:** wording only.
+- **Found by:** verifier v3, `view-dump.js`
+
+#### P3C-P1: A renamed sign-off queue tab shows the Training Division an all-clear
+Severity: Medium (refuter, check 1) · Workflow: portal Division desk · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** if `20 SKILL VALIDATION QUEUE` is renamed or missing, the desk says "No sign-off waiting" and "Ready to clear for the truck", and the trainee and FTO waiting counts read 0, with no warning. Production has the tab. Older.
+- **Fix:** a warning that names the tab and the fix, and "Not known" instead of counts, as PJ3 did for tab `12`.
+- **Found by:** check 1 refuter, `browser-renamed.js`
+
+#### P3C-P2: A renamed evaluation tab shows trainees, FTOs and supervisors zeros
+Severity: Low (refuter, check 1) · Workflow: portal screens · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** if `02 FTO SHIFT EVAL RAW` (or `PORTAL COACHING`) is renamed, trainees see "No evaluation on file yet", FTOs see every trainee "NEVER EVALUATED", supervisors see every trainee "hot", and the Medical Director loses "What raised it", with no warning; only the Division desk warns. Production has the tabs. Older.
+- **Fix:** those screens get the warning and show "Not known", as PT-PJ9 did for `05`.
+- **Found by:** check 1 refuter, `browser-renamed.js`, `deep.js`
+
+#### P3C-P3: After the portal's rename tool renames a trainee, their skill evidence stops counting
+Severity: Medium (verifier v2, check 3) · Workflow: names and identity · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** the owner tool "fix a name everywhere" renames the person on `01`, `02`, `03`, `05`, `19`, `20`, `21` and the coaching tab, but not on `90 PERSON REGISTRY`. Since this release both projects join `19` rows that carry a person ID through the registry, so those rows now belong to the old name: the trainee's portal record loses its evidence section and the tracker matrix counts 0. 251 of 358 production `19` rows carry a person ID; the tool has so far renamed only FTOs. **New in this release.**
+- **Fix:** the rename also updates the one matching registry row, refuses an ambiguous match instead of guessing, shows the registry change in its preview and logs it; the portal's checks warn when a registry name used on `19` is on no master, archive or roster.
+- **Found by:** verifier v2, `rename.js`, `t-rename-matrix.js`
+
+#### P3C-P4: Some portal reasons can be made of invisible characters
+Severity: Low (refuter, check 9) · Workflow: portal decisions · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** only sign-off reasons ignore zero-width characters. Advance, release, close, settle and a few others count any 8 characters, so 8 zero-width spaces pass and an invisible reason is stored under the decider's name. The tracker side is DEC-6. Older.
+- **Fix:** every portal reason counts visible characters the same way; no minimum length changes.
+- **Found by:** check 9 refuter, `probe9.js` B1 and B2
+
+#### P3C-P5: The printed report drops a category without saying so
+Severity: Low (refuter, check 12) · Workflow: portal report · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** when a source tab is missing, or has no trainee column, its whole section is left out of the Division's printed report with no note, while the footer says nothing was edited. Older.
+- **Fix:** a "Not in this report" line names the category and the tab, as the skills matrix already does.
+- **Found by:** check 12 refuter
+
+#### P3C-P6: Portal writes to 17 and 92 can overwrite, or be overwritten by, a tracker row
+Severity: Low (refuter, check 5) · Workflow: shared tabs · **Status: Fix in progress on the repair branch (fix round 9); not released**
+- **Was wrong:** the portal writes `92 ASSIGNMENT HISTORY` and `17 TRAINEE ARCHIVE` at the last row plus one, the same race as P3C-T7. Older.
+- **Fix:** the spreadsheet's atomic append.
+- **Found by:** check 5 refuter
+
+#### P3C-ID1: The portal names no visitor but the owner (inferred)
+Severity: High if confirmed (critic, checks 2, 7 and 8) · Workflow: portal sign-in · **Status: Owner decision (OWNER-QUESTIONS.md P72); not a code defect**
+- **Was wrong:** the portal is deployed to run as the owner, with access for anyone with a Google account. Google then gives the portal an empty address for any visitor using a personal account other than the owner's, and the portal correctly grants nothing and shows "Google is not telling this portal which account you are signed in with". `PORTAL AUDIT` names one account in 50 rows, and no Medical Director access has ever been logged. The deployed line behaves the same way; the release did not cause it.
+- **Fix:** none yet: the choices are in P72. The Medical Director's first visit confirms or rules it out.
+- **Found by:** the Phase 3c critic and verifiers v1 and v4
+
+#### P3C-D1: The release notes did not name the catalog re-layout
+Severity: Nit (docs; refuter, check 0) · Workflow: release notes · **Status: Documented here; behaviour unchanged**
+- **Was wrong:** the first accepted skills submission after the paste rebuilds `05`, re-sorts `20` (both in RELEASE.md step 5) and also re-applies the `15 SKILL CATALOG` layout: frozen columns go from 1 to 3 and its drop-down rules are set again. v20.7.1 does the same.
+- **Fix:** none needed in code.
+- **Found by:** verifier v6, `refute0-probe.js B`
+
+#### P3C-D2: The release notes did not say that opening the sheet rewrites HOME H3
+Severity: Nit (docs; verifier v6) · Workflow: release notes · **Status: Documented here; it happened in production as expected**
+- **Was wrong:** onOpen refreshes the HOME status line (H3:J3) and, on a first run, writes the liveness row. Both appear in the export taken after the paste.
+- **Fix:** none needed in code.
+- **Found by:** verifier v6, export diff
+
 ---
 
 ## 4. Production actions and open policy questions
 
 ### 4.1 Production actions still required (owner actions)
 
-No production write has been made by the repair agents, and nothing in this register has been deployed. Each step
-below is for the owner or another person they name.
+No production write has been made by the repair agents. The owner released `6ca45b9` on 2026-12-05; the rest of this
+register is not deployed. Each step below is for the owner or another person they name.
 
 | # | Action | Related IDs |
 | --- | --- | --- |
@@ -3606,7 +3728,7 @@ below is for the owner or another person they name.
 | 7 | The post-3b fixes are integrated on `claude/scems-tracker-restore-zi7ouh` at `6ca45b9`. The rounds after Phase 3b are merged up to `b37d353`, and every delta review of them has reported. The tracker code is frozen (build `615507e8`, merged at `b37d353`). The portal follow-ups PJ32 to PJ36 are merged at `873c9ac` and reviewed (DEFECTS.md section 3.8). The code is frozen at the final commit. With with the owner's approval and the one owner item at the top of RELEASE.md (P68), paste tracker `Code.gs` (v20.8.0 build `615507e8`) and the portal one-file build (portal-2.12.0 build `b7fd621a`) from that same final commit, following RELEASE.md. Deploy the portal as a new version of the existing deployment. Page and server ship together, and both projects carry the same rules. The first accepted Skills Quick Log submission, RECORD tick on `20` or name typed on `01` after the tracker paste rebuilds the skill matrix and re-sorts the queue with no further approval (P3B-1). So run the matrix preview straight after the paste (RELEASE.md step 5), and decide the order with action 13: if the portal goes LIVE before the matrix is rebuilt, every approval needs a typed override. | all; REV3-U1, P3-D3, P26, P3B-1, TR-TR5 |
 | 8 | Before the portal deploy, follow RELEASE.md step 0 and portal step 2. First copy every `PORTAL_*` script property, name and value, into the private ROLLBACK Doc; never put the values in the repository or a chat. Check whether `PORTAL_OTHER_SPREADSHEET_IDS` is set: this is the one owner item the release waits for. If it lists the old copy of the tracker (`1q7On…`), stop before the deploy and report that it does; do not change it (P68). Check that `PORTAL_MODE` reads LIVE (empty now means read-only) and that `PORTAL_MEDICAL_EMAILS` holds the Medical Director's sign-in address, consistent with the tracker's `CONFIG.MD_EMAIL` (the two are separate sources of truth). Setting either property is a change that is listed in the approval request. Confirm that `90 PERSON REGISTRY` lists the current Medical Director with ROLE "Medical Director" and ACTIVE Y, and the Division Chief of Training on an active LEADER row with exactly that title. Review every `PORTAL_*` property and `PORTAL AUDIT` for values set through B-01: report a value nobody remembers setting, and do not change or delete it unless the owner approves that change separately. Run `authorizePortalNow`, then `warmFormCache` once so the Medical Director's FILED BY prefill works. If either reports a Spreadsheet or Forms error, stop and report the line; do not follow its advice. | B-01, B-11, B-09, B-03, P3-D1, P3-D6, P3-D11, P68, ID-JI10 |
 | 9 | Write the rollback steps into the release notes (RELEASE.md step 0 and "Tracker rollback"; the liveness advice points there). The Triggers check before the paste is action 25, and the next-morning check is action 27. If this same v20.8 code is pasted again after a rollback, run `restartLivenessAfterRollbackV20_8` once from the editor right after the paste, as RELEASE.md says. It writes one start row and one script property, and changes no trigger. Without it, HOME and the health check would falsely report the jobs as NOT COMPLETING. Run it only then: at any other time it delays a real warning by up to one window. Rolling a later v20.8 build back to this one needs no step (TR-TR21). | TRK-SEC, REV2-T3, P3-D13, TR-TR21 |
-| 10 | Check the tracker web app's deployment settings. Archive it, or set it to run as the visiting user, if it runs as the owner with wider access. The page file it serves is not in the repository; check it exists. | TRK-SEC |
+| 10 | **Done 2026-12-05:** the tracker project has no web-app deployment (owner's screenshot of Manage deployments). Nothing to archive. | TRK-SEC |
 | 11 | Turn on verified email collection on the Training Decision Record form; try it on a copy of the form first. Since the post-3b fixes, the tracker reads that form by question title, so the new Email Address column no longer stops filings. The address counts for the Medical Director key only on the live submission (TR-TN2). Until then, the Medical Director key is matched on a typed name. | B-08, A-D06, P3-D6, Q8, TR-TN2 |
 | 12 | Run `previewDecisionQueueHeaderV20_8()`. Then, with approval, run the header-only repair (row 4 only). | A-D04 / B-13 |
 | 13 | Run the read-only previews `reconciliationPreviewV20_8()`, `skillShiftDateReportV20_8()` and `previewSkillMatrixRebuildV20_8()`. Decide the corrections: settlements, superseding evidence rows, re-validation with Training Division approval, phantom RECORDED rows. Approve and run the governed matrix rebuild, with a backup first. The tracker also rebuilds the matrix by itself at the first skills event after the paste (P3B-1), so decide the corrections and take the backup before the paste. | A-D05 to A-D14, A-D08, A-D09, A-D21, AC-6, P3-D3 |
@@ -3706,7 +3828,9 @@ The conservative option is in place until each question is answered. D-1 and D-2
 | P65 | Forged clock calls: every forged call to a scheduled job's function writes one `93 ACCESS LOG` row, and `18 SYSTEM LOG` gets at most one WARN per job per 10 minutes. The tracker's web app exposes every public function to the page's script interface. Is one `93` row per forged call acceptable, or should the tracker web app be retired or restricted (action 10, P11)? | One `93` row per call; `18` de-duplicated per job for 10 minutes | TR-TR1, TRK-SEC, P11 |
 | P66 | A clinical-disagreement item stays open when the Medical Director on record cannot file it, for example when no active Medical Director row is on `90 PERSON REGISTRY`, and the daily BREACH mail continues. How should such an item be settled? Note: the portal's own form-choice sync now keeps that name on the Decision Record too, by the tracker's rule (PT-PJ12, PT-PJ18, PT-PJ20, PT-PJ25) | No new closing route; a hand closure is listed as unbacked by the reconciliation preview; production has 0 such items | TR-TR18, PT-PJ12, PT-PJ18 |
 | P67 | A trainee whose only master row is in another listed book: advance, close and release refuse ("bring them onto this tracker"), but a skill sign-off, a coaching note and a finding acknowledgement are accepted and written to this book. Should those three also refuse until the trainee is on this tracker's master? | Accepted, unchanged (existing behaviour). Production: 0 such names, with or without the old copy listed (after JI10) | joint identity review, ID-JI10, P68 |
-| P68 | Should `PORTAL_OTHER_SPREADSHEET_IDS` list only books still in use? If it lists the old copy of the tracker (`1q7On…`), the portal also reads that copy. That copy has had no form data since 2026-08-13 and still runs its own jobs. On the 2026-12-02 exports it added 3 current-trainee names (7 instead of 4): trainees cleared on the old copy and archived on the live tracker. Since JI10 to JI20 the portal leaves out another book's trainee master when its status column does not line up, with a warning that says what to do, so the list stays at 4. The old copy's other tabs are still read for display: with it listed, the Division's staged list shows 6 entries from its `20` for the 3 archived names. | Fails closed (JI10 to JI20). The production value is BLOCKED. RELEASE.md portal step 2 stops the deploy until the owner has seen it. Recommended: list only books still in use | ID-JI10, ID-JI12 to ID-JI20, P67, P3B-6 |
+| P68 | Should `PORTAL_OTHER_SPREADSHEET_IDS` list only books still in use? If it lists the old copy of the tracker (`1q7On…`), the portal also reads that copy. That copy has had no form data since 2026-08-13 and still runs its own jobs. On the 2026-12-02 exports it added 3 current-trainee names (7 instead of 4): trainees cleared on the old copy and archived on the live tracker. Since JI10 to JI20 the portal leaves out another book's trainee master when its status column does not line up, with a warning that says what to do, so the list stays at 4. The old copy's other tabs are still read for display: with it listed, the Division's staged list shows 6 entries from its `20` for the 3 archived names. | **Answered 2026-12-05:** the owner checked before the deploy; the old copy is not listed. Fails closed (JI10 to JI20) in any case. Recommended: list only books still in use | ID-JI10, ID-JI12 to ID-JI20, P67, P3B-6 |
 | P69 | "Record pending decisions" on the tracker (run from the script editor only) records every complete OPEN draft its read saw under the account that runs it, even when the draft's DECIDED BY was typed by another decider: DECIDED BY reads "<runner> (typed: <other>)" and DECIDED BY PERSON ID is the runner's (identity rule TR3). TR40 narrows this to drafts the run actually read; it does not widen it. Should the runner skip drafts whose typed DECIDED BY names someone else? | Recorded under the runner, unchanged. Production `20 SKILL VALIDATION QUEUE`: 0 OPEN rows | TR40 review RV40-I1 |
 | P70 | A trainee name that really contains the letter "Â" (for example a Portuguese name) is offered on the forms without that letter. The tracker has done this since v20.7.1, and the portal does the same since PJ27, so both offer one spelling. Records still join to the right person. Should both projects remove "Â" only where a no-break space follows it (the usual copy-paste fault)? That is a joint change to the name rule in both projects. | Removed everywhere, in both projects. Production has 0 names with this letter (counts only) | PT-PJ27, residual RP-8 (DEFECTS.md 3.8) |
 | P71 | The tracker re-sorts `20 SKILL VALIDATION QUEUE` after decisions and skills submissions. The portal is a separate script and cannot share the tracker's lock, so a sort landing in the instant between the portal's read and its write can still move rows under it. PJ31 narrows this to that instant: the portal finds the request again by REQUEST ID and says plainly when the queue row was not closed. The full fix is to stop physically sorting tab 20 and use a filter view for the ordering. Should the tracker stop re-sorting tab 20? | Sorting unchanged. Production has used the portal sign-off path once (1 of 68 sign-offs) | RVTR6-LOCKS-3, RVPJ31-4, PT-PJ31, TR-TR34 |
+| P72 | The portal runs as the owner ("Execute as: Me") with access for anyone with a Google account. In that set-up Google gives the portal an empty address for every visitor whose personal account is not the owner's, so the portal grants nothing and shows "Google is not telling this portal which account you are signed in with" (by design: a guessed identity could hand out every record). `PORTAL AUDIT` names one account in 50 rows. Choices: (a) keep the portal for the owner only, and others keep using the forms; (b) run the portal from a Google Workspace account in the same domain as its users (only that domain's accounts would be named); (c) add a separate sign-in step that confirms each visitor's Google account without sharing the tracker (new code, a design change for the owner to approve, tried in staging first); (d) "Execute as: User accessing the web app" is not recommended: every user would need direct access to the tracker spreadsheet, which shows every record. Which way? | Unchanged: in practice only the owner is named. Not yet confirmed live: the Medical Director's first visit confirms or rules it out | P3C-ID1, checks 2, 7 and 8 |
+| P73 | A trainee close or release made in the tracker records no reason, while the portal's close and release require one and record who and why. Should the tracker's close also ask for a typed reason? (P3C-T3 fixes which trainee is closed; it does not add a reason.) | No reason asked in the tracker, unchanged | P3C-T3, Phase 3c check 9 |
