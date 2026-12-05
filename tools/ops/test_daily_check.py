@@ -36,6 +36,8 @@ CASES = [
     ('outside call only plus good run', [[D(2026, 12, 6, 7, 30), 'WARN', 'CLOCK JOB CALL REFUSED', 'dailyChecks : no triggerUid', ''],
                                          [D(2026, 12, 6, 7, 34), 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger | build 615507e8', '']], '', 'OK'),
     ('HOME blocker', [[D(2026, 12, 6, 7, 34), 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger | build 615507e8', '']], 'BLOCKER : SCHEDULED JOB NOT COMPLETING', 'WATCH'),
+    ('skills ledger check not made', [[D(2026, 12, 6, 7, 34), 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger | build 615507e8', ''],
+                                      [D(2026, 12, 6, 7, 34), 'WARN', 'SKILLS LEDGER CHECK NOT MADE', '1 skills form(s) could not be checked', '']], '', 'WATCH'),
     ('Monday without weekly jobs', [[D(2026, 12, 7, 7, 34), 'INFO', 'SCHEDULED JOB COMPLETED', 'dailyChecks | by its trigger | build 615507e8', '']], '', 'WATCH'),
 ]
 

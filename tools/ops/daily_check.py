@@ -100,6 +100,10 @@ def main(argv):
     for (s, e), n in sorted(sev.items()):
         say('%s %s x%d' % (s, e, n))
         worse('WATCH')
+    notmade = sum(1 for r in today if ev(r) == 'SKILLS LEDGER CHECK NOT MADE')
+    if notmade:
+        say('WARN SKILLS LEDGER CHECK NOT MADE x%d (a skills form or the ledger could not be read for the not-in-ledger check)' % notmade)
+        worse('WATCH')
 
     # 4. version stamps after the release: an old stamp means the old code ran again
     old = [r for r in today if 'v20.7.1' in de(r)]
