@@ -1314,7 +1314,15 @@ function consoleEditV20_3_(e, sh) {
   try { closed = closeNamedTraineeV20_8_(name); }
   catch (err2) { closed = { closed: '', message: 'the close step failed: ' + err2 + '. Nothing was closed.' }; }
   if (!closed.closed) {
-    consoleReleaseNotDoneV20_8_(ui, name, closed.message);
+    // Fix-up (review of T3): a close that failed part way (archived, maybe
+    // cleared) says what was done; it is never reported as nothing closed.
+    if (closed.incomplete) {
+      consoleReleaseNotDoneV20_8_(ui, name, closed.message + ' Their file was not built: once the rest is ' +
+        'settled, run buildTraineeFileV20_3("' + closed.incomplete + '") from the script editor.', true);
+      try { buildTraineeConsoleV20_8_(); } catch (e5) {}   // the rows as they now are on 01 TRAINEE MASTER
+    } else {
+      consoleReleaseNotDoneV20_8_(ui, name, closed.message);
+    }
     return true;
   }
   var report = [closed.message];
@@ -1332,11 +1340,16 @@ function consoleEditV20_3_(e, sh) {
 
 /** v20.8.1 (Phase 3c T3). A Release tick that closed nothing: no RELEASED
  *  event. One WARN 'CONSOLE RELEASE NOT DONE' on 18 SYSTEM LOG with the ticked
- *  name and why, and the person is told (an alert, or a toast with no UI). */
-function consoleReleaseNotDoneV20_8_(ui, name, why) {
-  var text = 'Not released — ' + name + ': ' + why;
-  systemLog_('WARN', 'CONSOLE RELEASE NOT DONE', name + ' | ' + String(why).slice(0, 300));
-  if (ui) { try { ui.alert('Not released — ' + name, text, ui.ButtonSet.OK); } catch (e1) {} return; }
+ *  name and why, and the person is told (an alert, or a toast with no UI).
+ *  Fix-up: `incomplete` (the close failed after the archive row was added):
+ *  ERROR 'CONSOLE RELEASE INCOMPLETE' and 'Release incomplete', with `why`
+ *  saying what was done; still no RELEASED event. */
+function consoleReleaseNotDoneV20_8_(ui, name, why, incomplete) {
+  var title = (incomplete ? 'Release incomplete — ' : 'Not released — ') + name;
+  var text = title + ': ' + why;
+  systemLog_(incomplete ? 'ERROR' : 'WARN', incomplete ? 'CONSOLE RELEASE INCOMPLETE' : 'CONSOLE RELEASE NOT DONE',
+    name + ' | ' + String(why).slice(0, incomplete ? 600 : 300));
+  if (ui) { try { ui.alert(title, text, ui.ButtonSet.OK); } catch (e1) {} return; }
   try { ss().toast(text.slice(0, 300), 'SCEMS', 15); } catch (e2) {}
 }
 

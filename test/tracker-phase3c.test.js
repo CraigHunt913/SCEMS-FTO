@@ -239,6 +239,61 @@ ok(archived().length === 0 && masterNames().length === 2 && released().length ==
    /Could not obtain the script lock/.test(notDone()[0].detail),
    'a close that fails: no RELEASED event; the failure is logged and shown');
 
+// Fix-up (review of T3): the close fails AFTER the archive row was added. The
+// tick says what was done, never "Nothing was closed", and logs no RELEASED.
+const incomplete = () => S.SYSLOG.filter(l => l.kind === 'CONSOLE RELEASE INCOMPLETE');
+const closeIncomplete = () => S.SYSLOG.filter(l => l.kind === 'TRAINEE CLOSE INCOMPLETE');
+/** Makes `setValue(v)` (or `clearContent()` when v is null) throw on sheet `name`, as a protected cell does. */
+function protectCells(name, v) {
+  const sh = S.SHEETS[name], real = sh.getRange.bind(sh);
+  sh.getRange = function () { const r = real.apply(null, arguments);
+    if (v === null) r.clearContent = () => { throw new Error('You are trying to edit a protected cell or object.'); };
+    else { const sv = r.setValue; r.setValue = x => { if (x === v) throw new Error('You are trying to edit a protected cell or object.'); return sv(x); }; }
+    return r; };
+}
+// (a) archived and cleared, then cancelling an open request on 20 fails
+csh = consoleWorld();
+prodTab(TAB.SKILL_VALIDATION, [{ 'TRAINEE': 'Syn Trainee Alpha', 'SKILL': 'Synthetic skill', 'SKILL ID': 'SYN-T3', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'QR-SYN-T3' }]);
+protectCells(TAB.SKILL_VALIDATION, 'CANCELLED : TRAINEE CLOSED');
+cui = consoleUi(true, '');
+tickRelease(csh, ROW_A);
+SpreadsheetApp.getUi = realGetUi;
+ok(JSON.stringify(archived()) === '["Syn Trainee Alpha"]' && JSON.stringify(masterNames()) === '["Syn Trainee Bravo"]',
+   'partial close (setup): Alpha was archived and cleared before the 20 write failed');
+ok(released().length === 0 && notDone().length === 0 && incomplete().length === 1 && incomplete()[0].lvl === 'ERROR' &&
+   /^Syn Trainee Alpha \| /.test(incomplete()[0].detail) &&
+   /was archived to 17 TRAINEE ARCHIVE and cleared from 01 TRAINEE MASTER/.test(incomplete()[0].detail) &&
+   /protected cell/.test(incomplete()[0].detail),
+   "partial close: no RELEASED event; one ERROR 'CONSOLE RELEASE INCOMPLETE' says Alpha was archived and cleared, and what failed");
+ok(closeIncomplete().length === 1 && closeIncomplete()[0].lvl === 'ERROR' &&
+   !S.SYSLOG.some(l => l.kind === 'TRAINEE CLOSED') && !S.SYSLOG.some(l => /Nothing was closed/.test(l.detail)),
+   "partial close: the close logs ERROR 'TRAINEE CLOSE INCOMPLETE', no 'TRAINEE CLOSED', and nothing on 18 says nothing was closed");
+ok(cui.alerts.some(a => /^Release incomplete — Syn Trainee Alpha :: /.test(a) && /archived to 17 TRAINEE ARCHIVE and cleared/.test(a) &&
+   /buildTraineeFileV20_3\("Syn Trainee Alpha"\)/.test(a)) && !cui.alerts.some(a => /Nothing was closed/.test(a)) &&
+   boxOf(csh, ROW_A) === false,
+   'partial close: the person is told what was done and how to build the file later; the box is unticked');
+// (b) archived, then clearing the 01 row fails: still on the master
+csh = consoleWorld();
+protectCells(TAB.MASTER, null);
+cui = consoleUi(true, '');
+tickRelease(csh, ROW_A);
+SpreadsheetApp.getUi = realGetUi;
+ok(JSON.stringify(archived()) === '["Syn Trainee Alpha"]' && masterNames().length === 2 && released().length === 0 &&
+   incomplete().length === 1 && /They are still on 01 TRAINEE MASTER/.test(incomplete()[0].detail) &&
+   !cui.alerts.some(a => /Nothing was closed/.test(a)),
+   'archived but not cleared: no RELEASED event, and the log and the dialog say the trainee is still on 01 TRAINEE MASTER');
+// (c) the menu path: the same truthful message, not a thrown error
+csh = consoleWorld();
+prodTab(TAB.SKILL_VALIDATION, [{ 'TRAINEE': 'Syn Trainee Bravo', 'SKILL': 'Synthetic skill', 'SKILL ID': 'SYN-T3', 'RECORD STATUS': 'OPEN', 'REQUEST ID': 'QR-SYN-T3B' }]);
+protectCells(TAB.SKILL_VALIDATION, 'CANCELLED : TRAINEE CLOSED');
+cui = consoleUi(true, 'Syn Trainee Bravo');
+let menuThrew = '', menuRet;
+try { menuRet = closeTraineeV20_1(); } catch (e) { menuThrew = e.message; }
+SpreadsheetApp.getUi = realGetUi;
+ok(!menuThrew && menuRet === undefined && cui.alerts.some(a => /^Not closed in full: Syn Trainee Bravo was archived/.test(a)) &&
+   closeIncomplete().length === 1,
+   'the menu path shows the same account of a partial close' + (menuThrew ? ' -- threw ' + menuThrew : ''));
+
 // The menu path keeps its own name prompt.
 csh = consoleWorld();
 cui = consoleUi(true, 'Syn Trainee Bravo');

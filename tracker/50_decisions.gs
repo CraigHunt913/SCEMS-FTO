@@ -1421,9 +1421,14 @@ function closeTraineeV20_1() {
  *  name prompt) and the TRAINEES Release tick (consoleEditV20_3_, after the
  *  same gate and a Yes/No naming the ticked trainee) both call it, so the tick
  *  closes the ticked trainee and no other. Returns { closed, message }:
- *  `closed` is the master name actually closed, or '' when nothing was
- *  archived or cleared (not resolved, or held), and `message` says which.
- *  Throws only what the locked write throws (a busy lock included). */
+ *  `closed` is the master name actually closed, or '' when it was not closed
+ *  in full, and `message` says what happened.
+ *  Fix-up (review of T3): a step that fails AFTER the archive row was added
+ *  is not thrown: the archive row (and, once cleared, the 01 row) cannot be
+ *  taken back, so the result says what was done and what was not
+ *  (closeIncompleteV20_8_): `closed` '', `incomplete` the name. A failure
+ *  before the archive row (a busy lock included) wrote nothing and is
+ *  thrown as before. */
 function closeNamedTraineeV20_8_(name) {
   var resolved = resolveTraineeV20_1_(name);
   if (!resolved.ok || !resolved.record) {
@@ -1437,7 +1442,10 @@ function closeNamedTraineeV20_8_(name) {
     systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
     return { closed: '', message: 'Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.' };
   }
-  var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
+  var done = { archived: false, cleared: false, closedQ: 0, cancelled: 0 };
+  var out;
+  try {
+  out = withScriptLockV20_1_('closeTrainee', 30000, function () {
     var rec = resolved.record;
     var t = readTableV20_1_(TAB.MASTER, 4);
     var sh = t.sheet;
@@ -1456,8 +1464,10 @@ function closeNamedTraineeV20_8_(name) {
       'NOTES': 'Full row archived by v20.1: ' + full.map(function (x) {
         return x instanceof Date ? dateKeyV20_1_(x) : String(x == null ? '' : x); }).join(' | ').slice(0, 350)
     }], ['DATE ARCHIVED', 'TRAINEE']);
+    done.archived = true;
 
     sh.getRange(rec.row, 1, 1, width).clearContent(); // ENTIRE row: no date/state survives for the next trainee
+    done.cleared = true;
 
     var q = getSheetOrNullV20_1_(TAB.QUEUE);
     var closedQ = 0, leftForMd = [];
@@ -1473,7 +1483,7 @@ function closeNamedTraineeV20_8_(name) {
           q.getRange(5 + k, 6).setValue('Closed : trainee released');
           q.getRange(5 + k, 7).setValue('System');
           q.getRange(5 + k, 8).setValue(new Date());
-          closedQ++;
+          closedQ++; done.closedQ = closedQ;
         }
       }
     }
@@ -1485,7 +1495,7 @@ function closeNamedTraineeV20_8_(name) {
         if (String(r2[sq.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
         sq.sheet.getRange(sq.firstDataRow + i2, sq.col['RECORD STATUS'] + 1)
           .setValue('CANCELLED : TRAINEE CLOSED');
-        cancelled++;
+        cancelled++; done.cancelled = cancelled;
       });
     }
     // Phase 3b A2: the body, not the editor-only entry point. This runs behind
@@ -1510,7 +1520,27 @@ function closeNamedTraineeV20_8_(name) {
       (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
+  } catch (err) {
+    if (!done.archived) throw err;   // nothing was written: thrown as before
+    return closeIncompleteV20_8_(resolved.record.name, done, err);
+  }
   return { closed: resolved.record.name, message: out };
+}
+
+/** Fix-up (review of T3). A close that failed after the archive row was
+ *  added to 17 TRAINEE ARCHIVE. Says, on 18 SYSTEM LOG (ERROR 'TRAINEE CLOSE
+ *  INCOMPLETE') and in the returned message, what was done and what was not,
+ *  so no one reads it as "nothing was closed". Writes nothing else. */
+function closeIncompleteV20_8_(name, done, err) {
+  var what = done.cleared
+    ? name + ' was archived to ' + TAB.ARCHIVE + ' and cleared from ' + TAB.MASTER + ', then the close failed: ' +
+      err + '. ' + done.closedQ + ' decision item(s) on ' + TAB.QUEUE + ' were closed and ' + done.cancelled +
+      ' open skill request(s) on ' + TAB.SKILL_VALIDATION + ' were cancelled before it failed; any others of ' +
+      name + ' are still open there, and the forms were not re-scoped. Close or cancel those by hand.'
+    : name + ' was archived to ' + TAB.ARCHIVE + ' (a new row), then clearing their row on ' + TAB.MASTER +
+      ' failed: ' + err + '. They are still on ' + TAB.MASTER + ' and nothing else was changed.';
+  systemLog_('ERROR', 'TRAINEE CLOSE INCOMPLETE', what.slice(0, 600));
+  return { closed: '', incomplete: name, message: 'Not closed in full: ' + what };
 }
 
 /** Legacy menu name preserved; same safe implementation. */
