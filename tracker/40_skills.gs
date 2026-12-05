@@ -1232,7 +1232,8 @@ function onSkillsGridSubmitV20(e) {
     // a skills submission that could not get the lock leaves a durable trace
     // instead of vanishing. Rethrown, so the execution still shows as failed.
     if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
-      formBoundLockBusyV20_8_('skills', key, formId, responseId, formTitle, lockErr);
+      // Fix-up (review nit): no ledger key when the response ID could not be read.
+      formBoundLockBusyV20_8_('skills', responseId ? key : '', formId, responseId, formTitle, lockErr);
     }
     throw lockErr;
   }
@@ -1248,8 +1249,11 @@ function onSkillsGridSubmitV20(e) {
  *      left as it is; no row when there is no response ID to key it by),
  *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
  *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
- *      so TEST mode routes it to the test inbox), naming the replay call.
- *  Nothing is replayed here. Every step is best-effort and independent. */
+ *      so TEST mode routes it to the test inbox), naming the replay call
+ *      (with no response ID, where to find it instead of a call that cannot work).
+ *  Nothing is replayed here. Every step is best-effort and independent.
+ *  Returns false for a repeat delivery of a response already handled
+ *  (nothing lost), true when the loss was recorded. */
 function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) {
   var existing = 0, existingState = '';
   try {
@@ -1262,10 +1266,12 @@ function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) 
   if (existing && /^(PROCESSED|RECONCILED|SKIPPED_DUPLICATE|SKIPPED_OWNED)$/.test(existingState)) {
     // A repeat delivery of a response that was already handled. Nothing lost.
     systemLog_('WARN', 'DUPLICATE FORM EVENT : LOCK BUSY', key + ' already ' + existingState);
-    return;
+    return false;
   }
-  var replay = 'replayResponseV20_1("' + formId + '","' + responseId + '")';
   var handover = kind === 'handover';
+  var replay = responseId ? 'replayResponseV20_1("' + formId + '","' + responseId + '")'
+    : 'replayResponseV20_1("' + formId + '", <its response ID>), once the response is found (its ID could not be read' +
+      (handover ? '' : '; ingestionExceptionReportV20_1 lists each skills response with no ledger row, with the call') + ')';
   var notDone = handover
     ? 'No handover card was sent and nothing was written to ' + TAB.ACCESS + '.'
     : 'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran.';
@@ -1305,6 +1311,7 @@ function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) 
       (handover ? 'It sends nothing when the card for this response was already delivered.'
                 : 'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.'));
   } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
+  return true;
 }
 
 /** Legacy single-skill handler name, retained because old references may

@@ -91,6 +91,18 @@ S.LOCK_FREE = true;
 ok(nonblank(TAB.LEDGER).length === 1 && S.SENT.length === 0 &&
    S.SYSLOG.some(l => l.kind === 'DUPLICATE FORM EVENT : LOCK BUSY'),
    'a busy-lock redelivery of a processed response adds no row and no mail, only a WARN');
+// Fix-up (review nit): a busy lock on a response whose ID cannot be read keys
+// no ledger row and names no replay call that cannot work.
+w = skillsWorld();
+S.LOCK_FREE = false;
+try { onSkillsGridSubmitV20({ response: { getId: () => { throw new Error('synthetic: no id'); }, getItemResponses: () => [] }, source: w.form }); }
+catch (e) { /* busy */ }
+S.LOCK_FREE = true;
+const amNoId = S.SENT.filter(m => /ACTION REQUIRED : Form Submission Not Processed/.test(m.subject));
+ok(nonblank(TAB.LEDGER).length === 0 && amNoId.length === 1 && !/replayResponseV20_1\("SKF-T1",""\)/.test(amNoId[0].body) &&
+   /\(none: no response ID\)/.test(amNoId[0].body) && /its ID could not be read/.test(amNoId[0].body) &&
+   S.SYSLOG.some(l => l.kind === 'FORM NOT PROCESSED : LOCK BUSY'),
+   "no response ID: no 'FORM-SKF-T1-' ledger row and no empty replay call; the ERROR and the mail still record the loss");
 
 // ---------------------------------------------------------------- //
 section('T1  a skills response with no ledger row is named, read-only');
@@ -455,10 +467,40 @@ ok(lr.length === 1 && lr[0][LC('STATE')] === 'FAILED' && lr[0][LC('KIND')] === '
 ok(S.SYSLOG.some(l => l.lvl === 'ERROR' && l.kind === 'FORM NOT PROCESSED : LOCK BUSY' && /^handover \| /.test(l.detail)) &&
    S.SENT.filter(m => /ACTION REQUIRED : Form Submission Not Processed/.test(m.subject)).length === 1,
    "the ERROR 'FORM NOT PROCESSED : LOCK BUSY' and the ACTION REQUIRED mail");
+// Fix-up (review of T6): the requester is not left with nothing. The handler's
+// own neutral 'request received' notice, to the roster address, naming no one.
+const busyNotices = () => S.SENT.filter(m => /Handover Card request received/.test(m.subject || ''));
+ok(busyNotices().length === 1 && /(^| )fto\.quill@example\.invalid$/.test(intended(busyNotices()[0])) &&
+   /routed to the Training Division/.test(busyNotices()[0].body) && !/Syn Trainee Larch/.test(busyNotices()[0].body) &&
+   S.SENT.length === 2,
+   "busy lock: the requester gets the neutral 'request received' notice at the roster address, naming no trainee; no one else is mailed");
 S.SENT = []; S.SYSLOG = [];
 replayResponseV20_1('HO-FORM-T6', 'R-SYN-HO-1');
 lr = nonblank(TAB.LEDGER);
 ok(cards().length === 1 && lr.length === 1 && lr[0][LC('STATE')] === 'PROCESSED', 'the replay sends the card once and reuses the row');
+// A repeat delivery of the processed response meets a busy lock: nothing lost, so no notice and no ACTION REQUIRED.
+S.SENT = []; S.SYSLOG = [];
+S.LOCK_FREE = false;
+try { onHandoverSubmitV19({ response: h6.resp, source: h6.form }); } catch (e) {}
+S.LOCK_FREE = true;
+ok(S.SENT.length === 0 && S.SYSLOG.some(l => l.kind === 'DUPLICATE FORM EVENT : LOCK BUSY'),
+   'a repeat delivery of a processed handover that meets a busy lock mails no one');
+// A requester the allowlist does not name (rule 2), or no verified email: no notice.
+resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: [], person: null });
+h6 = handoverWorld6();
+S.LOCK_FREE = false;
+try { onHandoverSubmitV19({ response: h6.resp, source: h6.form }); } catch (e) {}
+S.LOCK_FREE = true;
+ok(busyNotices().length === 0 && S.SENT.filter(m => /ACTION REQUIRED/.test(m.subject)).length === 1,
+   'busy lock, requester not on the allowlist: only the Training Division is told');
+resolveAuthorizedActorV20_1_ = () => ({ ok: true, roles: ['FTO'], person: { name: 'Syn Fto Quill', email: 'fto.quill@example.invalid' } });
+h6 = handoverWorld6();
+h6.resp.getRespondentEmail = () => '';
+S.LOCK_FREE = false;
+try { onHandoverSubmitV19({ response: h6.resp, source: h6.form }); } catch (e) {}
+S.LOCK_FREE = true;
+ok(busyNotices().length === 0 && S.SENT.filter(m => /ACTION REQUIRED/.test(m.subject)).length === 1,
+   'busy lock, no verified respondent email: only the Training Division is told');
 resolveAuthorizedActorV20_1_ = saved6.actor; actorMayViewTraineeV20_1_ = saved6.may; resolveTraineeV20_1_ = saved6.res;
 handoverHtmlV19_ = saved6.html; badgeBlobV19_ = saved6.badge; appendRowsHeaderMappedV20_1_ = saved6.append; ledgerSetV20_1_ = saved6.set;
 

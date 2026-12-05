@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build b33308bf
+ * Build 3d376eae
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -3903,10 +3903,49 @@ function onHandoverSubmitV19(e) {
     withScriptLockV20_1_('onHandoverSubmitV19', 30000, function () { onHandoverSubmitLockedV20_8_(e); });
   } catch (lockErr) {
     if (/^Could not obtain the script lock for "onHandoverSubmitV19"/.test(String(lockErr && lockErr.message))) {
-      formBoundLockBusyV20_8_('handover', lkRespId ? 'FORM-' + lkFormId + '-' + lkRespId : '', lkFormId, lkRespId,
+      var lost = formBoundLockBusyV20_8_('handover', lkRespId ? 'FORM-' + lkFormId + '-' + lkRespId : '', lkFormId, lkRespId,
         FORM_TITLES.HANDOVER, lockErr);
+      if (lost) handoverBusyNoticeV20_8_(e, lkRespId);
     }
     throw lockErr;
+  }
+}
+
+/** Fix-up (review of T6). The roles that may ask for a handover card (rule 2
+ *  above): one list for the handler and the lock-busy notice below. */
+function handoverRequesterAllowedV20_8_(actor) {
+  return !!(actor && actor.ok && (actor.roles.indexOf('FTO') >= 0 ||
+    actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
+    actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
+    actor.roles.indexOf('COMMAND') >= 0 ||
+    actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0));
+}
+
+/** Fix-up (review of T6). A handover request that met a busy script lock is
+ *  not processed and no card is sent (formBoundLockBusyV20_8_ told the
+ *  Training Division). The requester is sent the handler's own neutral
+ *  'request received' notice, so they know to contact the Division, only
+ *  when the form verified an email on the allowlist (rule 2), and only at
+ *  the roster address (rule 3) as the handler sends it. Nothing about the
+ *  trainee is read or said (rule 5); no one else is mailed. Never throws. */
+function handoverBusyNoticeV20_8_(e, responseId) {
+  try {
+    var verifiedEmail = '';
+    try { verifiedEmail = String(e.response.getRespondentEmail() || '').trim().toLowerCase(); } catch (e1) {}
+    if (!verifiedEmail || !isValidEmailV20_1_(verifiedEmail)) return false;
+    var actor = resolveAuthorizedActorV20_1_(verifiedEmail);
+    if (!handoverRequesterAllowedV20_8_(actor)) return false;
+    sendMail_((actor.person && actor.person.email) || verifiedEmail,
+      'Handover Card request received',
+      'Your handover card request could not be completed\n' +
+      'automatically and has been routed to the Training Division for review.\n\n' +
+      'If this is urgent, contact the Division Chief of Training directly.');
+    systemLog_('INFO', 'HANDOVER REQUEST NOTICE SENT : LOCK BUSY', 'response ' + (responseId || '?') +
+      ' | the requester was told the request went to the Training Division; no card was sent');
+    return true;
+  } catch (err) {
+    systemLog_('WARN', 'HANDOVER REQUEST NOTICE NOT SENT : LOCK BUSY', String(err));
+    return false;
   }
 }
 
@@ -3978,11 +4017,7 @@ function onHandoverSubmitLockedV20_8_(e) {
       return;
     }
     var actor = resolveAuthorizedActorV20_1_(verifiedEmail);
-    var allowedRole = actor.ok && (actor.roles.indexOf('FTO') >= 0 ||
-      actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
-      actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
-      actor.roles.indexOf('COMMAND') >= 0 ||
-      actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0);
+    var allowedRole = handoverRequesterAllowedV20_8_(actor);
     if (!allowedRole) {
       denyToDivision('verified email is not on the FTO/leadership allowlist');
       return;
@@ -9295,7 +9330,8 @@ function onSkillsGridSubmitV20(e) {
     // a skills submission that could not get the lock leaves a durable trace
     // instead of vanishing. Rethrown, so the execution still shows as failed.
     if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
-      formBoundLockBusyV20_8_('skills', key, formId, responseId, formTitle, lockErr);
+      // Fix-up (review nit): no ledger key when the response ID could not be read.
+      formBoundLockBusyV20_8_('skills', responseId ? key : '', formId, responseId, formTitle, lockErr);
     }
     throw lockErr;
   }
@@ -9311,8 +9347,11 @@ function onSkillsGridSubmitV20(e) {
  *      left as it is; no row when there is no response ID to key it by),
  *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
  *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
- *      so TEST mode routes it to the test inbox), naming the replay call.
- *  Nothing is replayed here. Every step is best-effort and independent. */
+ *      so TEST mode routes it to the test inbox), naming the replay call
+ *      (with no response ID, where to find it instead of a call that cannot work).
+ *  Nothing is replayed here. Every step is best-effort and independent.
+ *  Returns false for a repeat delivery of a response already handled
+ *  (nothing lost), true when the loss was recorded. */
 function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) {
   var existing = 0, existingState = '';
   try {
@@ -9325,10 +9364,12 @@ function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) 
   if (existing && /^(PROCESSED|RECONCILED|SKIPPED_DUPLICATE|SKIPPED_OWNED)$/.test(existingState)) {
     // A repeat delivery of a response that was already handled. Nothing lost.
     systemLog_('WARN', 'DUPLICATE FORM EVENT : LOCK BUSY', key + ' already ' + existingState);
-    return;
+    return false;
   }
-  var replay = 'replayResponseV20_1("' + formId + '","' + responseId + '")';
   var handover = kind === 'handover';
+  var replay = responseId ? 'replayResponseV20_1("' + formId + '","' + responseId + '")'
+    : 'replayResponseV20_1("' + formId + '", <its response ID>), once the response is found (its ID could not be read' +
+      (handover ? '' : '; ingestionExceptionReportV20_1 lists each skills response with no ledger row, with the call') + ')';
   var notDone = handover
     ? 'No handover card was sent and nothing was written to ' + TAB.ACCESS + '.'
     : 'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran.';
@@ -9368,6 +9409,7 @@ function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) 
       (handover ? 'It sends nothing when the card for this response was already delivered.'
                 : 'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.'));
   } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
+  return true;
 }
 
 /** Legacy single-skill handler name, retained because old references may
@@ -20850,4 +20892,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'b33308bf';
+var SCEMS_BUILD = '3d376eae';
