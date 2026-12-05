@@ -65,6 +65,21 @@ release log outside the repository (it quotes no names or addresses). Times are 
 | about 08:10 | `PORTAL_MEDICAL_EMAILS` updated by the owner | Value not recorded |
 | 12:34 (07:34 Eastern) | First scheduled `dailyChecks` on the new build (RELEASE.md step 6) | `SCHEDULED JOB COMPLETED`, `dailyChecks \| by its trigger \| build 615507e8`; no refused call; HOME 4 / 5 / 1; mail still routed to the TEST inbox. Read-only export at 12:50 UTC, `tools/ops/daily_check.py` verdict OK |
 
+## Fix rounds 9 and 9b (repair branch, not released)
+
+| Item | Result |
+| --- | --- |
+| Code | `d7214da` on `claude/scems-tracker-restore-zi7ouh` (merges of `fix9/tracker`, `fix9/portal` and `fix9b/tracker`) |
+| Tracker build | v20.8.1 build `a54952e9`; `node tools/build-tracker.js --check` up to date |
+| Portal build | portal-2.12.1 build `193ea250`; `node tools/build-one-file.js --check` up to date |
+| Agents | Round 9: 8 (an implementer, a reviewer, a fix-up and a verifier for each of the tracker and the portal). Integration check: 14 (checkers and refuters). Round 9b: 4 (implementer, reviewer, fix-up, verifier). All completed |
+| Verdicts | Round 9: PASS (tracker), PASS (portal). Integration: two gaps confirmed (RF9-A, RF9-B), everything else held. Round 9b: reviewer ACCEPT with six findings, all fixed; verifier PASS |
+| Suite | `99 files, 10,776 assertions passed, 0 failed` (last "N passed, M failed" line per file; one file prints only "ok") |
+| Walkthrough | re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors) |
+| Production, read-only | Over the 2026-12-05 13:13 UTC export, in memory, counts only: the integration check ran the round 9 tracker (no new warning; matrix preview ALL KEPT); the round 9b verifier ran the new tracker's health check, exception report, reconcile and daily run (with readable forms, identical to round 9) |
+| Not tested (BLOCKED) | Sign-ins other than the owner's, real form submissions, real phones, the live Apps Script runtime |
+| Kept outside the repository | The reviewers' and verifiers' probes and reports (some read the private exports) |
+
 ## Integration history (`integrate/p3b-final`, first-parent order)
 
 `integrate/p3b-final` is the local integration branch. Its history from `54f36cc` to `6ca45b9` was pushed to

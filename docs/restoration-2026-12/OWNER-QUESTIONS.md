@@ -8,9 +8,9 @@ No production write has been made by the repair agents. The owner released `6ca4
 
 - The owner released portal-2.12.0 (build `b7fd621a`) and tracker v20.8.0 (build `615507e8`) from `6ca45b9` on 2026-12-05, with explicit approval, following RELEASE.md. The portal kept its link. The tracker project has no web app (action 10). The old copy is not listed in the portal (P68). The owner added the Medical Director's sign-in to `PORTAL_MEDICAL_EMAILS` (value not recorded here).
 - The independent re-verification after the release (Phase 3c) found defects that a fix release will address (DEFECTS.md section 3.9). Until then, avoid the TRAINEES Release tick, do not rely on the TRAINEES "Concerns" column, and do not use the portal's rename tool on a trainee.
-- New questions: P72 (who the portal can recognise) and P73 (a reason for tracker closes). Fix round 9 added P74 to P80; none blocks the fix release.
+- New questions: P72 (who the portal can recognise) and P73 (a reason for tracker closes). Fix round 9 added P74 to P80 and round 9b added P81 and P82; none blocks the fix release.
 - The first scheduled tracker run on the new build passed (action 27, 07:34 Eastern on 2026-12-05).
-- A fix release (tracker v20.8.1 build `373411ef`, portal-2.12.1 build `193ea250`) is prepared on the repair branch and waits for the owner's approval: [RELEASE-FIX.md](RELEASE-FIX.md).
+- A fix release (tracker v20.8.1 build `a54952e9`, portal-2.12.1 build `193ea250`) is prepared on the repair branch and waits for the owner's approval: [RELEASE-FIX.md](RELEASE-FIX.md).
 - Still open from before: actions 16 (backups in the Drive trash, time-critical), 4 and 26 (the twin), 19 (public repository), 13 (matrix rebuild and corrections), 15, 20, 21 and 27 (the next-morning check).
 
 ## Today's facts (2026-12-03)
@@ -88,7 +88,7 @@ The staging demo depends on none of these. It runs on synthetic data and makes n
 
 ## Open policy questions
 
-D-1 and D-2 are decided ([DECISIONS.md](DECISIONS.md)); D-2 answered Q1, on the two-key scope. Q2 to Q8 and Q10 come from the lead's decision log and the round-8 contract; there is no Q9. P1 to P68 come from the repair rounds and Phase 3b. P69 to P71 come from the last delta reviews. P72 and P73 come from Phase 3c (2026-12-05); P74 to P80 come from fix round 9 (2026-12-05).
+D-1 and D-2 are decided ([DECISIONS.md](DECISIONS.md)); D-2 answered Q1, on the two-key scope. Q2 to Q8 and Q10 come from the lead's decision log and the round-8 contract; there is no Q9. P1 to P68 come from the repair rounds and Phase 3b. P69 to P71 come from the last delta reviews. P72 and P73 come from Phase 3c (2026-12-05); P74 to P80 come from fix round 9 and P81 and P82 from fix round 9b (both 2026-12-05).
 
 | # | Question | What the code does now | Related IDs |
 | --- | --- | --- | --- |
@@ -180,3 +180,5 @@ D-1 and D-2 are decided ([DECISIONS.md](DECISIONS.md)); D-2 answered Q1, on the 
 | P78 | The portal rename tool refuses a rename when the registry knows the person under another name (a person ID on `19` or the roster email), when two registry rows hold the old name, or when the new name already belongs to another registry person. A person with no registry row at all is renamed as before, and the run says so (production: 2 trainees on `01` have no registry row). Accept this, or refuse every rename without a registry match (which would block those 2)? | The evidence-based rule above | P3C-P3, fix round 9 |
 | P79 | The sign-off reason rule, in the portal and now in the tracker, counts the blank-looking Hangul filler letters (U+3164, U+115F, U+1160, U+FFA0) as letters, so a reason of 8 of them passes. Every other portal reason now refuses them. Changing the sign-off rule is an approval-rule change. Make it? | Unchanged: the sign-off rule counts them; production has 0 such reasons | P3C-P4, P3C-T4, fix round 9 |
 | P80 | After the portal renames a person, open `12 DECISION QUEUE` items keep the old name (the portal treats that tracker tab as read-only). Rename those by hand, or have the tracker follow the registry? | They keep the old name; the Division desk shows them under it | P3C-P3, fix round 9 |
+| P81 | The tracker's daily "not in ledger" check warns when it cannot open a skills form. If a skills form title has no stored form at all (never built, or renamed) and some other stored form cannot be opened and has no title on record, it warns that the unopened form "may be that skills form", because it cannot tell the two cases apart. Is that warning wanted, or should a set-up that deliberately has no such skills form stay silent? | It warns, with "may be" wording | RV9B-3, fix round 9b; does not fire on production (9 of 9 forms stored) |
+| P82 | 22 historical rows on `20 SKILL VALIDATION QUEUE` carry the "[migrated v20.1]" tag from the 2026-08 migration runs; 20 of them were never recorded on `21` and are now CANCELLED : CRITERIA CHANGED. Should the tag be removed from those 20 rows? Nothing changes them now; any change would start with a read-only preview for the owner to approve. | Left as they are | RF9-22, fix round 9b |

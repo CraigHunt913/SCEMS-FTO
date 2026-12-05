@@ -4,16 +4,18 @@ Status: **PREPARED, NOT RELEASED.** It needs the owner's explicit approval (see 
 Nothing in the live tracker or portal changes until the owner pastes it.
 
 **What it is.** The fixes for the defects that the independent re-verification of 2026-12-05 found in the released
-build (DEFECTS.md section 3.9, P3C-T1 to P3C-T9 and P3C-P1 to P3C-P6). It changes code only. It adds no tab, column,
+build (DEFECTS.md section 3.9, P3C-T1 to P3C-T9 and P3C-P1 to P3C-P6), plus the two gaps that the integration check
+then found in the tracker fixes (fix round 9b: RF9-A and RF9-B, and the review findings RV9B-1 to RV9B-6). It changes
+code only. It adds no tab, column,
 form, trigger, property, approval rule or access rule, and it changes no historical record.
 
-Source for both files: branch `claude/scems-tracker-restore-zi7ouh`, code at commit `7d5aa11` (later commits on the
+Source for both files: branch `claude/scems-tracker-restore-zi7ouh`, code at commit `d7214da` (later commits on the
 branch change documents only).
 
 | Piece | What you paste | Where | Check after paste |
 | --- | --- | --- | --- |
 | Portal ("SCEMS Portal" project) | `portal/SCEMS_PORTAL_ONE_FILE.gs` | that project's `Code.gs` | run `portalPasteCheck`: `The paste is complete. portal-2.12.1, build 193ea250, page is 218513 characters.` |
-| Tracker (the Apps Script project bound to the tracker spreadsheet) | `Code.gs` (repository root) | Extensions → Apps Script → `Code.gs` | health check first line: `SCEMS HEALTH CHECK — v20.8.1 build 373411ef — read only, …` |
+| Tracker (the Apps Script project bound to the tracker spreadsheet) | `Code.gs` (repository root) | Extensions → Apps Script → `Code.gs` | health check first line: `SCEMS HEALTH CHECK — v20.8.1 build a54952e9 — read only, …` |
 
 The build code (8 characters) is computed from the source files. If it matches, what you pasted is exactly what was
 tested. If the line says `build (none: ...)`, the paste was cut short: paste again.
@@ -21,10 +23,11 @@ tested. If the line says `build (none: ...)`, the paste was cut short: paste aga
 **What is live now.** Portal `portal-2.12.0 build b7fd621a` and tracker `v20.8.0 build 615507e8`, released the morning
 of 2026-12-05 ([RELEASE.md](RELEASE.md)). The first scheduled tracker run on that build passed (RELEASE.md step 6).
 
-**How it was tested.** On the repair branch only: 99 test files, 10,717 assertions passed, 0 failed; the staging
-walkthrough on desktop, tablet and phone sizes, 1,271 checks, 0 failed, 0 console errors; each fix reproduced before
+**How it was tested.** On the repair branch only, at commit `d7214da`: 99 test files, 10,776 assertions passed, 0
+failed; the staging walkthrough on desktop, tablet and phone sizes, re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors); each fix reproduced before
 and after by an independent reviewer and then re-verified by a separate verifier; an integration check of the two
-pieces together, including one updated without the other. Not tested (BLOCKED): sign-ins other than the owner's, real
+pieces together, including one updated without the other (on the round 9 builds; round 9b changed the tracker only,
+and its verifier compared the new tracker with the round 9 tracker on synthetic and production-shaped data). Not tested (BLOCKED): sign-ins other than the owner's, real
 form submissions, real phones.
 
 ## Before you start (about 5 minutes)
@@ -79,11 +82,11 @@ migration or backfill. Delivery mode stays TEST.
 1. **Paste.** Tracker spreadsheet → Extensions → Apps Script → `Code.gs` → select all → paste the whole of `Code.gs`
    → Save. Reload the spreadsheet; the **SCEMS** menu should appear as before.
 2. **Health check.** SCEMS menu → **What needs attention?**
-   - The first line should read `SCEMS HEALTH CHECK — v20.8.1 build 373411ef — read only, except one liveness start row
+   - The first line should read `SCEMS HEALTH CHECK — v20.8.1 build a54952e9 — read only, except one liveness start row
      and one script property (SCEMS_LIVENESS_STARTED_BUILD) per build`.
    - Because this is a new build, its first run writes one `SCHEDULED JOB LIVENESS STARTED` row to `18 SYSTEM LOG`
-     and sets `SCEMS_LIVENESS_STARTED_BUILD` to `build 373411ef`. That is expected. The row's detail reads
-     `build 373411ef | first run of this Code.gs since another build started 2026-12-05 02:53 (…)`, the bracket
+     and sets `SCEMS_LIVENESS_STARTED_BUILD` to `build a54952e9`. That is expected. The row's detail reads
+     `build a54952e9 | first run of this Code.gs since another build started 2026-12-05 02:53 (…)`, the bracket
      naming whatever ran first (opening the sheet, or this health check).
    - The other lines should match this morning's check: the TEST-mode BLOCKER and the same WARN lines (the skills
      matrix differs from a rebuild, 3 unowned audit flags, the newest full backup is old, orphan Form Responses
@@ -92,6 +95,9 @@ migration or backfill. Delivery mode stays TEST.
      `run: goLive()`. **Do not run `goLive`.**
    - New in v20.8.1: if any skills form response never reached the ledger, the check now names it, with the call that
      replays it. Report such a line; do not replay it without approval.
+   - Also new: a WARN line starting `Skills form responses NOT CHECKED` means the tracker could not open a skills form
+     (or its ledger tab) to make that check. It is not expected, because the forms open normally. Report it; change
+     nothing.
 3. **Skills matrix preview (required).** Run ▶ `previewSkillMatrixRebuildV20_8`. It only reads.
    - Expected, as this morning: `196` rows now and `253` after a rebuild (add 57, change 92, leave 104, remove 0);
      readiness changes none; `HOLDS AND SIGN-OFFS : ALL KEPT` (18 of 18 holds, 31 of 31 sign-offs). This release does
@@ -100,7 +106,7 @@ migration or backfill. Delivery mode stays TEST.
      will differ. The line that matters is still `ALL KEPT`.
    - If it does not read `ALL KEPT`, roll back the tracker (below) and report the output.
 4. **Next morning (checked automatically from a read-only export).** In `18 SYSTEM LOG`, the 7:34 AM run should read
-   `SCHEDULED JOB COMPLETED` with `dailyChecks | by its trigger | build 373411ef`. The roll-back signs are the same as
+   `SCHEDULED JOB COMPLETED` with `dailyChecks | by its trigger | build a54952e9`. The roll-back signs are the same as
    RELEASE.md step 6.
 
 **Tracker rollback (about a minute).** Open the ROLLBACK Doc from "Before you start", copy everything, paste it over
@@ -126,11 +132,13 @@ write races on tabs `17`, `21` and `92`, so paste both on the same day.
     urgent concerns. Before, they missed them.
 - **Anyone recording a skill decision in the tracker:** the reason must have at least 8 letters or digits in your own
   words, the same rule the portal already uses. The "[THRESHOLD OVERRIDE]" marker alone, or one letter, is refused
-  before anything is saved. This also applies to "Revoke sign-off" (owner question P74). Existing records are not
-  changed.
+  before anything is saved. This also applies to "Revoke sign-off" (owner question P74). The tracker's own tags
+  ("[direct entry]" and "[migrated v20.1]") are not counted as your words. Existing records are not changed.
 - **Skills forms:** a skills submission that meets a busy tracker is no longer silently skipped. It is logged, the
   Training Division gets an ACTION REQUIRED notice (to the TEST inbox while delivery is TEST), and the health check
-  names it until it is replayed.
+  names it until it is replayed. If the tracker cannot open a skills form to make that check, the health check, the
+  exception report and the daily run say so (one `SKILLS LEDGER CHECK NOT MADE` warning row on `18 SYSTEM LOG` per daily
+  run, no email) instead of reporting "none missing".
 - **Handover-card requests:** if the tracker is busy, the card is not sent until the response is replayed. The FTO
   gets a "request received" notice and the Training Division gets ACTION REQUIRED (owner question P75). Before, the
   card was always sent, but its ledger row could be lost.
@@ -151,15 +159,15 @@ column and the portal rename tool for trainees) are safe to use again once both 
 
 ## Owner questions raised by this round
 
-None of these blocks the release. Each is in [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md) (P74 to P80); until the owner
+None of these blocks the release. Each is in [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md) (P74 to P82); until the owner
 answers, the build does the cautious thing described there.
 
 ## Approval request
 
 To go ahead, the owner tells the person supporting this release, in the owner's own words, that the owner approves:
-1. **Portal:** paste `portal/SCEMS_PORTAL_ONE_FILE.gs` from commit `7d5aa11` (build `193ea250`) into "SCEMS Portal",
+1. **Portal:** paste `portal/SCEMS_PORTAL_ONE_FILE.gs` from commit `d7214da` (build `193ea250`) into "SCEMS Portal",
    and deploy it as a new version of the existing web-app deployment (same link).
-2. **Tracker:** paste `Code.gs` from commit `7d5aa11` (build `373411ef`) into the tracker spreadsheet's Apps Script
+2. **Tracker:** paste `Code.gs` from commit `d7214da` (build `a54952e9`) into the tracker spreadsheet's Apps Script
    project.
 
 **Resources affected:** those two Apps Script projects only. No spreadsheet, form, trigger, script property (other than

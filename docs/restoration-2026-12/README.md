@@ -17,6 +17,12 @@ its "Field Training" portal (a separate Apps Script web app). It is written for 
 >   that need an unusual situation (a renamed tab, a busy lock, a renamed trainee), wrong tracker screens, and
 >   production views that wait for owner actions. Fixes are being made on the repair branch
 >   ([DEFECTS.md](DEFECTS.md) section 3.9); each needs the owner's approval before it reaches production.
+> - **Fix release prepared, not released:** tracker v20.8.1 (build `a54952e9`) and portal-2.12.1 (build `193ea250`),
+>   code at commit `d7214da`. They fix the code defects behind the Phase 3c failures (DEFECTS.md section 3.9, fix
+>   rounds 9 and 9b), each reproduced, fixed, independently reviewed and re-verified. On the repair branch: 99 test
+>   files, 10,776 assertions passed, 0 failed; walkthrough re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors). The acceptance checks have not been re-rated on
+>   this build, and checks 6 and 11 also wait for owner actions. It needs the owner's approval:
+>   [RELEASE-FIX.md](RELEASE-FIX.md).
 > - **Avoid until the fix release:** the Release tick box on the TRAINEES tab (P3C-T3); the TRAINEES "Concerns"
 >   column, which misses urgent concerns (P3C-T2: use the portal's Division desk or tab `04`); and the portal's
 >   "fix a name everywhere" tool for a trainee (P3C-P3). Renaming an FTO is not affected.

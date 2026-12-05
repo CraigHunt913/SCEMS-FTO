@@ -3601,63 +3601,63 @@ locks), D8, D2, the clinical-disagreement closure (TR-TN1), the C3 false roll-ba
 P3B-8.
 
 #### P3C-T1: A skills form submission that meets a busy lock is not processed and leaves no trace
-Severity: Medium (refuter, check 5) · Workflow: skills ingestion · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 5) · Workflow: skills ingestion · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** the four skills forms share one handler that waits 30 seconds for the tracker's lock. If the lock stays busy, the response stays on its form tab but is never copied to `19`, and no ledger row, log row or mail says so. The health check and the exception report do not show it; only the editor-only reconcile does. B-04 fixed this for the hub forms only. Production `18 SYSTEM LOG` holds 36 lock time-outs (August 2026), so the lock has been busy that long before. Older.
 - **Fix:** the same trace as B-04 (a FAILED ledger row, an ERROR row and the ACTION REQUIRED notice through the TEST-mode helpers), and the health check and exception report name skills responses that are not in the ledger. No automatic re-ingestion.
 - **As built:** a busy lock writes a FAILED `91` row with the response ID and its replay call, logs `FORM NOT PROCESSED : LOCK BUSY` and sends the ACTION REQUIRED notice (TEST mode). The health check, the exception report (new "NOT IN LEDGER" section) and `dailyChecks` (one WARN, `SKILLS RESPONSES NOT PROCESSED`) name skills responses with no ledger row. Nothing is re-ingested automatically. With no readable response ID, no ledger row is written and the ERROR still is. The FAILED row itself is appended outside the lock, as B-04's is (residual RF9-1).
 - **Found by:** check 5 refuter, `skills-vs-hub-lockbusy.js`
 
 #### P3C-T2: The TRAINEES "Concerns" column and the trainee file read the wrong column of tab 04
-Severity: Medium (refuter, check 12) · Workflow: tracker screens and the release file · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 12) · Workflow: tracker screens and the release file · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** both match urgent concerns by the fourth column of `04 URGENT CONCERNS RAW`, which is the reporter's role; the trainee is in the fifth. A trainee with an urgent concern shows a blank Concerns cell, and the file built by the Open file and Release ticks says "Urgent concerns: None filed". The repository test passed because its fixture put the trainee in the fourth column. Older (since v20.3).
 - **Fix:** read the trainee column by its header, as the urgent-concern alerts already do; the test fixture uses the production layout and checks that the trainee's own concern appears.
 - **As built:** both read the column headed "Trainee" (fallback: the fifth column). The test fixture now uses the production layout, with another trainee's name in a Role cell on purpose.
 - **Found by:** check 12 refuter, `trainee-file-urgent.js`
 
 #### P3C-T3: The TRAINEES Release tick can close a different trainee, or log a release that did not happen
-Severity: Medium (refuter, check 9) · Workflow: trainee lifecycle · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 9) · Workflow: trainee lifecycle · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** the tick calls the close routine with the ticked name, but that routine takes no name and asks for one again. A different typed name is the one archived and cleared; a blank or cancelled prompt closes nobody, yet the log says "TRAINEE RELEASED VIA CONSOLE" for the ticked trainee. Production has 11 live Release tick boxes and 0 such events. Older.
 - **Fix:** the tick acts on the ticked trainee only, after a Yes/No confirmation that names them, and the event is written only after the close succeeded. Whether a tracker close should also require a typed reason, as the portal's does, is owner question P73.
 - **As built:** the tick asks one Yes/No question that names the ticked trainee, closes only that trainee and writes `TRAINEE RELEASED VIA CONSOLE` only after the close. On No, a refused close or a busy lock, the box is unticked, a WARN `CONSOLE RELEASE NOT DONE` says why, and the person is told. If the close fails part way (after the archive row was written), nothing is undone: an ERROR `TRAINEE CLOSE INCOMPLETE` / `CONSOLE RELEASE INCOMPLETE` says what was done and what was not, and the dialog says "Release incomplete". The menu item keeps its own name prompt. No reason is asked (P73).
 - **Found by:** check 9 refuter, `probeC.js`
 
 #### P3C-T4: A tracker override approval can be recorded with no reason of the decider's own
-Severity: Low to medium (refuter, check 9) · Workflow: sign-off decisions · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Low to medium (refuter, check 9) · Workflow: sign-off decisions · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** the tracker accepts a reason that is only the "[THRESHOLD OVERRIDE]" marker, or one letter, for an approval made against the evidence gate. The portal refuses the same input. Production has 0 such reasons. Older.
 - **Fix:** the tracker applies the portal's existing reason rule to every path into `21`.
 - **As built:** the portal's sign-off reason rule (at least 8 letters or digits in the decider's own words; the marker alone does not count; invisible characters removed) is ported to the tracker and applied by the single writer to `21`, so every tracker path is covered. The prompts check the reason before anything is drafted. The tracker's "Revoke sign-off" now meets the same standard (a tightening; owner question P74). Historical rows are not changed.
 - **Found by:** check 9 refuter, `probe9.js` A1
 
 #### P3C-T5: A forged trigger call with an object id is refused without a log row
-Severity: Low (critic, check 2) · Workflow: access log · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Low (critic, check 2) · Workflow: access log · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** converting the id to text throws before the refusal is logged, in all 10 trigger entry points. Nothing unauthorised runs, and only spreadsheet editors can reach it (the tracker has no web app). New with TRK-SEC.
 - **Fix:** the check never throws; the call is refused and logged to `93` and `18` like any other bad id.
 - **As built:** as planned; the refusal is logged to `93` and `18`.
 - **Found by:** verifier v1 and the critic, `c2-objuid.js`
 
 #### P3C-T6: The handover-card handler writes the ledger without the lock
-Severity: Low (refuter, check 5) · Workflow: ingestion ledger · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 5) · Workflow: ingestion ledger · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** a handover card processed at the same moment as a locked skills or hub submission can be given the same `91` row, so one ledger entry is overwritten. Older.
 - **Fix:** the handler takes the lock, with the same busy-lock trace as P3C-T1.
 - **As built:** when the lock is busy the card is not sent until someone replays the response. The requester gets a neutral "request received" notice and the Training Division gets ACTION REQUIRED with the replay call (owner question P75). Before, the card was always sent but its ledger row could be lost.
 - **Found by:** check 5 refuter, `ledger-handover-race.js`
 
 #### P3C-T7: A tracker append can overwrite a portal row written at the same instant
-Severity: Low (refuter, check 5) · Workflow: shared tabs 17, 20, 21, 92 · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 5) · Workflow: shared tabs 17, 20, 21, 92 · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** the tracker finds the last row and then writes below it; the portal appends to the same tabs under its own project's lock. A portal append landing between the two steps is overwritten. On `21` that loses a permanent sign-off the portal has already reported as written. Separate from the queue sort race (P71). Older.
 - **Fix:** single-row appends to the shared tabs use the spreadsheet's own append, which is atomic; the portal does the same (P3C-P6).
 - **As built:** single-row appends to `17`, `20`, `21` and `92` use the spreadsheet's own append. The multi-row queue refresh on `20` is unchanged (residual RF9-2, under P71).
 - **Found by:** check 5 refuter, `xproject-21-append.js`
 
 #### P3C-T8: A renamed trainee master makes the tracker's HOME show zeros
-Severity: Low (critic, checks 1 and 11) · Workflow: HOME and the health check · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Low (critic, checks 1 and 11) · Workflow: HOME and the health check · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** if `01 TRAINEE MASTER` is renamed or its header row loses the trainee column, the daily job writes 0 active trainees to HOME and the health check says nothing. The portal already reports this shape as an error. Older.
 - **Fix:** no counters are written from an unreadable master; an ERROR names the tab and the health check shows it first.
 - **As built:** an unreadable `01` writes no counters, logs an ERROR naming the tab and the fix, and the health check shows it first. The daily overdue notice still goes out, saying "FTO: not known" and why (owner question P76). A renamed `22 FTO ROSTER` still gives no health-check line (residual RF9-3).
 - **Found by:** the Phase 3c critic
 
 #### P3C-T9: Recent activity can label a row "NOT COUNTED : ACCEPTED"
-Severity: Nit (verifier v3) · Workflow: skill views · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1, build `373411ef`), independently reviewed and re-verified; not released**
+Severity: Nit (verifier v3) · Workflow: skill views · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
 - **Was wrong:** a `19` row whose result is "ACCEPTED" with a stray space is rightly not counted, but the label reads as a contradiction and does not say why. Production has 0 such rows.
 - **Fix:** wording only.
 - **As built:** the row's label says the result has a stray space and is not counted. The section header wording still counts such rows under "not accepted" (residual RF9-8).
@@ -3738,8 +3738,25 @@ skeptics; both are fixed in round 9b below.
 
 **Round 9b.** RF9-A: the tracker's own "[migrated v20.1]" tag counted toward the 8-letter minimum, so the editor-only
 stranded-decision migration could still record a too-short reason. RF9-B: the new "not in ledger" check stayed silent,
-and the exception report said "None", when the skills forms could not be opened. **Status: fix in progress on the
-repair branch (round 9b); not released.**
+and the exception report said "None", when the skills forms could not be opened. **Status: Fixed on the repair branch
+in fix round 9b (tracker v20.8.1, build `a54952e9`, merged at `d7214da`), independently reviewed and re-verified; not
+released.**
+- **As built (RF9-A):** the tag is a constant next to the "[direct entry]" tag, and every reason check (the single
+  writer, the stranded migration and its preview, and the four pre-checks that promise "nothing was written") removes
+  both tags before counting. The migration no longer writes the tag first: the single writer adds it, under its own
+  lock, only after every check passes (reason, authority, evidence gate, dates, REQUEST ID still on the row). A refused
+  row is left exactly as it was, and the run says so for that row.
+- **As built (RF9-B):** the "not in ledger" check also returns what it could not check. The health check gives one WARN
+  line, the daily run writes one `SKILLS LEDGER CHECK NOT MADE` warning row (no email), and the exception report adds a
+  NOT CHECKED line and a qualified closing line. When every skills form is readable, all three outputs are byte for byte
+  the same as round 9. `reconcileIngestionV20_1` is unchanged.
+- **How it was checked:** an implementer, then an independent reviewer (ACCEPT with six findings, RV9B-1 to RV9B-6: two
+  minor, four nits), a fix-up of all six, and a separate verifier (PASS). Each defect and finding was reproduced on the
+  round 9 build and shown fixed on the new one with the verifier's own probes. 46 new assertions fail on the round 9
+  build and pass now; 13 controls pass on both. On production-shaped data with readable forms, the health check,
+  exception report, reconcile and daily-run rows are identical to round 9. The merged branch passed the full suite (99
+  files, 10,776 assertions, 0 failed) and the walkthrough (re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors)). One review probe printed part of one email
+  address from a production export in its own tool output; it was not stored, repeated or sent anywhere.
 
 **Left as residuals (recorded, not fixed in this round):**
 
@@ -3762,6 +3779,12 @@ repair branch (round 9b); not released.**
 | RF9-15 | The new "not in ledger" check opens all nine stored forms on each health check and daily run (estimated 5 to 15 seconds) | Well inside the run-time limit; not measured live |
 | RF9-16 | The tracker's reason rule has fallbacks for a runtime without Unicode patterns; they differ from the portal on rare inputs | The tracker runs on the V8 runtime (RELEASE-FIX.md asks the owner to confirm, look only) |
 | RF9-17 | While only one of the two pieces is updated, the write races on `17`, `21` and `92` stay open in one direction | No mix is worse than live; RELEASE-FIX.md says to paste both the same day |
+| RF9-18 | When the stranded migration refuses an OPEN row that had no REQUEST ID, a new REQUEST ID is still written to that `20` row, although the message says "Nothing written" | Same as live; the reason and decision are untouched; production has 0 OPEN rows on `20` |
+| RF9-19 | If a skills form title has no stored form at all and some other stored form cannot be read and has no title on record, the check warns that the unreadable form "may be that skills form" | It cannot tell this apart from a real unreadable skills form; owner question P81; does not fire on production (9 of 9 forms stored) |
+| RF9-20 | A decider's reason that itself contains the text "[migrated v20.1]" stops the migration from adding its own tag | Same as live; the reason is still counted without the tag |
+| RF9-21 | A witnessed skill refused for something other than the reason (for example authority or the evidence gate) still leaves its OPEN row on `20` | Same as live; round 9b closes the reason part only |
+| RF9-22 | 20 of the 22 historical `20` rows tagged "[migrated v20.1]" in 2026-08 were never recorded on `21` (now CANCELLED : CRITERIA CHANGED) and keep the tag | Historical rows are not rewritten; owner question P82 (a preview would come first) |
+| RF9-23 | A request that moves off its row between the migration's two locks is listed under "Recorded/attempted" as not recorded, not under "Skipped" | Wording only; nothing is written |
 
 ---
 
