@@ -196,7 +196,8 @@ Times are UTC on 2026-12-05. Checked from the owner's screenshots and a read-onl
 | Time | Step | Seen |
 | --- | --- | --- |
 | 16:17 | Tracker `Code.gs` pasted; spreadsheet reopened | Editor header `Build a54952e9`; `18 SYSTEM LOG` row `SCHEDULED JOB LIVENESS STARTED`, `build a54952e9 \| first run of this Code.gs since another build started 2026-12-05 02:53 (the spreadsheet was opened)`, written in the empty row after the last entry |
-| 16:18 | Health check (SCEMS → What needs attention?) | One `93 ACCESS LOG` row (`healthCheckV20_2`). The owner's screenshot of its output has not been seen yet |
+| 16:18 | Health check (SCEMS → What needs attention?) | One `93 ACCESS LOG` row (`healthCheckV20_2`) |
+| about 16:25 | Health check again, screenshot seen | First line `SCEMS HEALTH CHECK — v20.8.1 build a54952e9 — read only, …`; `*** DELIVERY MODE : TEST ***`; the same BLOCKER (TEST MODE, `run: goLive()`) and WARN lines as this morning (05 SKILLS PROGRESS differs from a rebuild with holds 18 of 18 and sign-offs 31 of 31 kept, 3 unowned audit flags, newest full backup 110 days old, 10 orphan Form Responses tabs). No skills-ledger line: the check adds those before the audit-flag line, and none is there. The box stops at 1,400 characters, inside the orphan-tabs line; what follows comes from the estate check, whose code is unchanged from v20.8.0, and INFO lines |
 | 16:20 | `previewSkillMatrixRebuildV20_8` | 196 rows now, 253 after a rebuild (add 57, change 92, leave 104, remove 0); readiness changes none; `2. HOLDS AND SIGN-OFFS : ALL KEPT.` 18 of 18 holds, 31 of 31 sign-offs; `NOTHING WAS CHANGED.` One `93 ACCESS LOG` row |
 | 16:20 | Read-only export compared with the 13:13 export | 59 tabs, same names and order; the only changes are the one `18` row and the two `93` rows above |
 | — | Portal | Not yet reported |
