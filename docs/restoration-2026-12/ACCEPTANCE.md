@@ -66,7 +66,7 @@ for a trainee (P3C-P3). The portal sign-in finding (P3C-ID1) is an owner decisio
 
 **Fix release (prepared, not released).** The ratings above are for the released code, `6ca45b9`. The fixes for the
 code defects behind them are on the repair branch at `d7214da` (tracker v20.8.1 build `a54952e9`, portal-2.12.1 build
-`193ea250`): 99 test files, 10,776 assertions passed, 0 failed; walkthrough re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors). These checks have not been
+`193ea250`): 99 test files, 10,776 assertions passed, 0 failed; walkthrough 1,271 checks, 0 failed, 0 console errors, 399 screenshots (the same checks as the round 9 merge). These checks have not been
 re-rated on that build. Checks 6 and 11 would still fail on today's production until the owner actions named in their
 rows are done, and check 15 stays BLOCKED for independent verification. Release steps and rollback:
 [RELEASE-FIX.md](RELEASE-FIX.md).

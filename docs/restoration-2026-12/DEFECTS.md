@@ -3755,7 +3755,7 @@ released.**
   round 9 build and shown fixed on the new one with the verifier's own probes. 46 new assertions fail on the round 9
   build and pass now; 13 controls pass on both. On production-shaped data with readable forms, the health check,
   exception report, reconcile and daily-run rows are identical to round 9. The merged branch passed the full suite (99
-  files, 10,776 assertions, 0 failed) and the walkthrough (re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors)). One review probe printed part of one email
+  files, 10,776 assertions, 0 failed) and the walkthrough (1,271 checks, 0 failed, 0 console errors, 399 screenshots (the same checks as the round 9 merge)). One review probe printed part of one email
   address from a production export in its own tool output; it was not stored, repeated or sent anywhere.
 
 **Left as residuals (recorded, not fixed in this round):**

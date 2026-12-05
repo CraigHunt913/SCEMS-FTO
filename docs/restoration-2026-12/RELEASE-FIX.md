@@ -24,7 +24,7 @@ tested. If the line says `build (none: ...)`, the paste was cut short: paste aga
 of 2026-12-05 ([RELEASE.md](RELEASE.md)). The first scheduled tracker run on that build passed (RELEASE.md step 6).
 
 **How it was tested.** On the repair branch only, at commit `d7214da`: 99 test files, 10,776 assertions passed, 0
-failed; the staging walkthrough on desktop, tablet and phone sizes, re-run on this commit in progress (the round 9 merge, with the same portal, gave 1,271 checks, 0 failed, 0 console errors); each fix reproduced before
+failed; the staging walkthrough on desktop, tablet and phone sizes, 1,271 checks, 0 failed, 0 console errors, 399 screenshots (the same checks as the round 9 merge); each fix reproduced before
 and after by an independent reviewer and then re-verified by a separate verifier; an integration check of the two
 pieces together, including one updated without the other (on the round 9 builds; round 9b changed the tracker only,
 and its verifier compared the new tracker with the round 9 tracker on synthetic and production-shaped data). Not tested (BLOCKED): sign-ins other than the owner's, real
