@@ -226,15 +226,21 @@ function START() {
     var rnp = renamePlanV1_();
     var rnLines = renamePreviewLinesV1_(rnp);
     if (rnLines.length) {
+      var rnPairs = rnp.pairs.map(function (x) { return x.from + ' -> ' + x.to; }).join('; ');
       todo.push(rnp.problem
-        ? { what: 'the rename set in ' + PORTAL_RENAME_PROPERTY + ' cannot be made: ' + rnLines[0],
-            run: '(nothing - this one needs a person)', why: rnLines.slice(1).join(' ') }
-        : { what: 'a rename is set in ' + PORTAL_RENAME_PROPERTY + ': ' +
-              rnp.pairs.map(function (x) { return x.from + ' -> ' + x.to; }).join('; '),
+        ? { what: 'the rename set in ' + PORTAL_RENAME_PROPERTY + ' cannot be made: ' + rnPairs,
+            run: '(nothing - this one needs a person)', why: rnLines.slice(rnp.pairs.length).join(' ') }
+        : { what: 'a rename is set in ' + PORTAL_RENAME_PROPERTY + ': ' + rnPairs,
             run: 'applyRename',
             why: rnLines.slice(rnp.pairs.length).join(' ') + ' undoRename puts it back.' });
     }
-  } catch (e) {}
+  } catch (e) {
+    // Said, not swallowed: an unread check is not a clean one.
+    todo.push({ what: 'whether a rename is set in ' + PORTAL_RENAME_PROPERTY + ', and what it would change, could not ' +
+                      'be checked: ' + String((e && e.message) || e),
+      run: '(nothing - this one needs a person)', why: 'This check reads only. Run START again; if it says the same, ' +
+           'run applyRename on its own only once this reads cleanly.' });
+  }
 
   // Phase 3c P3: a PERSON ID on 19 SKILL EVIDENCE LOG whose registry name is
   // nobody on file (read only; a rename that missed the registry leaves this).
@@ -249,7 +255,13 @@ function START() {
              ' leaves this behind: put the person\'s current name in DISPLAY NAME and NORMALIZED NAME on that ' +
              'registry row (or undoRename). This check changes nothing.' });
     }
-  } catch (e) {}
+  } catch (e) {
+    // Said, not swallowed: an unread check is not a clean one.
+    todo.push({ what: 'Not checked: whether each PERSON ID used on ' + PORTAL.TAB.EVIDENCE + ' belongs to a ' +
+                      PERSON_REGISTRY_TAB_V1 + ' name on file (' + String((e && e.message) || e) + ')',
+      run: '(nothing - this one needs a person)', why: 'This check reads only. Run START again; CHECK_EVERYTHING ' +
+           'makes the same check.' });
+  }
 
   // somebody waiting to be retired
   try {

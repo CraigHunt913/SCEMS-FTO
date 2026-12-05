@@ -469,7 +469,11 @@ function productionReadinessCheck() {
     } else if (gaps.why) {
       say('  Not checked: ' + gaps.why);
     }
-  } catch (e) {}
+  } catch (e) {
+    // Said, not swallowed: an unread check is not a clean one.
+    say('  Not checked: whether each PERSON ID used on ' + PORTAL.TAB.EVIDENCE + ' belongs to a ' +
+        PERSON_REGISTRY_TAB_V1 + ' name on file (' + String((e && e.message) || e) + ').');
+  }
 
   return noteV1_(lines.join('\n'));
 }

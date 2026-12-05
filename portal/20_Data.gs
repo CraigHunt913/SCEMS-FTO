@@ -62,7 +62,7 @@ function traineesV1_() {
  *  read alongside it, and in that copy a trainee who has been closed and
  *  archived was still open, one who had been reassigned still named an
  *  officer who has since resigned, and the officer renamed on the roster
- *  still had her old name. Every one of those came back as a live problem
+ *  still had the old name. Every one of those came back as a live problem
  *  needing a person, and none of them was real.
  *
  *  So: rows from this book win, by name, every time. A row only survives

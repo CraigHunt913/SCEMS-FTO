@@ -22,6 +22,12 @@
 //       FTO row of the old name), listed in START before it runs, written to
 //       PORTAL RENAME LOG and undone by undoRename; two such rows refuse the
 //       whole rename, nothing written; no such row changes nothing there.
+//       Fix-up: a row with no PERSON ID is said and left (it is nobody); a new
+//       name already on another row of that TYPE is refused unless the row is
+//       shown to be this person (PERSON ID on the trainee's 19 rows, or the
+//       officer's roster EMAIL); a person the registry knows under another
+//       name is refused; START previews a refusal before it runs; a failing
+//       read-only check says so.
 //       The renamed trainee's record keeps its EVIDENCE section, and the
 //       tracker's own matrix rebuild (real Code.gs, test/tracker-fakes.js)
 //       counts the renamed trainee's evidence. START and CHECK_EVERYTHING say
@@ -32,7 +38,11 @@
 //       clearing a form response, an acknowledgement and a coaching note
 //       refuse a reason of 8 invisible characters (zero-width spaces, or
 //       format characters), and nothing is written; 8 visible characters,
-//       spaces between words counted as before, still pass.
+//       spaces between words counted as before, still pass. Fix-up: also
+//       control characters, lone combining marks, variation selectors and
+//       blank-looking letters (U+2800, U+3164); Settle and clearing a form
+//       response are also tried on a real flagged pair and a real waiting
+//       response; the page measures as the server does.
 //   P5  (check 12) the printed report, and the record screen, say 'Not in this
 //       report:' / 'Not in this record' for a category whose tab could not be
 //       read or has no column naming the trainee; freshness says 'not read'.
@@ -470,12 +480,132 @@ const repsOf = (m, who) => Array.isArray(m) ? m.filter(r => r.trainee === who).r
   ok(snapshot(rt) === snap, 'P3 and neither changed anything');
 }
 
+/* Fix-up (review of c96c1ac): the registry is followed without a guess. A
+   row with no PERSON ID is nobody (the tracker and the portal skip it); the
+   new name is checked as well as the old; a person the registry knows under
+   another name is refused, not renamed past; the preview speaks before the
+   run, and a failing read-only check says so. */
+function regAddRow(rt, o) { const sh = sheet(rt, '90 PERSON REGISTRY'); sh.grid.push(sh.grid[3].map(h => (o[h] === undefined ? '' : o[h]))); }
+function regSet(rt, pid, h, v) { const sh = sheet(rt, '90 PERSON REGISTRY'); sh.grid.forEach((r, i) => { if (i >= 4 && r && r[col(sh, 'PERSON ID')] === pid) r[col(sh, h)] = v; }); }
+const resolveIn = (m, who) => m && m.resolve ? m.resolve[who] : undefined;
+{
+  // A second TRAINEE row of the old name with no PERSON ID does not make the name ambiguous.
+  const { rt } = pidWorld();
+  regAddRow(rt, { 'PERSON ID': '', 'TYPE': 'TRAINEE', 'DISPLAY NAME': OLD, 'NORMALIZED NAME': 'jamie rivers', 'ACTIVE': 'N' });
+  rt.state().scriptProperties.PORTAL_RENAME = OLD + ' -> ' + NEW;
+  const reps0 = repsOf(trackerMatrix(rt), OLD);
+  const out = owner(rt, 'applyRename');
+  const blankRow = sheet(rt, '90 PERSON REGISTRY').grid.find((r, i) => i >= 4 && r && !r[0] && r[col(sheet(rt, '90 PERSON REGISTRY'), 'TYPE')] === 'TRAINEE');
+  ok(!/NOT MADE/.test(out) && regRow(rt, 'STG-T1').disp === NEW && blankRow && blankRow[2] === OLD &&
+     /is named "Jamie Rivers" but has no PERSON ID, so neither the tracker nor the portal counts anything for it/.test(out),
+     'P3 fix-up: a TRAINEE row of the old name with no PERSON ID is said and left; the rename is made and STG-T1 follows it');
+  const reps1 = repsOf(trackerMatrix(rt), NEW);
+  ok(reps0 > 0 && reps1 === reps0, 'P3 fix-up: and the tracker\'s matrix (real Code.gs) counts ' + reps1 + ' successful reps for ' + NEW);
+}
+{
+  // The new name is already a registry TRAINEE (an archived person): refused, nothing written, START says it first.
+  const { rt } = pidWorld();
+  regAddRow(rt, { 'PERSON ID': 'STG-T7', 'TYPE': 'TRAINEE', 'DISPLAY NAME': NEW, 'NORMALIZED NAME': 'jamie brookhollow', 'ACTIVE': 'N' });
+  rt.state().scriptProperties.PORTAL_RENAME = OLD + ' -> ' + NEW;
+  const snap = snapshot(rt);
+  const start = owner(rt, 'START');
+  ok(/the rename set in PORTAL_RENAME cannot be made: Jamie Rivers -> Jamie Brookhollow/.test(start) &&
+     /Run now, it would be refused, and nothing would be changed\./.test(start) && !/WAS NOT MADE/.test(start) &&
+     /already has a row of TYPE TRAINEE named "Jamie Brookhollow" \(row \d+, PERSON ID STG-T7\)/.test(start),
+     'P3 fix-up: START says, before anything is run, that the rename would be refused and why (new name already on the registry)');
+  const out = owner(rt, 'applyRename');
+  ok(/THE RENAME WAS NOT MADE\. Nothing was changed/.test(out) && /PERSON ID STG-T7/.test(out) && /It is not guessed/.test(out),
+     'P3 fix-up: applyRename refuses: the new name is already a TRAINEE registry row (STG-T7)');
+  ok(snapshot(rt) === snap && !sheet(rt, 'PORTAL RENAME LOG'), 'P3 fix-up: and nothing was written anywhere');
+}
+{
+  // The registry knows this trainee under another spelling (no row of the old name): refused, not renamed past.
+  const { rt } = pidWorld();
+  regSet(rt, 'STG-T1', 'DISPLAY NAME', 'Jamie Q. Rivers'); regSet(rt, 'STG-T1', 'NORMALIZED NAME', 'jamie q. rivers');
+  rt.state().scriptProperties.PORTAL_RENAME = OLD + ' -> ' + NEW;
+  const snap = snapshot(rt);
+  const out = owner(rt, 'applyRename');
+  ok(/THE RENAME WAS NOT MADE\. Nothing was changed/.test(out) &&
+     /rows? on 19 SKILL EVIDENCE LOG name "Jamie Rivers" and carry PERSON ID STG-T1, which 90 PERSON REGISTRY calls "Jamie Q\. Rivers"/.test(out) &&
+     /no row of TYPE TRAINEE with a PERSON ID is named "Jamie Rivers"/.test(out),
+     'P3 fix-up: no registry row of the old name, but the trainee\'s 19 rows carry a PERSON ID the registry names otherwise: refused, saying which');
+  ok(snapshot(rt) === snap, 'P3 fix-up: and nothing was written');
+}
+{
+  // The registry was corrected first: STG-T1 already carries the new name, and the trainee's 19 rows carry STG-T1.
+  const { rt } = pidWorld();
+  regSet(rt, 'STG-T1', 'DISPLAY NAME', NEW); regSet(rt, 'STG-T1', 'NORMALIZED NAME', 'jamie brookhollow');
+  rt.state().scriptProperties.PORTAL_RENAME = OLD + ' -> ' + NEW;
+  const regBefore = JSON.stringify(sheet(rt, '90 PERSON REGISTRY').grid);
+  const out = owner(rt, 'applyRename');
+  ok(!/NOT MADE/.test(out) && /is already named "Jamie Brookhollow", and the 19 SKILL EVIDENCE LOG rows of "Jamie Rivers" carry that PERSON ID, so it is this person/.test(out) &&
+     JSON.stringify(sheet(rt, '90 PERSON REGISTRY').grid) === regBefore && rows(rt, '01 TRAINEE MASTER').some(r => r[0] === NEW),
+     'P3 fix-up: a registry row already corrected and shown to be this person by its PERSON ID: the rename is made, the registry left as it is');
+  const reps = repsOf(trackerMatrix(rt), NEW);
+  ok(reps > 0, 'P3 fix-up: and the tracker\'s matrix (real Code.gs) counts ' + reps + ' successful reps for ' + NEW);
+}
+{
+  // TYPE in mixed case: no line says both "change it by hand" and "nothing needs to change".
+  const { rt } = pidWorld();
+  regSet(rt, 'STG-T1', 'TYPE', 'Trainee');
+  rt.state().scriptProperties.PORTAL_RENAME = OLD + ' -> ' + NEW;
+  const out = owner(rt, 'applyRename');
+  ok(/is TYPE Trainee and is named "Jamie Rivers" too/.test(out) && !/nothing on it needs to change/.test(out) &&
+     /no row of TYPE TRAINEE or FTO is named "Jamie Rivers", so the rename changes no row on it/.test(out),
+     'P3 fix-up: a row of TYPE "Trainee" is said once, without a line that contradicts it');
+}
+{
+  // Training officers: the registry FTO row follows; a clash or a row known by EMAIL under another name is refused.
+  const DANA = 'Dana Whitlock', DANA2 = 'Dana Whitbrook';
+  // The officer's address as the staging roster holds it (read, not typed here).
+  const rosterMail = rt => { const sh = sheet(rt, '22 FTO ROSTER'); const r = sh.grid.find((x, i) => i >= 4 && x && x[0] === DANA); return String(r[col(sh, 'EMAIL')]); };
+  let MAIL = '';
+  const mk = setup => { const rt = fresh(['dup-names']); MAIL = rosterMail(rt); setup(rt); rt.state().scriptProperties.PORTAL_RENAME = DANA + ' -> ' + DANA2; return rt; };
+  let rt = mk(r => regAddRow(r, { 'PERSON ID': 'STG-F1', 'TYPE': 'FTO', 'DISPLAY NAME': DANA, 'NORMALIZED NAME': 'dana whitlock', 'EMAIL': MAIL }));
+  let out = owner(rt, 'applyRename');
+  ok(!/NOT MADE/.test(out) && regRow(rt, 'STG-F1').disp === DANA2 && regRow(rt, 'STG-F1').norm === 'dana whitbrook',
+     'P3 fix-up: an FTO\'s registry row follows the rename');
+  rt = mk(r => { regAddRow(r, { 'PERSON ID': 'STG-F1', 'TYPE': 'FTO', 'DISPLAY NAME': DANA, 'NORMALIZED NAME': 'dana whitlock', 'EMAIL': MAIL });
+                 regAddRow(r, { 'PERSON ID': 'STG-F9', 'TYPE': 'FTO', 'DISPLAY NAME': DANA2, 'NORMALIZED NAME': 'dana whitbrook', 'EMAIL': 'other.officer@example.invalid' }); });
+  let snap = snapshot(rt);
+  out = owner(rt, 'applyRename');
+  ok(/THE RENAME WAS NOT MADE/.test(out) && /already has a row of TYPE FTO named "Dana Whitbrook" \(row \d+, PERSON ID STG-F9\)/.test(out) && snapshot(rt) === snap,
+     'P3 fix-up: the new name already on another FTO registry row: refused, nothing written');
+  rt = mk(r => regAddRow(r, { 'PERSON ID': 'STG-F1', 'TYPE': 'FTO', 'DISPLAY NAME': 'Dana R. Whitlock', 'NORMALIZED NAME': 'dana r. whitlock', 'EMAIL': MAIL }));
+  snap = snapshot(rt);
+  out = owner(rt, 'applyRename');
+  ok(/THE RENAME WAS NOT MADE/.test(out) && /with the EMAIL this officer has on 22 FTO ROSTER \(row \d+, PERSON ID STG-F1, named "Dana R\. Whitlock"\) is not named "Dana Whitlock"/.test(out) &&
+     snapshot(rt) === snap, 'P3 fix-up: the officer\'s registry row (found by roster EMAIL) is named otherwise: refused, nothing written');
+  rt = mk(r => regAddRow(r, { 'PERSON ID': 'STG-F1', 'TYPE': 'FTO', 'DISPLAY NAME': DANA2, 'NORMALIZED NAME': 'dana whitbrook', 'EMAIL': MAIL }));
+  const regBefore = JSON.stringify(sheet(rt, '90 PERSON REGISTRY').grid);
+  out = owner(rt, 'applyRename');
+  ok(!/NOT MADE/.test(out) && /is already named "Dana Whitbrook" and has the EMAIL this officer has on 22 FTO ROSTER, so it is this person/.test(out) &&
+     JSON.stringify(sheet(rt, '90 PERSON REGISTRY').grid) === regBefore,
+     'P3 fix-up: an FTO registry row already corrected (same roster EMAIL): the rename is made, the registry left as it is');
+}
+{
+  // The read-only checks say when they could not be made, instead of printing the same nothing as a clean book.
+  const rt = fresh(['dup-names'], [{ name: 'zz_gap_throws', code: 'function registryNameGapsV1_() { throw new Error("synthetic read failure"); }' }]);
+  const s = owner(rt, 'START'), c = owner(rt, 'CHECK_EVERYTHING');
+  const said = /Not checked: whether each PERSON ID used on 19 SKILL EVIDENCE LOG belongs to a 90 PERSON REGISTRY name on file \(synthetic read failure\)/;
+  ok(said.test(s), 'P3 fix-up: START says the registry-name check could not be made, with the reason');
+  ok(said.test(c), 'P3 fix-up: CHECK_EVERYTHING says it too');
+}
+
 /* ================================================================== */
 section('P4  A reason of invisible characters is no reason: advance, release, close, Settle, clear a response, acknowledge, coaching');
 /* ================================================================== */
 const ZW = '​'.repeat(8), CF = '⁣‎⁤⁡⁢‏⁠⁣';
+/* Fix-up (review of c96c1ac): characters that show nothing on their own and
+   are no letter or digit for the sign-off rule either - control characters,
+   lone combining marks, variation selectors - and the letters that show as a
+   blank (Hangul filler, Braille blank). Each was 8 visible characters. */
+const UNSEEN = [['8 x U+0001 (control)', '\u0001'.repeat(8)], ['8 x U+0085 (control, next line)', '\u0085'.repeat(8)],
+  ['8 x U+034F (combining grapheme joiner)', '\u034F'.repeat(8)], ['8 x U+0301 (lone combining acute)', '\u0301'.repeat(8)],
+  ['8 x U+FE0F (variation selector)', '\uFE0F'.repeat(8)], ['8 x U+2800 (Braille blank)', '\u2800'.repeat(8)],
+  ['8 x U+3164 (Hangul filler)', '\u3164'.repeat(8)], ['a mix of them with spaces', ' \u0001\u0301 \u2800\uFE0F\u3164 \u0085\u034F ']];
 function refusedNothingWritten(label, fn, args, as, re) {
-  [['8 x U+200B', ZW], ['8 format characters', CF], ['spaces and U+200B', '  ​ ​​ ​​​ ']].forEach(function ([what, reason]) {
+  [['8 x U+200B', ZW], ['8 format characters', CF], ['spaces and U+200B', '  ​ ​​ ​​​ ']].concat(UNSEEN).forEach(function ([what, reason]) {
     const rt = fresh(['archive']);
     const snap = snapshot(rt);
     const r = rt.rpc(as || DIV, fn, args(reason));
@@ -499,6 +629,72 @@ refusedNothingWritten('coaching note', 'createCoachingV1', w => ['Jamie Rivers',
      'P4 control: "a b c de" (8 characters with the spaces) still advances a phase, as before (' + show(r.ok ? 'ok' : r.error.message) + ')');
   const c = rt.rpc(FTO, 'createCoachingV1', ['Jamie Rivers', '​Slow down.', 'wid-ok-1']);
   ok(c.ok, 'P4 control: a note with an invisible character beside 8 visible ones is accepted, as typed');
+}
+{
+  // Fix-up controls: what can be seen still counts as before.
+  [['decomposed letters (e + U+0301), 8 letters', 'Cafe\u0301 ok now'], ['emoji with a variation selector', 'Done \u2714\uFE0F ok'],
+   ['8 characters with punctuation and spaces', 'ok - 1 2'], ['a line break between words', 'ok\nfine now']].forEach(function ([what, reason]) {
+    const rt = fresh();
+    const r = rt.rpc(FTO, 'createCoachingV1', ['Jamie Rivers', reason, 'wid-ctl-' + what.length]);
+    ok(r.ok, 'P4 control: a coaching note of ' + what + ' is accepted, as typed (' + show(r.ok ? 'ok' : r.error.message) + ')');
+  });
+}
+{
+  // The page measures as the server does: the buttons offer nothing the server refuses, and refuse nothing it takes.
+  const m1 = BODY.match(/var REASON_INVISIBLE_ = [^;]+;/), m2 = BODY.match(/var REASON_UNSEEN_ = \(function\(\)\{[\s\S]*?\n\}\)\(\);/),
+        m3 = BODY.match(/function reasonVisibleLen_\(why\)\{[\s\S]*?\n\}/);
+  ok(!!(m1 && m2 && m3), 'P4 the page has its reason measure (REASON_UNSEEN_, reasonVisibleLen_)');
+  if (m1 && m2 && m3) {
+    const pageLen = new Function(m1[0] + m2[0] + m3[0] + '; return reasonVisibleLen_;')();
+    const rt = fresh();
+    const bad = UNSEEN.concat([['8 x U+200B', ZW], ['8 format characters', CF]]).filter(([, v]) => pageLen(v) >= 8).map(([w]) => w);
+    ok(!bad.length, 'P4 the page counts none of the unseen reasons as 8 visible characters (' + show(bad) + ')');
+    const same = ['a b c de', 'Cafe\u0301 ok now', 'ok - 1 2', ' \u0001x\u2800 '].every(v => pageLen(v) === rt.editorRun(OWNER, 'reasonVisibleLengthV1_', [v]).result);
+    ok(same, 'P4 the page and the server give the same count for visible reasons');
+  }
+}
+{
+  // A REAL flagged pair on Settle (the case above names a pair that is not flagged, so it is refused for that).
+  const rt = fresh(['dup-names']);
+  const ib = rt.rpc(DIV, 'divisionInboxV1', []);
+  const d = ib.ok ? (ib.value.duplicateSubs || [])[0] : null;
+  ok(!!d, 'P4 setup: the dup-names book has a pair flagged on Settle');
+  if (d) {
+    [['8 x U+200B', ZW]].concat(UNSEEN.slice(0, 3)).forEach(function ([what, reason]) {
+      const rt2 = fresh(['dup-names']);
+      const snap = snapshot(rt2);
+      const r = rt2.rpc(DIV, 'settleDuplicateV1', [d.trainee, d.tab, d.dupKey, 'BOTH_STAND', reason]);
+      ok(!r.ok && /Type why\. It goes on the permanent record/.test(String(r.error && r.error.message)) && snapshot(rt2) === snap,
+         'P4 Settle, a flagged pair, reason of ' + what + ': refused, nothing written (' + show(r.ok ? r.value : String(r.error.message).slice(0, 70)) + ')');
+    });
+    const ctl = rt.rpc(DIV, 'settleDuplicateV1', [d.trainee, d.tab, d.dupKey, 'BOTH_STAND', 'Synthetic: two shifts that day.']);
+    ok(ctl.ok, 'P4 control: the same pair settles with a reason that can be seen (' + show(ctl.ok ? 'ok' : ctl.error.message) + ')');
+  }
+}
+{
+  // A REAL waiting form response (the case above names a tab that is not there).
+  const withResponse = function () {
+    const rt = fresh();
+    book(rt).sheets.push({ sheetId: 424243, name: 'Form Responses 9',
+      grid: [['Timestamp', 'Email Address', 'Trainee', 'Shift date', 'Skill', 'Stage', 'Outcome'],
+             [new Date('2026-08-18T20:00:00Z'), FTO, 'Jamie Rivers', new Date('2026-08-18T04:00:00Z'), 'Intubation', 'A', 'Successful']],
+      maxRows: 1000, maxCols: 26, frozenRows: 1, frozenCols: 0, hidden: false, validations: {}, protections: [],
+      conditionalFormats: [], filter: null, notes: {}, formulas: {} });
+    return rt;
+  };
+  const rt = withResponse();
+  const ib = rt.rpc(DIV, 'divisionInboxV1', []);
+  const fw = ib.ok ? ((ib.value.formWaiting || {}).list || []) : [];
+  ok(fw.some(x => (x.tab || x.tabName) === 'Form Responses 9'), 'P4 setup: a form response is waiting on the desk (' + fw.length + ')');
+  [['8 x U+200B', ZW]].concat(UNSEEN.slice(3, 6)).forEach(function ([what, reason]) {
+    const rt2 = withResponse();
+    const snap = snapshot(rt2);
+    const r = rt2.rpc(DIV, 'reviewFormResponseV1', ['Form Responses 9', 2, reason]);
+    ok(!r.ok && /Type why you are clearing this from the desk/.test(String(r.error && r.error.message)) && snapshot(rt2) === snap,
+       'P4 clear a waiting form response, reason of ' + what + ': refused, nothing written (' + show(r.ok ? r.value : String(r.error.message).slice(0, 70)) + ')');
+  });
+  const ctl = rt.rpc(DIV, 'reviewFormResponseV1', ['Form Responses 9', 2, 'Synthetic: handled in the tracker.']);
+  ok(ctl.ok && rows(rt, 'PORTAL FORM REVIEWS').length === 1, 'P4 control: it clears with a reason that can be seen (' + show(ctl.ok ? 'ok' : ctl.error.message) + ')');
 }
 
 /* ================================================================== */

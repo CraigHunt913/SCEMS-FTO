@@ -2919,16 +2919,25 @@ function reasonOwnOk_(why){
 }
 /* Phase 3c P4: every other reason (advance, release, close, Settle, clearing
    a form response, an acknowledgement, a coaching note) is measured as the
-   server measures it (reasonVisibleLengthV1_): the invisible characters and
-   the format characters (\p{Cf}) do not count; spaces between words still do.
-   The minimum is what it was. The server decides; this only keeps the button
-   from offering what it would refuse. */
-var REASON_FORMAT_ = (function(){
-  try { return new RegExp('\\p{Cf}', 'gu'); }
-  catch (e) { return /[\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]/g; }
+   server measures it (reasonVisibleLengthV1_): the invisible characters, the
+   format characters (\p{Cf}), control characters other than the tab and line
+   breaks, combining marks (\p{Mn}, \p{Me}) and the letters that show as a
+   blank (U+3164, U+115F, U+1160, U+FFA0, U+2800) do not count; spaces
+   between words, punctuation and symbols still do. The minimum is what it
+   was. The server decides; this only keeps the button from offering what it
+   would refuse. A browser too old for Unicode property escapes uses the
+   common ranges instead. */
+var REASON_UNSEEN_ = (function(){
+  var plain = '\\u0000-\\u0008\\u000E-\\u001F\\u007F-\\u009F\\u3164\\u115F\\u1160\\uFFA0\\u2800';
+  try { return new RegExp('[\\p{Cf}\\p{Mn}\\p{Me}' + plain + ']', 'gu'); }
+  catch (e) {
+    return new RegExp('[' + plain + '\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u180E\\u200B-\\u200F\\u202A-\\u202E' +
+      '\\u2060-\\u2064\\u2066-\\u206F\\uFEFF\\uFFF9-\\uFFFB\\u0300-\\u036F\\u0483-\\u0489\\u0591-\\u05BD\\u0610-\\u061A' +
+      '\\u064B-\\u065F\\u0E31\\u0E34-\\u0E3A\\u0E47-\\u0E4E\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u20D0-\\u20F0\\uFE00-\\uFE0F\\uFE20-\\uFE2F]', 'g');
+  }
 })();
 function reasonVisibleLen_(why){
-  return String(why == null ? '' : why).replace(REASON_INVISIBLE_, '').replace(REASON_FORMAT_, '').trim().length;
+  return String(why == null ? '' : why).replace(REASON_INVISIBLE_, '').replace(REASON_UNSEEN_, '').trim().length;
 }
 function staleRefusal_(msg){
   var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');
