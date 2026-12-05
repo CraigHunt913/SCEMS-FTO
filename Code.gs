@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build aa0aa6e0
+ * Build b33308bf
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -502,7 +502,8 @@ function sharedAppendTabsV20_8_() {
 /** v20.8.1 (Phase 3c T7). READ-ONLY. The row an appendRow of `row` landed on:
  *  searched from the bottom up (another execution may have appended after it),
  *  matching the cells in `cols` (the required headers' columns; a Date
- *  matches by its time). 0 when it is not found in the last 200 rows. */
+ *  matches a Date within a second, as a sheet may not keep milliseconds).
+ *  0 when it is not found in the last 200 rows. */
 function appendedRowV20_8_(sh, headerRow, row, cols) {
   var keys = (cols || []).filter(function (c) { return c !== undefined && c >= 0; });
   var last = sh.getLastRow();
@@ -511,7 +512,7 @@ function appendedRowV20_8_(sh, headerRow, row, cols) {
   var vals = sh.getRange(from, 1, last - from + 1, Math.max(sh.getLastColumn(), row.length)).getValues();
   var same = function (a, b) {
     if (a instanceof Date || b instanceof Date) {
-      return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+      return a instanceof Date && b instanceof Date && Math.abs(a.getTime() - b.getTime()) < 1000;
     }
     return String(a == null ? '' : a) === String(b == null ? '' : b);
   };
@@ -20849,4 +20850,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'aa0aa6e0';
+var SCEMS_BUILD = 'b33308bf';

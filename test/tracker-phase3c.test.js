@@ -530,6 +530,15 @@ const st7 = injectPortalAppend(q7, q7.g[3].map((h, i) => (i === ridCol7 ? 'QR-P-
 r7 = appendRowsHeaderMappedV20_1_(TAB.SKILL_VALIDATION, 4, [T7_CASES[3][3]], T7_CASES[3][4]);
 ok(r7.firstRow === 6 && q7.g[5][ridCol7] === 'QR-T-1' && st7.landedAt === 9 && q7.g[8][ridCol7] === 'QR-P-1',
    '20 with padding: the request goes under the last real row (row 6, B-15) and the portal row (row 9, below the padding) is kept');
+// The appended row is found again even when the sheet does not keep a Date's milliseconds.
+F.reset(); prodTab(TAB.ARCHIVE, []);
+const a17 = S.SHEETS[TAB.ARCHIVE], ra17 = a17.appendRow.bind(a17);
+a17.appendRow = function (r) { return ra17(r.map(v => (v instanceof Date ? new Date(Math.floor(v.getTime() / 1000) * 1000) : v))); };
+const when17 = new Date(Math.floor(Date.now() / 1000) * 1000 + 789);
+r7 = appendRowsHeaderMappedV20_1_(TAB.ARCHIVE, 4, [{ 'DATE ARCHIVED': when17, 'TRAINEE': 'Syn Trainee Alder' }], ['DATE ARCHIVED', 'TRAINEE']);
+ok(r7.firstRow === 5 && typeof appendedRowV20_8_ === 'function' &&
+   appendedRowV20_8_(a17, 4, a17.g[4].map((v, i) => (i === 0 ? when17 : v)), [0, 1]) === 5,
+   '17: the archived row is found again when the sheet drops the milliseconds of DATE ARCHIVED');
 // Several rows at once, and tabs the portal does not write, keep the one-setValues write.
 F.reset(); prodTab(TAB.SKILL_SIGNOFF, []);
 let appendCalls = 0; const s21 = S.SHEETS[TAB.SKILL_SIGNOFF], ra21 = s21.appendRow.bind(s21);
