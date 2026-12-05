@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 2dfc79c1
+ * Build a7aa7c97
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -10765,19 +10765,31 @@ function closeTraineeV20_1() {
   if (resp.getSelectedButton() !== ui.Button.OK) return;
   var name = cleanNameV20_1_(resp.getResponseText());
   if (!name) return;
+  var res = closeNamedTraineeV20_8_(name);
+  ui.alert(res.message);
+  return res.closed ? res.message : undefined;
+}
+
+/** v20.8.1 (Phase 3c T3). The close itself, for the trainee `name`: no prompt
+ *  and no alert. closeTraineeV20_1 (the menu, after its CLOSE TRAINEE gate and
+ *  name prompt) and the TRAINEES Release tick (consoleEditV20_3_, after the
+ *  same gate and a Yes/No naming the ticked trainee) both call it, so the tick
+ *  closes the ticked trainee and no other. Returns { closed, message }:
+ *  `closed` is the master name actually closed, or '' when nothing was
+ *  archived or cleared (not resolved, or held), and `message` says which.
+ *  Throws only what the locked write throws (a busy lock included). */
+function closeNamedTraineeV20_8_(name) {
   var resolved = resolveTraineeV20_1_(name);
   if (!resolved.ok || !resolved.record) {
-    ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
-      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
-    return;
+    return { closed: '', message: 'Could not resolve "' + name + '": ' + resolved.reason +
+      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : '') };
   }
   // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
   // row or another row of the name (a single row included) writes nothing.
   var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
   if (hold8) {
     systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
-    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
-    return;
+    return { closed: '', message: 'Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.' };
   }
   var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
     var rec = resolved.record;
@@ -10852,8 +10864,7 @@ function closeTraineeV20_1() {
       (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
-  ui.alert(out);
-  return out;
+  return { closed: resolved.record.name, message: out };
 }
 
 /** Legacy menu name preserved; same safe implementation. */
@@ -16145,29 +16156,59 @@ function consoleEditV20_3_(e, sh) {
   }
 
   // ---- release ----
+  // v20.8.1 (Phase 3c T3): the tick releases the ticked trainee and no other.
+  // It called closeTraineeV20_1(name), which takes no argument and asked for a
+  // name again: the ticked name was ignored, a different typed name was
+  // closed, and RELEASED was logged even when nothing was closed. Now: the
+  // same gate, then a Yes/No that names the ticked trainee (no confirmation
+  // possible, no release), then closeNamedTraineeV20_8_ on that name. The box
+  // is already unticked above. RELEASED is logged only after the close, with
+  // the name actually closed; otherwise nothing is logged as released and the
+  // person is told what happened.
   if (!gateV20_2_('CLOSE TRAINEE')) return true;
-  if (ui) {
-    var waiting = String(sh.getRange(row, CONSOLE_COL_V20_3.WAITING).getValue() || '');
-    var ok = ui.alert('Release ' + name + '?',
-      'This closes their training record and builds their complete file.\n\n' +
-      (waiting ? 'NOTE: ' + waiting + ' — releasing does not decide those.\n\n' : '') +
-      'The file covers day one to today and stays in Drive for good.\n\nRelease?',
-      ui.ButtonSet.YES_NO);
-    if (ok !== ui.Button.YES) return true;
+  if (!ui) {
+    consoleReleaseNotDoneV20_8_(null, name, 'no confirmation could be shown here (no spreadsheet UI), ' +
+      'so nothing was closed. Tick Release again from the open spreadsheet.');
+    return true;
   }
-  var report = [];
-  try { report.push(String(closeTraineeV20_1(name))); }
-  catch (err2) { report.push('Close step failed: ' + err2); }
+  var waiting = String(sh.getRange(row, CONSOLE_COL_V20_3.WAITING).getValue() || '');
+  var ok = ui.alert('Release ' + name + '?',
+    'This closes ' + name + '\'s training record and builds their complete file.\n\n' +
+    (waiting ? 'NOTE: ' + waiting + ' — releasing does not decide those.\n\n' : '') +
+    'The file covers day one to today and stays in Drive for good.\n\nRelease ' + name + '?',
+    ui.ButtonSet.YES_NO);
+  if (ok !== ui.Button.YES) {
+    consoleReleaseNotDoneV20_8_(ui, name, 'you did not confirm, so nothing was closed.');
+    return true;
+  }
+  var closed;
+  try { closed = closeNamedTraineeV20_8_(name); }
+  catch (err2) { closed = { closed: '', message: 'the close step failed: ' + err2 + '. Nothing was closed.' }; }
+  if (!closed.closed) {
+    consoleReleaseNotDoneV20_8_(ui, name, closed.message);
+    return true;
+  }
+  var report = [closed.message];
   try {
-    var file = buildTraineeFileV20_8_(name);
+    var file = buildTraineeFileV20_8_(closed.closed);
     sh.getRange(row, CONSOLE_COL_V20_3.FILE).setValue(file.url);
     report.push('File built: ' + file.url);
   } catch (err3) { report.push('File build failed: ' + err3); }
 
-  systemLog_('WARN', 'TRAINEE RELEASED VIA CONSOLE', name + ' | ' + report.join(' | ').slice(0, 300));
-  if (ui) ui.alert('Released — ' + name, report.join('\n\n').slice(0, 1400), ui.ButtonSet.OK);
+  systemLog_('WARN', 'TRAINEE RELEASED VIA CONSOLE', closed.closed + ' | ' + report.join(' | ').slice(0, 300));
+  ui.alert('Released — ' + closed.closed, report.join('\n\n').slice(0, 1400), ui.ButtonSet.OK);
   try { buildTraineeConsoleV20_8_(); } catch (e4) {}
   return true;
+}
+
+/** v20.8.1 (Phase 3c T3). A Release tick that closed nothing: no RELEASED
+ *  event. One WARN 'CONSOLE RELEASE NOT DONE' on 18 SYSTEM LOG with the ticked
+ *  name and why, and the person is told (an alert, or a toast with no UI). */
+function consoleReleaseNotDoneV20_8_(ui, name, why) {
+  var text = 'Not released — ' + name + ': ' + why;
+  systemLog_('WARN', 'CONSOLE RELEASE NOT DONE', name + ' | ' + String(why).slice(0, 300));
+  if (ui) { try { ui.alert('Not released — ' + name, text, ui.ButtonSet.OK); } catch (e1) {} return; }
+  try { ss().toast(text.slice(0, 300), 'SCEMS', 15); } catch (e2) {}
 }
 
 /* ---------------------------------------------------------------- *
@@ -20526,4 +20567,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '2dfc79c1';
+var SCEMS_BUILD = 'a7aa7c97';

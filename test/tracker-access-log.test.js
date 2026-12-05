@@ -176,10 +176,13 @@ SpreadsheetApp.getUi = () => ({ alert: () => 'YES', prompt: () => ({ getSelected
   ButtonSet: { YES_NO: 1, OK_CANCEL: 2, OK: 3 }, Button: { YES: 'YES', OK: 'OK' } });
 try { consoleTick(CONSOLE_COL_V20_3.RELEASE); } finally { SpreadsheetApp.getUi = realGetUi; }
 acc = ACC();
-ok(SYS().some(r => r[2] === 'TRAINEE CLOSED') && EO_ROWS().length === 0 && acc.length === 2 &&
+// v20.8.1 (Phase 3c T3): the tick no longer calls the menu's closeTraineeV20_1
+// (which gated a second time and asked for the name again); it closes the
+// ticked trainee through closeNamedTraineeV20_8_ after its one CLOSE TRAINEE gate.
+ok(SYS().some(r => r[2] === 'TRAINEE CLOSED') && EO_ROWS().length === 0 && acc.length === 1 &&
    acc.every(r => cell(r, 'KIND') === 'CLOSE TRAINEE' && cell(r, 'AUTHORIZED') === 'YES'),
-   'TRAINEES "release" tick: the trainee is closed (forms re-scoped through refreshDropdownsV20_8_); 93 holds exactly the two ' +
-   'CLOSE TRAINEE role-gate grants and no editor-only row (got ' + acc.length + ')');
+   'TRAINEES "release" tick: the trainee is closed (forms re-scoped through refreshDropdownsV20_8_); 93 holds exactly the one ' +
+   'CLOSE TRAINEE role-gate grant and no editor-only row (got ' + acc.length + ')');
 tickWorld();
 F.tab('HOME', [], []);
 S.SHEETS.HOME.getRange(26, 2).setValue(true);

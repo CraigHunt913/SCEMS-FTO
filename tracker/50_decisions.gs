@@ -1406,19 +1406,31 @@ function closeTraineeV20_1() {
   if (resp.getSelectedButton() !== ui.Button.OK) return;
   var name = cleanNameV20_1_(resp.getResponseText());
   if (!name) return;
+  var res = closeNamedTraineeV20_8_(name);
+  ui.alert(res.message);
+  return res.closed ? res.message : undefined;
+}
+
+/** v20.8.1 (Phase 3c T3). The close itself, for the trainee `name`: no prompt
+ *  and no alert. closeTraineeV20_1 (the menu, after its CLOSE TRAINEE gate and
+ *  name prompt) and the TRAINEES Release tick (consoleEditV20_3_, after the
+ *  same gate and a Yes/No naming the ticked trainee) both call it, so the tick
+ *  closes the ticked trainee and no other. Returns { closed, message }:
+ *  `closed` is the master name actually closed, or '' when nothing was
+ *  archived or cleared (not resolved, or held), and `message` says which.
+ *  Throws only what the locked write throws (a busy lock included). */
+function closeNamedTraineeV20_8_(name) {
   var resolved = resolveTraineeV20_1_(name);
   if (!resolved.ok || !resolved.record) {
-    ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
-      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
-    return;
+    return { closed: '', message: 'Could not resolve "' + name + '": ' + resolved.reason +
+      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : '') };
   }
   // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
   // row or another row of the name (a single row included) writes nothing.
   var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
   if (hold8) {
     systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
-    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
-    return;
+    return { closed: '', message: 'Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.' };
   }
   var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
     var rec = resolved.record;
@@ -1493,8 +1505,7 @@ function closeTraineeV20_1() {
       (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
-  ui.alert(out);
-  return out;
+  return { closed: resolved.record.name, message: out };
 }
 
 /** Legacy menu name preserved; same safe implementation. */

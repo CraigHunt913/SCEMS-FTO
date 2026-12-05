@@ -462,9 +462,12 @@ SpreadsheetApp.getUi = realGetUi;
 ok(qRow(5)[6] === 'System' && / 1 decision item\(s\) closed, 0 open skill request/.test(String(out)) && !/Medical Director/.test(String(out)) &&
    leftOpenLog().length === 0, 'control: with no Medical Director item the close result reads as before');
 {
+  // v20.8.1 (Phase 3c T3): the close body moved, unchanged, from closeTraineeV20_1
+  // into closeNamedTraineeV20_8_, which the menu and the TRAINEES Release tick both call.
   const code = F.code();
-  const i = code.indexOf('\nfunction closeTraineeV20_1(');
-  ok(/clinicalDisagreementItemV20_8_\(qv\[k\]\)/.test(code.slice(i, code.indexOf('\n}\n', i))),
+  const body = name => { const i = code.indexOf('\nfunction ' + name + '('); return i < 0 ? '' : code.slice(i, code.indexOf('\n}\n', i)); };
+  ok(/closeNamedTraineeV20_8_\(name\)/.test(body('closeTraineeV20_1')) &&
+     /clinicalDisagreementItemV20_8_\(qv\[k\]\)/.test(body('closeNamedTraineeV20_8_')),
      'closeTraineeV20_1 uses clinicalDisagreementItemV20_8_ (TR6: only clinical-disagreement items stay open)');
 }
 
