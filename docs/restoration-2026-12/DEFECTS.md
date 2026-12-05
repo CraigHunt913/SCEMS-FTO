@@ -3776,7 +3776,7 @@ released.**
 | RF9-12 | Gendered pronouns remain in older test descriptions and synthetic test data | Text-only clean-up later; some are matched by assertions |
 | RF9-13 | Both sign-off reason rules accept a reason made of blank-looking Hangul filler letters | Changing it is an approval-rule change: owner question P79; production has 0 |
 | RF9-14 | A plain tracker approval on a READY skill keeps a typed "[THRESHOLD OVERRIDE]" as typed | Already recorded under PT-I6; unchanged |
-| RF9-15 | The new "not in ledger" check opens all nine stored forms on each health check and daily run (estimated 5 to 15 seconds) | Well inside the run-time limit; not measured live |
+| RF9-15 | The new "not in ledger" check opens all nine stored forms and reads every response of each (the hub forms too, which it does not use) on each health check and daily run (estimated 5 to 15 seconds) | Not measured live; the forms hold under 50 responses each, and a Forms error inside the check still lets `dailyChecks` complete. RELEASE-FIX.md step 4 names the timeout sign |
 | RF9-16 | The tracker's reason rule has fallbacks for a runtime without Unicode patterns; they differ from the portal on rare inputs | The tracker runs on the V8 runtime (RELEASE-FIX.md asks the owner to confirm, look only) |
 | RF9-17 | While only one of the two pieces is updated, the write races on `17`, `21` and `92` stay open in one direction | No mix is worse than live; RELEASE-FIX.md says to paste both the same day |
 | RF9-18 | When the stranded migration refuses an OPEN row that had no REQUEST ID, a new REQUEST ID is still written to that `20` row, although the message says "Nothing written" | Same as live; the reason and decision are untouched; production has 0 OPEN rows on `20` |
