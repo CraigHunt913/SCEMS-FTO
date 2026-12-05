@@ -344,6 +344,25 @@ ok(REASON_VECTORS.filter(v => portalKind(portalProblem(v)) === 'ok').length >= 8
    REASON_VECTORS.filter(v => portalKind(portalProblem(v)) !== 'ok').length >= 20, 'the vectors cover both sides');
 ok(/in your own words/.test(trackerProblem('[THRESHOLD OVERRIDE]')) && /in your own words/.test(trackerProblem('x')),
    'the refusal asks for the reason in the decider\'s own words');
+// Fix-up (review of T4): the tracker is released by copy and paste, and its
+// build stamp does not change if a paste drops an invisible character. The
+// rule's invisible characters are written as \u escapes, as the portal writes
+// them, never as the characters themselves.
+{
+  const fsT4 = require('fs'), pathT4 = require('path');
+  const INVISIBLE_LITERAL = /[​-‍⁠﻿­ ]/;
+  const srcFiles = fsT4.readdirSync(pathT4.join(F.ROOT, 'tracker')).filter(f => /\.gs$/.test(f)).map(f => 'tracker/' + f).concat(['Code.gs']);
+  const withLiteral = srcFiles.filter(f => INVISIBLE_LITERAL.test(fsT4.readFileSync(pathT4.join(F.ROOT, f), 'utf8')));
+  ok(withLiteral.length === 0, 'no tracker source holds a literal zero-width, word-joiner, BOM, soft-hyphen or no-break-space character' +
+     (withLiteral.length ? ' -- in ' + withLiteral.join(', ') : ''));
+  const portalSrc = fsT4.readFileSync(pathT4.join(F.ROOT, 'portal', '91_Record.gs'), 'utf8');
+  const trackerSrc = fsT4.readFileSync(pathT4.join(F.ROOT, 'tracker', '05_governance.gs'), 'utf8');
+  const lit = (src, name) => ((src.match(new RegExp('var ' + name + ' = (/.*/[gu]*);')) || [])[1] || 'MISSING ' + name);
+  ok(lit(trackerSrc, 'SIGNOFF_REASON_INVISIBLE_V20_8') === lit(portalSrc, 'PORTAL_REASON_INVISIBLE_V1') &&
+     lit(trackerSrc, 'SIGNOFF_REASON_INVISIBLE_ONE_V20_8') === lit(portalSrc, 'PORTAL_REASON_INVISIBLE_ONE_V1'),
+     "the tracker's invisible-character classes are the portal's, written the same way: " +
+     lit(trackerSrc, 'SIGNOFF_REASON_INVISIBLE_V20_8') + ' / ' + lit(portalSrc, 'PORTAL_REASON_INVISIBLE_V1'));
+}
 
 // The single writer to 21: every tracker path (RECORD tick, recordPending, guided queue, tab 23, witnessed skill).
 const ACTOR = String(CONFIG.MD_EMAIL).trim().toLowerCase();

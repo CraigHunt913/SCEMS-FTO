@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 0b96d1a2
+ * Build 520f9c5e
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -1965,8 +1965,8 @@ function evidenceGateProblemV20_2_(decision, trainee, skillId, rationale) {
  *  for the tracker's single writer ('Row N NOT recorded: ...').
  * ---------------------------------------------------------------- */
 var SIGNOFF_REASON_MIN_V20_8 = 8;
-var SIGNOFF_REASON_INVISIBLE_V20_8 = /[​-‍⁠﻿Â­]/g;
-var SIGNOFF_REASON_INVISIBLE_ONE_V20_8 = /^[​-‍⁠﻿Â­]$/;
+var SIGNOFF_REASON_INVISIBLE_V20_8 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+var SIGNOFF_REASON_INVISIBLE_ONE_V20_8 = /^[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]$/;
 var SIGNOFF_OVERRIDE_FOLDED_V20_8 = '\\[\\s*threshold\\s*override\\s*\\]';
 /** The tracker's own tag on a witnessed (direct entry) sign-off reason
  *  (recordSkillDirectV20_1): written by the tracker, so never counted. */
@@ -2017,7 +2017,7 @@ function overrideStrippedV20_8_(why) {
     for (var j = 0; j < spans.length; j++) {
       out += s.slice(at, spans[j][0]);
       at = spans[j][1];
-      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === ' ')) at++;
+      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === '\u00A0')) at++;
     }
     s = out + s.slice(at);
   }
@@ -20935,4 +20935,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '0b96d1a2';
+var SCEMS_BUILD = '520f9c5e';
