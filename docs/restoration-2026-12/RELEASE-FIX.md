@@ -1,7 +1,8 @@
 # Fix release and rollback: tracker v20.8.1 and portal 2.12.1
 
-Status: **PREPARED, NOT RELEASED.** It needs the owner's explicit approval (see "Approval request" at the end).
-Nothing in the live tracker or portal changes until the owner pastes it.
+Status: **TRACKER PASTED BY THE OWNER ON 2026-12-05; PORTAL NOT YET CONFIRMED.** The owner pasted the tracker
+`Code.gs` (build `a54952e9`) at about 16:17 UTC (11:17 Eastern); see "Release record" below. The portal piece has not
+been reported as pasted.
 
 **What it is.** The fixes for the defects that the independent re-verification of 2026-12-05 found in the released
 build (DEFECTS.md section 3.9, P3C-T1 to P3C-T9 and P3C-P1 to P3C-P6), plus the two gaps that the integration check
@@ -187,6 +188,18 @@ column and the portal rename tool for trainees) are safe to use again once both 
 
 None of these blocks the release. Each is in [OWNER-QUESTIONS.md](OWNER-QUESTIONS.md) (P74 to P82); until the owner
 answers, the build does the cautious thing described there.
+
+## Release record
+
+Times are UTC on 2026-12-05. Checked from the owner's screenshots and a read-only export.
+
+| Time | Step | Seen |
+| --- | --- | --- |
+| 16:17 | Tracker `Code.gs` pasted; spreadsheet reopened | Editor header `Build a54952e9`; `18 SYSTEM LOG` row `SCHEDULED JOB LIVENESS STARTED`, `build a54952e9 \| first run of this Code.gs since another build started 2026-12-05 02:53 (the spreadsheet was opened)`, written in the empty row after the last entry |
+| 16:18 | Health check (SCEMS → What needs attention?) | One `93 ACCESS LOG` row (`healthCheckV20_2`). The owner's screenshot of its output has not been seen yet |
+| 16:20 | `previewSkillMatrixRebuildV20_8` | 196 rows now, 253 after a rebuild (add 57, change 92, leave 104, remove 0); readiness changes none; `2. HOLDS AND SIGN-OFFS : ALL KEPT.` 18 of 18 holds, 31 of 31 sign-offs; `NOTHING WAS CHANGED.` One `93 ACCESS LOG` row |
+| 16:20 | Read-only export compared with the 13:13 export | 59 tabs, same names and order; the only changes are the one `18` row and the two `93` rows above |
+| — | Portal | Not yet reported |
 
 ## Approval request
 
