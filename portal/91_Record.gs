@@ -71,6 +71,30 @@ function refuseIfDivisionTraineeAmbiguousV1_(name) {
 var PORTAL_REASON_MIN_V1 = 8;
 var PORTAL_REASON_INVISIBLE_V1 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
 var PORTAL_REASON_LETTERS_V1 = /[\p{L}\p{Nd}]/gu;
+/** Phase 3c P4 (the portal side of DEC-6). How many characters of a typed
+ *  reason can be seen. Taken out before counting: the invisible characters
+ *  signoffReasonProblemV1_ ignores (PORTAL_REASON_INVISIBLE_V1) and every
+ *  other character that shows nothing on its own (PORTAL_REASON_UNSEEN_V1):
+ *  format characters (\p{Cf}: the zero-width and direction marks), control
+ *  characters other than the tab and line breaks (U+0000-U+0008,
+ *  U+000E-U+001F, U+007F-U+009F, U+0085 among them), combining marks
+ *  (\p{Mn}, \p{Me}: U+0301, U+034F, the variation selectors U+FE00-U+FE0F;
+ *  a mark on a letter is part of that letter, and the letter still counts)
+ *  and the letters that show as a blank (U+3164, U+115F, U+1160, U+FFA0 and
+ *  the Braille blank U+2800, PORTAL_REASON_BLANK_LETTERS_V1). Then trimmed.
+ *  None of these is a letter or digit the sign-off rule counts either,
+ *  except the blank letters. Every other reason the portal requires -
+ *  advance, release, close, Settle, clearing a form response from the desk,
+ *  an acknowledgement, a coaching note - is measured with it, so eight
+ *  characters nobody can see are not a reason. The minimum is what it was
+ *  (8); spaces between words, punctuation and symbols still count, as they
+ *  did. What is stored is what was typed. */
+var PORTAL_REASON_UNSEEN_V1 =
+  /[\p{Cf}\p{Mn}\p{Me}\u0000-\u0008\u000E-\u001F\u007F-\u009Fㅤᅟᅠﾠ⠀]/gu;
+function reasonVisibleLengthV1_(why) {
+  return String(why == null ? '' : why).replace(PORTAL_REASON_INVISIBLE_V1, '')
+    .replace(PORTAL_REASON_UNSEEN_V1, '').trim().length;
+}
 /* The override marker (review F1): '[', THRESHOLD, OVERRIDE, ']'. The
  * brackets are required: the words alone are the person's own words, never
  * the marker. Matched character by character on the Unicode NFKC form,
@@ -1432,7 +1456,7 @@ function createCoachingUnlockedV1_(traineeName, note, writeId) {
   var who = String(traineeName || '').trim();
   var text = String(note || '').trim();
   if (!normNameV1_(who)) throw new Error('Pick a trainee.');   // a name that cleans to '' is none (P1)
-  if (text.length < 8) {
+  if (reasonVisibleLengthV1_(text) < 8) {
     throw new Error('Type the note. It goes on their record in your name.');
   }
   refuseIfTraineeAmbiguousV1_(who);     // rule K1: two active rows of the name, nothing is written

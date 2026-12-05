@@ -868,7 +868,7 @@ function paintTrainee(d){
   if (d.ambiguous) return paint(hero('My Line', d.name, '')+noticeRow(d.warnings)+k1NoticeHtml_(d.notice));
   var h = hero('My Line', d.name,
     lvlChip(d.levelKey,d.level)+' &nbsp; '+esc(d.phase||'no phase set'));
-  h += noticeRow(d.warnings);
+  h += noticeRow(d.warnings, unreadOf_(d));
 
   h += '<div class="panel">'+
        '<div class="lab">Where you are</div>'+
@@ -878,7 +878,10 @@ function paintTrainee(d){
        '</div>'+
        phaseTrackHtml(d.phase)+
        '<div class="stats">'+
-       '<div><div class="n">'+esc(String(d.evalCount||0))+'</div><div class="l">shifts evaluated</div></div>'+
+       // Phase 3c P2: 02 FTO SHIFT EVAL RAW not read is "Not read", never 0.
+       (d.evalCount === null
+         ? '<div><div class="n" style="font-size:1.1rem;color:var(--warn)">Not read</div><div class="l">shifts evaluated</div></div>'
+         : '<div><div class="n">'+esc(String(d.evalCount||0))+'</div><div class="l">shifts evaluated</div></div>')+
        '<div><div class="n">'+(d.evalAvg!=null?esc(String(d.evalAvg)):'—')+'</div><div class="l">average</div></div>'+
        // Joint review UI-PRE-1: 05 SKILLS PROGRESS not read is "Not read", never 0.
        (d.skillsUnread
@@ -1094,12 +1097,14 @@ function ack(row, btn){
 /* ---------------- fto — Tonight ---------------- */
 function paintFto(d){
   var hot = (d.trainees||[]).filter(function(t){ return t.urgency==='due'; }).length;
+  // Phase 3c P2: evaluations not read is never "Shift quiet" / "Nothing overdue".
+  var evalUnread = !!d.evalUnread;
   // End-of-shift first: one job — file for whoever is overdue.
   var h = hero('Tonight',
-    hot ? (hot === 1 ? 'One file due' : hot + ' files due') : 'Shift quiet',
+    hot ? (hot === 1 ? 'One file due' : hot + ' files due') : (evalUnread ? 'Evaluations not read' : 'Shift quiet'),
     (d.trainees||[]).length+(d.trainees.length===1?' person':' people')+' on your line'+
     (hot ? ' &middot; <span style="color:var(--gold)">start with the one below</span>' : ''));
-  h += noticeRow(d.warnings);
+  h += noticeRow(d.warnings, unreadOf_(d));
   if (!d.trainees.length){
     h += '<div class="note n-info"><b>Nobody on your line</b>When Training assigns someone to you, they land here after the shift.</div>';
     paint(h);
@@ -1127,7 +1132,7 @@ function paintFto(d){
          '<span class="go">&rsaquo;</span></button>';
     list = list.slice(1);
     if (list.length) h += sec('Also on your line', list.length);
-  } else if (!hot){
+  } else if (!hot && !evalUnread){
     h += '<div class="note n-ok"><b>Nothing overdue</b>Tap a name if you rode with them tonight anyway.</div>';
   }
   list.forEach(function(t){
@@ -1135,13 +1140,14 @@ function paintFto(d){
     if (t.ambiguous){ h += k1NoticeHtml_(t.notice, t.name); return; }
     var chip = t.urgency==='due'
       ? '<span class="chip c-stop">'+(t.daysSinceEval<0?'Never evaluated':(t.daysSinceEval+'d silent'))+'</span>'
-      : (t.urgency==='soon' ? '<span class="chip c-warn">Due soon</span>' : '');
+      : (t.urgency==='soon' ? '<span class="chip c-warn">Due soon</span>'
+      : (t.evalCount === null ? '<span class="chip c-mute">Evals not read</span>' : ''));
     h += '<button class="card act"'+spine(t.urgency||'')+' onclick="openTrainee('+i+')">'+
       '<span class="bd">'+
       '<span class="hd"><span class="h">'+esc(t.name)+'</span>'+lvlChip(t.levelKey,t.level)+chip+'</span>'+
       '<span class="m">'+esc(t.phase||'no phase')+
       (t.dayInPhase!=null?' &middot; day '+t.dayInPhase:'')+
-      ' &middot; '+esc(String(t.evalCount||0))+' evals'+
+      ' &middot; '+(t.evalCount === null ? 'evals not read' : esc(String(t.evalCount||0))+' evals')+
       (t.evalAvg!=null?' &middot; avg '+t.evalAvg:'')+'</span>'+
       (t.setupComplete?'':'<span class="flag">Setup incomplete — tell Training Division</span>')+
       '</span><span class="go">&rsaquo;</span></button>';
@@ -1251,9 +1257,10 @@ function paintTraineeSheet(){
   h += freshRow(t.freshness);
   h += '<div class="panel">'+
        kv('Last evaluation', esc(t.lastEval))+
-       kv('Evals on file', esc(String(t.evalCount||0))+
+       // Phase 3c P1, P2: a tab that was not read is "Not read" / "Not known", never 0.
+       kv('Evals on file', t.evalCount === null ? 'Not read' : esc(String(t.evalCount||0))+
           (t.evalAvg!=null?' &middot; avg '+esc(String(t.evalAvg)):''))+
-       kv('Waiting on Division', esc(String(t.waitingCount||0)))+
+       kv('Waiting on Division', t.waitingCount === null ? 'Not known' : esc(String(t.waitingCount||0)))+
        kv('Setup', t.setupComplete ? '<span class="chip c-ok">Complete</span>'
                                    : '<span class="chip c-warn">Incomplete</span>')+'</div>';
   h += '<button class="card act" onclick="openRecord('+jsStr(t.name)+')">'+
@@ -1291,12 +1298,12 @@ function syncCoachBtn(){
     detailTargets_(S.ctx.name).forEach(function(p){ p.coachDraft = why; });
   }
   why = why.trim();
-  if (el('coach-go')) el('coach-go').disabled = why.length < 8 || sendHeld_();
+  if (el('coach-go')) el('coach-go').disabled = reasonVisibleLen_(why) < 8 || sendHeld_();
 }
 function submitCoaching(name){
   if (writeBlocked_()) return;
   var note = (el('coach-note') && el('coach-note').value || '').trim();
-  if (note.length < 8) { alert('Type the coaching note.'); return; }
+  if (reasonVisibleLen_(note) < 8) { alert('Type the coaching note.'); return; }
   var w = beginWrite_();
   var b = el('coach-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
@@ -1426,6 +1433,7 @@ function paintDivision(d){
   var sub = 'Queue clear';
   if (q.length === 1) sub = '1 sign-off waiting';
   else if (q.length > 1) sub = q.length + ' sign-offs waiting';
+  else if (d.queueRead === false) sub = 'Sign-offs waiting: not known';
   else if (showReady) sub = readyNow.length ? 'Ready to clear for the truck' : 'Waiting on an authorisation';
 
   var h = hero('Division desk',
@@ -1511,7 +1519,8 @@ function retryInbox(){
 function paintDivWaiting_(d, q, ready, showReady){
   var h = '';
   if (!q.length){
-    h += (d.decisionsRead === false ? '' : divUrgentNoMasterHeadline_(d)) || divWaitingHeadline_(d);
+    h += divQueueUnreadHeadline_(d) ||
+         (d.decisionsRead === false ? '' : divUrgentNoMasterHeadline_(d)) || divWaitingHeadline_(d);
   } else {
     var lead = q[0];
     h += decisionLeadHtml(lead);
@@ -1541,6 +1550,15 @@ function paintDivWaiting_(d, q, ready, showReady){
     }
   }
   return h;
+}
+/* Phase 3c P1 (acceptance check 1): 20 SKILL VALIDATION QUEUE could not be
+   read, so no sign-off request was listed. That is "Not known", with the
+   server's reason (it names the tab and the fix), never "Nothing waiting" or
+   "No sign-off waiting". '' when the queue was read. */
+function divQueueUnreadHeadline_(d){
+  if (d.queueRead !== false) return '';
+  return '<div class="note n-warn" data-queue-unread="1"><b>Not known</b>It is not known whether a skill sign-off is '+
+         'waiting: '+esc(d.queueWhy || '20 SKILL VALIDATION QUEUE could not be read.')+'</div>';
 }
 /* Joint review UI-PR3-1: the Decide tab's headline when no sign-off waits.
    "Nothing waiting" only when 12 DECISION QUEUE was read and nothing open on
@@ -2245,7 +2263,7 @@ function submitAdvance(){
   var t = S.ctx || {};
   if (!t.name) return;
   var why = (el('adv-why') && el('adv-why').value || '').trim();
-  if (why.length < 8) { alert('Type why you are advancing them.'); return; }
+  if (reasonVisibleLen_(why) < 8) { alert('Type why you are advancing them.'); return; }
   var w = beginWrite_();
   var b = el('adv-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
@@ -2344,7 +2362,7 @@ function submitRelease(){
   var t = S.ctx || {};
   if (!t.name) return;
   var why = (el('rel-why') && el('rel-why').value || '').trim();
-  if (why.length < 8) { alert('Type why they are cleared for independent partner duty.'); return; }
+  if (reasonVisibleLen_(why) < 8) { alert('Type why they are cleared for independent partner duty.'); return; }
   if (!confirm('Clear '+(t.name||'this trainee')+' for independent partner duty? This cannot be undone from Field Training.')) return;
   var w = beginWrite_();
   var b = el('rel-go');
@@ -2389,7 +2407,7 @@ function submitCloseTrainee(){
   var t = S.ctx || {};
   if (!t.name) return;
   var why = (el('close-why') && el('close-why').value || '').trim();
-  if (why.length < 8) { alert('Type why training is ending.'); return; }
+  if (reasonVisibleLen_(why) < 8) { alert('Type why training is ending.'); return; }
   if (!confirm('Close '+(t.name||'this trainee')+' out of training? They will stop getting Monday updates.')) return;
   var w = beginWrite_();
   var b = el('close-go');
@@ -2416,7 +2434,7 @@ function syncLifeBtns(kind){
   if (kind === 'rel') { id = 'rel-why'; btn = 'rel-go'; }
   if (kind === 'close') { id = 'close-why'; btn = 'close-go'; }
   var why = (el(id) && el(id).value || '').trim();
-  if (el(btn)) el(btn).disabled = why.length < 8 || sendHeld_();
+  if (el(btn)) el(btn).disabled = reasonVisibleLen_(why) < 8 || sendHeld_();
 }
 function openAck(name, finding){
   // The person sheet keeps its own context in `prev`; Back puts it back (as for the record).
@@ -2449,7 +2467,7 @@ function pickDays(v){ S.ackDays = Number(v) || 7; }
 function sendAck(){
   if (writeBlocked_()) return;
   var why = el('ackwhy').value.trim();
-  if (why.length < 8) { alert('Say what you are doing about it.'); return; }
+  if (reasonVisibleLen_(why) < 8) { alert('Say what you are doing about it.'); return; }
   var w = beginWrite_(); var b = el('ackgo'); b.disabled = true; b.textContent = 'Recording…';
   var wkind = 'ack|' + S.ctx.name + '|' + S.ctx.finding;
   var wid = writeIdFor_(wkind, [why, S.ackDays || 7]);
@@ -2899,6 +2917,28 @@ function reasonOwnOk_(why){
   var own = uniNorm_(overrideStripped_(why), 'NFC').replace(REASON_INVISIBLE_, '').replace(/\s+/g, '');
   return (own.match(REASON_LETTERS_) || []).length >= 8;
 }
+/* Phase 3c P4: every other reason (advance, release, close, Settle, clearing
+   a form response, an acknowledgement, a coaching note) is measured as the
+   server measures it (reasonVisibleLengthV1_): the invisible characters, the
+   format characters (\p{Cf}), control characters other than the tab and line
+   breaks, combining marks (\p{Mn}, \p{Me}) and the letters that show as a
+   blank (U+3164, U+115F, U+1160, U+FFA0, U+2800) do not count; spaces
+   between words, punctuation and symbols still do. The minimum is what it
+   was. The server decides; this only keeps the button from offering what it
+   would refuse. A browser too old for Unicode property escapes uses the
+   common ranges instead. */
+var REASON_UNSEEN_ = (function(){
+  var plain = '\\u0000-\\u0008\\u000E-\\u001F\\u007F-\\u009F\\u3164\\u115F\\u1160\\uFFA0\\u2800';
+  try { return new RegExp('[\\p{Cf}\\p{Mn}\\p{Me}' + plain + ']', 'gu'); }
+  catch (e) {
+    return new RegExp('[' + plain + '\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u180E\\u200B-\\u200F\\u202A-\\u202E' +
+      '\\u2060-\\u2064\\u2066-\\u206F\\uFEFF\\uFFF9-\\uFFFB\\u0300-\\u036F\\u0483-\\u0489\\u0591-\\u05BD\\u0610-\\u061A' +
+      '\\u064B-\\u065F\\u0E31\\u0E34-\\u0E3A\\u0E47-\\u0E4E\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u20D0-\\u20F0\\uFE00-\\uFE0F\\uFE20-\\uFE2F]', 'g');
+  }
+})();
+function reasonVisibleLen_(why){
+  return String(why == null ? '' : why).replace(REASON_INVISIBLE_, '').replace(REASON_UNSEEN_, '').trim().length;
+}
 function staleRefusal_(msg){
   var m = String(msg || '').replace(/^(?:Error|Exception):\s*/, '');
   for (var i = 0; i < STALE_REFUSALS_.length; i++) if (STALE_REFUSALS_[i].test(m)) return true;
@@ -2968,10 +3008,13 @@ function returnSkill(){
 /* ---------------- supervisor — shift strip ---------------- */
 function paintSupervisor(d){
   var hot = d.hotCount || 0;
+  // Phase 3c P2: evaluations not read is never "all quiet", and no tile reads "Clear".
+  var evalUnread = !!d.evalUnread;
   var h = hero('My shift', d.shift,
     (d.trainees||[]).length+' on the line'+
-    (hot ? ' &middot; <span style="color:var(--gold)">'+hot+' hot tonight</span>' : ' &middot; all quiet'));
-  h += noticeRow(d.warnings);
+    (hot ? ' &middot; <span style="color:var(--gold)">'+hot+' hot tonight</span>' : (evalUnread ? '' : ' &middot; all quiet'))+
+    (evalUnread ? ' &middot; evaluations not read' : ''));
+  h += noticeRow(d.warnings, unreadOf_(d));
   // Rule S: a trainee with no recorded shift is on no shift's list. Never a
   // silent 0: the count is said (no names - the Training Division has them).
   var noShift = Number(d.noShiftCount) || 0;
@@ -2997,7 +3040,8 @@ function paintSupervisor(d){
            '<div class="h">'+esc(t.name)+'</div>'+
            '<div class="m">'+esc(t.phase||'')+' &middot; '+esc(short(t.fto,18)||'no FTO')+'</div>'+
            (t.why ? '<div class="flag">'+esc(t.nextMove && t.nextMove.title ? t.nextMove.title : t.why)+'</div>'
-                  : '<div class="m" style="margin-top:8px;color:var(--ok)">Clear</div>')+
+                  : (evalUnread ? '<div class="m" style="margin-top:8px">Evaluations not read</div>'
+                                : '<div class="m" style="margin-top:8px;color:var(--ok)">Clear</div>'))+
            '</div>';
     });
     h += '</div>';
@@ -3332,12 +3376,21 @@ function warnRow(list){
    whether the tracker is in the trash - not a missing column, so it does not
    go under warnRow's red "Cannot read the record". The words are the
    server's own. */
-function noticeRow(list){
+function noticeRow(list, unread){
   var h = '';
   (list||[]).forEach(function(w){
-    if (w) h += '<div class="note n-info"><b>Note</b>'+esc(w)+'</div>';
+    if (!w) return;
+    // Phase 3c P1, P2: a tab this screen could not read (the server's own
+    // sentence, sent again as evalUnread / queueUnread / coachingUnread) is
+    // said as "Not read", amber; every other notice stays a plain Note.
+    if ((unread||[]).indexOf(w) >= 0) h += '<div class="note n-warn" data-unread="1"><b>Not read</b>'+esc(w)+'</div>';
+    else h += '<div class="note n-info"><b>Note</b>'+esc(w)+'</div>';
   });
   return h;
+}
+/* Phase 3c: the reasons a payload gives for a tab it could not read. */
+function unreadOf_(d){
+  return [d && d.evalUnread, d && d.queueUnread, d && d.coachingUnread].filter(function(x){ return !!x; });
 }
 
 /* Division and the Medical Director get warnings of both kinds in one list:
@@ -3368,7 +3421,7 @@ function freshRow(list){
   if (!list || !list.length) return '';
   var h = '<div class="fresh">';
   list.forEach(function(f){
-    var never = f.ago === 'never';
+    var never = f.ago === 'never' || f.ago === 'not read';
     h += '<span class="'+(never?'never':'')+'">'+esc(f.title)+' <b>'+esc(f.ago)+'</b>'+
          (f.count>1 ? ' <span style="color:var(--ink-3)">('+f.count+')</span>' : '')+'</span>';
   });
@@ -3490,7 +3543,7 @@ function clearFormWait(){
   var p = c.form || c.formMeta;
   if (!p) return;
   var why = (el('formReviewWhy') && el('formReviewWhy').value || '').trim();
-  if (why.length < 8) { alert('Type why you are clearing this from the desk.'); return; }
+  if (reasonVisibleLen_(why) < 8) { alert('Type why you are clearing this from the desk.'); return; }
   var w = beginWrite_();
   var b = el('fw-go');
   if (b) { b.disabled = true; b.textContent = 'Saving…'; }
@@ -3640,7 +3693,7 @@ function paintSettle(){
 function syncSettleBtns(){
   var why = (el('settleWhy') && el('settleWhy').value || '').trim();
   if (S.ctx) S.ctx.whyText = why;
-  var ok = why.length >= 8 && !sendHeld_();
+  var ok = reasonVisibleLen_(why) >= 8 && !sendHeld_();
   var keepOk = ok && S.ctx && Number(S.ctx.keepRow) > 0;
   if (el('sbBoth')) el('sbBoth').disabled = !ok;
   if (el('sbNot')) el('sbNot').disabled = !ok;
@@ -3653,7 +3706,7 @@ function doSettle(decision){
   var p = c.settle || c.settleMeta;
   if (!p) return;
   var why = (el('settleWhy') && el('settleWhy').value || '').trim();
-  if (why.length < 8) { alert('Type why. It goes on the permanent record in your name.'); return; }
+  if (reasonVisibleLen_(why) < 8) { alert('Type why. It goes on the permanent record in your name.'); return; }
   if (decision === 'KEEP_ROW' && !(Number(c.keepRow) > 0)) {
     alert('Pick which row stands first.'); return;
   }
@@ -3749,10 +3802,14 @@ function paintRecord(){
   if (r.partial) h += '<div class="note n-info"><b>Part of the record</b>'+esc(r.scopeNote)+'</div>';
   // A listed other spreadsheet left out of this record (D11) is said here too.
   h += warningsHtml_(r.warnings);
+  // Phase 3c P5: a category whose tab could not be read is said, not left out.
+  (r.unreadLines || []).forEach(function(w){
+    h += '<div class="note n-warn" data-unread="1"><b>Not in this record</b>'+esc(w)+'</div>';
+  });
   if (r.duplicates) h += '<div class="note n-warn"><b>'+r.duplicates+
     ' possible duplicate'+(r.duplicates===1?'':'s')+'</b>Two submissions of the same kind on the '+
     'same day. Both are kept and both are shown. Which one stands is your call.</div>';
-  if (!r.sections.length) h += '<div class="note n-info"><b>Nothing on file</b>No submissions '+
+  if (!r.sections.length && !(r.unreadLines || []).length) h += '<div class="note n-info"><b>Nothing on file</b>No submissions '+
     'have been recorded for this person yet.</div>';
 
   r.sections.forEach(function(part){

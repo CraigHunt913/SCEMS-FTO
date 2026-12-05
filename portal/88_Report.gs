@@ -54,6 +54,10 @@ function traineeReportHtmlV1(traineeName) {
     leftOut = leftOut.concat(['Skills: ' + PORTAL.TAB.SKILLS + ' ' + matrixUnread +
       '. No skill is counted or listed here; this is not a finding that none are signed off.']);
   }
+  // Phase 3c P5: a whole record category whose tab could not be read, or has
+  // no column naming the trainee, is said here - it used to drop out of the
+  // report without a word, under a footer that says nothing was edited.
+  (rec.unread || []).forEach(function (u) { leftOut = leftOut.concat([unreadSourceLineV1_(u)]); });
   // U2 (v5): Drive would not say whether the TRACKER itself is in the trash.
   // The book opened and its rows are in this report, so it is a note, in the
   // words the desk shows (trashUnconfirmedWarningV1_), above the other books'.

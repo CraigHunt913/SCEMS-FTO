@@ -62,7 +62,7 @@ function traineesV1_() {
  *  read alongside it, and in that copy a trainee who has been closed and
  *  archived was still open, one who had been reassigned still named an
  *  officer who has since resigned, and the officer renamed on the roster
- *  still had her old name. Every one of those came back as a live problem
+ *  still had the old name. Every one of those came back as a live problem
  *  needing a person, and none of them was real.
  *
  *  So: rows from this book win, by name, every time. A row only survives
@@ -1086,6 +1086,10 @@ function clearanceAssessmentV1_(trainee) {
   }
 
   try {
+    // Phase 3c P1: a queue that was not read is a caution beside the release,
+    // never silence. canClear is the rule as it was: this says what is not known.
+    var queueWhy = queueUnreadV1_();
+    if (queueWhy) out.warnings.push('Skill sign-offs still waiting on Division: not known. ' + queueWhy);
     var waiting = openQueueV1_().filter(function (q) {
       return q.norm === trainee.norm && !q.decision;
     });
@@ -1179,6 +1183,10 @@ function capFindingV1_(s) {
 function openQueueV1_() {
   var t = readTabAllV1_(PORTAL.TAB.QUEUE);
   if (!t.ok) return [];
+  // Phase 3c P1: without its TRAINEE or RECORD STATUS column no request can be
+  // read as anybody's open one (queueUnreadV1_ says why): none is listed, and
+  // the screens say "Not known" - not requests that name nobody.
+  if (t.col['TRAINEE'] === undefined || t.col['RECORD STATUS'] === undefined) return [];
   var out = [];
   t.rows.forEach(function (r, i) {
     if (String(r[t.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
@@ -1221,17 +1229,81 @@ function openQueueV1_() {
 var EVAL_TRAINEE_HEADERS_V1 = ['TRAINEE', 'TRAINEE NAME', 'NAME'];
 var EVAL_DATE_HEADERS_V1    = ['SHIFT DATE', 'DATE', 'TIMESTAMP'];
 
-/** What is wrong with the evaluation tab, in a sentence, or ''. */
+/** What is wrong with the evaluation tab, in a sentence, or ''.
+ *  Phase 3c P2 (acceptance check 1): it names the fix as well, and every
+ *  role's screen carries it (evalUnreadV1_), not only the Division desk. */
 function evalHeaderProblemV1_() {
   var t = readTabAllV1_(PORTAL.TAB.EVAL);
-  if (!t.ok) return PORTAL.TAB.EVAL + ' is not in this spreadsheet.';
+  if (!t.ok) {
+    return PORTAL.TAB.EVAL + ' is not in this spreadsheet, so no shift evaluation can be read: when anybody was ' +
+      'last evaluated, and how many evaluations they have, is not known. If the tab was renamed, the owner of the ' +
+      'tracker gives it back its name, ' + PORTAL.TAB.EVAL + '.';
+  }
   var missing = [];
   if (headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1) < 0) missing.push('one naming the trainee');
   if (headerIndexV1_(t, EVAL_DATE_HEADERS_V1) < 0) missing.push('one holding the date');
   return missing.length
     ? PORTAL.TAB.EVAL + ' is missing ' + missing.join(' and ') + ', so nothing on ' +
-      'these screens can say when anybody was last evaluated. Nothing is being guessed at.'
+      'these screens can say when anybody was last evaluated. Nothing is being guessed at. If a header in ' +
+      'row ' + PORTAL.HEADER_ROW + ' was changed, the owner of the tracker puts it back.'
     : '';
+}
+
+/* ---------------- a tab that was not read is said, never a zero (Phase 3c P1, P2) ----------------
+   Acceptance check 1: an unreadable or renamed tab is reported, never shown as
+   zeros. 05 SKILLS PROGRESS (PT-PJ9, 'Not read'), 04 ('Not known') and 12
+   DECISION QUEUE (PJ3, 'Not known') already were. 20 SKILL VALIDATION QUEUE,
+   02 FTO SHIFT EVAL RAW and PORTAL COACHING were not: renamed, the Division
+   desk said 'Queue clear', the FTO saw every trainee 'never evaluated', the
+   supervisor every trainee 'hot', and the trainee 'No evaluation on file
+   yet', with no word on any of those screens. Each helper below is '' when
+   its tab was read (no rows is then a real answer), and otherwise one
+   sentence that names the tab and what the owner does about it. The reads
+   are the cached ones the screens make anyway. */
+
+/** Why 20 SKILL VALIDATION QUEUE was not read, or ''. openQueueV1_ needs its
+ *  TRAINEE and RECORD STATUS columns: without either, no row reads as OPEN. */
+function queueUnreadV1_() {
+  var tab = PORTAL.TAB.QUEUE;
+  var t = readTabAllV1_(tab);
+  if (!t.ok) {
+    return tab + ' is not in this spreadsheet, so no skill sign-off request can be read: whether one is waiting ' +
+      'is not known. If the tab was renamed, the owner of the tracker gives it back its name, ' + tab + '.';
+  }
+  var missing = ['TRAINEE', 'RECORD STATUS'].filter(function (h) { return t.col[h] === undefined; });
+  return missing.length
+    ? tab + ' has no ' + missing.join(' or ') + ' column, so no skill sign-off request can be read: whether ' +
+      'one is waiting is not known. If a header in row ' + PORTAL.HEADER_ROW + ' was changed, the owner of the ' +
+      'tracker puts ' + missing.join(' and ') + ' back.'
+    : '';
+}
+
+/** Why 02 FTO SHIFT EVAL RAW was not read, or '' (never throws for a tab). */
+function evalUnreadV1_() {
+  return evalHeaderProblemV1_();
+}
+
+/** Why PORTAL COACHING was not read, or ''. The portal makes this tab itself
+ *  (setUpStaging, goLive, the first note filed), so its absence is said only
+ *  where it should be there: in LIVE or STAGING. In PRODUCTION (read only,
+ *  before goLive) it is not made yet, which is not a fault. */
+function coachingUnreadV1_() {
+  var tab = PORTAL.TAB.COACHING;
+  var t = readTabAllV1_(tab);
+  if (t.ok) {
+    return t.col['TRAINEE'] === undefined
+      ? tab + ' has no TRAINEE column, so no coaching note can be matched to anybody: whether one is waiting is ' +
+        'not known. If a header in row ' + PORTAL.HEADER_ROW + ' was changed, the owner of the portal puts TRAINEE back.'
+      : '';
+  }
+  if (safeModeV1_() === PORTAL.MODE_PRODUCTION) return '';
+  return tab + ' is not in this spreadsheet, so no coaching note can be read: whether one is waiting is not ' +
+    'known. If the tab was renamed, the owner of the portal gives it back its name, ' + tab + '.';
+}
+
+/** The reasons above, in one list, '' left out. */
+function unreadListV1_(list) {
+  return (list || []).filter(function (w) { return !!w; });
 }
 
 function lastEvalForV1_(norm) {
@@ -1283,6 +1355,10 @@ function traineePayloadV1_(viewer) {
   var waiting = openQueueV1_().filter(function (q) { return q.norm === me.norm; });
   var coaching = coachingForV1_(me.norm);
   var heat = evalHeatForV1_(me.norm);
+  // Phase 3c P1, P2: a tab that was not read is said, and its counts are
+  // 'Not known' (null), never the zeros an empty read gives.
+  var queueWhy = queueUnreadV1_(), evalWhy = evalUnreadV1_(), coachWhy = coachingUnreadV1_();
+  if (evalWhy) heat = { count: null, days: null, avg: null, lastEval: 'Not known' };
   var freshness = safeFormsV1_(function () { return freshnessForV1_(me.name); });
   var day = dayInPhaseV1_(me);
   var unacked = coaching.filter(function (c) { return !c.acknowledged; });
@@ -1294,6 +1370,12 @@ function traineePayloadV1_(viewer) {
     lastEval: heat.lastEval,
     evalCount: heat.count,
     evalAvg: heat.avg,
+    // Phase 3c: why each of these was not read ('' when it was), and the same
+    // sentences in warnings, which every role's screen shows.
+    evalUnread: evalWhy,
+    queueUnread: queueWhy,
+    coachingUnread: coachWhy,
+    warnings: unreadListV1_([evalWhy, queueWhy, coachWhy]),
     signed: signed, applicable: skills.length,
     percent: skills.length ? Math.round(signed / skills.length * 100) : 0,
     waiting: waiting.map(function (q) { return { skill: q.skill, since: daysAgoTextV1_(q.since) }; }),
@@ -1314,20 +1396,28 @@ function ftoPayloadV1_(viewer) {
     return !t.closed && sameNameV1_(t.fto, viewer.name); });
   // Rule K1: a name on more than one active row is one notice, nothing of either row.
   var noticed = Object.create(null);   // no prototype (P11)
+  // Phase 3c P1, P2: an evaluation tab or queue that was not read gives 'Not
+  // known' (null) on each trainee, and the reason in warnings - not 'never
+  // evaluated' and '0 evals' on everybody, nor 0 waiting on Division.
+  var evalWhy = evalUnreadV1_(), queueWhy = queueUnreadV1_();
   // Forms + freshness open FormApp / every source tab — load on openTrainee via personDetailV1.
   return {
     product: PORTAL.PRODUCT,
     name: viewer.name,
+    evalUnread: evalWhy,
+    queueUnread: queueWhy,
+    warnings: unreadListV1_([evalWhy, queueWhy]),
     trainees: mine.map(function (t) {
       if (traineeK1V1_(t.name).ambiguous) {
         if (noticed[t.norm]) return null;
         noticed[t.norm] = true;
         return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '' };
       }
-      var heat = evalHeatForV1_(t.norm);
+      var heat = evalWhy ? { count: null, days: null, avg: null, lastEval: 'Not known' } : evalHeatForV1_(t.norm);
       var waiting = openQueueV1_().filter(function (q) { return q.norm === t.norm && !q.decision; });
       var urgency = '';
       if (!t.setupComplete) urgency = 'soon';
+      else if (heat.days === null) urgency = '';        // not read: nothing is due on a guess
       else if (heat.days < 0 || heat.days > 7) urgency = 'due';
       else if (heat.days > 4) urgency = 'soon';
       return {
@@ -1337,7 +1427,7 @@ function ftoPayloadV1_(viewer) {
         evalCount: heat.count,
         evalAvg: heat.avg,
         daysSinceEval: heat.days,
-        waitingCount: waiting.length,
+        waitingCount: queueWhy ? null : waiting.length,
         urgency: urgency,
         setupComplete: t.setupComplete,
         forms: null,
@@ -1384,7 +1474,7 @@ function strandedTraineesV1_() {
     .map(function (x) {
       return { name: x.t.name, level: x.t.level, phase: x.t.phase,
                fto: String(x.t.fto || ''), why: x.why,
-               lastEval: daysAgoTextV1_(lastEvalForV1_(x.t.norm)) };
+               lastEval: evalUnreadV1_() ? 'Not known' : daysAgoTextV1_(lastEvalForV1_(x.t.norm)) };
     });
 }
 
@@ -1400,6 +1490,10 @@ function divisionPayloadV1_() {
     return hb - ha;
   });
   var staged = queueAll.filter(function (q) { return !!q.decision; });
+  // Phase 3c P1: 20 SKILL VALIDATION QUEUE not read is 'Not known' on the
+  // desk, with the reason, as PJ3 does for 12 DECISION QUEUE - never 'Queue
+  // clear' or 'Ready to clear for the truck' over a queue nobody read.
+  var queueWhy = queueUnreadV1_();
 
   // A trainee whose officer does not resolve is not "set up", whatever else
   // is filled in. Counting them as complete is how they went missing.
@@ -1445,14 +1539,18 @@ function divisionPayloadV1_() {
   // per-trainee skills used to run here for every active person — that is why
   // Division felt frozen on open. Inbox + person sheet load those on demand.
   var releaseReady = [];
+  // Phase 3c P2: 02 FTO SHIFT EVAL RAW not read gives no 'never evaluated' or
+  // 'N days since an evaluation' finding (the desk's warning says why).
+  var evalWhy = evalUnreadV1_();
   var people = active.map(function (t) {
-    var last = lastEvalForV1_(t.norm);
-    var days = last ? Math.floor((new Date() - last) / 86400000) : -1;
+    var last = evalWhy ? null : lastEvalForV1_(t.norm);
+    var days = evalWhy ? null : (last ? Math.floor((new Date() - last) / 86400000) : -1);
     var why = '';
     if (ftoProblemV1_(t)) why = ftoProblemV1_(t);
     else if (/not responding|remediation|concern/i.test(t.status)) why = t.status;
-    else if (days < 0) why = 'never evaluated';
-    else if (days > 14) why = days + ' days since an evaluation';
+    // days null: not read - no evaluation finding on a guess.
+    else if (days !== null && days < 0) why = 'never evaluated';
+    else if (days !== null && days > 14) why = days + ' days since an evaluation';
     else if (!t.setupComplete) why = 'record incomplete';
     var ack = why ? liveAckForV1_(t.norm, why, acks) : null;
     var move = why ? nextMoveFromFindingV1_(why, t.name) : null;
@@ -1517,13 +1615,15 @@ function divisionPayloadV1_() {
         requestId: q.requestId, row: q.row, from: q.from
       };
     }); })(Object.create(null)),
-    queueCount: open.length,
+    queueCount: queueWhy ? null : open.length,
+    queueRead: !queueWhy,
+    queueWhy: queueWhy,
     staged: staged.map(function (q) {
       return { trainee: q.trainee, skill: q.skill, decision: q.decision,
                by: q.decidedBy, since: daysAgoTextV1_(q.since) };
     }),
     canAssignFto: mayWriteV1_(),
-    warnings: [evalHeaderProblemV1_()].concat(dd.warnings).filter(function (w) { return !!w; }),
+    warnings: [evalWhy, queueWhy].concat(dd.warnings).filter(function (w) { return !!w; }),
     decisions: dd.decisions.slice(0, 25),
     decisionsTotal: dd.total,
     decisionsOwnTotal: dd.own || 0,
@@ -1826,14 +1926,19 @@ function supervisorPayloadV1_(viewer) {
     if (!sh) { noShift++; return false; }
     return !!shift && normNameV1_(sh) === shift;
   });
+  // Phase 3c P2: an evaluation tab that was not read gives 'Not known' on
+  // each trainee and the reason in warnings - not 'never evaluated' (and
+  // 'hot') for everybody on the shift.
+  var evalWhy = evalUnreadV1_();
   var trainees = mine.map(function (t) {
     if (k1Rows[t.norm].length > 1) {
       return { name: t.name, ambiguous: true, notice: K1_NOTICE_V1, urgency: '', why: '' };
     }
-    var heat = evalHeatForV1_(t.norm);
+    var heat = evalWhy ? { count: null, days: null, avg: null, lastEval: 'Not known' } : evalHeatForV1_(t.norm);
     var why = '';
     var urgency = '';
-    if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; }
+    if (heat.days === null) { /* not read: nothing is said about evaluations on a guess */ }
+    else if (heat.days < 0) { why = 'never evaluated'; urgency = 'due'; }
     else if (heat.days > 14) { why = heat.days + 'd silent'; urgency = 'due'; }
     else if (heat.days > 7) { why = heat.days + 'd since eval'; urgency = 'soon'; }
     var ftoWhy = ftoProblemV1_(t);
@@ -1862,9 +1967,10 @@ function supervisorPayloadV1_(viewer) {
     shift: shift ? viewer.shift : 'Shift not set',
     shiftScoped: !!shift,
     shiftUnread: !shift,
-    warnings: shift ? [] : ['Your shift setting could not be read: the portal\'s supervisor list (PORTAL_SUPERVISORS) ' +
+    evalUnread: evalWhy,
+    warnings: (shift ? [] : ['Your shift setting could not be read: the portal\'s supervisor list (PORTAL_SUPERVISORS) ' +
       'gives your shift as blank, spaces or invisible characters, so no trainees are listed here. Ask the owner of ' +
-      'this portal to set it.'],
+      'this portal to set it.']).concat(unreadListV1_([evalWhy])),
     noShiftCount: noShift,
     hotCount: hot,
     trainees: trainees,
@@ -1993,7 +2099,8 @@ function medicalPayloadV1_(viewer) {
   return {
     cases: cases.slice(0, 20),
     total: cases.length,
-    warnings: open.warnings.concat(dq.warnings),
+    // Phase 3c P2: 02 not read is said here too (what raised an item is read from it).
+    warnings: open.warnings.concat(dq.warnings).concat(unreadListV1_([evalUnreadV1_()])),
     decisions: dq.decisions.slice(0, 20),
     decisionsTotal: dq.decisions.length
   };
@@ -2162,6 +2269,16 @@ function decisionEvidenceV1_(item, ambiguous) {
 
   if (kind) {
     var t = readTabAllV1_(PORTAL.TAB.EVAL);
+    // Phase 3c P2: the evaluation tab, or its trainee column, not read is said
+    // under "What raised it" - not an item that silently lost what raised it.
+    var evalNote = !t.ok
+      ? PORTAL.TAB.EVAL + ' is not in this spreadsheet, so the shift evaluation that raised this item cannot be ' +
+        'shown. If the tab was renamed, the owner of the tracker gives it back its name, ' + PORTAL.TAB.EVAL + '.'
+      : (headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1) < 0
+        ? PORTAL.TAB.EVAL + ' has no column naming the trainee, so the shift evaluation that raised this item ' +
+          'cannot be found. Nothing is being guessed at.'
+        : '');
+    if (evalNote) out.push({ label: 'Shift evaluation not read', when: '', summary: evalNote });
     if (t.ok) {
       var iWho = headerIndexV1_(t, EVAL_TRAINEE_HEADERS_V1);
       var iTs = headerIndexV1_(t, ['TIMESTAMP', 'SHIFT DATE', 'DATE']);

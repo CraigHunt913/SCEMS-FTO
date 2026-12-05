@@ -52,7 +52,10 @@
  * Alex Bramble's home reads their ACTIVE row and the officer on their cleared row cannot
  * open their record (I2); a 19 row's PERSON ID decides whose record holds it (I3); and
  * the Inbox Settle list leaves out a combined skills-log response while still listing
- * one written twice (I7). Checks that depend on the server side
+ * one written twice (I7). Phase 3c (P1, P2): with 20 SKILL VALIDATION QUEUE, then
+ * 02 FTO SHIFT EVAL RAW, renamed (POST /__staging/tab), every screen that reads it
+ * says so - "Not known" / "Not read", the tab and the fix - and none shows an
+ * all-clear or zeros; put back, each reads as before. Checks that depend on the server side
  * of CONTRACT.md fail against a server that predates it; the report says
  * what the screen showed.
  *
@@ -2395,6 +2398,76 @@ async function main() {
       await settle(page);
       const t = await viewText(page);
       check('book-restored-try-again-brings-desk-back', /Division desk/i.test(t) && !/Drive trash/i.test(t), t.slice(0, 80).replace(/\n/g, ' '));
+    });
+
+    /* ---- Phase 3c P1, P2: a renamed tab is said on every screen that reads it, never zeros ----
+       20 SKILL VALIDATION QUEUE renamed: the Division desk says "Sign-offs
+       waiting: not known" (never "Queue clear" / "Ready to clear for the
+       truck"), names the tab and the fix; the FTO's trainee sheet says
+       "Waiting on Division Not known". 02 FTO SHIFT EVAL RAW renamed: the
+       trainee, the FTO and the supervisor are told, with "Not read" / "not
+       read" in place of the counts, and no "never evaluated", "Shift quiet",
+       "Nothing overdue" or "all quiet". Put back, each screen reads as before. */
+    await step('tab-renamed', async () => {
+      await api(ctx, '/__staging/reset', { clock: SANDBOX_CLOCK || null, fixtures: [] });
+      const CLEAR = /Queue clear|Ready to clear for the truck|Nothing waiting|No sign-off waiting/i;
+      await api(ctx, '/__staging/tab', { tab: '20 SKILL VALIDATION QUEUE', state: 'renamed' });
+      CUR.role = 'division';
+      await as(ctx, page, 'division');
+      let t = await viewText(page);
+      check('tab-renamed-20-desk-not-known', /Sign-offs waiting: not known/i.test(t) && !CLEAR.test(t),
+            (t.match(CLEAR) || [t.slice(0, 120)])[0].replace(/\n/g, ' '));
+      check('tab-renamed-20-desk-names-tab-and-fix', /20 SKILL VALIDATION QUEUE is not in this spreadsheet/i.test(t) &&
+            /gives it back its name/i.test(t), '');
+      check('tab-renamed-20-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'tab-renamed-20-desk');
+      CUR.role = 'fto';
+      await as(ctx, page, 'fto');
+      t = await viewText(page);
+      check('tab-renamed-20-fto-told', /Not read/i.test(t) && /20 SKILL VALIDATION QUEUE/i.test(t), '');
+      await F(page).locator('button.card.act').first().click();
+      await page.waitForTimeout(300);
+      await idle(page);
+      t = await viewText(page);
+      check('tab-renamed-20-fto-sheet-waiting-not-known', /Waiting on Division\s*Not known/i.test(t), '');
+      check('tab-renamed-20-fto-sheet-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'tab-renamed-20-fto-sheet');
+      await api(ctx, '/__staging/tab', { tab: '20 SKILL VALIDATION QUEUE', state: 'present' });
+
+      await api(ctx, '/__staging/tab', { tab: '02 FTO SHIFT EVAL RAW', state: 'renamed' });
+      const NAMED = /02 FTO SHIFT EVAL RAW is not in this spreadsheet/i;
+      CUR.role = 'trainee';
+      await as(ctx, page, 'trainee');
+      t = await viewText(page);
+      check('tab-renamed-02-trainee-told', NAMED.test(t) && /Not read\s*shifts evaluated/i.test(t) &&
+            !/No evaluation on file yet/i.test(t) && /Last evaluation\s*Not known/i.test(t), '');
+      check('tab-renamed-02-trainee-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'tab-renamed-02-trainee');
+      CUR.role = 'fto';
+      await as(ctx, page, 'fto');
+      t = await viewText(page);
+      check('tab-renamed-02-fto-told', NAMED.test(t) && /Evaluations not read/i.test(t) &&
+            !/Shift quiet|Nothing overdue|Never evaluated|\b0 evals\b|files? due/i.test(t),
+            (t.match(/Shift quiet|Nothing overdue|Never evaluated|\b0 evals\b|files? due/i) || [''])[0]);
+      check('tab-renamed-02-fto-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'tab-renamed-02-fto');
+      CUR.role = 'supervisor';
+      await as(ctx, page, 'supervisor');
+      t = await viewText(page);
+      check('tab-renamed-02-supervisor-told', NAMED.test(t) && /evaluations not read/i.test(t) &&
+            !/all quiet|Get an evaluation on the board/i.test(t), '');
+      check('tab-renamed-02-supervisor-no-sideways-scroll', await noSideways(page), '');
+      await shot(page, 'tab-renamed-02-supervisor');
+      await api(ctx, '/__staging/tab', { tab: '02 FTO SHIFT EVAL RAW', state: 'present' });
+
+      CUR.role = 'division';
+      await as(ctx, page, 'division');
+      t = await viewText(page);
+      check('tab-put-back-desk-as-before', /2 sign-offs waiting/i.test(t) && !/not known/i.test(t) && !/not in this spreadsheet/i.test(t), '');
+      CUR.role = 'trainee';
+      await as(ctx, page, 'trainee');
+      t = await viewText(page);
+      check('tab-put-back-trainee-as-before', !/Not read/i.test(t) && /shifts evaluated/i.test(t), '');
     });
 
     /* ---- Cleanup P5: rule G overrides, rule V under the page, rule W repeats ----

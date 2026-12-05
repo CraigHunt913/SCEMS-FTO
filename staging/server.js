@@ -28,6 +28,8 @@
  *                                                           # response next to one written twice (Settle)
  *   POST /__staging/reset {fixtures:[..., 'gate-not-ready-now']}  # Intubation IN PROGRESS under an open page:
  *                                                           # a plain approval prepared there is refused as changed
+ *   POST /__staging/tab {tab, state:'renamed'|'present'}    # renames 02 / 03 / 20 / PORTAL COACHING in the sandbox, or
+ *                                                           # puts it back: each screen says the tab was not read
  *   POST /__staging/queue {action:'insert-top'}             # a decided row at the top of 20 SKILL VALIDATION QUEUE:
  *                                                           # every request moves down a row under an open page
  *   node staging/server.js --fresh --book trashed           # the target book in the Drive trash (or unavailable, unconfigured,
@@ -271,6 +273,15 @@ const server = http.createServer(async (req, res) => {
         const b = rt.setBookState(want);
         saveState(rt.state());
         return send(res, 200, { ok: true, book: b });
+      }
+      if (p === '/__staging/tab') {
+        // Phase 3c: rename a non-core tracker tab in the sandbox, or put it back.
+        const tab = String(body.tab || ''), want = String(body.state || '');
+        if (PR.RENAMEABLE_TABS.indexOf(tab) < 0) return send(res, 400, { error: 'tab must be one of ' + PR.RENAMEABLE_TABS.join(', ') });
+        if (want !== 'renamed' && want !== 'present') return send(res, 400, { error: 'state must be renamed or present' });
+        const t = rt.setTabState(tab, want);
+        saveState(rt.state());
+        return send(res, 200, { ok: true, tab: t });
       }
       if (p === '/__staging/queue') {
         // Cleanup P5: a decided row inserted at the top of 20 SKILL VALIDATION

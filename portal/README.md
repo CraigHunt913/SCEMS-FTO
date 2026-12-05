@@ -325,8 +325,8 @@ Three things it gets right that are easy to get wrong:
 Not a one-cell edit. A training officer's name is in the roster, in every
 trainee's `ASSIGNED FTO`, in every evaluation, every skill logged, every
 sign-off. The portal pairs trainees to their officer **by name**, so changing
-one and not the rest means her trainees quietly drop off her list with nothing
-to show it happened.
+one and not the rest means that officer's trainees quietly drop off the list
+with nothing to show it happened.
 
 Set `PORTAL_RENAME`:
 
@@ -335,12 +335,39 @@ Syn Renamed Bravo -> Syn Renamed Alpha
 ```
 
 Then run **`applyRename()`**. One step. It changes every cell whose whole value
-is that name, prints each one, and `undoRename()` puts them all back.
+is that name, prints each one, and `undoRename()` puts them all back. `START`
+lists what a rename that is set would change before it is run.
+
+It also renames the person's row on `90 PERSON REGISTRY` (`DISPLAY NAME`, and
+`NORMALIZED NAME` in lower case), because a `19 SKILL EVIDENCE LOG` row that
+carries a `PERSON ID` is counted, by the tracker and by the portal, for the
+registry's name of that ID. Only a `TRAINEE` or `FTO` row with a `PERSON ID`
+is changed, and only when exactly one row of that type has the old name (a row
+with no `PERSON ID` is nobody to the tracker: it is said, not changed). The
+whole rename is refused, nothing is changed, and it says which rows and what to
+correct, when the registry cannot be followed without a guess:
+
+- two rows of that type have the old name;
+- another row of that type already has the new name (the tracker could then
+  tell neither apart), unless it is shown to be this person: the trainee's
+  `19` rows carry its `PERSON ID`, or it has the officer's roster `EMAIL`
+  (the registry was corrected first, and nothing on it needs to change);
+- no row has the old name, but the registry knows this person by another
+  name: the trainee's `19` rows carry the `PERSON ID` of a `TRAINEE` row named
+  otherwise, or the `FTO` row with the officer's roster `EMAIL` is named
+  otherwise.
+
+A person with no registry row at all (the tracker finds such a trainee on
+`01 TRAINEE MASTER` by name) is renamed as before, and the run says the
+registry has nothing to change. A `LEADER` row is never changed here.
+`START` and `CHECK_EVERYTHING` say when a `PERSON ID` used
+on 19 belongs to a registry name that is on no trainee master, not on
+`17 TRAINEE ARCHIVE` and not on `22 FTO ROSTER`.
 
 What it leaves alone, deliberately:
 
 - **A name inside something somebody wrote.** An evaluation that says "Harley
-  talked her through the handover" is a record of what was written. Rewriting
+  talked them through the handover" is a record of what was written. Rewriting
   it is not a rename. Those are listed, not touched.
 - **The form-response tabs.** That is the archive of what people actually
   typed and submitted.

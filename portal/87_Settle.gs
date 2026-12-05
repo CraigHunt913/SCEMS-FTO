@@ -95,7 +95,7 @@ function settleDuplicateUnlockedV1_(traineeName, tabName, dupKey, decision, reas
   if (['BOTH_STAND', 'KEEP_ROW', 'NOT_A_CONFLICT'].indexOf(dec) < 0) {
     throw new Error('Pick how this pair stands: both, one row, or not a conflict.');
   }
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why. It goes on the permanent record in your name.');
   }
 

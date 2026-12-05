@@ -455,6 +455,26 @@ function productionReadinessCheck() {
     if (hoLine) say('  Not counted: ' + hoLine);
   } catch (e) {}
 
+  // Phase 3c P3 (read only): a PERSON ID on 19 SKILL EVIDENCE LOG whose 90
+  // PERSON REGISTRY name is nobody on file - what a rename that missed the
+  // registry leaves behind. Archived trainees are on file (17 TRAINEE ARCHIVE).
+  try {
+    var gaps = registryNameGapsV1_();
+    var gapLine = registryNameGapsLineV1_(gaps);
+    if (gapLine) {
+      say('  ' + gapLine + '.');
+      say('  The tracker counts those rows for that registry name, so they are on nobody\'s');
+      say('  skills matrix and in nobody\'s record. Put the person\'s current name on that');
+      say('  ' + PERSON_REGISTRY_TAB_V1 + ' row (DISPLAY NAME and NORMALIZED NAME), or undoRename.');
+    } else if (gaps.why) {
+      say('  Not checked: ' + gaps.why);
+    }
+  } catch (e) {
+    // Said, not swallowed: an unread check is not a clean one.
+    say('  Not checked: whether each PERSON ID used on ' + PORTAL.TAB.EVIDENCE + ' belongs to a ' +
+        PERSON_REGISTRY_TAB_V1 + ' name on file (' + String((e && e.message) || e) + ').');
+  }
+
   return noteV1_(lines.join('\n'));
 }
 

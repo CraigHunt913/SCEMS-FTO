@@ -219,6 +219,50 @@ function START() {
     }
   } catch (e) {}
 
+  // Phase 3c P3: a rename that is set and still has something to do, shown
+  // before it is run - including the 90 PERSON REGISTRY row that follows it,
+  // or why it cannot be made.
+  try {
+    var rnp = renamePlanV1_();
+    var rnLines = renamePreviewLinesV1_(rnp);
+    if (rnLines.length) {
+      var rnPairs = rnp.pairs.map(function (x) { return x.from + ' -> ' + x.to; }).join('; ');
+      todo.push(rnp.problem
+        ? { what: 'the rename set in ' + PORTAL_RENAME_PROPERTY + ' cannot be made: ' + rnPairs,
+            run: '(nothing - this one needs a person)', why: rnLines.slice(rnp.pairs.length).join(' ') }
+        : { what: 'a rename is set in ' + PORTAL_RENAME_PROPERTY + ': ' + rnPairs,
+            run: 'applyRename',
+            why: rnLines.slice(rnp.pairs.length).join(' ') + ' undoRename puts it back.' });
+    }
+  } catch (e) {
+    // Said, not swallowed: an unread check is not a clean one.
+    todo.push({ what: 'whether a rename is set in ' + PORTAL_RENAME_PROPERTY + ', and what it would change, could not ' +
+                      'be checked: ' + String((e && e.message) || e),
+      run: '(nothing - this one needs a person)', why: 'This check reads only. Run START again; if it says the same, ' +
+           'run applyRename on its own only once this reads cleanly.' });
+  }
+
+  // Phase 3c P3: a PERSON ID on 19 SKILL EVIDENCE LOG whose registry name is
+  // nobody on file (read only; a rename that missed the registry leaves this).
+  try {
+    var gapLine = registryNameGapsLineV1_();
+    if (gapLine) {
+      todo.push({ what: gapLine,
+        run: '(nothing - this one needs a person)',
+        why: 'The tracker counts a ' + PORTAL.TAB.EVIDENCE + ' row that carries a PERSON ID for the ' +
+             PERSON_REGISTRY_TAB_V1 + ' name of that ID, so these rows are on nobody\'s skills matrix and in ' +
+             'nobody\'s record. A rename that changed ' + PORTAL.TAB.MASTER + ' but not ' + PERSON_REGISTRY_TAB_V1 +
+             ' leaves this behind: put the person\'s current name in DISPLAY NAME and NORMALIZED NAME on that ' +
+             'registry row (or undoRename). This check changes nothing.' });
+    }
+  } catch (e) {
+    // Said, not swallowed: an unread check is not a clean one.
+    todo.push({ what: 'Not checked: whether each PERSON ID used on ' + PORTAL.TAB.EVIDENCE + ' belongs to a ' +
+                      PERSON_REGISTRY_TAB_V1 + ' name on file (' + String((e && e.message) || e) + ')',
+      run: '(nothing - this one needs a person)', why: 'This check reads only. Run START again; CHECK_EVERYTHING ' +
+           'makes the same check.' });
+  }
+
   // somebody waiting to be retired
   try {
     var rp = retirePlanV1_();
@@ -490,6 +534,10 @@ function FINISH() {
         did.push('    Some cells were refused by a dropdown. Run applyRename() on its');
         did.push('    own to read the detail. undoRename() reverses what did go in.');
       }
+    } else if (rp.problem && rp.pairs.length) {
+      // Phase 3c P3: refused (two registry rows of the name): said, not skipped silently.
+      did.push('The rename set in ' + PORTAL_RENAME_PROPERTY + ' was NOT made, and nothing of it was changed.');
+      did.push('    Run START to read why.');
     }
   } catch (e) {}
 

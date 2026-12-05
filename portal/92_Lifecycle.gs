@@ -213,7 +213,7 @@ function advanceTraineePhaseV1(traineeName, reason, expectedPhase) {
 function advanceTraineePhaseUnlockedV1_(traineeName, reason, expectedPhase) {
   var viewer = requireDivisionWritableV1_('advance a phase');
   var why = String(reason || '').trim();
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why you are advancing them. It goes on the permanent record in your name.');
   }
   var who = String(traineeName || '').trim();
@@ -309,7 +309,7 @@ function releaseTraineeV1(traineeName, reason, expectedStatus) {
 function releaseTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('clear a trainee for independent duty');
   var why = String(reason || '').trim();
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why they are cleared. It goes on the permanent record in your name.');
   }
   var who = String(traineeName || '').trim();
@@ -429,7 +429,7 @@ function closeTraineeV1(traineeName, reason, expectedStatus) {
 function closeTraineeUnlockedV1_(traineeName, reason, expectedStatus) {
   var viewer = requireDivisionWritableV1_('close a trainee out of training');
   var why = String(reason || '').trim();
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Type why training is ending. It goes on the permanent record in your name.');
   }
   var who = String(traineeName || '').trim();
@@ -508,7 +508,10 @@ function appendAssignmentHistoryV1_(rec, newPhase, eff, by, why) {
   put('OPENED', new Date());
   put('SOURCE', 'advancement by ' + by + ' (Field Training)');
   put('NOTES', why);
-  sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  // Phase 3c P6: appendRow, which Sheets does in one step. The tracker appends
+  // to this tab too; reading getLastRow() and then writing the row after it
+  // is two steps, and a row the tracker appended in between was overwritten.
+  sh.appendRow(row);
   return 'written';
 }
 
@@ -537,7 +540,9 @@ function writeReleaseArchiveV1_(rec, by, why, finalStatus, notes) {
       Object.keys(payload).forEach(function (h) {
         if (t.col[h] !== undefined) row[t.col[h]] = payload[h];
       });
-      sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+      // Phase 3c P6: appendRow (one step), as above - the tracker's close
+      // appends to 17 TRAINEE ARCHIVE as well.
+      sh.appendRow(row);
       return;
     }
   }

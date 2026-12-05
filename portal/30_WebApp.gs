@@ -364,7 +364,7 @@ function acknowledgeFindingUnlockedV1_(trainee, finding, note, days, writeId) {
   var why = String(note || '').trim();
   if (!who) throw new Error('No name was given.');
   if (!what) throw new Error('There is no finding on that person to acknowledge.');
-  if (why.length < 8) {
+  if (reasonVisibleLengthV1_(why) < 8) {
     throw new Error('Say what you are doing about it. It goes on the record in your name, ' +
       'and an acknowledgment with nothing in it is how a problem gets buried.');
   }
@@ -462,6 +462,9 @@ function recordV1(traineeName) {
   // A listed other spreadsheet that was left out (trashed, cannot be opened,
   // a tab that failed to read) is said on this screen too, never by file id.
   rec.warnings = otherBookWarningsV1_();
+  // Phase 3c P5: a category whose tab could not be read is said, not left out
+  // (the screen shows these as 'Not in this record').
+  rec.unreadLines = (rec.unread || []).map(unreadSourceLineV1_);
   auditV1_('RECORD OPENED', viewer.email, name + ' | ' + scope.join(','));
   return rec;
 }
