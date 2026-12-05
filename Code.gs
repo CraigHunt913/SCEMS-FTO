@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build ce724ff2
+ * Build 2dfc79c1
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -15746,8 +15746,10 @@ function buildTraineeConsoleV20_8_() {
   var evalRows = [], reflectRows = [], urgentRows = [];
   try { var e = readTableV20_1_(TAB.EVAL, 4); if (e.ok) evalRows = e.rows.map(function (r) {
     return { when: parseDateSafeV20_1_(r[0]), trainee: cleanNameV20_1_(r[2]) }; }); } catch (e1) {}
-  try { var u = readTableV20_1_(TAB.URGENT, 4); if (u.ok) urgentRows = u.rows.map(function (r) {
-    return { trainee: cleanNameV20_1_(r[3]) }; }); } catch (e2) {}
+  // v20.8.1 (Phase 3c T2): the trainee is the 'Trainee' column, found by header
+  // as urgentColsV20_8_ finds it (fallback 4). Index 3 is the reporter's Role.
+  try { var u = readTableV20_1_(TAB.URGENT, 4); if (u.ok) { var uTr = urgentColsV20_8_(u).trainee;
+    urgentRows = u.rows.map(function (r) { return { trainee: cleanNameV20_1_(r[uTr]) }; }); } } catch (e2) {}
 
   var matrix = readTableV20_1_(TAB.SKILLS, 4);
   var signedBy = {}, applicableBy = {}, readyBy = {};
@@ -16041,7 +16043,9 @@ function buildTraineeFileV20_8_(traineeName) {
   var ur = readTableV20_1_(TAB.URGENT, 4);
   var urN = 0;
   if (ur.ok) {
-    var urMine = ur.rows.filter(function (r) { return normalizeNameV20_1_(cleanNameV20_1_(r[3])) === norm; });
+    // v20.8.1 (Phase 3c T2): by the 'Trainee' header (urgentColsV20_8_), not index 3 (the reporter's Role).
+    var urTr = urgentColsV20_8_(ur).trainee;
+    var urMine = ur.rows.filter(function (r) { return normalizeNameV20_1_(cleanNameV20_1_(r[urTr])) === norm; });
     urN = urMine.length;
     if (!urN) P('None filed.');
     urMine.forEach(function (r) {
@@ -20522,4 +20526,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = 'ce724ff2';
+var SCEMS_BUILD = '2dfc79c1';

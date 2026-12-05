@@ -127,8 +127,16 @@ function world() {
   sheet(TAB.REFLECT, ['TIMESTAMP','Trainee','What went well','What was hard'], [
     [new Date('2026-08-11'),'Syn Trainee Alpha','The arrest felt like it clicked.','Radio reports still rush me.']
   ]);
-  sheet(TAB.URGENT, ['TIMESTAMP','Called?','Your name','Trainee involved','What happened'], [
-    [new Date('2026-08-12'),'Yes','Staging FTO Charlie','Syn Trainee Bravo','Medication draw error caught before administration.']
+  // v20.8.1 (Phase 3c T2): the production 04 layout (the tracker's own mirror
+  // of the Urgent Concern form): the reporter's Role is column D (index 3) and
+  // the trainee is the 'Trainee' column E (index 4). The first row's Role cell
+  // holds another trainee's name on purpose: a Role cell attributes nothing.
+  sheet(TAB.URGENT, ['Timestamp','TRAINING OFFICER CONTACTED','Reporter','Role','Trainee','Date','Shift','Category',
+    'What Happened','Action Taken','RESOLUTION (TCO)','DATE CLOSED','STATUS','OWNER'], [
+    [new Date('2026-08-12'),'Yes','Staging FTO Charlie','Syn Trainee Alpha','Syn Trainee Bravo', new Date('2026-08-12'),'B','Medication',
+     'Medication draw error caught before administration.','Coached on scene.','','','','Division Chief of Training'],
+    [new Date('2026-08-13'),'Yes','Staging FTO Bravo','FTO','Syn Trainee Alpha', new Date('2026-08-13'),'A','Communication',
+     'Radio report skipped the priority call-back on a synthetic test run.','Reviewed after the call.','','','','Division Chief of Training']
   ]);
   sheet(TAB.SKILLS, ['TRAINEE','SKILL','STAGE','LAST DATE','LAST FTO','LEVEL','READINESS','SIGN-OFF',
     'DOMAIN','SKILL ID','SUCCESSFUL REPS','INDEPENDENT REPS','DISTINCT DATES','DISTINCT FTOS',
@@ -184,6 +192,8 @@ ok(/days ago|today|yesterday/.test(String(r1[CONSOLE_COL_V20_3.LAST_EVAL - 1])),
 const r2 = con.g[CONSOLE_FIRST_ROW_V20_3];
 ok(r2[0] === 'Syn Trainee Bravo', 'second trainee listed');
 ok(String(r2[CONSOLE_COL_V20_3.CONCERNS - 1]) === '1', 'an urgent concern is surfaced against the right person');
+ok(String(r1[CONSOLE_COL_V20_3.CONCERNS - 1]) === '1',
+   "the trainee's own concern (the 'Trainee' column) is counted on their row, and a Role cell holding their name adds none");
 ok(r1[CONSOLE_COL_V20_3.OPEN - 1] === false && r1[CONSOLE_COL_V20_3.RELEASE - 1] === false,
    'both checkboxes start unticked');
 ok(con.frozen.rows === 2 && con.frozen.cols === 1, 'headers and the name column stay put when scrolling');
@@ -218,6 +228,9 @@ ok(SYSLOG.some(e => e.k === 'TRAINEE FILE BUILT'), 'building a file is logged');
 
 // other people's data must not leak into it
 ok(!/Medication draw error/.test(text), 'another trainee\'s urgent concern is NOT in this file');
+ok(/Radio report skipped the priority call-back/.test(text) && built.counts.concerns === 1,
+   "the trainee's own urgent concern IS in the file, and is the only one counted");
+ok(!/Urgent concerns\nNone filed\./.test(text), "the file does not say 'None filed.' for a trainee with a concern");
 ok(!/Syn Trainee Bravo/.test(text), 'another trainee is not named at all');
 
 // ---------------------------------------------------------------- //
