@@ -193,7 +193,7 @@ follow the tool's own advice, even when it names one of the functions above. Lea
    - Delivery mode stays TEST. Changing it is a separate decision of yours.
    - The older `portal/PASTE.md` advice to run `goLive` and `installTriggers` "for Monday emails" does not apply to
      this release.
-3. **Health check.** SCEMS menu → Admin → Health check (or run `healthCheckV20_2`). It only reports. The one
+3. **Health check.** SCEMS menu → **What needs attention?** (that item is the health check; or run `healthCheckV20_2`). It only reports. The one
    exception: if this is the first time the new code runs, it writes the one liveness start row described in step 6,
    and saves one script property, `SCEMS_LIVENESS_STARTED_BUILD`.
    - The first line should read `SCEMS HEALTH CHECK — v20.8.0 build 615507e8 — read only, except one liveness
