@@ -3723,6 +3723,46 @@ Severity: Nit (docs; verifier v6) · Workflow: release notes · **Status: Docume
 - **Fix:** none needed in code.
 - **Found by:** verifier v6, export diff
 
+#### Fix round 9 (2026-12-05): how the fixes were checked, and what is left
+
+**Checks.** Two implementers fixed the tracker items (P3C-T1 to T9) and the portal items (P3C-P1 to P6) in separate
+worktrees. An independent reviewer per group reproduced each defect and tried to break each fix. Every real finding was
+fixed in a fix-up round (tracker: one major, the Release tick reporting "Nothing was closed" after a partial close, and
+three minor), and a separate verifier re-ran everything. Both verdicts: PASS. The merged branch then passed the full
+suite (99 files, 10,717 assertions, 0 failed) and the walkthrough (1,271 checks, 0 failed, 0 console errors). An
+integration check ran the two new pieces together and with the live versions (every mix of old and new on the shared
+tabs; none is worse than live), fuzzed the tracker's and the portal's sign-off reason rules with 367,521 inputs (0
+differences), confirmed that no public function or trigger name changed, and dry-ran the new tracker on a read-only
+copy of the live workbook (no new warning; matrix preview ALL KEPT). It found two gaps, each confirmed by two
+skeptics; both are fixed in round 9b below.
+
+**Round 9b.** RF9-A: the tracker's own "[migrated v20.1]" tag counted toward the 8-letter minimum, so the editor-only
+stranded-decision migration could still record a too-short reason. RF9-B: the new "not in ledger" check stayed silent,
+and the exception report said "None", when the skills forms could not be opened. **Status: fix in progress on the
+repair branch (round 9b); not released.**
+
+**Left as residuals (recorded, not fixed in this round):**
+
+| ID | What | Why it is left / guard |
+| --- | --- | --- |
+| RF9-1 | The FAILED ledger row a busy lock writes is appended outside the lock, so a locked `91` write at the same instant can overwrite it | The ERROR row and the ACTION REQUIRED notice still go out; for skills the "not in ledger" check names the response. Same as the hub forms since B-04 |
+| RF9-2 | The tracker's multi-row refresh of `20 SKILL VALIDATION QUEUE` writes below the last row in one step; a portal row appended to `20` at that instant can be overwritten | Unchanged from live; part of P71. Single-row appends are fixed (P3C-T7) |
+| RF9-3 | A renamed `22 FTO ROSTER` gives no health-check line | P3C-T8 covered `01` only |
+| RF9-4 | After a portal rename, open `12 DECISION QUEUE` items keep the old name | Owner question P80 |
+| RF9-5 | Other portal-owned logs (rename, roster, retire, add-FTO, settlements, imports) still write at the last row plus one | The portal's lock guards them and the tracker never writes them |
+| RF9-6 | Older `START` and `CHECK_EVERYTHING` blocks still swallow their own errors; only the new rename-check blocks report a failure | Older than this release |
+| RF9-7 | One of 68 historical `21` rows has a reason that the new standard would refuse (blank, from portal-2.10.1, 2026-08-31, B-06) | Historical rows are never rewritten or re-validated |
+| RF9-8 | The Recent activity header still counts a spaced "ACCEPTED" under "not accepted" | Wording; the row label explains it; production has 0 |
+| RF9-9 | The visible letter Â (U+00C2) is treated as a stray encoding character by every reason rule | Kept to catch broken non-breaking spaces; production has 0 |
+| RF9-10 | With `20` unreadable, the Division "Decide" badge counts only the items it could read | The desk headline says "not known" |
+| RF9-11 | `START` says nothing when `17 TRAINEE ARCHIVE` is missing for the registry-name check | `CHECK_EVERYTHING` says it; production has `17` |
+| RF9-12 | Gendered pronouns remain in older test descriptions and synthetic test data | Text-only clean-up later; some are matched by assertions |
+| RF9-13 | Both sign-off reason rules accept a reason made of blank-looking Hangul filler letters | Changing it is an approval-rule change: owner question P79; production has 0 |
+| RF9-14 | A plain tracker approval on a READY skill keeps a typed "[THRESHOLD OVERRIDE]" as typed | Already recorded under PT-I6; unchanged |
+| RF9-15 | The new "not in ledger" check opens all nine stored forms on each health check and daily run (estimated 5 to 15 seconds) | Well inside the run-time limit; not measured live |
+| RF9-16 | The tracker's reason rule has fallbacks for a runtime without Unicode patterns; they differ from the portal on rare inputs | The tracker runs on the V8 runtime (RELEASE-FIX.md asks the owner to confirm, look only) |
+| RF9-17 | While only one of the two pieces is updated, the write races on `17`, `21` and `92` stay open in one direction | No mix is worse than live; RELEASE-FIX.md says to paste both the same day |
+
 ---
 
 ## 4. Production actions and open policy questions

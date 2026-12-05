@@ -36,9 +36,14 @@ form submissions, real phones.
    - **Tracker:** tracker spreadsheet → Extensions → Apps Script → `Code.gs` → select all → copy → paste into a new
      Google Doc named `ROLLBACK tracker Code.gs v20.8.0 (date)`. (The same code is also in the repository at commit
      `6ca45b9`, file `Code.gs`, build `615507e8`: the commit released on 2026-12-05.)
+   - **Do not use the earlier rollback Doc** made on 2026-12-05 before the first release. It holds the older v20.7.1
+     code. The rollback for this release is v20.8.0, the code that is live now.
 3. **Pick a quiet time.** Each paste takes about a minute. A form submitted during a paste runs on whichever code is
    saved at that moment; nothing is lost either way.
 4. **No property changes.** Leave every script property as it is. This release needs none.
+5. **Runtime (look, do not change).** In the tracker's Apps Script project, Project Settings (the gear icon): "Enable
+   Chrome V8 runtime" should be ticked. The new reason check was tested on that runtime. If it is not ticked, stop and
+   report; do not change it.
 
 ## Portal 2.12.1 (do this first)
 
@@ -50,7 +55,9 @@ The same "do not run" list as RELEASE.md applies: do not run `setUpStaging`, `po
    - No red error marker should appear.
    - Run ▶ `portalPasteCheck`. It should read exactly:
      `The paste is complete. portal-2.12.1, build 193ea250, page is 218513 characters.`
-2. **Permissions.** INTEGRATION-CHECK-PENDING
+2. **Permissions.** No new permission screen is expected: 2.12.1 uses the same Google services as 2.12.0, and the
+   project lists no special permissions. You do not need to run `authorizePortalNow` or `warmFormCache` again. If
+   Google does ask for a new permission at any point, stop and report what it asks for.
 3. **Deploy.** Deploy → **Manage deployments** → select the active web app → pencil (Edit) → Version: **New version**
    → Deploy.
    - Do **not** use "New deployment". It would create a different link and break the QR codes.
@@ -74,14 +81,23 @@ migration or backfill. Delivery mode stays TEST.
 2. **Health check.** SCEMS menu → **What needs attention?**
    - The first line should read `SCEMS HEALTH CHECK — v20.8.1 build 373411ef — read only, except one liveness start row
      and one script property (SCEMS_LIVENESS_STARTED_BUILD) per build`.
-   - Because this is a new build, its first run writes one `SCHEDULED JOB LIVENESS STARTED` row with
-     `build 373411ef` to `18 SYSTEM LOG` and updates `SCEMS_LIVENESS_STARTED_BUILD`. That is expected.
+   - Because this is a new build, its first run writes one `SCHEDULED JOB LIVENESS STARTED` row to `18 SYSTEM LOG`
+     and sets `SCEMS_LIVENESS_STARTED_BUILD` to `build 373411ef`. That is expected. The row's detail reads
+     `build 373411ef | first run of this Code.gs since another build started 2026-12-05 02:53 (…)`, the bracket
+     naming whatever ran first (opening the sheet, or this health check).
+   - The other lines should match this morning's check: the TEST-mode BLOCKER and the same WARN lines (the skills
+     matrix differs from a rebuild, 3 unowned audit flags, the newest full backup is old, orphan Form Responses
+     tabs). A line that was not there this morning: report it.
    - Expected, as today: `*** DELIVERY MODE : TEST ***` and a `BLOCKER Delivery is in TEST MODE` line with
      `run: goLive()`. **Do not run `goLive`.**
    - New in v20.8.1: if any skills form response never reached the ledger, the check now names it, with the call that
      replays it. Report such a line; do not replay it without approval.
 3. **Skills matrix preview (required).** Run ▶ `previewSkillMatrixRebuildV20_8`. It only reads.
-   - INTEGRATION-CHECK-PENDING
+   - Expected, as this morning: `196` rows now and `253` after a rebuild (add 57, change 92, leave 104, remove 0);
+     readiness changes none; `HOLDS AND SIGN-OFFS : ALL KEPT` (18 of 18 holds, 31 of 31 sign-offs). This release does
+     not change how the matrix is counted.
+   - If someone has submitted a skills form since this morning, the matrix has already been rebuilt and the row counts
+     will differ. The line that matters is still `ALL KEPT`.
    - If it does not read `ALL KEPT`, roll back the tracker (below) and report the output.
 4. **Next morning (checked automatically from a read-only export).** In `18 SYSTEM LOG`, the 7:34 AM run should read
    `SCHEDULED JOB COMPLETED` with `dailyChecks | by its trigger | build 373411ef`. The roll-back signs are the same as
@@ -91,8 +107,14 @@ migration or backfill. Delivery mode stays TEST.
 `Code.gs`, Save. The triggers carry on by name. Going back from v20.8.1 to v20.8.0 needs no other step. Records
 written by v20.8.1 while it ran stay; they are ordinary records.
 
-**Pasting v20.8.1 again after a rollback.** Right after that paste, run ▶ `restartLivenessAfterRollbackV20_8` once
-from the editor, as RELEASE.md describes. Without it, HOME would show a false "scheduled job not completing" warning.
+**Pasting v20.8.1 again after a rollback.** If v20.8.1 had already completed a scheduled job before the rollback (for
+example a 7:34 AM run), nothing extra is needed: it writes its own new start row. If it had completed none, run ▶
+`restartLivenessAfterRollbackV20_8` once from the editor right after the paste, as RELEASE.md describes; without it,
+HOME would show a false "scheduled job not completing" warning until the next morning's run.
+
+**Either piece can go first, and either can be rolled back alone.** The integration check ran every combination of old
+and new on the shared tabs; none is worse than what is live today. Only the pair of both new pieces closes all the
+write races on tabs `17`, `21` and `92`, so paste both on the same day.
 
 ## What changes for people
 
