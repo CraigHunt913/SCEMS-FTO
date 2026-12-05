@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 615507e8
+ * Build 373411ef
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -492,6 +492,36 @@ function armQueueRecordBoxesV20_8_(sheet, firstRow, count) {
   } catch (e) { systemLog_('WARN', 'QUEUE CHECKBOXES NOT ARMED', String(e)); }
 }
 
+/** v20.8.1 (Phase 3c T7). The tabs the portal also appends to, under its own
+ *  project's lock: one row to these goes in with Sheet.appendRow
+ *  (appendRowsHeaderMappedV20_1_). A function: TAB is defined after this file. */
+function sharedAppendTabsV20_8_() {
+  return [TAB.SKILL_VALIDATION, TAB.SKILL_SIGNOFF, TAB.ARCHIVE, TAB.ASSIGNMENTS];
+}
+
+/** v20.8.1 (Phase 3c T7). READ-ONLY. The row an appendRow of `row` landed on:
+ *  searched from the bottom up (another execution may have appended after it),
+ *  matching the cells in `cols` (the required headers' columns; a Date
+ *  matches a Date within a second, as a sheet may not keep milliseconds).
+ *  0 when it is not found in the last 200 rows. */
+function appendedRowV20_8_(sh, headerRow, row, cols) {
+  var keys = (cols || []).filter(function (c) { return c !== undefined && c >= 0; });
+  var last = sh.getLastRow();
+  if (!keys.length || last <= headerRow) return 0;
+  var from = Math.max(headerRow + 1, last - 199);
+  var vals = sh.getRange(from, 1, last - from + 1, Math.max(sh.getLastColumn(), row.length)).getValues();
+  var same = function (a, b) {
+    if (a instanceof Date || b instanceof Date) {
+      return a instanceof Date && b instanceof Date && Math.abs(a.getTime() - b.getTime()) < 1000;
+    }
+    return String(a == null ? '' : a) === String(b == null ? '' : b);
+  };
+  for (var i = vals.length - 1; i >= 0; i--) {
+    if (keys.every(function (c) { return same(vals[i][c], row[c]); })) return from + i;
+  }
+  return 0;
+}
+
 /** Appends objects as rows in ONE setValues call, mapping by header name.
  *  Refuses (throws) if any required header is absent — it never invents
  *  columns and never clears anything. Strings are sanitized. Returns the
@@ -523,6 +553,26 @@ function appendRowsHeaderMappedV20_1_(sheetName, headerRow, objects, requiredHea
   // as empty and must never be written over.
   var lastUsed = sheetName === TAB.SKILL_VALIDATION
     ? lastRealRowV20_8_(sh, headerRow || 4, t.rows) : sh.getLastRow();
+  // v20.8.1 (Phase 3c T7): the portal appends to 20, 21, 17 and 92 under its
+  // own project's lock, which does not exclude this one. Between the
+  // getLastRow above and a setValues below, a portal row could land on the
+  // row this write then overwrites (a permanent sign-off the portal had
+  // already reported as written). One row to one of those tabs is therefore
+  // written with Sheet.appendRow, a single atomic append that lands below
+  // whatever is there. On 20 only when no padding sits below the last real
+  // row: with padding, the row still goes directly under the last real row
+  // (B-15), where the portal's appendRow (below the padding) never lands.
+  if (out.length === 1 && sharedAppendTabsV20_8_().indexOf(sheetName) >= 0 &&
+      (sheetName !== TAB.SKILL_VALIDATION || lastUsed >= sh.getLastRow())) {
+    sh.appendRow(out[0]);
+    var at = appendedRowV20_8_(sh, headerRow || 4, out[0], (requiredHeaders || []).map(function (h) {
+      return t.col[String(h).toUpperCase()]; }));
+    if (sheetName === TAB.SKILL_VALIDATION) {
+      if (at) armQueueRecordBoxesV20_8_(sh, at, 1);
+      else systemLog_('WARN', 'QUEUE CHECKBOXES NOT ARMED', 'the appended row could not be found again; tick RECORD is not armed on it');
+    }
+    return { firstRow: at || sh.getLastRow(), count: 1 };
+  }
   var start = Math.max(lastUsed + 1, (headerRow || 4) + 1);
   var needed = start + out.length - 1;
   if (sh.getMaxRows() < needed) sh.insertRowsAfter(sh.getMaxRows(), needed - sh.getMaxRows() + 20);
@@ -950,15 +1000,26 @@ function triggerEventIsGenuineV20_8_(handler, e) {
  *  triggers could not be read)', 'its triggerUid is the trigger of <other>,
  *  not of <handler>' or CLOCK_CALL_NO_TRIGGER_V20_8. Never throws. */
 function triggerEventVerdictV20_8_(handler, e) {
-  var uid = e && typeof e === 'object' ? e.triggerUid : undefined;
-  if (uid === undefined || uid === null || String(uid) === '') return { genuine: false, why: 'no triggerUid' };
+  // v20.8.1 (Phase 3c T5): reading the event and turning its triggerUid into
+  // text are inside a try. An object uid such as {"toString":"x"} cannot be
+  // converted, and String(uid) threw here, so all ten trigger entry points
+  // threw before their refusal was logged to 93 ACCESS LOG and 18 SYSTEM LOG.
+  // Such a call is now refused like any other bad uid.
+  var uid, uidText;
+  try {
+    uid = e && typeof e === 'object' ? e.triggerUid : undefined;
+    uidText = uid === undefined || uid === null ? '' : String(uid);
+  } catch (eU) {
+    return { genuine: false, why: 'its triggerUid could not be read as text' };
+  }
+  if (uidText === '') return { genuine: false, why: 'no triggerUid' };
   var ts = [];
   try { ts = ScriptApp.getProjectTriggers() || []; }
   catch (err) { return { genuine: false, why: 'its triggerUid could not be checked (the project triggers could not be read)' }; }
   var other = '';
   for (var i = 0; i < ts.length; i++) {
     try {
-      if (String(ts[i].getUniqueId()) !== String(uid)) continue;
+      if (String(ts[i].getUniqueId()) !== uidText) continue;
       var h = ts[i].getHandlerFunction();
       if (h === handler) return { genuine: true, why: '' };
       if (!other) other = String(h);
@@ -1856,6 +1917,14 @@ function approvalRationalePromptV20_2_(ui, title, trainee, skillId) {
   if (r.getSelectedButton() !== ui.Button.OK) return '';
   var text = String(r.getResponseText() || '').trim();
   if (!text) return '';
+  // v20.8.1 (Phase 3c T4): the reason standard, before anything is drafted or
+  // written; a reason that fails it is skipped, as a blank one is.
+  var problem8 = signoffReasonProblemV20_8_(text);
+  if (problem8) {
+    ui.alert('Not recorded : ' + title, 'Not recorded: ' + problem8 + '.\n\nNothing was written. ' +
+      'This one is skipped; it stays on the queue.', ui.ButtonSet.OK);
+    return '';
+  }
   if (!ready && text.indexOf(OVERRIDE_MARKER_V20_2) < 0) {
     text = OVERRIDE_MARKER_V20_2 + ' ' + text;
   }
@@ -1871,9 +1940,124 @@ function evidenceGateProblemV20_2_(decision, trainee, skillId, rationale) {
   var readiness = skillReadinessNowV20_2_(trainee, skillId);
   if (readiness === 'READY FOR VALIDATION') return '';
   if (String(rationale || '').indexOf(OVERRIDE_MARKER_V20_2) >= 0) return '';
+  // v20.8.1 (Phase 3c T4): the refusal asks for the decider's own words; the
+  // marker alone is refused by the reason standard (signoffReasonProblemV20_8_).
   return 'evidence gate: this skill reads "' + (readiness || 'not on the matrix') +
     '", not READY FOR VALIDATION. Approving anyway is allowed but must be ' +
-    'deliberate — add the override through the menu so the record shows it';
+    'deliberate: put ' + OVERRIDE_MARKER_V20_2 + ' in front of the reason and say why, in your own ' +
+    'words, what you relied on instead of the thresholds (the guided queue adds the marker for you)';
+}
+
+/* ---------------------------------------------------------------- *
+ *  v20.8.1 (Phase 3c T4). The reason standard on 21 SKILL SIGN-OFF LOG
+ *
+ *  Ported from the portal (portal/91_Record.gs: signoffReasonProblemV1_ and
+ *  its helpers), with the same rule, so the log has one reason standard
+ *  whichever project writes it. The tracker accepted a reason that was only
+ *  the [THRESHOLD OVERRIDE] marker, or one letter; the portal refuses both.
+ *  The reason is counted on the decider's own words only: every bracketed
+ *  override marker is taken out (matched on the NFKC form, lower-cased, with
+ *  the invisible characters below read as nothing: any case, any spacing,
+ *  full-width brackets and letters), the rest is put in NFC, the invisible
+ *  characters (U+200B-U+200D, U+2060, U+FEFF, U+00C2, U+00AD) and all
+ *  whitespace are removed, and then only letters (\p{L}) and decimal digits
+ *  (\p{Nd}), any script, are counted. At least 8. The refusals are worded
+ *  for the tracker's single writer ('Row N NOT recorded: ...').
+ * ---------------------------------------------------------------- */
+var SIGNOFF_REASON_MIN_V20_8 = 8;
+var SIGNOFF_REASON_INVISIBLE_V20_8 = /[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]/g;
+var SIGNOFF_REASON_INVISIBLE_ONE_V20_8 = /^[\u200B-\u200D\u2060\uFEFF\u00C2\u00AD]$/;
+var SIGNOFF_OVERRIDE_FOLDED_V20_8 = '\\[\\s*threshold\\s*override\\s*\\]';
+/** The tracker's own tag on a witnessed (direct entry) sign-off reason
+ *  (recordSkillDirectV20_1): written by the tracker, so never counted. */
+var DIRECT_ENTRY_TAG_V20_8 = '[direct entry]';
+
+/** s.normalize(form), or s where the runtime has no normalize. */
+function reasonNormalizeV20_8_(s, form) {
+  if (typeof s.normalize !== 'function') return s;
+  try { return s.normalize(form); } catch (e) { return s; }
+}
+
+/** Letters and decimal digits, any script (built at call time: a parser with
+ *  no Unicode property escapes gets explicit ranges, not a syntax error). */
+function reasonLettersReV20_8_() {
+  try { return new RegExp('[\\p{L}\\p{Nd}]', 'gu'); } catch (e) {
+    return new RegExp('[0-9A-Za-z\\u00AA\\u00B5\\u00BA\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F' +
+      '\\u0370-\\u03FF\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]', 'g');
+  }
+}
+
+/** [start, end) of each override marker typed in s, in s's own positions
+ *  (the portal's overrideMarkerSpansV1_). */
+function overrideMarkerSpansV20_8_(s) {
+  s = String(s == null ? '' : s);
+  var folded = '', from = [], to = [];
+  for (var i = 0; i < s.length;) {
+    var c = s.charCodeAt(i);
+    var n = c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF ? 2 : 1;
+    var ch = s.substr(i, n);
+    var f = SIGNOFF_REASON_INVISIBLE_ONE_V20_8.test(ch) ? '' : reasonNormalizeV20_8_(ch, 'NFKC').toLowerCase();
+    for (var k = 0; k < f.length; k++) { folded += f.charAt(k); from.push(i); to.push(i + n); }
+    i += n;
+  }
+  var re = new RegExp(SIGNOFF_OVERRIDE_FOLDED_V20_8, 'g'), m, spans = [];
+  while ((m = re.exec(folded))) spans.push([from[m.index], to[m.index + m[0].length - 1]]);
+  return spans;
+}
+
+/** The reason with every override marker taken out, with the spaces or tabs
+ *  that directly follow each one (the portal's overrideStrippedV1_). */
+function overrideStrippedV20_8_(why) {
+  var s = String(why == null ? '' : why);
+  for (;;) {
+    var spans = overrideMarkerSpansV20_8_(s);
+    if (!spans.length) return s;
+    var out = '', at = 0;
+    for (var j = 0; j < spans.length; j++) {
+      out += s.slice(at, spans[j][0]);
+      at = spans[j][1];
+      while (at < s.length && (s.charAt(at) === ' ' || s.charAt(at) === '\t' || s.charAt(at) === '\u00A0')) at++;
+    }
+    s = out + s.slice(at);
+  }
+}
+
+/** The reason as it is counted: markers out, NFC, invisible characters and
+ *  all whitespace removed (the portal's reasonOwnWordsV1_). */
+function reasonOwnWordsV20_8_(why) {
+  return reasonNormalizeV20_8_(overrideStrippedV20_8_(why), 'NFC')
+    .replace(SIGNOFF_REASON_INVISIBLE_V20_8, '').replace(/\s+/g, '');
+}
+
+/** '' when the reason is the decider's own words, at least the minimum long;
+ *  otherwise the refusal, worded to ask for the reason in the decider's own
+ *  words. The same decisions, in the same order, as the portal's
+ *  signoffReasonProblemV1_. */
+function signoffReasonProblemV20_8_(why) {
+  var raw = String(why == null ? '' : why);
+  var visible = raw.replace(SIGNOFF_REASON_INVISIBLE_V20_8, '');
+  var own = reasonOwnWordsV20_8_(raw);
+  var letters = (own.match(reasonLettersReV20_8_()) || []).length;
+  var record = ' (it goes on the permanent record in the decider\'s name)';
+  var ask = 'type why, in your own words' + record;
+  if (!own && overrideMarkerSpansV20_8_(raw).length) {
+    return 'the reason is only the ' + OVERRIDE_MARKER_V20_2 + ' marker: type why, in your own words, ' +
+      'next to the marker' + record;
+  }
+  if (!own) {
+    if (visible === raw) return 'RATIONALE is empty: ' + ask;           // blank, or spaces only
+    return 'the reason has no words in it, only spaces or invisible characters: ' + ask;
+  }
+  if (!letters) {
+    return 'the reason has no words in it, only punctuation, symbols or invisible characters: ' + ask;
+  }
+  if (letters < SIGNOFF_REASON_MIN_V20_8) {
+    return 'the reason needs at least ' + SIGNOFF_REASON_MIN_V20_8 + ' letters or digits of the decider\'s own ' +
+      'words (the ' + OVERRIDE_MARKER_V20_2 + ' marker, punctuation, symbols, spaces and invisible characters do ' +
+      'not count): ' + ask;
+  }
+  return '';
 }
 
 /* ---------------------------------------------------------------- *
@@ -2191,6 +2375,17 @@ function healthCheckV20_2() {
   function add(sev, headline, run) { items.push({ sev: sev, headline: headline, run: run || '' }); }
   function guard(fn) { try { fn(); } catch (e) { add('WARN', 'A check could not run: ' + e, ''); } }
 
+  // v20.8.1 (Phase 3c T8): first. With 01 TRAINEE MASTER unreadable every
+  // count of trainees reads 0 (the HOME counter is no longer written from it).
+  guard(function () {
+    var mp = masterReadProblemV20_8_();
+    if (mp) {
+      add('BLOCKER', mp + '. Every count of active trainees would read 0, so HOME\'s ACTIVE TRAINEES is not ' +
+        'updated and the status views, reminders and digests cannot be trusted until it is fixed: give the tab back ' +
+        'its name "' + TAB.MASTER + '" with the Trainee column in its row-4 header.', '');
+    }
+  });
+
   guard(function () {
     if (isTestMode_()) {
       add('BLOCKER', 'Delivery is in TEST MODE. Every alert — including unsafe scores and ' +
@@ -2303,12 +2498,27 @@ function healthCheckV20_2() {
     var led = readTableV20_1_(TAB.LEDGER, 4);
     if (!led.ok) return;
     var terminal = ['PROCESSED', 'SKIPPED_OWNED', 'SKIPPED_DUPLICATE', 'RECONCILED'];
-    var bad = 0;
+    var bad = 0, byState = {};
     led.rows.forEach(function (r) {
       var st = String(r[led.col['STATE']] || '');
-      if (st && terminal.indexOf(st) < 0) bad++;
+      if (st && terminal.indexOf(st) < 0) { bad++; byState[st] = (byState[st] || 0) + 1; }
     });
-    if (bad) add('WARN', bad + ' form submission(s) never reached a terminal state.', 'ingestionExceptionReportV20_1');
+    // v20.8.1 (Phase 3c T1): with the states, so a FAILED (for example LOCK BUSY) row shows here.
+    if (bad) add('WARN', bad + ' form submission(s) never reached a terminal state (' +
+      Object.keys(byState).map(function (k) { return k + ' ' + byState[k]; }).join(', ') + ').', 'ingestionExceptionReportV20_1');
+  });
+
+  // v20.8.1 (Phase 3c T1): a skills response with no ledger row was never
+  // processed (a submission that found the script lock busy left nothing
+  // before v20.8.1). Named here by response ID. Read-only: nothing is replayed.
+  guard(function () {
+    var lost = skillsResponsesNotInLedgerV20_8_();
+    if (!lost.total) return;
+    add('WARN', lost.total + ' skills form response(s) have no row on ' + TAB.LEDGER + ': they were never ' +
+      'processed, so their evidence is not on ' + TAB.SKILL_EVIDENCE + ': ' +
+      lost.items.slice(0, 5).map(function (it) { return it.title + ' response ' + it.rid; }).join('; ') +
+      (lost.total > 5 ? '; …and ' + (lost.total - 5) + ' more' : '') +
+      '. Each can be replayed with replayResponseV20_1 (the report lists the calls).', 'ingestionExceptionReportV20_1');
   });
 
   guard(function () {
@@ -2654,6 +2864,18 @@ var ACTIVE_CELL_CF_MN_FALLBACK_V20_8_ = new RegExp('[' +
 /* ---------------------------------------------------------------- *
  *  Trainee master and FTO roster readers (legacy sheets, read-only)
  * ---------------------------------------------------------------- */
+
+/** v20.8.1 (Phase 3c T8). READ-ONLY. '' when 01 TRAINEE MASTER can be read
+ *  as a list of trainees; otherwise what is wrong, naming the tab: it is
+ *  missing (renamed or deleted), or its row-4 header has no trainee column.
+ *  masterTraineeRowsV20_1_ then returns no rows, which every count would
+ *  read as 0 trainees; the counters and the health check ask this first. */
+function masterReadProblemV20_8_() {
+  var t = readTableV20_1_(TAB.MASTER, 4);
+  if (!t.ok) return TAB.MASTER + ' is missing: no tab has that name (renamed or deleted?)';
+  if (t.col['TRAINEE'] === undefined) return TAB.MASTER + ' has no Trainee column in its row-4 header';
+  return '';
+}
 
 /** All trainee rows from 01 TRAINEE MASTER, header-mapped. */
 function masterTraineeRowsV20_1_() {
@@ -3669,6 +3891,67 @@ function verifyLevelFormsV20_1() {
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
   var deny8 = eventTriggerOnlyV20_8_('onHandoverSubmitV19', e); if (deny8) return deny8;
+  // v20.8.1 (Phase 3c T6): the handler writes 91 INGESTION LEDGER and
+  // 93 ACCESS LOG, and ran without the script lock: a locked skills or hub
+  // execution could take the same ledger row, and the handover's row (its
+  // duplicate guard) was lost. It now runs under the lock, and a busy lock
+  // leaves the same trace as the skills handler (formBoundLockBusyV20_8_).
+  var lkFormId = '', lkRespId = '';
+  try { lkFormId = String(e.source.getId() || ''); } catch (eS0) {}
+  try { lkRespId = String(e.response.getId() || ''); } catch (eR0) {}
+  try {
+    withScriptLockV20_1_('onHandoverSubmitV19', 30000, function () { onHandoverSubmitLockedV20_8_(e); });
+  } catch (lockErr) {
+    if (/^Could not obtain the script lock for "onHandoverSubmitV19"/.test(String(lockErr && lockErr.message))) {
+      var lost = formBoundLockBusyV20_8_('handover', lkRespId ? 'FORM-' + lkFormId + '-' + lkRespId : '', lkFormId, lkRespId,
+        FORM_TITLES.HANDOVER, lockErr);
+      if (lost) handoverBusyNoticeV20_8_(e, lkRespId);
+    }
+    throw lockErr;
+  }
+}
+
+/** Fix-up (review of T6). The roles that may ask for a handover card (rule 2
+ *  above): one list for the handler and the lock-busy notice below. */
+function handoverRequesterAllowedV20_8_(actor) {
+  return !!(actor && actor.ok && (actor.roles.indexOf('FTO') >= 0 ||
+    actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
+    actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
+    actor.roles.indexOf('COMMAND') >= 0 ||
+    actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0));
+}
+
+/** Fix-up (review of T6). A handover request that met a busy script lock is
+ *  not processed and no card is sent (formBoundLockBusyV20_8_ told the
+ *  Training Division). The requester is sent the handler's own neutral
+ *  'request received' notice, so they know to contact the Division, only
+ *  when the form verified an email on the allowlist (rule 2), and only at
+ *  the roster address (rule 3) as the handler sends it. Nothing about the
+ *  trainee is read or said (rule 5); no one else is mailed. Never throws. */
+function handoverBusyNoticeV20_8_(e, responseId) {
+  try {
+    var verifiedEmail = '';
+    try { verifiedEmail = String(e.response.getRespondentEmail() || '').trim().toLowerCase(); } catch (e1) {}
+    if (!verifiedEmail || !isValidEmailV20_1_(verifiedEmail)) return false;
+    var actor = resolveAuthorizedActorV20_1_(verifiedEmail);
+    if (!handoverRequesterAllowedV20_8_(actor)) return false;
+    sendMail_((actor.person && actor.person.email) || verifiedEmail,
+      'Handover Card request received',
+      'Your handover card request could not be completed\n' +
+      'automatically and has been routed to the Training Division for review.\n\n' +
+      'If this is urgent, contact the Division Chief of Training directly.');
+    systemLog_('INFO', 'HANDOVER REQUEST NOTICE SENT : LOCK BUSY', 'response ' + (responseId || '?') +
+      ' | the requester was told the request went to the Training Division; no card was sent');
+    return true;
+  } catch (err) {
+    systemLog_('WARN', 'HANDOVER REQUEST NOTICE NOT SENT : LOCK BUSY', String(err));
+    return false;
+  }
+}
+
+/** v20.8.1 (Phase 3c T6). The body of onHandoverSubmitV19, unchanged, run
+ *  under the script lock after the handler's trigger check. */
+function onHandoverSubmitLockedV20_8_(e) {
   // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
   // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
   // can see a delivered card and a replay of one is skipped, not re-sent.
@@ -3734,11 +4017,7 @@ function onHandoverSubmitV19(e) {
       return;
     }
     var actor = resolveAuthorizedActorV20_1_(verifiedEmail);
-    var allowedRole = actor.ok && (actor.roles.indexOf('FTO') >= 0 ||
-      actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
-      actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
-      actor.roles.indexOf('COMMAND') >= 0 ||
-      actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0);
+    var allowedRole = handoverRequesterAllowedV20_8_(actor);
     if (!allowedRole) {
       denyToDivision('verified email is not on the FTO/leadership allowlist');
       return;
@@ -4680,38 +4959,18 @@ function reconcileIngestionV20_1() {
   }
   L.push('');
 
-  var ids = storedFormIdsV20_1_();
   var missingTotal = 0;
   var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
-  ids.forEach(function (id) {
-    var f, title = '', n = 0;
-    try { f = FormApp.openById(id); title = String(f.getTitle() || ''); n = f.getResponses().length; }
-    catch (e) { L.push('  UNREADABLE form ' + id + ' : ' + e); return; }
-    var missing = [];
-    var isHandover = title === FORM_TITLES.HANDOVER;
-    var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
-    if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      var all8 = f.getResponses();
-      var unledgered = all8.filter(function (resp) { return !ledgerByResp[resp.getId()]; });
-      all8.forEach(function (resp) {
-        var hk = ledgerByResp[resp.getId()] ? hist8.kind(resp, title) : '';
-        if (hk) histItems.push({ formId: id, title: title, rid: String(resp.getId()), when: resp.getTimestamp(), kind: hk });
-      });
-      // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
-      // only a 93 ACCESS LOG entry. That entry is the record it was handled,
-      // and one entry vouches for ONE response (nearest first, used once).
-      var logged = isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
-      unledgered.forEach(function (resp, i) {
-        if (logged[i]) return;
-        missing.push(resp.getId());
-      });
-    }
+  formBoundLedgerGapsV20_8_(ledger, hist8).forEach(function (g) {
+    if (g.unreadable) { L.push('  UNREADABLE form ' + g.formId + ' : ' + g.unreadable); return; }
+    g.hist.forEach(function (it) { histItems.push(it); });
+    var missing = g.missing;
     missingTotal += missing.length;
-    L.push('  ' + title + ' : ' + n + ' source response(s)' +
+    L.push('  ' + g.title + ' : ' + g.n + ' source response(s)' +
       (missing.length ? ' | ' + missing.length + ' NOT IN LEDGER' : ''));
     missing.slice(0, 5).forEach(function (rid) {
-      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + id + '","' + rid + '")' +
-        (isHandover ? '   (CAUTION: a replay e-mails the card; check 93 ACCESS LOG first)' : ''));
+      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + g.formId + '","' + rid + '")' +
+        (g.isHandover ? '   (CAUTION: a replay e-mails the card; check 93 ACCESS LOG first)' : ''));
     });
   });
 
@@ -4756,6 +5015,73 @@ function reconcileIngestionV20_1() {
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
+}
+
+/** v20.8.1 (Phase 3c T1). READ-ONLY. The per-form comparison
+ *  reconcileIngestionV20_1 has always made, as data, so the exception report
+ *  and the health check can use it too. For each stored form: { formId,
+ *  title, n (responses), isHandover, unreadable ('' or why the form could not
+ *  be opened), missing (IDs of responses of a form-bound form with no ledger
+ *  row; a pre-v20.8 handover vouched for by one 93 ACCESS LOG row is not
+ *  missing, B-16), hist (historical acknowledgements with no evidence, TR4,
+ *  only when `hist8` is given) }. `ledger` is readTableV20_1_(TAB.LEDGER, 4);
+ *  with no ledger nothing is missing. Writes nothing, sends nothing. */
+function formBoundLedgerGapsV20_8_(ledger, hist8) {
+  var ledgerByResp = {};
+  if (ledger && ledger.ok && ledger.col['RESPONSE ID'] !== undefined) {
+    ledger.rows.forEach(function (r) {
+      var rid = String(r[ledger.col['RESPONSE ID']] || '');
+      if (rid) ledgerByResp[rid] = String(r[ledger.col['STATE']] || '');
+    });
+  }
+  var owned = formTitlesOwnedByFormTriggersV20_1_();
+  var out = [];
+  storedFormIdsV20_1_().forEach(function (id) {
+    var g = { formId: id, title: '', n: 0, isHandover: false, unreadable: '', missing: [], hist: [] };
+    out.push(g);
+    var f;
+    try { f = FormApp.openById(id); g.title = String(f.getTitle() || ''); g.n = f.getResponses().length; }
+    catch (e) { g.unreadable = String(e); return; }
+    g.isHandover = g.title === FORM_TITLES.HANDOVER;
+    if (!(ledger && ledger.ok) || owned.indexOf(g.title) < 0) return;
+    var delivered = g.isHandover ? handoverAccessTimesV20_8_() : null;
+    var all8 = f.getResponses();
+    var unledgered = all8.filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+    if (hist8) all8.forEach(function (resp) {
+      var hk = ledgerByResp[resp.getId()] ? hist8.kind(resp, g.title) : '';
+      if (hk) g.hist.push({ formId: id, title: g.title, rid: String(resp.getId()), when: resp.getTimestamp(), kind: hk });
+    });
+    // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+    // only a 93 ACCESS LOG entry. That entry is the record it was handled,
+    // and one entry vouches for ONE response (nearest first, used once).
+    var logged = g.isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
+    unledgered.forEach(function (resp, i) {
+      if (logged[i]) return;
+      g.missing.push(resp.getId());
+    });
+  });
+  return out;
+}
+
+/** v20.8.1 (Phase 3c T1). READ-ONLY. Skills form responses (the forms
+ *  onSkillsGridSubmitV20 owns) that have no row on 91 INGESTION LEDGER: never
+ *  processed, so their evidence is not on 19 SKILL EVIDENCE LOG. A submission
+ *  that could not get the script lock before v20.8.1 left exactly this.
+ *  formBoundLedgerGapsV20_8_ decides (reconcileIngestionV20_1's logic).
+ *  Returns { total, items: [{ formId, title, rid }], ledgerOk }. Nothing is
+ *  replayed: a person runs replayResponseV20_1 for each. */
+function skillsResponsesNotInLedgerV20_8_() {
+  var ledger = readTableV20_1_(TAB.LEDGER, 4);
+  var out = { total: 0, items: [], ledgerOk: !!ledger.ok };
+  if (!ledger.ok) return out;
+  var skills = formBoundTriggerPlanV20_2_().filter(function (p) { return p.handler === 'onSkillsGridSubmitV20'; })
+    .map(function (p) { return p.title; });
+  formBoundLedgerGapsV20_8_(ledger, null).forEach(function (g) {
+    if (g.unreadable || skills.indexOf(g.title) < 0) return;
+    g.missing.forEach(function (rid) { out.items.push({ formId: g.formId, title: g.title, rid: String(rid) }); });
+  });
+  out.total = out.items.length;
+  return out;
 }
 
 /** (internal, read-only) TIMESTAMPs (ms) of HANDOVER CARD rows on 93 ACCESS LOG. */
@@ -5222,8 +5548,11 @@ function ingestionExceptionReportV20_1() {
     var st = String(r[t.col['STATE']] || '');
     if (st === 'PROCESSED' || st === 'SKIPPED_OWNED' || st === 'SKIPPED_DUPLICATE' || st === 'RECONCILED') return;
     if (!groups[st]) groups[st] = [];
+    // v20.8.1 (Phase 3c T1): a form-bound response is named by its response ID.
+    var rid1 = t.col['RESPONSE ID'] === undefined ? '' : String(r[t.col['RESPONSE ID']] || '').trim();
     groups[st].push('row ' + (t.firstDataRow + i) + ' | ' +
-      String(r[t.col['FORM TITLE']] || '') + ' | ' + String(r[t.col['DETAIL']] || '').slice(0, 80));
+      String(r[t.col['FORM TITLE']] || '') + (rid1 ? ' | response ' + rid1 : '') + ' | ' +
+      String(r[t.col['DETAIL']] || '').slice(0, 80));
   });
   var L = ['INGESTION EXCEPTIONS', ''];
   if (groups['FAILED_AFTER_WRITE']) {
@@ -5238,6 +5567,19 @@ function ingestionExceptionReportV20_1() {
     L.push(st + ' : ' + groups[st].length);
     groups[st].slice(0, 15).forEach(function (x) { L.push('   ' + x); });
   });
+  // v20.8.1 (Phase 3c T1): a skills response with no ledger row at all was
+  // never processed (before v20.8.1, a submission that found the script lock
+  // busy left nothing). Listed by response ID, read-only, with the replay call.
+  var lost = skillsResponsesNotInLedgerV20_8_();
+  if (lost.total) {
+    any = true;
+    L.push('NOT IN LEDGER (skills form responses never processed; their evidence is not on ' +
+      TAB.SKILL_EVIDENCE + ') : ' + lost.total);
+    lost.items.slice(0, 15).forEach(function (it) {
+      L.push('   ' + it.title + ' | response ' + it.rid + '  → replayResponseV20_1("' + it.formId + '","' + it.rid + '")');
+    });
+    if (lost.total > 15) L.push('   …and ' + (lost.total - 15) + ' more (reconcileIngestionV20_1 lists them per form).');
+  }
   if (!any) L.push('None. Every received response reached a terminal success state.');
   var msg = L.join('\n');
   Logger.log(msg);
@@ -7567,7 +7909,14 @@ function dailyChecks(e) {
   var threshold = S.getSheetByName(TAB.CONTROL).getRange('B5').getValue();
   // v20.8 (D-11): every master row, not the first 40.
   var masterSh = S.getSheetByName(TAB.MASTER);
-  var master = masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues();
+  // v20.8.1 (Phase 3c T8): a missing (renamed) master no longer stops the whole
+  // job (breach and overdue mails included); the HOME refresh below logs the
+  // ERROR naming the tab and leaves ACTIVE TRAINEES as it was.
+  var master = masterSh ? masterSh.getRange(5, 1, Math.max(masterSh.getLastRow() - 4, 1), 9).getValues() : [];
+  // Fix-up (review of T8): with the master unreadable, no FTO and no phase is
+  // known. The overdue mail says so (never 'FTO: unassigned') and the
+  // advancement check below is skipped with a WARN, not run on an empty map.
+  var masterProblem = masterReadProblemV20_8_();
   var ftoByTrainee = Object.create(null), phaseByTrainee = Object.create(null);   // Phase 3b T-N5: name-keyed
   // v20.8 round 8b (G2): with two master rows of one name (an old cleared row
   // and an active one), the active row's FTO and phase; an inactive row never
@@ -7587,13 +7936,14 @@ function dailyChecks(e) {
     var days = r[8];
     if (typeof days === 'number' && days > threshold) {
       overdue.push(r[0] + ' : last evaluation ' + days + ' days ago (FTO: ' +
-        (ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
+        (masterProblem ? 'not known' : ftoByTrainee[normalizeNameV20_1_(r[0])] || 'unassigned') + ')');
     }
   });
   if (overdue.length) {
     sendMail_(CONFIG.TCO_EMAIL,
       'Overdue : No Evaluation in Over ' + threshold + ' Days : ' + overdue.length + ' Trainee(s)',
-      'Active trainees require current records.\n\n' + overdue.join('\n') + '\n\nSubmit via the Field Training Hub.');
+      'Active trainees require current records.\n\n' + overdue.join('\n') + '\n\nSubmit via the Field Training Hub.' +
+      (masterProblem ? '\n\nThe FTO of each is not known: ' + masterProblem + '.' : ''));
   }
 
   var ev = S.getSheetByName(TAB.EVAL);
@@ -7692,7 +8042,10 @@ function dailyChecks(e) {
   var dcol = { 'TIMESTAMP': dc['TIMESTAMP'], 'TRAINEE': dc['TRAINEE'], 'ITEM TYPE': dc['ITEM TYPE'],
                'DECISION': dc['DECISION'], 'PHASE AT DECISION': decisionPhaseColumnV20_8_(dc) };
   var dmissing = Object.keys(dcol).filter(function (k) { return dcol[k] === undefined; });
-  if (dect.ok && dect.rows.length && dmissing.length) {
+  if (dect.ok && dect.rows.length && masterProblem) {
+    systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
+      masterProblem + ', so approved advancements were not compared with it');
+  } else if (dect.ok && dect.rows.length && dmissing.length) {
     systemLog_('WARN', 'DAILY CHECK SKIPPED : ADVANCEMENT NOT REFLECTED',
       TAB.DECISIONS + ' has no ' + dmissing.join(', ') + ' column, so approved advancements were not compared with ' + TAB.MASTER);
   } else if (dect.ok && dect.rows.length) {
@@ -7722,6 +8075,15 @@ function dailyChecks(e) {
   // the governed, owner-approved step.) Round 8b (F4): one 18 SYSTEM LOG row
   // per run and a health-check line; no mail.
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
+  // v20.8.1 (Phase 3c T1): one WARN with the count of skills form responses
+  // that have no ledger row (never processed). Read-only: this job never
+  // re-ingests; a person replays each with replayResponseV20_1.
+  try {
+    var lostSk = skillsResponsesNotInLedgerV20_8_();
+    if (lostSk.total) systemLog_('WARN', 'SKILLS RESPONSES NOT PROCESSED', lostSk.total +
+      ' skills form response(s) have no row on ' + TAB.LEDGER + ', so their evidence is not on ' + TAB.SKILL_EVIDENCE +
+      '. Nothing was replayed. ingestionExceptionReportV20_1 lists them with the replay call for each.');
+  } catch (eL) { systemLog_('WARN', 'SKILLS LEDGER CHECK FAILED', String(eL)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
   // v20.8 (Phase 3b TR1): the completion row the liveness check reads. Written
@@ -8731,6 +9093,7 @@ function onSkillsGridSubmitV20(e) {
   }
   var key = 'FORM-' + formId + '-' + responseId;
 
+  try {
   withScriptLockV20_1_('onSkillsGridSubmitV20', 30000, function () {
     if (ledgerAlreadyDoneV20_1_(key)) {
       systemLog_('WARN', 'DUPLICATE SKILL SUBMISSION SKIPPED', key);
@@ -8970,6 +9333,91 @@ function onSkillsGridSubmitV20(e) {
       throw err;
     }
   });
+  } catch (lockErr) {
+    // v20.8.1 (Phase 3c T1): as the hub forms do since B-04 (hubLockBusyV20_8_),
+    // a skills submission that could not get the lock leaves a durable trace
+    // instead of vanishing. Rethrown, so the execution still shows as failed.
+    if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
+      // Fix-up (review nit): no ledger key when the response ID could not be read.
+      formBoundLockBusyV20_8_('skills', responseId ? key : '', formId, responseId, formTitle, lockErr);
+    }
+    throw lockErr;
+  }
+}
+
+/** v20.8.1 (Phase 3c T1, T6). A form-bound submission (kind 'skills':
+ *  onSkillsGridSubmitV20; 'handover': onHandoverSubmitV19) whose handler could
+ *  not get the script lock in 30 s: nothing was processed and no follow-up
+ *  ran. Leaves the same trace the hub forms leave (hubLockBusyV20_8_), without
+ *  taking the lock:
+ *    - a ledger row in state FAILED naming the form and the response ID
+ *      (appendRow, one atomic append; a row already there for this key is
+ *      left as it is; no row when there is no response ID to key it by),
+ *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
+ *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
+ *      so TEST mode routes it to the test inbox), naming the replay call
+ *      (with no response ID, where to find it instead of a call that cannot work).
+ *  Nothing is replayed here. Every step is best-effort and independent.
+ *  Returns false for a repeat delivery of a response already handled
+ *  (nothing lost), true when the loss was recorded. */
+function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) {
+  var existing = 0, existingState = '';
+  try {
+    existing = key ? ledgerFindV20_1_(key) : 0;
+    if (existing) {
+      var lt = readTableV20_1_(TAB.LEDGER, 4);
+      existingState = String(lt.sheet.getRange(existing, lt.col['STATE'] + 1).getValue() || '');
+    }
+  } catch (e1) {}
+  if (existing && /^(PROCESSED|RECONCILED|SKIPPED_DUPLICATE|SKIPPED_OWNED)$/.test(existingState)) {
+    // A repeat delivery of a response that was already handled. Nothing lost.
+    systemLog_('WARN', 'DUPLICATE FORM EVENT : LOCK BUSY', key + ' already ' + existingState);
+    return false;
+  }
+  var handover = kind === 'handover';
+  var replay = responseId ? 'replayResponseV20_1("' + formId + '","' + responseId + '")'
+    : 'replayResponseV20_1("' + formId + '", <its response ID>), once the response is found (its ID could not be read' +
+      (handover ? '' : '; ingestionExceptionReportV20_1 lists each skills response with no ledger row, with the call') + ')';
+  var notDone = handover
+    ? 'No handover card was sent and nothing was written to ' + TAB.ACCESS + '.'
+    : 'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran.';
+  var detail = 'LOCK BUSY : not processed. ' + notDone + ' Reprocess with ' + replay + '.';
+  // The same accepted race as hubLockBusyV20_8_: this append is not under the
+  // lock. If it is lost, the ERROR and the mail below still record the loss,
+  // and a skills response stays listed as NOT IN LEDGER by
+  // reconcileIngestionV20_1, ingestionExceptionReportV20_1 and the health check.
+  try {
+    if (key && !existing) {
+      var t = readTableV20_1_(TAB.LEDGER, 4);
+      if (t.ok) {
+        var obj = { 'LEDGER KEY': key, 'FORM ID': formId || '', 'RESPONSE ID': responseId || '',
+          'FORM TITLE': formTitle || '', 'KIND': kind, 'RECEIVED AT': new Date(), 'STATE': 'FAILED',
+          'DETAIL': detail, 'EVENTS WRITTEN': '', 'PROCESSED AT': new Date(), 'WRITER VERSION': SCEMS_WRITER_VERSION };
+        t.sheet.appendRow(t.headers.map(function (h) {
+          var k = String(h || '').toUpperCase();
+          return obj[k] === undefined ? '' : sanitizeCellV20_1_(obj[k]);
+        }));
+      }
+    }
+  } catch (e2) { Logger.log('ledger write failed: ' + e2); }
+  systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', kind + ' | "' + (formTitle || '(unknown form)') +
+    '" response ' + (responseId || '?') + ' | ' + (key || '(no ledger key)') + ' | ' + err);
+  try {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (formTitle || kind),
+      'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
+      'Form        : ' + (formTitle || '(unknown)') + '  [' + kind + ']\n' +
+      'Response ID : ' + (responseId || '(unknown)') + '\n' +
+      'Ledger key  : ' + (key ? key + '  (state FAILED on 91 INGESTION LEDGER)' : '(none: no response ID)') + '\n\n' +
+      (handover
+        ? notDone + ' Reprocessing it sends the card then, after the same identity and scope checks.\n\n'
+        : notDone + ' No rejection notice and no unsafe-outcome alert was sent for it. ' +
+          'Reprocessing it sends any of those then.\n\n') +
+      'To reprocess it, run from the script editor:\n   ' + replay + '\n' +
+      (handover ? 'It sends nothing when the card for this response was already delivered.'
+                : 'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.'));
+  } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
+  return true;
 }
 
 /** Legacy single-skill handler name, retained because old references may
@@ -9146,6 +9594,10 @@ function recordSkillDirectV20_1() {
   if (r4.getSelectedButton() !== ui.Button.OK) return;
   var rationale = String(r4.getResponseText() || '').trim();
   if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
+  // v20.8.1 (Phase 3c T4): the reason standard on the typed words, before the
+  // tracker's own [direct entry] tag is added and before anything is written.
+  var problem8 = signoffReasonProblemV20_8_(rationale);
+  if (problem8) { ui.alert('Not recorded: ' + problem8 + '.\n\nNothing was written.'); return; }
   if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
 
   // honest duplicate check across the whole sign-off log, IDs or not
@@ -10075,7 +10527,12 @@ function recordDecisionForRowV20_1_(row, expect) {
     if (!decidedBy) problems.push('DECIDED BY is empty');
     if (!decisionDate) problems.push('DECISION DATE is empty or unreadable');
     if (decisionDate && !notFutureV20_1_(decisionDate)) problems.push('DECISION DATE is in the future');
-    if (!rationale) problems.push('RATIONALE is empty');
+    // v20.8.1 (Phase 3c T4): the portal's reason standard (signoffReasonProblemV20_8_),
+    // here at the single writer, so every tracker path into the log applies it. A
+    // reason that is only the override marker, or one letter, is refused. The
+    // tracker's own [direct entry] tag (recordSkillDirectV20_1) is not counted.
+    var reason8 = signoffReasonProblemV20_8_(rationale.split(DIRECT_ENTRY_TAG_V20_8).join(' '));
+    if (reason8) problems.push(reason8);
     if (expiration && decisionDate && expiration.getTime() < decisionDate.getTime()) {
       problems.push('EXPIRATION is before DECISION DATE');
     }
@@ -10606,21 +11063,41 @@ function closeTraineeV20_1() {
   if (resp.getSelectedButton() !== ui.Button.OK) return;
   var name = cleanNameV20_1_(resp.getResponseText());
   if (!name) return;
+  var res = closeNamedTraineeV20_8_(name);
+  ui.alert(res.message);
+  return res.closed ? res.message : undefined;
+}
+
+/** v20.8.1 (Phase 3c T3). The close itself, for the trainee `name`: no prompt
+ *  and no alert. closeTraineeV20_1 (the menu, after its CLOSE TRAINEE gate and
+ *  name prompt) and the TRAINEES Release tick (consoleEditV20_3_, after the
+ *  same gate and a Yes/No naming the ticked trainee) both call it, so the tick
+ *  closes the ticked trainee and no other. Returns { closed, message }:
+ *  `closed` is the master name actually closed, or '' when it was not closed
+ *  in full, and `message` says what happened.
+ *  Fix-up (review of T3): a step that fails AFTER the archive row was added
+ *  is not thrown: the archive row (and, once cleared, the 01 row) cannot be
+ *  taken back, so the result says what was done and what was not
+ *  (closeIncompleteV20_8_): `closed` '', `incomplete` the name. A failure
+ *  before the archive row (a busy lock included) wrote nothing and is
+ *  thrown as before. */
+function closeNamedTraineeV20_8_(name) {
   var resolved = resolveTraineeV20_1_(name);
   if (!resolved.ok || !resolved.record) {
-    ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
-      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
-    return;
+    return { closed: '', message: 'Could not resolve "' + name + '": ' + resolved.reason +
+      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : '') };
   }
   // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
   // row or another row of the name (a single row included) writes nothing.
   var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
   if (hold8) {
     systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
-    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
-    return;
+    return { closed: '', message: 'Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.' };
   }
-  var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
+  var done = { archived: false, cleared: false, closedQ: 0, cancelled: 0 };
+  var out;
+  try {
+  out = withScriptLockV20_1_('closeTrainee', 30000, function () {
     var rec = resolved.record;
     var t = readTableV20_1_(TAB.MASTER, 4);
     var sh = t.sheet;
@@ -10639,8 +11116,10 @@ function closeTraineeV20_1() {
       'NOTES': 'Full row archived by v20.1: ' + full.map(function (x) {
         return x instanceof Date ? dateKeyV20_1_(x) : String(x == null ? '' : x); }).join(' | ').slice(0, 350)
     }], ['DATE ARCHIVED', 'TRAINEE']);
+    done.archived = true;
 
     sh.getRange(rec.row, 1, 1, width).clearContent(); // ENTIRE row: no date/state survives for the next trainee
+    done.cleared = true;
 
     var q = getSheetOrNullV20_1_(TAB.QUEUE);
     var closedQ = 0, leftForMd = [];
@@ -10656,7 +11135,7 @@ function closeTraineeV20_1() {
           q.getRange(5 + k, 6).setValue('Closed : trainee released');
           q.getRange(5 + k, 7).setValue('System');
           q.getRange(5 + k, 8).setValue(new Date());
-          closedQ++;
+          closedQ++; done.closedQ = closedQ;
         }
       }
     }
@@ -10668,7 +11147,7 @@ function closeTraineeV20_1() {
         if (String(r2[sq.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
         sq.sheet.getRange(sq.firstDataRow + i2, sq.col['RECORD STATUS'] + 1)
           .setValue('CANCELLED : TRAINEE CLOSED');
-        cancelled++;
+        cancelled++; done.cancelled = cancelled;
       });
     }
     // Phase 3b A2: the body, not the editor-only entry point. This runs behind
@@ -10693,8 +11172,27 @@ function closeTraineeV20_1() {
       (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
-  ui.alert(out);
-  return out;
+  } catch (err) {
+    if (!done.archived) throw err;   // nothing was written: thrown as before
+    return closeIncompleteV20_8_(resolved.record.name, done, err);
+  }
+  return { closed: resolved.record.name, message: out };
+}
+
+/** Fix-up (review of T3). A close that failed after the archive row was
+ *  added to 17 TRAINEE ARCHIVE. Says, on 18 SYSTEM LOG (ERROR 'TRAINEE CLOSE
+ *  INCOMPLETE') and in the returned message, what was done and what was not,
+ *  so no one reads it as "nothing was closed". Writes nothing else. */
+function closeIncompleteV20_8_(name, done, err) {
+  var what = done.cleared
+    ? name + ' was archived to ' + TAB.ARCHIVE + ' and cleared from ' + TAB.MASTER + ', then the close failed: ' +
+      err + '. ' + done.closedQ + ' decision item(s) on ' + TAB.QUEUE + ' were closed and ' + done.cancelled +
+      ' open skill request(s) on ' + TAB.SKILL_VALIDATION + ' were cancelled before it failed; any others of ' +
+      name + ' are still open there, and the forms were not re-scoped. Close or cancel those by hand.'
+    : name + ' was archived to ' + TAB.ARCHIVE + ' (a new row), then clearing their row on ' + TAB.MASTER +
+      ' failed: ' + err + '. They are still on ' + TAB.MASTER + ' and nothing else was changed.';
+  systemLog_('ERROR', 'TRAINEE CLOSE INCOMPLETE', what.slice(0, 600));
+  return { closed: '', incomplete: name, message: 'Not closed in full: ' + what };
 }
 
 /** Legacy menu name preserved; same safe implementation. */
@@ -10984,6 +11482,13 @@ function workMyQueueV20_1() {
         results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
         continue;
       }
+      // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
+      var rp8 = signoffReasonProblemV20_8_(rationale);
+      if (rp8) {
+        skippedN++;
+        results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: ' + rp8 + '. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -11167,6 +11672,13 @@ function approveTraineeOnViewV20_1() {
       if (!rationale) {
         skippedN++;
         results.push(it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
+      // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
+      var rp9 = signoffReasonProblemV20_8_(rationale);
+      if (rp9) {
+        skippedN++;
+        results.push(it.skill + ' SKIPPED: ' + rp9 + '. Nothing was written.');
         continue;
       }
     }
@@ -12757,6 +13269,12 @@ function traineeEventsV19_(name) {
 /** Phase 3b T-N7. What the RESULT column of Recent activity says for a row. */
 function traineeEventResultV20_8_(e) {
   if (e.accepted) return EV_ACCEPTED_V19;
+  // v20.8.1 (Phase 3c T9): a result that reads ACCEPTED only once trimmed (spaces
+  // around it) is not counted, as the matrix needs the exact text; the label said
+  // 'NOT COUNTED : ACCEPTED', which contradicts itself. Wording only.
+  if (e.result === EV_ACCEPTED_V19) {
+    return 'NOT COUNTED : the result reads ' + EV_ACCEPTED_V19 + ' with extra spaces; only exactly ' + EV_ACCEPTED_V19 + ' counts';
+  }
   return 'NOT COUNTED : ' + (e.result || 'no validation result');
 }
 
@@ -12916,6 +13434,10 @@ function computeAnalyticsV20_1_() {
     out.weekly = weekly;
   }
 
+  // v20.8.1 (Phase 3c T8): an unreadable 01 TRAINEE MASTER is a data error,
+  // never 0 trainees: no active count and no counts that read the master.
+  var masterProblem = masterReadProblemV20_8_();
+  if (masterProblem) problems.push(masterProblem);
   var trainees = masterTraineeRowsV20_1_();
   var active = trainees.filter(function (t) { return !t.closed; });
   var byLevel = { 'EMT': 0, 'Advanced EMT': 0, 'Paramedic': 0 };
@@ -12958,7 +13480,9 @@ function computeAnalyticsV20_1_() {
     });
   }
   out.statusCounts = statusCounts;
-  return { ok: problems.length === 0, values: out, problems: problems, activeCount: active.length };
+  if (masterProblem) { out.byLevel = null; out.statusCounts = null; }
+  return { ok: problems.length === 0, values: out, problems: problems,
+           activeCount: masterProblem ? null : active.length, masterProblem: masterProblem };
 }
 
 /* ---------------------------------------------------------------- *
@@ -13181,9 +13705,10 @@ function verifyAnalyticsV20_1() {
     var shownOpenDecisions = Number(home.getRange('H7').getValue());
     L.push('');
     L.push('HOME reconciliation:');
-    var a1 = shownActive === res.activeCount;
+    var a1 = res.activeCount !== null && shownActive === res.activeCount;
     if (!a1) mismatches++;
-    L.push('  Active trainees   : recomputed ' + res.activeCount + ' (closed excluded) | HOME shows ' +
+    L.push('  Active trainees   : ' + (res.activeCount === null ? 'NOT KNOWN (' + res.masterProblem + ')'
+           : 'recomputed ' + res.activeCount + ' (closed excluded)') + ' | HOME shows ' +
            shownActive + (a1 ? '' : '   ← MISMATCH'));
     var a2 = shownOpenDecisions === work.total;
     if (!a2) mismatches++;
@@ -13214,6 +13739,14 @@ function homeCountersV20_1_() {
   if (!home) return 'HOME missing.';
   var res = computeAnalyticsV20_1_();
   var work = openWorkTotalsV20_1_();
+  if (res.masterProblem) {
+    // v20.8.1 (Phase 3c T8): never ACTIVE TRAINEES 0 from a master that cannot
+    // be read. B7 is left as it is; open decisions do not come from the master.
+    home.getRange('H7').setValue(work.total);
+    systemLog_('ERROR', 'HOME COUNTERS NOT RECONCILED : ' + TAB.MASTER + ' UNREADABLE',
+      res.masterProblem + '. ACTIVE TRAINEES (HOME B7) was left as it was, not set to 0; open decisions ' + work.total + '.');
+    return 'HOME counters: active trainees NOT set (' + res.masterProblem + '); open decisions ' + work.total + '.';
+  }
   home.getRange('B7').setValue(res.activeCount);
   home.getRange('H7').setValue(work.total);
   systemLog_('INFO', 'HOME COUNTERS RECONCILED',
@@ -15587,8 +16120,10 @@ function buildTraineeConsoleV20_8_() {
   var evalRows = [], reflectRows = [], urgentRows = [];
   try { var e = readTableV20_1_(TAB.EVAL, 4); if (e.ok) evalRows = e.rows.map(function (r) {
     return { when: parseDateSafeV20_1_(r[0]), trainee: cleanNameV20_1_(r[2]) }; }); } catch (e1) {}
-  try { var u = readTableV20_1_(TAB.URGENT, 4); if (u.ok) urgentRows = u.rows.map(function (r) {
-    return { trainee: cleanNameV20_1_(r[3]) }; }); } catch (e2) {}
+  // v20.8.1 (Phase 3c T2): the trainee is the 'Trainee' column, found by header
+  // as urgentColsV20_8_ finds it (fallback 4). Index 3 is the reporter's Role.
+  try { var u = readTableV20_1_(TAB.URGENT, 4); if (u.ok) { var uTr = urgentColsV20_8_(u).trainee;
+    urgentRows = u.rows.map(function (r) { return { trainee: cleanNameV20_1_(r[uTr]) }; }); } } catch (e2) {}
 
   var matrix = readTableV20_1_(TAB.SKILLS, 4);
   var signedBy = {}, applicableBy = {}, readyBy = {};
@@ -15882,7 +16417,9 @@ function buildTraineeFileV20_8_(traineeName) {
   var ur = readTableV20_1_(TAB.URGENT, 4);
   var urN = 0;
   if (ur.ok) {
-    var urMine = ur.rows.filter(function (r) { return normalizeNameV20_1_(cleanNameV20_1_(r[3])) === norm; });
+    // v20.8.1 (Phase 3c T2): by the 'Trainee' header (urgentColsV20_8_), not index 3 (the reporter's Role).
+    var urTr = urgentColsV20_8_(ur).trainee;
+    var urMine = ur.rows.filter(function (r) { return normalizeNameV20_1_(cleanNameV20_1_(r[urTr])) === norm; });
     urN = urMine.length;
     if (!urN) P('None filed.');
     urMine.forEach(function (r) {
@@ -15982,29 +16519,72 @@ function consoleEditV20_3_(e, sh) {
   }
 
   // ---- release ----
+  // v20.8.1 (Phase 3c T3): the tick releases the ticked trainee and no other.
+  // It called closeTraineeV20_1(name), which takes no argument and asked for a
+  // name again: the ticked name was ignored, a different typed name was
+  // closed, and RELEASED was logged even when nothing was closed. Now: the
+  // same gate, then a Yes/No that names the ticked trainee (no confirmation
+  // possible, no release), then closeNamedTraineeV20_8_ on that name. The box
+  // is already unticked above. RELEASED is logged only after the close, with
+  // the name actually closed; otherwise nothing is logged as released and the
+  // person is told what happened.
   if (!gateV20_2_('CLOSE TRAINEE')) return true;
-  if (ui) {
-    var waiting = String(sh.getRange(row, CONSOLE_COL_V20_3.WAITING).getValue() || '');
-    var ok = ui.alert('Release ' + name + '?',
-      'This closes their training record and builds their complete file.\n\n' +
-      (waiting ? 'NOTE: ' + waiting + ' — releasing does not decide those.\n\n' : '') +
-      'The file covers day one to today and stays in Drive for good.\n\nRelease?',
-      ui.ButtonSet.YES_NO);
-    if (ok !== ui.Button.YES) return true;
+  if (!ui) {
+    consoleReleaseNotDoneV20_8_(null, name, 'no confirmation could be shown here (no spreadsheet UI), ' +
+      'so nothing was closed. Tick Release again from the open spreadsheet.');
+    return true;
   }
-  var report = [];
-  try { report.push(String(closeTraineeV20_1(name))); }
-  catch (err2) { report.push('Close step failed: ' + err2); }
+  var waiting = String(sh.getRange(row, CONSOLE_COL_V20_3.WAITING).getValue() || '');
+  var ok = ui.alert('Release ' + name + '?',
+    'This closes ' + name + '\'s training record and builds their complete file.\n\n' +
+    (waiting ? 'NOTE: ' + waiting + ' — releasing does not decide those.\n\n' : '') +
+    'The file covers day one to today and stays in Drive for good.\n\nRelease ' + name + '?',
+    ui.ButtonSet.YES_NO);
+  if (ok !== ui.Button.YES) {
+    consoleReleaseNotDoneV20_8_(ui, name, 'you did not confirm, so nothing was closed.');
+    return true;
+  }
+  var closed;
+  try { closed = closeNamedTraineeV20_8_(name); }
+  catch (err2) { closed = { closed: '', message: 'the close step failed: ' + err2 + '. Nothing was closed.' }; }
+  if (!closed.closed) {
+    // Fix-up (review of T3): a close that failed part way (archived, maybe
+    // cleared) says what was done; it is never reported as nothing closed.
+    if (closed.incomplete) {
+      consoleReleaseNotDoneV20_8_(ui, name, closed.message + ' Their file was not built: once the rest is ' +
+        'settled, run buildTraineeFileV20_3("' + closed.incomplete + '") from the script editor.', true);
+      try { buildTraineeConsoleV20_8_(); } catch (e5) {}   // the rows as they now are on 01 TRAINEE MASTER
+    } else {
+      consoleReleaseNotDoneV20_8_(ui, name, closed.message);
+    }
+    return true;
+  }
+  var report = [closed.message];
   try {
-    var file = buildTraineeFileV20_8_(name);
+    var file = buildTraineeFileV20_8_(closed.closed);
     sh.getRange(row, CONSOLE_COL_V20_3.FILE).setValue(file.url);
     report.push('File built: ' + file.url);
   } catch (err3) { report.push('File build failed: ' + err3); }
 
-  systemLog_('WARN', 'TRAINEE RELEASED VIA CONSOLE', name + ' | ' + report.join(' | ').slice(0, 300));
-  if (ui) ui.alert('Released — ' + name, report.join('\n\n').slice(0, 1400), ui.ButtonSet.OK);
+  systemLog_('WARN', 'TRAINEE RELEASED VIA CONSOLE', closed.closed + ' | ' + report.join(' | ').slice(0, 300));
+  ui.alert('Released — ' + closed.closed, report.join('\n\n').slice(0, 1400), ui.ButtonSet.OK);
   try { buildTraineeConsoleV20_8_(); } catch (e4) {}
   return true;
+}
+
+/** v20.8.1 (Phase 3c T3). A Release tick that closed nothing: no RELEASED
+ *  event. One WARN 'CONSOLE RELEASE NOT DONE' on 18 SYSTEM LOG with the ticked
+ *  name and why, and the person is told (an alert, or a toast with no UI).
+ *  Fix-up: `incomplete` (the close failed after the archive row was added):
+ *  ERROR 'CONSOLE RELEASE INCOMPLETE' and 'Release incomplete', with `why`
+ *  saying what was done; still no RELEASED event. */
+function consoleReleaseNotDoneV20_8_(ui, name, why, incomplete) {
+  var title = (incomplete ? 'Release incomplete — ' : 'Not released — ') + name;
+  var text = title + ': ' + why;
+  systemLog_(incomplete ? 'ERROR' : 'WARN', incomplete ? 'CONSOLE RELEASE INCOMPLETE' : 'CONSOLE RELEASE NOT DONE',
+    name + ' | ' + String(why).slice(0, incomplete ? 600 : 300));
+  if (ui) { try { ui.alert(title, text, ui.ButtonSet.OK); } catch (e1) {} return; }
+  try { ss().toast(text.slice(0, 300), 'SCEMS', 15); } catch (e2) {}
 }
 
 /* ---------------------------------------------------------------- *
@@ -20155,9 +20735,9 @@ var SUPERSEDED_BLOCKS_V19 = [
     by: 'v19.15.0 handover, HTML', note: 'delete the plain text one' }
 ];
 
-var SCEMS_VERSION = 'v20.8.0';
+var SCEMS_VERSION = 'v20.8.1';
 
-var SCEMS_WRITER_VERSION = 'SCEMS v20.8.0';
+var SCEMS_WRITER_VERSION = 'SCEMS v20.8.1';
 
 var CONFIG = Object.freeze({
 
@@ -20363,4 +20943,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '615507e8';
+var SCEMS_BUILD = '373411ef';

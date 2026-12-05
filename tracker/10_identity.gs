@@ -126,6 +126,18 @@ var ACTIVE_CELL_CF_MN_FALLBACK_V20_8_ = new RegExp('[' +
  *  Trainee master and FTO roster readers (legacy sheets, read-only)
  * ---------------------------------------------------------------- */
 
+/** v20.8.1 (Phase 3c T8). READ-ONLY. '' when 01 TRAINEE MASTER can be read
+ *  as a list of trainees; otherwise what is wrong, naming the tab: it is
+ *  missing (renamed or deleted), or its row-4 header has no trainee column.
+ *  masterTraineeRowsV20_1_ then returns no rows, which every count would
+ *  read as 0 trainees; the counters and the health check ask this first. */
+function masterReadProblemV20_8_() {
+  var t = readTableV20_1_(TAB.MASTER, 4);
+  if (!t.ok) return TAB.MASTER + ' is missing: no tab has that name (renamed or deleted?)';
+  if (t.col['TRAINEE'] === undefined) return TAB.MASTER + ' has no Trainee column in its row-4 header';
+  return '';
+}
+
 /** All trainee rows from 01 TRAINEE MASTER, header-mapped. */
 function masterTraineeRowsV20_1_() {
   var t = readTableV20_1_(TAB.MASTER, 4);

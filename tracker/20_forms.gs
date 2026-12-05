@@ -278,6 +278,67 @@ function verifyLevelFormsV20_1() {
  *   6. Every request, grant, and denial is written to the access log. */
 function onHandoverSubmitV19(e) {
   var deny8 = eventTriggerOnlyV20_8_('onHandoverSubmitV19', e); if (deny8) return deny8;
+  // v20.8.1 (Phase 3c T6): the handler writes 91 INGESTION LEDGER and
+  // 93 ACCESS LOG, and ran without the script lock: a locked skills or hub
+  // execution could take the same ledger row, and the handover's row (its
+  // duplicate guard) was lost. It now runs under the lock, and a busy lock
+  // leaves the same trace as the skills handler (formBoundLockBusyV20_8_).
+  var lkFormId = '', lkRespId = '';
+  try { lkFormId = String(e.source.getId() || ''); } catch (eS0) {}
+  try { lkRespId = String(e.response.getId() || ''); } catch (eR0) {}
+  try {
+    withScriptLockV20_1_('onHandoverSubmitV19', 30000, function () { onHandoverSubmitLockedV20_8_(e); });
+  } catch (lockErr) {
+    if (/^Could not obtain the script lock for "onHandoverSubmitV19"/.test(String(lockErr && lockErr.message))) {
+      var lost = formBoundLockBusyV20_8_('handover', lkRespId ? 'FORM-' + lkFormId + '-' + lkRespId : '', lkFormId, lkRespId,
+        FORM_TITLES.HANDOVER, lockErr);
+      if (lost) handoverBusyNoticeV20_8_(e, lkRespId);
+    }
+    throw lockErr;
+  }
+}
+
+/** Fix-up (review of T6). The roles that may ask for a handover card (rule 2
+ *  above): one list for the handler and the lock-busy notice below. */
+function handoverRequesterAllowedV20_8_(actor) {
+  return !!(actor && actor.ok && (actor.roles.indexOf('FTO') >= 0 ||
+    actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
+    actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
+    actor.roles.indexOf('COMMAND') >= 0 ||
+    actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0));
+}
+
+/** Fix-up (review of T6). A handover request that met a busy script lock is
+ *  not processed and no card is sent (formBoundLockBusyV20_8_ told the
+ *  Training Division). The requester is sent the handler's own neutral
+ *  'request received' notice, so they know to contact the Division, only
+ *  when the form verified an email on the allowlist (rule 2), and only at
+ *  the roster address (rule 3) as the handler sends it. Nothing about the
+ *  trainee is read or said (rule 5); no one else is mailed. Never throws. */
+function handoverBusyNoticeV20_8_(e, responseId) {
+  try {
+    var verifiedEmail = '';
+    try { verifiedEmail = String(e.response.getRespondentEmail() || '').trim().toLowerCase(); } catch (e1) {}
+    if (!verifiedEmail || !isValidEmailV20_1_(verifiedEmail)) return false;
+    var actor = resolveAuthorizedActorV20_1_(verifiedEmail);
+    if (!handoverRequesterAllowedV20_8_(actor)) return false;
+    sendMail_((actor.person && actor.person.email) || verifiedEmail,
+      'Handover Card request received',
+      'Your handover card request could not be completed\n' +
+      'automatically and has been routed to the Training Division for review.\n\n' +
+      'If this is urgent, contact the Division Chief of Training directly.');
+    systemLog_('INFO', 'HANDOVER REQUEST NOTICE SENT : LOCK BUSY', 'response ' + (responseId || '?') +
+      ' | the requester was told the request went to the Training Division; no card was sent');
+    return true;
+  } catch (err) {
+    systemLog_('WARN', 'HANDOVER REQUEST NOTICE NOT SENT : LOCK BUSY', String(err));
+    return false;
+  }
+}
+
+/** v20.8.1 (Phase 3c T6). The body of onHandoverSubmitV19, unchanged, run
+ *  under the script lock after the handler's trigger check. */
+function onHandoverSubmitLockedV20_8_(e) {
   // v20.8 (B-16 / A-R14): the handover handler keeps its own ledger row, keyed
   // like the skills handler (FORM-<formId>-<responseId>), so reconciliation
   // can see a delivered card and a replay of one is skipped, not re-sent.
@@ -343,11 +404,7 @@ function onHandoverSubmitV19(e) {
       return;
     }
     var actor = resolveAuthorizedActorV20_1_(verifiedEmail);
-    var allowedRole = actor.ok && (actor.roles.indexOf('FTO') >= 0 ||
-      actor.roles.indexOf('PROGRAM_DIRECTOR') >= 0 ||
-      actor.roles.indexOf('TRAINING_DIVISION') >= 0 ||
-      actor.roles.indexOf('COMMAND') >= 0 ||
-      actor.roles.indexOf('MEDICAL_DIRECTOR') >= 0);
+    var allowedRole = handoverRequesterAllowedV20_8_(actor);
     if (!allowedRole) {
       denyToDivision('verified email is not on the FTO/leadership allowlist');
       return;

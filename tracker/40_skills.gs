@@ -987,6 +987,7 @@ function onSkillsGridSubmitV20(e) {
   }
   var key = 'FORM-' + formId + '-' + responseId;
 
+  try {
   withScriptLockV20_1_('onSkillsGridSubmitV20', 30000, function () {
     if (ledgerAlreadyDoneV20_1_(key)) {
       systemLog_('WARN', 'DUPLICATE SKILL SUBMISSION SKIPPED', key);
@@ -1226,6 +1227,91 @@ function onSkillsGridSubmitV20(e) {
       throw err;
     }
   });
+  } catch (lockErr) {
+    // v20.8.1 (Phase 3c T1): as the hub forms do since B-04 (hubLockBusyV20_8_),
+    // a skills submission that could not get the lock leaves a durable trace
+    // instead of vanishing. Rethrown, so the execution still shows as failed.
+    if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
+      // Fix-up (review nit): no ledger key when the response ID could not be read.
+      formBoundLockBusyV20_8_('skills', responseId ? key : '', formId, responseId, formTitle, lockErr);
+    }
+    throw lockErr;
+  }
+}
+
+/** v20.8.1 (Phase 3c T1, T6). A form-bound submission (kind 'skills':
+ *  onSkillsGridSubmitV20; 'handover': onHandoverSubmitV19) whose handler could
+ *  not get the script lock in 30 s: nothing was processed and no follow-up
+ *  ran. Leaves the same trace the hub forms leave (hubLockBusyV20_8_), without
+ *  taking the lock:
+ *    - a ledger row in state FAILED naming the form and the response ID
+ *      (appendRow, one atomic append; a row already there for this key is
+ *      left as it is; no row when there is no response ID to key it by),
+ *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
+ *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
+ *      so TEST mode routes it to the test inbox), naming the replay call
+ *      (with no response ID, where to find it instead of a call that cannot work).
+ *  Nothing is replayed here. Every step is best-effort and independent.
+ *  Returns false for a repeat delivery of a response already handled
+ *  (nothing lost), true when the loss was recorded. */
+function formBoundLockBusyV20_8_(kind, key, formId, responseId, formTitle, err) {
+  var existing = 0, existingState = '';
+  try {
+    existing = key ? ledgerFindV20_1_(key) : 0;
+    if (existing) {
+      var lt = readTableV20_1_(TAB.LEDGER, 4);
+      existingState = String(lt.sheet.getRange(existing, lt.col['STATE'] + 1).getValue() || '');
+    }
+  } catch (e1) {}
+  if (existing && /^(PROCESSED|RECONCILED|SKIPPED_DUPLICATE|SKIPPED_OWNED)$/.test(existingState)) {
+    // A repeat delivery of a response that was already handled. Nothing lost.
+    systemLog_('WARN', 'DUPLICATE FORM EVENT : LOCK BUSY', key + ' already ' + existingState);
+    return false;
+  }
+  var handover = kind === 'handover';
+  var replay = responseId ? 'replayResponseV20_1("' + formId + '","' + responseId + '")'
+    : 'replayResponseV20_1("' + formId + '", <its response ID>), once the response is found (its ID could not be read' +
+      (handover ? '' : '; ingestionExceptionReportV20_1 lists each skills response with no ledger row, with the call') + ')';
+  var notDone = handover
+    ? 'No handover card was sent and nothing was written to ' + TAB.ACCESS + '.'
+    : 'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran.';
+  var detail = 'LOCK BUSY : not processed. ' + notDone + ' Reprocess with ' + replay + '.';
+  // The same accepted race as hubLockBusyV20_8_: this append is not under the
+  // lock. If it is lost, the ERROR and the mail below still record the loss,
+  // and a skills response stays listed as NOT IN LEDGER by
+  // reconcileIngestionV20_1, ingestionExceptionReportV20_1 and the health check.
+  try {
+    if (key && !existing) {
+      var t = readTableV20_1_(TAB.LEDGER, 4);
+      if (t.ok) {
+        var obj = { 'LEDGER KEY': key, 'FORM ID': formId || '', 'RESPONSE ID': responseId || '',
+          'FORM TITLE': formTitle || '', 'KIND': kind, 'RECEIVED AT': new Date(), 'STATE': 'FAILED',
+          'DETAIL': detail, 'EVENTS WRITTEN': '', 'PROCESSED AT': new Date(), 'WRITER VERSION': SCEMS_WRITER_VERSION };
+        t.sheet.appendRow(t.headers.map(function (h) {
+          var k = String(h || '').toUpperCase();
+          return obj[k] === undefined ? '' : sanitizeCellV20_1_(obj[k]);
+        }));
+      }
+    }
+  } catch (e2) { Logger.log('ledger write failed: ' + e2); }
+  systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', kind + ' | "' + (formTitle || '(unknown form)') +
+    '" response ' + (responseId || '?') + ' | ' + (key || '(no ledger key)') + ' | ' + err);
+  try {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (formTitle || kind),
+      'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
+      'Form        : ' + (formTitle || '(unknown)') + '  [' + kind + ']\n' +
+      'Response ID : ' + (responseId || '(unknown)') + '\n' +
+      'Ledger key  : ' + (key ? key + '  (state FAILED on 91 INGESTION LEDGER)' : '(none: no response ID)') + '\n\n' +
+      (handover
+        ? notDone + ' Reprocessing it sends the card then, after the same identity and scope checks.\n\n'
+        : notDone + ' No rejection notice and no unsafe-outcome alert was sent for it. ' +
+          'Reprocessing it sends any of those then.\n\n') +
+      'To reprocess it, run from the script editor:\n   ' + replay + '\n' +
+      (handover ? 'It sends nothing when the card for this response was already delivered.'
+                : 'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.'));
+  } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
+  return true;
 }
 
 /** Legacy single-skill handler name, retained because old references may
@@ -1402,6 +1488,10 @@ function recordSkillDirectV20_1() {
   if (r4.getSelectedButton() !== ui.Button.OK) return;
   var rationale = String(r4.getResponseText() || '').trim();
   if (!rationale) { ui.alert('Type the reason. Nothing was written.'); return; }
+  // v20.8.1 (Phase 3c T4): the reason standard on the typed words, before the
+  // tracker's own [direct entry] tag is added and before anything is written.
+  var problem8 = signoffReasonProblemV20_8_(rationale);
+  if (problem8) { ui.alert('Not recorded: ' + problem8 + '.\n\nNothing was written.'); return; }
   if (rationale.indexOf('[direct entry]') < 0) rationale += ' [direct entry]';
 
   // honest duplicate check across the whole sign-off log, IDs or not

@@ -1529,6 +1529,12 @@ function traineeEventsV19_(name) {
 /** Phase 3b T-N7. What the RESULT column of Recent activity says for a row. */
 function traineeEventResultV20_8_(e) {
   if (e.accepted) return EV_ACCEPTED_V19;
+  // v20.8.1 (Phase 3c T9): a result that reads ACCEPTED only once trimmed (spaces
+  // around it) is not counted, as the matrix needs the exact text; the label said
+  // 'NOT COUNTED : ACCEPTED', which contradicts itself. Wording only.
+  if (e.result === EV_ACCEPTED_V19) {
+    return 'NOT COUNTED : the result reads ' + EV_ACCEPTED_V19 + ' with extra spaces; only exactly ' + EV_ACCEPTED_V19 + ' counts';
+  }
   return 'NOT COUNTED : ' + (e.result || 'no validation result');
 }
 
@@ -1688,6 +1694,10 @@ function computeAnalyticsV20_1_() {
     out.weekly = weekly;
   }
 
+  // v20.8.1 (Phase 3c T8): an unreadable 01 TRAINEE MASTER is a data error,
+  // never 0 trainees: no active count and no counts that read the master.
+  var masterProblem = masterReadProblemV20_8_();
+  if (masterProblem) problems.push(masterProblem);
   var trainees = masterTraineeRowsV20_1_();
   var active = trainees.filter(function (t) { return !t.closed; });
   var byLevel = { 'EMT': 0, 'Advanced EMT': 0, 'Paramedic': 0 };
@@ -1730,7 +1740,9 @@ function computeAnalyticsV20_1_() {
     });
   }
   out.statusCounts = statusCounts;
-  return { ok: problems.length === 0, values: out, problems: problems, activeCount: active.length };
+  if (masterProblem) { out.byLevel = null; out.statusCounts = null; }
+  return { ok: problems.length === 0, values: out, problems: problems,
+           activeCount: masterProblem ? null : active.length, masterProblem: masterProblem };
 }
 
 /* ---------------------------------------------------------------- *
@@ -1953,9 +1965,10 @@ function verifyAnalyticsV20_1() {
     var shownOpenDecisions = Number(home.getRange('H7').getValue());
     L.push('');
     L.push('HOME reconciliation:');
-    var a1 = shownActive === res.activeCount;
+    var a1 = res.activeCount !== null && shownActive === res.activeCount;
     if (!a1) mismatches++;
-    L.push('  Active trainees   : recomputed ' + res.activeCount + ' (closed excluded) | HOME shows ' +
+    L.push('  Active trainees   : ' + (res.activeCount === null ? 'NOT KNOWN (' + res.masterProblem + ')'
+           : 'recomputed ' + res.activeCount + ' (closed excluded)') + ' | HOME shows ' +
            shownActive + (a1 ? '' : '   ← MISMATCH'));
     var a2 = shownOpenDecisions === work.total;
     if (!a2) mismatches++;
@@ -1986,6 +1999,14 @@ function homeCountersV20_1_() {
   if (!home) return 'HOME missing.';
   var res = computeAnalyticsV20_1_();
   var work = openWorkTotalsV20_1_();
+  if (res.masterProblem) {
+    // v20.8.1 (Phase 3c T8): never ACTIVE TRAINEES 0 from a master that cannot
+    // be read. B7 is left as it is; open decisions do not come from the master.
+    home.getRange('H7').setValue(work.total);
+    systemLog_('ERROR', 'HOME COUNTERS NOT RECONCILED : ' + TAB.MASTER + ' UNREADABLE',
+      res.masterProblem + '. ACTIVE TRAINEES (HOME B7) was left as it was, not set to 0; open decisions ' + work.total + '.');
+    return 'HOME counters: active trainees NOT set (' + res.masterProblem + '); open decisions ' + work.total + '.';
+  }
   home.getRange('B7').setValue(res.activeCount);
   home.getRange('H7').setValue(work.total);
   systemLog_('INFO', 'HOME COUNTERS RECONCILED',

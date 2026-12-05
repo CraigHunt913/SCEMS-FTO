@@ -875,7 +875,12 @@ function recordDecisionForRowV20_1_(row, expect) {
     if (!decidedBy) problems.push('DECIDED BY is empty');
     if (!decisionDate) problems.push('DECISION DATE is empty or unreadable');
     if (decisionDate && !notFutureV20_1_(decisionDate)) problems.push('DECISION DATE is in the future');
-    if (!rationale) problems.push('RATIONALE is empty');
+    // v20.8.1 (Phase 3c T4): the portal's reason standard (signoffReasonProblemV20_8_),
+    // here at the single writer, so every tracker path into the log applies it. A
+    // reason that is only the override marker, or one letter, is refused. The
+    // tracker's own [direct entry] tag (recordSkillDirectV20_1) is not counted.
+    var reason8 = signoffReasonProblemV20_8_(rationale.split(DIRECT_ENTRY_TAG_V20_8).join(' '));
+    if (reason8) problems.push(reason8);
     if (expiration && decisionDate && expiration.getTime() < decisionDate.getTime()) {
       problems.push('EXPIRATION is before DECISION DATE');
     }
@@ -1406,21 +1411,41 @@ function closeTraineeV20_1() {
   if (resp.getSelectedButton() !== ui.Button.OK) return;
   var name = cleanNameV20_1_(resp.getResponseText());
   if (!name) return;
+  var res = closeNamedTraineeV20_8_(name);
+  ui.alert(res.message);
+  return res.closed ? res.message : undefined;
+}
+
+/** v20.8.1 (Phase 3c T3). The close itself, for the trainee `name`: no prompt
+ *  and no alert. closeTraineeV20_1 (the menu, after its CLOSE TRAINEE gate and
+ *  name prompt) and the TRAINEES Release tick (consoleEditV20_3_, after the
+ *  same gate and a Yes/No naming the ticked trainee) both call it, so the tick
+ *  closes the ticked trainee and no other. Returns { closed, message }:
+ *  `closed` is the master name actually closed, or '' when it was not closed
+ *  in full, and `message` says what happened.
+ *  Fix-up (review of T3): a step that fails AFTER the archive row was added
+ *  is not thrown: the archive row (and, once cleared, the 01 row) cannot be
+ *  taken back, so the result says what was done and what was not
+ *  (closeIncompleteV20_8_): `closed` '', `incomplete` the name. A failure
+ *  before the archive row (a busy lock included) wrote nothing and is
+ *  thrown as before. */
+function closeNamedTraineeV20_8_(name) {
   var resolved = resolveTraineeV20_1_(name);
   if (!resolved.ok || !resolved.record) {
-    ui.alert('Could not resolve "' + name + '": ' + resolved.reason +
-      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : ''));
-    return;
+    return { closed: '', message: 'Could not resolve "' + name + '": ' + resolved.reason +
+      (resolved.ambiguous.length ? '\nCandidates: ' + resolved.ambiguous.join(', ') : '') };
   }
   // Round 8b cleanup (T8c, the write guard): a PROGRAM STATUS in doubt on this
   // row or another row of the name (a single row included) writes nothing.
   var hold8 = masterStatusWriteHoldV20_8_(resolved.record.name);
   if (hold8) {
     systemLog_('WARN', 'CLOSE HELD : PROGRAM STATUS IN DOUBT', resolved.record.name + ' | ' + hold8.reason);
-    ui.alert('Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.');
-    return;
+    return { closed: '', message: 'Not closed: ' + hold8.reason + '\n\nNothing was archived or cleared.' };
   }
-  var out = withScriptLockV20_1_('closeTrainee', 30000, function () {
+  var done = { archived: false, cleared: false, closedQ: 0, cancelled: 0 };
+  var out;
+  try {
+  out = withScriptLockV20_1_('closeTrainee', 30000, function () {
     var rec = resolved.record;
     var t = readTableV20_1_(TAB.MASTER, 4);
     var sh = t.sheet;
@@ -1439,8 +1464,10 @@ function closeTraineeV20_1() {
       'NOTES': 'Full row archived by v20.1: ' + full.map(function (x) {
         return x instanceof Date ? dateKeyV20_1_(x) : String(x == null ? '' : x); }).join(' | ').slice(0, 350)
     }], ['DATE ARCHIVED', 'TRAINEE']);
+    done.archived = true;
 
     sh.getRange(rec.row, 1, 1, width).clearContent(); // ENTIRE row: no date/state survives for the next trainee
+    done.cleared = true;
 
     var q = getSheetOrNullV20_1_(TAB.QUEUE);
     var closedQ = 0, leftForMd = [];
@@ -1456,7 +1483,7 @@ function closeTraineeV20_1() {
           q.getRange(5 + k, 6).setValue('Closed : trainee released');
           q.getRange(5 + k, 7).setValue('System');
           q.getRange(5 + k, 8).setValue(new Date());
-          closedQ++;
+          closedQ++; done.closedQ = closedQ;
         }
       }
     }
@@ -1468,7 +1495,7 @@ function closeTraineeV20_1() {
         if (String(r2[sq.col['RECORD STATUS']] || '').trim() !== 'OPEN') return;
         sq.sheet.getRange(sq.firstDataRow + i2, sq.col['RECORD STATUS'] + 1)
           .setValue('CANCELLED : TRAINEE CLOSED');
-        cancelled++;
+        cancelled++; done.cancelled = cancelled;
       });
     }
     // Phase 3b A2: the body, not the editor-only entry point. This runs behind
@@ -1493,8 +1520,27 @@ function closeTraineeV20_1() {
       (mdNote ? mdNote + '. ' : '') +
       cancelled + ' open skill request(s) cancelled, forms re-scoped. History preserved.';
   });
-  ui.alert(out);
-  return out;
+  } catch (err) {
+    if (!done.archived) throw err;   // nothing was written: thrown as before
+    return closeIncompleteV20_8_(resolved.record.name, done, err);
+  }
+  return { closed: resolved.record.name, message: out };
+}
+
+/** Fix-up (review of T3). A close that failed after the archive row was
+ *  added to 17 TRAINEE ARCHIVE. Says, on 18 SYSTEM LOG (ERROR 'TRAINEE CLOSE
+ *  INCOMPLETE') and in the returned message, what was done and what was not,
+ *  so no one reads it as "nothing was closed". Writes nothing else. */
+function closeIncompleteV20_8_(name, done, err) {
+  var what = done.cleared
+    ? name + ' was archived to ' + TAB.ARCHIVE + ' and cleared from ' + TAB.MASTER + ', then the close failed: ' +
+      err + '. ' + done.closedQ + ' decision item(s) on ' + TAB.QUEUE + ' were closed and ' + done.cancelled +
+      ' open skill request(s) on ' + TAB.SKILL_VALIDATION + ' were cancelled before it failed; any others of ' +
+      name + ' are still open there, and the forms were not re-scoped. Close or cancel those by hand.'
+    : name + ' was archived to ' + TAB.ARCHIVE + ' (a new row), then clearing their row on ' + TAB.MASTER +
+      ' failed: ' + err + '. They are still on ' + TAB.MASTER + ' and nothing else was changed.';
+  systemLog_('ERROR', 'TRAINEE CLOSE INCOMPLETE', what.slice(0, 600));
+  return { closed: '', incomplete: name, message: 'Not closed in full: ' + what };
 }
 
 /** Legacy menu name preserved; same safe implementation. */
@@ -1784,6 +1830,13 @@ function workMyQueueV20_1() {
         results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
         continue;
       }
+      // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
+      var rp8 = signoffReasonProblemV20_8_(rationale);
+      if (rp8) {
+        skippedN++;
+        results.push(it.trainee + ' \u2014 ' + it.skill + ' SKIPPED: ' + rp8 + '. Nothing was written.');
+        continue;
+      }
     }
 
     // Recording rebuilds the matrix, which re-sorts the queue, so the row
@@ -1967,6 +2020,13 @@ function approveTraineeOnViewV20_1() {
       if (!rationale) {
         skippedN++;
         results.push(it.skill + ' SKIPPED: no reason was typed. Nothing was written.');
+        continue;
+      }
+      // v20.8.1 (Phase 3c T4): the reason standard, before any draft is written.
+      var rp9 = signoffReasonProblemV20_8_(rationale);
+      if (rp9) {
+        skippedN++;
+        results.push(it.skill + ' SKIPPED: ' + rp9 + '. Nothing was written.');
         continue;
       }
     }
