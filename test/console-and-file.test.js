@@ -199,6 +199,30 @@ ok(r1[CONSOLE_COL_V20_3.OPEN - 1] === false && r1[CONSOLE_COL_V20_3.RELEASE - 1]
 ok(con.frozen.rows === 2 && con.frozen.cols === 1, 'headers and the name column stay put when scrolling');
 ok(con.widths[1] >= 200, 'the name column is wide enough for a real name');
 
+// Fix-up (review nit on T2): a fixture where reading the Role cell and reading
+// the 'Trainee' column give different counts. Alpha has two concerns of their
+// own; Bravo's one concern carries Alpha's name in its Role cell. By the
+// Trainee column Alpha has 2 (1 if the Role cell were read, 3 if both were).
+world();
+sheet(TAB.URGENT, ['Timestamp','TRAINING OFFICER CONTACTED','Reporter','Role','Trainee','Date','Shift','Category',
+  'What Happened','Action Taken','RESOLUTION (TCO)','DATE CLOSED','STATUS','OWNER'], [
+  [new Date('2026-08-12'),'Yes','Staging FTO Charlie','Syn Trainee Alpha','Syn Trainee Bravo', new Date('2026-08-12'),'B','Medication',
+   'Medication draw error caught before administration.','Coached on scene.','','','','Division Chief of Training'],
+  [new Date('2026-08-13'),'Yes','Staging FTO Bravo','FTO','Syn Trainee Alpha', new Date('2026-08-13'),'A','Communication',
+   'Radio report skipped the priority call-back on a synthetic test run.','Reviewed after the call.','','','','Division Chief of Training'],
+  [new Date('2026-08-14'),'No','Staging FTO Bravo','FTO','Syn Trainee Alpha', new Date('2026-08-14'),'A','Safety',
+   'Stepped into a synthetic traffic lane without a spotter.','Reviewed on scene.','','','','Division Chief of Training']
+]);
+buildTraineeConsoleV20_3();
+const conU = SHEETS[TAB_CONSOLE_V20_3];
+ok(String(conU.g[CONSOLE_FIRST_ROW_V20_3 - 1][CONSOLE_COL_V20_3.CONCERNS - 1]) === '2',
+   "CONCERNS counts Alpha's two own concerns (the 'Trainee' column) and not Bravo's, whose Role cell holds Alpha's name");
+ok(String(conU.g[CONSOLE_FIRST_ROW_V20_3][CONSOLE_COL_V20_3.CONCERNS - 1]) === '1', "CONCERNS counts Bravo's one concern on Bravo's row");
+const builtU = buildTraineeFileV20_3('Syn Trainee Alpha');
+const textU = DOCS[DOCS.length - 1].paras.map(p => p.t).join('\n');
+ok(builtU.counts.concerns === 2 && /priority call-back/.test(textU) && /without a spotter/.test(textU) && !/Medication draw error/.test(textU),
+   "the file holds Alpha's two concerns and not the one whose Role cell names Alpha");
+
 // ---------------------------------------------------------------- //
 section('The file: everything from day one, in full');
 // ---------------------------------------------------------------- //
