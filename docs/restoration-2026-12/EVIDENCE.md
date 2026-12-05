@@ -65,7 +65,7 @@ release log outside the repository (it quotes no names or addresses). Times are 
 | about 08:10 | `PORTAL_MEDICAL_EMAILS` updated by the owner | Value not recorded |
 | 12:34 (07:34 Eastern) | First scheduled `dailyChecks` on the new build (RELEASE.md step 6) | `SCHEDULED JOB COMPLETED`, `dailyChecks \| by its trigger \| build 615507e8`; no refused call; HOME 4 / 5 / 1; mail still routed to the TEST inbox. Read-only export at 12:50 UTC, `tools/ops/daily_check.py` verdict OK |
 
-## Fix rounds 9 and 9b (repair branch, not released)
+## Fix rounds 9 and 9b (released by the owner on 2026-12-05; RELEASE-FIX.md "Release record")
 
 | Item | Result |
 | --- | --- |

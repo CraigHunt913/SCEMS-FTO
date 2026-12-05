@@ -10,7 +10,7 @@ No production write has been made by the repair agents. The owner released `6ca4
 - The independent re-verification after the release (Phase 3c) found defects that a fix release will address (DEFECTS.md section 3.9). Until then, avoid the TRAINEES Release tick, do not rely on the TRAINEES "Concerns" column, and do not use the portal's rename tool on a trainee.
 - New questions: P72 (who the portal can recognise) and P73 (a reason for tracker closes). Fix round 9 added P74 to P80 and round 9b added P81 and P82; none blocks the fix release.
 - The first scheduled tracker run on the new build passed (action 27, 07:34 Eastern on 2026-12-05).
-- A fix release (tracker v20.8.1 build `a54952e9`, portal-2.12.1 build `193ea250`) is prepared on the repair branch and waits for the owner's approval: [RELEASE-FIX.md](RELEASE-FIX.md).
+- The fix release (tracker v20.8.1 build `a54952e9`, portal-2.12.1 build `193ea250`) was released by the owner on 2026-12-05: [RELEASE-FIX.md](RELEASE-FIX.md).
 - Still open from before: actions 16 (backups in the Drive trash, time-critical), 4 and 26 (the twin), 19 (public repository), 13 (matrix rebuild and corrections), 15, 20, 21 and 27 (the next-morning check).
 
 ## Today's facts (2026-12-03)

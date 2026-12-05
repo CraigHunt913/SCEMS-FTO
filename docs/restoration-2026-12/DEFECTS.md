@@ -5,7 +5,7 @@ Phase 3 independent verification, the round 8b cleanup, the Phase 3b re-verifica
 Updated 2026-12-05 with the release and the Phase 3c re-verification (section 3.9).
 Code described: branch `claude/scems-tracker-restore-zi7ouh` at commit `6ca45b9`, which integrates the post-3b tracker, portal,
 identity and joint branches (tracker v20.8.0 build `615507e8`, portal portal-2.12.0 build `b7fd621a`).
-**The owner released `6ca45b9` to production on 2026-12-05** (RELEASE.md). The section 3.9 fixes are not released.
+**The owner released `6ca45b9` to production on 2026-12-05** (RELEASE.md). The section 3.9 fixes (fix rounds 9 and 9b) were released by the owner later on 2026-12-05 (RELEASE-FIX.md).
 
 ---
 
@@ -3601,105 +3601,105 @@ locks), D8, D2, the clinical-disagreement closure (TR-TN1), the C3 false roll-ba
 P3B-8.
 
 #### P3C-T1: A skills form submission that meets a busy lock is not processed and leaves no trace
-Severity: Medium (refuter, check 5) · Workflow: skills ingestion · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 5) · Workflow: skills ingestion · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** the four skills forms share one handler that waits 30 seconds for the tracker's lock. If the lock stays busy, the response stays on its form tab but is never copied to `19`, and no ledger row, log row or mail says so. The health check and the exception report do not show it; only the editor-only reconcile does. B-04 fixed this for the hub forms only. Production `18 SYSTEM LOG` holds 36 lock time-outs (August 2026), so the lock has been busy that long before. Older.
 - **Fix:** the same trace as B-04 (a FAILED ledger row, an ERROR row and the ACTION REQUIRED notice through the TEST-mode helpers), and the health check and exception report name skills responses that are not in the ledger. No automatic re-ingestion.
 - **As built:** a busy lock writes a FAILED `91` row with the response ID and its replay call, logs `FORM NOT PROCESSED : LOCK BUSY` and sends the ACTION REQUIRED notice (TEST mode). The health check, the exception report (new "NOT IN LEDGER" section) and `dailyChecks` (one WARN, `SKILLS RESPONSES NOT PROCESSED`) name skills responses with no ledger row. Nothing is re-ingested automatically. With no readable response ID, no ledger row is written and the ERROR still is. The FAILED row itself is appended outside the lock, as B-04's is (residual RF9-1).
 - **Found by:** check 5 refuter, `skills-vs-hub-lockbusy.js`
 
 #### P3C-T2: The TRAINEES "Concerns" column and the trainee file read the wrong column of tab 04
-Severity: Medium (refuter, check 12) · Workflow: tracker screens and the release file · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 12) · Workflow: tracker screens and the release file · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** both match urgent concerns by the fourth column of `04 URGENT CONCERNS RAW`, which is the reporter's role; the trainee is in the fifth. A trainee with an urgent concern shows a blank Concerns cell, and the file built by the Open file and Release ticks says "Urgent concerns: None filed". The repository test passed because its fixture put the trainee in the fourth column. Older (since v20.3).
 - **Fix:** read the trainee column by its header, as the urgent-concern alerts already do; the test fixture uses the production layout and checks that the trainee's own concern appears.
 - **As built:** both read the column headed "Trainee" (fallback: the fifth column). The test fixture now uses the production layout, with another trainee's name in a Role cell on purpose.
 - **Found by:** check 12 refuter, `trainee-file-urgent.js`
 
 #### P3C-T3: The TRAINEES Release tick can close a different trainee, or log a release that did not happen
-Severity: Medium (refuter, check 9) · Workflow: trainee lifecycle · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 9) · Workflow: trainee lifecycle · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** the tick calls the close routine with the ticked name, but that routine takes no name and asks for one again. A different typed name is the one archived and cleared; a blank or cancelled prompt closes nobody, yet the log says "TRAINEE RELEASED VIA CONSOLE" for the ticked trainee. Production has 11 live Release tick boxes and 0 such events. Older.
 - **Fix:** the tick acts on the ticked trainee only, after a Yes/No confirmation that names them, and the event is written only after the close succeeded. Whether a tracker close should also require a typed reason, as the portal's does, is owner question P73.
 - **As built:** the tick asks one Yes/No question that names the ticked trainee, closes only that trainee and writes `TRAINEE RELEASED VIA CONSOLE` only after the close. On No, a refused close or a busy lock, the box is unticked, a WARN `CONSOLE RELEASE NOT DONE` says why, and the person is told. If the close fails part way (after the archive row was written), nothing is undone: an ERROR `TRAINEE CLOSE INCOMPLETE` / `CONSOLE RELEASE INCOMPLETE` says what was done and what was not, and the dialog says "Release incomplete". The menu item keeps its own name prompt. No reason is asked (P73).
 - **Found by:** check 9 refuter, `probeC.js`
 
 #### P3C-T4: A tracker override approval can be recorded with no reason of the decider's own
-Severity: Low to medium (refuter, check 9) · Workflow: sign-off decisions · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Low to medium (refuter, check 9) · Workflow: sign-off decisions · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** the tracker accepts a reason that is only the "[THRESHOLD OVERRIDE]" marker, or one letter, for an approval made against the evidence gate. The portal refuses the same input. Production has 0 such reasons. Older.
 - **Fix:** the tracker applies the portal's existing reason rule to every path into `21`.
 - **As built:** the portal's sign-off reason rule (at least 8 letters or digits in the decider's own words; the marker alone does not count; invisible characters removed) is ported to the tracker and applied by the single writer to `21`, so every tracker path is covered. The prompts check the reason before anything is drafted. The tracker's "Revoke sign-off" now meets the same standard (a tightening; owner question P74). Historical rows are not changed.
 - **Found by:** check 9 refuter, `probe9.js` A1
 
 #### P3C-T5: A forged trigger call with an object id is refused without a log row
-Severity: Low (critic, check 2) · Workflow: access log · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Low (critic, check 2) · Workflow: access log · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** converting the id to text throws before the refusal is logged, in all 10 trigger entry points. Nothing unauthorised runs, and only spreadsheet editors can reach it (the tracker has no web app). New with TRK-SEC.
 - **Fix:** the check never throws; the call is refused and logged to `93` and `18` like any other bad id.
 - **As built:** as planned; the refusal is logged to `93` and `18`.
 - **Found by:** verifier v1 and the critic, `c2-objuid.js`
 
 #### P3C-T6: The handover-card handler writes the ledger without the lock
-Severity: Low (refuter, check 5) · Workflow: ingestion ledger · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 5) · Workflow: ingestion ledger · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** a handover card processed at the same moment as a locked skills or hub submission can be given the same `91` row, so one ledger entry is overwritten. Older.
 - **Fix:** the handler takes the lock, with the same busy-lock trace as P3C-T1.
 - **As built:** when the lock is busy the card is not sent until someone replays the response. The requester gets a neutral "request received" notice and the Training Division gets ACTION REQUIRED with the replay call (owner question P75). Before, the card was always sent but its ledger row could be lost.
 - **Found by:** check 5 refuter, `ledger-handover-race.js`
 
 #### P3C-T7: A tracker append can overwrite a portal row written at the same instant
-Severity: Low (refuter, check 5) · Workflow: shared tabs 17, 20, 21, 92 · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 5) · Workflow: shared tabs 17, 20, 21, 92 · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** the tracker finds the last row and then writes below it; the portal appends to the same tabs under its own project's lock. A portal append landing between the two steps is overwritten. On `21` that loses a permanent sign-off the portal has already reported as written. Separate from the queue sort race (P71). Older.
 - **Fix:** single-row appends to the shared tabs use the spreadsheet's own append, which is atomic; the portal does the same (P3C-P6).
 - **As built:** single-row appends to `17`, `20`, `21` and `92` use the spreadsheet's own append. The multi-row queue refresh on `20` is unchanged (residual RF9-2, under P71).
 - **Found by:** check 5 refuter, `xproject-21-append.js`
 
 #### P3C-T8: A renamed trainee master makes the tracker's HOME show zeros
-Severity: Low (critic, checks 1 and 11) · Workflow: HOME and the health check · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Low (critic, checks 1 and 11) · Workflow: HOME and the health check · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** if `01 TRAINEE MASTER` is renamed or its header row loses the trainee column, the daily job writes 0 active trainees to HOME and the health check says nothing. The portal already reports this shape as an error. Older.
 - **Fix:** no counters are written from an unreadable master; an ERROR names the tab and the health check shows it first.
 - **As built:** an unreadable `01` writes no counters, logs an ERROR naming the tab and the fix, and the health check shows it first. The daily overdue notice still goes out, saying "FTO: not known" and why (owner question P76). A renamed `22 FTO ROSTER` still gives no health-check line (residual RF9-3).
 - **Found by:** the Phase 3c critic
 
 #### P3C-T9: Recent activity can label a row "NOT COUNTED : ACCEPTED"
-Severity: Nit (verifier v3) · Workflow: skill views · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; not released**
+Severity: Nit (verifier v3) · Workflow: skill views · **Status: Fixed on the repair branch in fix round 9 (tracker v20.8.1; current build `a54952e9` after round 9b), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** a `19` row whose result is "ACCEPTED" with a stray space is rightly not counted, but the label reads as a contradiction and does not say why. Production has 0 such rows.
 - **Fix:** wording only.
 - **As built:** the row's label says the result has a stray space and is not counted. The section header wording still counts such rows under "not accepted" (residual RF9-8).
 - **Found by:** verifier v3, `view-dump.js`
 
 #### P3C-P1: A renamed sign-off queue tab shows the Training Division an all-clear
-Severity: Medium (refuter, check 1) · Workflow: portal Division desk · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; not released**
+Severity: Medium (refuter, check 1) · Workflow: portal Division desk · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** if `20 SKILL VALIDATION QUEUE` is renamed or missing, the desk says "No sign-off waiting" and "Ready to clear for the truck", and the trainee and FTO waiting counts read 0, with no warning. Production has the tab. Older.
 - **Fix:** a warning that names the tab and the fix, and "Not known" instead of counts, as PJ3 did for tab `12`.
 - **As built:** the Division desk reads "Sign-offs waiting: not known" and never "Ready to clear for the truck"; each release card says the waiting sign-offs are not known; trainee and FTO screens show a "Not read" notice naming the tab. A release is still allowed, with that caution (owner question P77).
 - **Found by:** check 1 refuter, `browser-renamed.js`
 
 #### P3C-P2: A renamed evaluation tab shows trainees, FTOs and supervisors zeros
-Severity: Low (refuter, check 1) · Workflow: portal screens · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 1) · Workflow: portal screens · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** if `02 FTO SHIFT EVAL RAW` (or `PORTAL COACHING`) is renamed, trainees see "No evaluation on file yet", FTOs see every trainee "NEVER EVALUATED", supervisors see every trainee "hot", and the Medical Director loses "What raised it", with no warning; only the Division desk warns. Production has the tabs. Older.
 - **Fix:** those screens get the warning and show "Not known", as PT-PJ9 did for `05`.
 - **As built:** as planned, for `02` and `PORTAL COACHING`, on the trainee, FTO, supervisor and Medical Director screens.
 - **Found by:** check 1 refuter, `browser-renamed.js`, `deep.js`
 
 #### P3C-P3: After the portal's rename tool renames a trainee, their skill evidence stops counting
-Severity: Medium (verifier v2, check 3) · Workflow: names and identity · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; not released**
+Severity: Medium (verifier v2, check 3) · Workflow: names and identity · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** the owner tool "fix a name everywhere" renames the person on `01`, `02`, `03`, `05`, `19`, `20`, `21` and the coaching tab, but not on `90 PERSON REGISTRY`. Since this release both projects join `19` rows that carry a person ID through the registry, so those rows now belong to the old name: the trainee's portal record loses its evidence section and the tracker matrix counts 0. 251 of 358 production `19` rows carry a person ID; the tool has so far renamed only FTOs. **New in this release.**
 - **Fix:** the rename also updates the one matching registry row, refuses an ambiguous match instead of guessing, shows the registry change in its preview and logs it; the portal's checks warn when a registry name used on `19` is on no master, archive or roster.
 - **As built:** the rename follows the one TRAINEE or FTO registry row of the old name (blank-ID rows ignored), shows it in the preview, logs it, and `undoRename` reverses it. It refuses two rows of the old name, and a new name that already belongs to another registry person. It also refuses a rename when the registry knows the person under another name (a person ID on `19` or the roster email). A person with no registry row at all is renamed as before, and the run says so (owner question P78; production has 2 such trainees). Open `12 DECISION QUEUE` items keep the old name (owner question P80).
 - **Found by:** verifier v2, `rename.js`, `t-rename-matrix.js`
 
 #### P3C-P4: Some portal reasons can be made of invisible characters
-Severity: Low (refuter, check 9) · Workflow: portal decisions · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 9) · Workflow: portal decisions · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** only sign-off reasons ignore zero-width characters. Advance, release, close, settle and a few others count any 8 characters, so 8 zero-width spaces pass and an invisible reason is stored under the decider's name. The tracker side is DEC-6. Older.
 - **Fix:** every portal reason counts visible characters the same way; no minimum length changes.
 - **As built:** advance, release, close, settle, clearing a form response, acknowledgement and coaching no longer count zero-width and other invisible characters, control characters, lone combining marks or blank-looking letters. The minimum stays 8. The sign-off rule itself is unchanged; it still counts the blank-looking Hangul filler as a letter (owner question P79).
 - **Found by:** check 9 refuter, `probe9.js` B1 and B2
 
 #### P3C-P5: The printed report drops a category without saying so
-Severity: Low (refuter, check 12) · Workflow: portal report · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 12) · Workflow: portal report · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** when a source tab is missing, or has no trainee column, its whole section is left out of the Division's printed report with no note, while the footer says nothing was edited. Older.
 - **Fix:** a "Not in this report" line names the category and the tab, as the skills matrix already does.
 - **As built:** as planned.
 - **Found by:** check 12 refuter
 
 #### P3C-P6: Portal writes to 17 and 92 can overwrite, or be overwritten by, a tracker row
-Severity: Low (refuter, check 5) · Workflow: shared tabs · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; not released**
+Severity: Low (refuter, check 5) · Workflow: shared tabs · **Status: Fixed on the repair branch in fix round 9 (portal-2.12.1, build `193ea250`), independently reviewed and re-verified; released on 2026-12-05 (RELEASE-FIX.md)**
 - **Was wrong:** the portal writes `92 ASSIGNMENT HISTORY` and `17 TRAINEE ARCHIVE` at the last row plus one, the same race as P3C-T7. Older.
 - **Fix:** the spreadsheet's atomic append.
 - **As built:** as planned.
@@ -3739,8 +3739,8 @@ skeptics; both are fixed in round 9b below.
 **Round 9b.** RF9-A: the tracker's own "[migrated v20.1]" tag counted toward the 8-letter minimum, so the editor-only
 stranded-decision migration could still record a too-short reason. RF9-B: the new "not in ledger" check stayed silent,
 and the exception report said "None", when the skills forms could not be opened. **Status: Fixed on the repair branch
-in fix round 9b (tracker v20.8.1, build `a54952e9`, merged at `d7214da`), independently reviewed and re-verified; not
-released.**
+in fix round 9b (tracker v20.8.1, build `a54952e9`, merged at `d7214da`), independently reviewed and re-verified; released
+on 2026-12-05 (RELEASE-FIX.md).**
 - **As built (RF9-A):** the tag is a constant next to the "[direct entry]" tag, and every reason check (the single
   writer, the stranded migration and its preview, and the four pre-checks that promise "nothing was written") removes
   both tags before counting. The migration no longer writes the tag first: the single writer adds it, under its own

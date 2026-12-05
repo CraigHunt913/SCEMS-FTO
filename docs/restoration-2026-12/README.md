@@ -17,15 +17,17 @@ its "Field Training" portal (a separate Apps Script web app). It is written for 
 >   that need an unusual situation (a renamed tab, a busy lock, a renamed trainee), wrong tracker screens, and
 >   production views that wait for owner actions. Fixes are being made on the repair branch
 >   ([DEFECTS.md](DEFECTS.md) section 3.9); each needs the owner's approval before it reaches production.
-> - **Fix release, tracker pasted 2026-12-05 16:17 UTC; portal not yet confirmed:** tracker v20.8.1 (build
->   `a54952e9`) and portal-2.12.1 (build `193ea250`), code at commit `d7214da`. The tracker paste wrote only the
->   expected liveness row, and its matrix preview reads ALL KEPT ([RELEASE-FIX.md](RELEASE-FIX.md) "Release record"). They fix the code defects behind the Phase 3c failures (DEFECTS.md section 3.9, fix
+> - **Fix release, released by the owner on 2026-12-05:** tracker v20.8.1 (build `a54952e9`, pasted 16:17 UTC) and
+>   portal-2.12.1 (build `193ea250`, live on the same link by 18:14 UTC), code at commit `d7214da`. The tracker paste
+>   wrote only the expected liveness row, its health check shows the same lines as the morning check, and its matrix
+>   preview reads ALL KEPT ([RELEASE-FIX.md](RELEASE-FIX.md) "Release record"). The first scheduled run on the new
+>   tracker build is due at 7:34 AM Eastern on 2026-12-06. They fix the code defects behind the Phase 3c failures (DEFECTS.md section 3.9, fix
 >   rounds 9 and 9b), each reproduced, fixed, independently reviewed and re-verified. On the repair branch: 99 test
 >   files, 10,776 assertions passed, 0 failed; walkthrough 1,271 checks, 0 failed, 0 console errors, 399 screenshots (the same checks as the round 9 merge). The acceptance checks have not been re-rated on
 >   this build, and checks 6 and 11 also wait for owner actions.
-> - **Avoid until the fix release:** the Release tick box on the TRAINEES tab (P3C-T3); the TRAINEES "Concerns"
->   column, which misses urgent concerns (P3C-T2: use the portal's Division desk or tab `04`); and the portal's
->   "fix a name everywhere" tool for a trainee (P3C-P3). Renaming an FTO is not affected.
+> - **Safe to use again since the fix release:** the Release tick box on the TRAINEES tab (P3C-T3), the TRAINEES
+>   "Concerns" column (P3C-T2) and the portal's "fix a name everywhere" tool for a trainee (P3C-P3), which were to be
+>   avoided between the two releases.
 > - **Portal sign-in (P3C-ID1, inferred, high):** the portal runs as the owner's personal Google account. In that
 >   set-up Google does not tell the portal who any other visitor is, so other people will most likely see the
 >   portal's "Google is not telling this portal which account you are signed in with" screen. `PORTAL AUDIT` names

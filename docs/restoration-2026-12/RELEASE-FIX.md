@@ -1,8 +1,8 @@
 # Fix release and rollback: tracker v20.8.1 and portal 2.12.1
 
-Status: **TRACKER PASTED BY THE OWNER ON 2026-12-05; PORTAL NOT YET CONFIRMED.** The owner pasted the tracker
-`Code.gs` (build `a54952e9`) at about 16:17 UTC (11:17 Eastern); see "Release record" below. The portal piece has not
-been reported as pasted.
+Status: **RELEASED BY THE OWNER ON 2026-12-05.** The owner pasted the tracker `Code.gs` (build `a54952e9`) at about
+16:17 UTC (11:17 Eastern) and deployed the portal (portal-2.12.1, build `193ea250`) as a new version of the existing
+deployment by 18:14 UTC (1:14 PM Eastern); see "Release record" below. The rollback procedures below still apply.
 
 **What it is.** The fixes for the defects that the independent re-verification of 2026-12-05 found in the released
 build (DEFECTS.md section 3.9, P3C-T1 to P3C-T9 and P3C-P1 to P3C-P6), plus the two gaps that the integration check
@@ -200,7 +200,8 @@ Times are UTC on 2026-12-05. Checked from the owner's screenshots and a read-onl
 | about 16:25 | Health check again, screenshot seen | First line `SCEMS HEALTH CHECK — v20.8.1 build a54952e9 — read only, …`; `*** DELIVERY MODE : TEST ***`; the same BLOCKER (TEST MODE, `run: goLive()`) and WARN lines as this morning (05 SKILLS PROGRESS differs from a rebuild with holds 18 of 18 and sign-offs 31 of 31 kept, 3 unowned audit flags, newest full backup 110 days old, 10 orphan Form Responses tabs). No skills-ledger line: the check adds those before the audit-flag line, and none is there. The box stops at 1,400 characters, inside the orphan-tabs line; what follows comes from the estate check, whose code is unchanged from v20.8.0, and INFO lines |
 | 16:20 | `previewSkillMatrixRebuildV20_8` | 196 rows now, 253 after a rebuild (add 57, change 92, leave 104, remove 0); readiness changes none; `2. HOLDS AND SIGN-OFFS : ALL KEPT.` 18 of 18 holds, 31 of 31 sign-offs; `NOTHING WAS CHANGED.` One `93 ACCESS LOG` row |
 | 16:20 | Read-only export compared with the 13:13 export | 59 tabs, same names and order; the only changes are the one `18` row and the two `93` rows above |
-| — | Portal | Not yet reported |
+| by 18:14 | Portal pasted and deployed as a new version (owner) | The live web-app link shows the footer `portal-2.12.1 build 193ea250` and the Division desk loads (4 in training). The link is the same `…lM4FeSNxg/exec` address that the portal's own "Portal link for the crew" card showed at 07:49 UTC, so the link and QR codes are unchanged. The `portalPasteCheck` output was not seen; the live footer shows the same build |
+| 18:14 | Inbox tab count | No number on the Inbox tab in the screenshot (2 at 07:49). Expected straight after loading: the portal fills the Inbox count in the background after the page opens (`ensureDivisionInbox_`), and the tab shows no number until then |
 
 ## Approval request
 

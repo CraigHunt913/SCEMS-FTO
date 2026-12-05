@@ -60,11 +60,12 @@ the critic's PASS. The defects behind each FAIL are in [DEFECTS.md](DEFECTS.md) 
 | 14 Production forms and history intact | PASS (staging) | Read-only exports and Drive metadata; stubs | All 9 forms exist and are not trashed; no form, sheet name, header row or historical record changed with the paste | Form links and response counts (Forms API, owner action 2) and sheet protections: BLOCKED |
 | 15 Deployed URL serves the tested build | BLOCKED (independent); owner's screenshots show it | Live, owner's screenshots seen by the lead | Portal footer `portal-2.12.0 build b7fd621a` on the live link at 07:50 UTC; tracker health check `v20.8.0 build 615507e8`; the export shows the liveness row for build `615507e8`; the first scheduled run (RELEASE.md step 6) completed `by its trigger | build 615507e8` at 07:34 Eastern | An independent look at the live link and at Manage deployments |
 
-**What the FAILs mean for people now.** No record was changed or lost. Three things should be avoided until the
+**What the FAILs mean for people now.** No record was changed or lost. Three things were to be avoided until the
 fix release: the TRAINEES Release tick (P3C-T3), the TRAINEES "Concerns" column (P3C-T2) and the portal's rename tool
-for a trainee (P3C-P3). The portal sign-in finding (P3C-ID1) is an owner decision (OWNER-QUESTIONS.md P72).
+for a trainee (P3C-P3). The fix release went live on 2026-12-05, so they can be used again. The portal sign-in finding (P3C-ID1) is an owner decision (OWNER-QUESTIONS.md P72).
 
-**Fix release (prepared, not released).** The ratings above are for the released code, `6ca45b9`. The fixes for the
+**Fix release (released by the owner on 2026-12-05; RELEASE-FIX.md "Release record").** The ratings above are for
+the first released code, `6ca45b9`. The fixes for the
 code defects behind them are on the repair branch at `d7214da` (tracker v20.8.1 build `a54952e9`, portal-2.12.1 build
 `193ea250`): 99 test files, 10,776 assertions passed, 0 failed; walkthrough 1,271 checks, 0 failed, 0 console errors, 399 screenshots (the same checks as the round 9 merge). These checks have not been
 re-rated on that build. Checks 6 and 11 would still fail on today's production until the owner actions named in their
