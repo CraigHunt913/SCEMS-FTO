@@ -1556,12 +1556,27 @@ function healthCheckV20_2() {
     var led = readTableV20_1_(TAB.LEDGER, 4);
     if (!led.ok) return;
     var terminal = ['PROCESSED', 'SKIPPED_OWNED', 'SKIPPED_DUPLICATE', 'RECONCILED'];
-    var bad = 0;
+    var bad = 0, byState = {};
     led.rows.forEach(function (r) {
       var st = String(r[led.col['STATE']] || '');
-      if (st && terminal.indexOf(st) < 0) bad++;
+      if (st && terminal.indexOf(st) < 0) { bad++; byState[st] = (byState[st] || 0) + 1; }
     });
-    if (bad) add('WARN', bad + ' form submission(s) never reached a terminal state.', 'ingestionExceptionReportV20_1');
+    // v20.8.1 (Phase 3c T1): with the states, so a FAILED (for example LOCK BUSY) row shows here.
+    if (bad) add('WARN', bad + ' form submission(s) never reached a terminal state (' +
+      Object.keys(byState).map(function (k) { return k + ' ' + byState[k]; }).join(', ') + ').', 'ingestionExceptionReportV20_1');
+  });
+
+  // v20.8.1 (Phase 3c T1): a skills response with no ledger row was never
+  // processed (a submission that found the script lock busy left nothing
+  // before v20.8.1). Named here by response ID. Read-only: nothing is replayed.
+  guard(function () {
+    var lost = skillsResponsesNotInLedgerV20_8_();
+    if (!lost.total) return;
+    add('WARN', lost.total + ' skills form response(s) have no row on ' + TAB.LEDGER + ': they were never ' +
+      'processed, so their evidence is not on ' + TAB.SKILL_EVIDENCE + ': ' +
+      lost.items.slice(0, 5).map(function (it) { return it.title + ' response ' + it.rid; }).join('; ') +
+      (lost.total > 5 ? '; …and ' + (lost.total - 5) + ' more' : '') +
+      '. Each can be replayed with replayResponseV20_1 (the report lists the calls).', 'ingestionExceptionReportV20_1');
   });
 
   guard(function () {

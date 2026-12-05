@@ -1,6 +1,6 @@
 /**
  * SCEMS FIELD TRAINING TRACKER
- * Build 615507e8
+ * Build ce724ff2
  *
  * BUILT FILE. Do not edit this. Edit the files in tracker/ and run
  *   node tools/build-tracker.js
@@ -2303,12 +2303,27 @@ function healthCheckV20_2() {
     var led = readTableV20_1_(TAB.LEDGER, 4);
     if (!led.ok) return;
     var terminal = ['PROCESSED', 'SKIPPED_OWNED', 'SKIPPED_DUPLICATE', 'RECONCILED'];
-    var bad = 0;
+    var bad = 0, byState = {};
     led.rows.forEach(function (r) {
       var st = String(r[led.col['STATE']] || '');
-      if (st && terminal.indexOf(st) < 0) bad++;
+      if (st && terminal.indexOf(st) < 0) { bad++; byState[st] = (byState[st] || 0) + 1; }
     });
-    if (bad) add('WARN', bad + ' form submission(s) never reached a terminal state.', 'ingestionExceptionReportV20_1');
+    // v20.8.1 (Phase 3c T1): with the states, so a FAILED (for example LOCK BUSY) row shows here.
+    if (bad) add('WARN', bad + ' form submission(s) never reached a terminal state (' +
+      Object.keys(byState).map(function (k) { return k + ' ' + byState[k]; }).join(', ') + ').', 'ingestionExceptionReportV20_1');
+  });
+
+  // v20.8.1 (Phase 3c T1): a skills response with no ledger row was never
+  // processed (a submission that found the script lock busy left nothing
+  // before v20.8.1). Named here by response ID. Read-only: nothing is replayed.
+  guard(function () {
+    var lost = skillsResponsesNotInLedgerV20_8_();
+    if (!lost.total) return;
+    add('WARN', lost.total + ' skills form response(s) have no row on ' + TAB.LEDGER + ': they were never ' +
+      'processed, so their evidence is not on ' + TAB.SKILL_EVIDENCE + ': ' +
+      lost.items.slice(0, 5).map(function (it) { return it.title + ' response ' + it.rid; }).join('; ') +
+      (lost.total > 5 ? '; …and ' + (lost.total - 5) + ' more' : '') +
+      '. Each can be replayed with replayResponseV20_1 (the report lists the calls).', 'ingestionExceptionReportV20_1');
   });
 
   guard(function () {
@@ -4680,38 +4695,18 @@ function reconcileIngestionV20_1() {
   }
   L.push('');
 
-  var ids = storedFormIdsV20_1_();
   var missingTotal = 0;
   var hist8 = historicalAckGapsV20_8_(ledger), histItems = [];     // Phase 3b TR4
-  ids.forEach(function (id) {
-    var f, title = '', n = 0;
-    try { f = FormApp.openById(id); title = String(f.getTitle() || ''); n = f.getResponses().length; }
-    catch (e) { L.push('  UNREADABLE form ' + id + ' : ' + e); return; }
-    var missing = [];
-    var isHandover = title === FORM_TITLES.HANDOVER;
-    var delivered = isHandover ? handoverAccessTimesV20_8_() : null;
-    if (ledger.ok && formTitlesOwnedByFormTriggersV20_1_().indexOf(title) >= 0) {
-      var all8 = f.getResponses();
-      var unledgered = all8.filter(function (resp) { return !ledgerByResp[resp.getId()]; });
-      all8.forEach(function (resp) {
-        var hk = ledgerByResp[resp.getId()] ? hist8.kind(resp, title) : '';
-        if (hk) histItems.push({ formId: id, title: title, rid: String(resp.getId()), when: resp.getTimestamp(), kind: hk });
-      });
-      // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
-      // only a 93 ACCESS LOG entry. That entry is the record it was handled,
-      // and one entry vouches for ONE response (nearest first, used once).
-      var logged = isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
-      unledgered.forEach(function (resp, i) {
-        if (logged[i]) return;
-        missing.push(resp.getId());
-      });
-    }
+  formBoundLedgerGapsV20_8_(ledger, hist8).forEach(function (g) {
+    if (g.unreadable) { L.push('  UNREADABLE form ' + g.formId + ' : ' + g.unreadable); return; }
+    g.hist.forEach(function (it) { histItems.push(it); });
+    var missing = g.missing;
     missingTotal += missing.length;
-    L.push('  ' + title + ' : ' + n + ' source response(s)' +
+    L.push('  ' + g.title + ' : ' + g.n + ' source response(s)' +
       (missing.length ? ' | ' + missing.length + ' NOT IN LEDGER' : ''));
     missing.slice(0, 5).forEach(function (rid) {
-      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + id + '","' + rid + '")' +
-        (isHandover ? '   (CAUTION: a replay e-mails the card; check 93 ACCESS LOG first)' : ''));
+      L.push('      missing downstream: ' + rid + '  → replayResponseV20_1("' + g.formId + '","' + rid + '")' +
+        (g.isHandover ? '   (CAUTION: a replay e-mails the card; check 93 ACCESS LOG first)' : ''));
     });
   });
 
@@ -4756,6 +4751,73 @@ function reconcileIngestionV20_1() {
   var msg = L.join('\n');
   Logger.log(msg);
   return msg;
+}
+
+/** v20.8.1 (Phase 3c T1). READ-ONLY. The per-form comparison
+ *  reconcileIngestionV20_1 has always made, as data, so the exception report
+ *  and the health check can use it too. For each stored form: { formId,
+ *  title, n (responses), isHandover, unreadable ('' or why the form could not
+ *  be opened), missing (IDs of responses of a form-bound form with no ledger
+ *  row; a pre-v20.8 handover vouched for by one 93 ACCESS LOG row is not
+ *  missing, B-16), hist (historical acknowledgements with no evidence, TR4,
+ *  only when `hist8` is given) }. `ledger` is readTableV20_1_(TAB.LEDGER, 4);
+ *  with no ledger nothing is missing. Writes nothing, sends nothing. */
+function formBoundLedgerGapsV20_8_(ledger, hist8) {
+  var ledgerByResp = {};
+  if (ledger && ledger.ok && ledger.col['RESPONSE ID'] !== undefined) {
+    ledger.rows.forEach(function (r) {
+      var rid = String(r[ledger.col['RESPONSE ID']] || '');
+      if (rid) ledgerByResp[rid] = String(r[ledger.col['STATE']] || '');
+    });
+  }
+  var owned = formTitlesOwnedByFormTriggersV20_1_();
+  var out = [];
+  storedFormIdsV20_1_().forEach(function (id) {
+    var g = { formId: id, title: '', n: 0, isHandover: false, unreadable: '', missing: [], hist: [] };
+    out.push(g);
+    var f;
+    try { f = FormApp.openById(id); g.title = String(f.getTitle() || ''); g.n = f.getResponses().length; }
+    catch (e) { g.unreadable = String(e); return; }
+    g.isHandover = g.title === FORM_TITLES.HANDOVER;
+    if (!(ledger && ledger.ok) || owned.indexOf(g.title) < 0) return;
+    var delivered = g.isHandover ? handoverAccessTimesV20_8_() : null;
+    var all8 = f.getResponses();
+    var unledgered = all8.filter(function (resp) { return !ledgerByResp[resp.getId()]; });
+    if (hist8) all8.forEach(function (resp) {
+      var hk = ledgerByResp[resp.getId()] ? hist8.kind(resp, g.title) : '';
+      if (hk) g.hist.push({ formId: id, title: g.title, rid: String(resp.getId()), when: resp.getTimestamp(), kind: hk });
+    });
+    // v20.8 (B-16): a handover card answered before v20.8 left no ledger row,
+    // only a 93 ACCESS LOG entry. That entry is the record it was handled,
+    // and one entry vouches for ONE response (nearest first, used once).
+    var logged = g.isHandover ? handoverPairsV20_8_(unledgered, delivered) : {};
+    unledgered.forEach(function (resp, i) {
+      if (logged[i]) return;
+      g.missing.push(resp.getId());
+    });
+  });
+  return out;
+}
+
+/** v20.8.1 (Phase 3c T1). READ-ONLY. Skills form responses (the forms
+ *  onSkillsGridSubmitV20 owns) that have no row on 91 INGESTION LEDGER: never
+ *  processed, so their evidence is not on 19 SKILL EVIDENCE LOG. A submission
+ *  that could not get the script lock before v20.8.1 left exactly this.
+ *  formBoundLedgerGapsV20_8_ decides (reconcileIngestionV20_1's logic).
+ *  Returns { total, items: [{ formId, title, rid }], ledgerOk }. Nothing is
+ *  replayed: a person runs replayResponseV20_1 for each. */
+function skillsResponsesNotInLedgerV20_8_() {
+  var ledger = readTableV20_1_(TAB.LEDGER, 4);
+  var out = { total: 0, items: [], ledgerOk: !!ledger.ok };
+  if (!ledger.ok) return out;
+  var skills = formBoundTriggerPlanV20_2_().filter(function (p) { return p.handler === 'onSkillsGridSubmitV20'; })
+    .map(function (p) { return p.title; });
+  formBoundLedgerGapsV20_8_(ledger, null).forEach(function (g) {
+    if (g.unreadable || skills.indexOf(g.title) < 0) return;
+    g.missing.forEach(function (rid) { out.items.push({ formId: g.formId, title: g.title, rid: String(rid) }); });
+  });
+  out.total = out.items.length;
+  return out;
 }
 
 /** (internal, read-only) TIMESTAMPs (ms) of HANDOVER CARD rows on 93 ACCESS LOG. */
@@ -5222,8 +5284,11 @@ function ingestionExceptionReportV20_1() {
     var st = String(r[t.col['STATE']] || '');
     if (st === 'PROCESSED' || st === 'SKIPPED_OWNED' || st === 'SKIPPED_DUPLICATE' || st === 'RECONCILED') return;
     if (!groups[st]) groups[st] = [];
+    // v20.8.1 (Phase 3c T1): a form-bound response is named by its response ID.
+    var rid1 = t.col['RESPONSE ID'] === undefined ? '' : String(r[t.col['RESPONSE ID']] || '').trim();
     groups[st].push('row ' + (t.firstDataRow + i) + ' | ' +
-      String(r[t.col['FORM TITLE']] || '') + ' | ' + String(r[t.col['DETAIL']] || '').slice(0, 80));
+      String(r[t.col['FORM TITLE']] || '') + (rid1 ? ' | response ' + rid1 : '') + ' | ' +
+      String(r[t.col['DETAIL']] || '').slice(0, 80));
   });
   var L = ['INGESTION EXCEPTIONS', ''];
   if (groups['FAILED_AFTER_WRITE']) {
@@ -5238,6 +5303,19 @@ function ingestionExceptionReportV20_1() {
     L.push(st + ' : ' + groups[st].length);
     groups[st].slice(0, 15).forEach(function (x) { L.push('   ' + x); });
   });
+  // v20.8.1 (Phase 3c T1): a skills response with no ledger row at all was
+  // never processed (before v20.8.1, a submission that found the script lock
+  // busy left nothing). Listed by response ID, read-only, with the replay call.
+  var lost = skillsResponsesNotInLedgerV20_8_();
+  if (lost.total) {
+    any = true;
+    L.push('NOT IN LEDGER (skills form responses never processed; their evidence is not on ' +
+      TAB.SKILL_EVIDENCE + ') : ' + lost.total);
+    lost.items.slice(0, 15).forEach(function (it) {
+      L.push('   ' + it.title + ' | response ' + it.rid + '  → replayResponseV20_1("' + it.formId + '","' + it.rid + '")');
+    });
+    if (lost.total > 15) L.push('   …and ' + (lost.total - 15) + ' more (reconcileIngestionV20_1 lists them per form).');
+  }
   if (!any) L.push('None. Every received response reached a terminal success state.');
   var msg = L.join('\n');
   Logger.log(msg);
@@ -7722,6 +7800,15 @@ function dailyChecks(e) {
   // the governed, owner-approved step.) Round 8b (F4): one 18 SYSTEM LOG row
   // per run and a health-check line; no mail.
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
+  // v20.8.1 (Phase 3c T1): one WARN with the count of skills form responses
+  // that have no ledger row (never processed). Read-only: this job never
+  // re-ingests; a person replays each with replayResponseV20_1.
+  try {
+    var lostSk = skillsResponsesNotInLedgerV20_8_();
+    if (lostSk.total) systemLog_('WARN', 'SKILLS RESPONSES NOT PROCESSED', lostSk.total +
+      ' skills form response(s) have no row on ' + TAB.LEDGER + ', so their evidence is not on ' + TAB.SKILL_EVIDENCE +
+      '. Nothing was replayed. ingestionExceptionReportV20_1 lists them with the replay call for each.');
+  } catch (eL) { systemLog_('WARN', 'SKILLS LEDGER CHECK FAILED', String(eL)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
   // v20.8 (Phase 3b TR1): the completion row the liveness check reads. Written
@@ -8731,6 +8818,7 @@ function onSkillsGridSubmitV20(e) {
   }
   var key = 'FORM-' + formId + '-' + responseId;
 
+  try {
   withScriptLockV20_1_('onSkillsGridSubmitV20', 30000, function () {
     if (ledgerAlreadyDoneV20_1_(key)) {
       systemLog_('WARN', 'DUPLICATE SKILL SUBMISSION SKIPPED', key);
@@ -8970,6 +9058,77 @@ function onSkillsGridSubmitV20(e) {
       throw err;
     }
   });
+  } catch (lockErr) {
+    // v20.8.1 (Phase 3c T1): as the hub forms do since B-04 (hubLockBusyV20_8_),
+    // a skills submission that could not get the lock leaves a durable trace
+    // instead of vanishing. Rethrown, so the execution still shows as failed.
+    if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
+      skillsLockBusyV20_8_(key, formId, responseId, formTitle, lockErr);
+    }
+    throw lockErr;
+  }
+}
+
+/** v20.8.1 (Phase 3c T1). A skills submission whose handler could not get the
+ *  script lock in 30 s: nothing was expanded, nothing was written to
+ *  19 SKILL EVIDENCE LOG and no follow-up ran. Leaves the same trace the hub
+ *  forms leave (hubLockBusyV20_8_), without taking the lock:
+ *    - a ledger row in state FAILED naming the form and the response ID
+ *      (appendRow, one atomic append; a row already there for this key is
+ *      left as it is),
+ *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
+ *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
+ *      so TEST mode routes it to the test inbox), naming the replay call.
+ *  Nothing is replayed here. Every step is best-effort and independent. */
+function skillsLockBusyV20_8_(key, formId, responseId, formTitle, err) {
+  var existing = 0, existingState = '';
+  try {
+    existing = ledgerFindV20_1_(key);
+    if (existing) {
+      var lt = readTableV20_1_(TAB.LEDGER, 4);
+      existingState = String(lt.sheet.getRange(existing, lt.col['STATE'] + 1).getValue() || '');
+    }
+  } catch (e1) {}
+  if (existing && /^(PROCESSED|RECONCILED|SKIPPED_DUPLICATE|SKIPPED_OWNED)$/.test(existingState)) {
+    // A repeat delivery of a response that was already handled. Nothing lost.
+    systemLog_('WARN', 'DUPLICATE FORM EVENT : LOCK BUSY', key + ' already ' + existingState);
+    return;
+  }
+  var replay = 'replayResponseV20_1("' + formId + '","' + responseId + '")';
+  var detail = 'LOCK BUSY : not processed. Nothing was written to ' + TAB.SKILL_EVIDENCE +
+    ' and no follow-up ran. Reprocess with ' + replay + '.';
+  // The same accepted race as hubLockBusyV20_8_: this append is not under the
+  // lock. If it is lost, the ERROR and the mail below still record the loss,
+  // and the response stays listed as NOT IN LEDGER by reconcileIngestionV20_1,
+  // ingestionExceptionReportV20_1 and the health check.
+  try {
+    if (!existing) {
+      var t = readTableV20_1_(TAB.LEDGER, 4);
+      if (t.ok) {
+        var obj = { 'LEDGER KEY': key, 'FORM ID': formId || '', 'RESPONSE ID': responseId || '',
+          'FORM TITLE': formTitle || '', 'KIND': 'skills', 'RECEIVED AT': new Date(), 'STATE': 'FAILED',
+          'DETAIL': detail, 'EVENTS WRITTEN': '', 'PROCESSED AT': new Date(), 'WRITER VERSION': SCEMS_WRITER_VERSION };
+        t.sheet.appendRow(t.headers.map(function (h) {
+          var k = String(h || '').toUpperCase();
+          return obj[k] === undefined ? '' : sanitizeCellV20_1_(obj[k]);
+        }));
+      }
+    }
+  } catch (e2) { Logger.log('ledger write failed: ' + e2); }
+  systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', 'skills | "' + (formTitle || '(unknown form)') +
+    '" response ' + (responseId || '?') + ' | ' + key + ' | ' + err);
+  try {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (formTitle || 'skills'),
+      'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
+      'Form        : ' + (formTitle || '(unknown)') + '  [skills]\n' +
+      'Response ID : ' + (responseId || '(unknown)') + '\n' +
+      'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
+      'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran: no rejection notice ' +
+      'and no unsafe-outcome alert was sent for it. Reprocessing it sends any of those then.\n\n' +
+      'To reprocess it, run from the script editor:\n   ' + replay + '\n' +
+      'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.');
+  } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
 }
 
 /** Legacy single-skill handler name, retained because old references may
@@ -20363,4 +20522,4 @@ var CONTROL_DIALS = Object.freeze({
 /* ====================================================================== */
 /** BUILD STAMP. Written by tools/build-tracker.js; do not edit. The first
  *  8 hex of sha256 over tracker/*.gs in build order. A test recomputes it. */
-var SCEMS_BUILD = '615507e8';
+var SCEMS_BUILD = 'ce724ff2';

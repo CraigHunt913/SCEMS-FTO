@@ -987,6 +987,7 @@ function onSkillsGridSubmitV20(e) {
   }
   var key = 'FORM-' + formId + '-' + responseId;
 
+  try {
   withScriptLockV20_1_('onSkillsGridSubmitV20', 30000, function () {
     if (ledgerAlreadyDoneV20_1_(key)) {
       systemLog_('WARN', 'DUPLICATE SKILL SUBMISSION SKIPPED', key);
@@ -1226,6 +1227,77 @@ function onSkillsGridSubmitV20(e) {
       throw err;
     }
   });
+  } catch (lockErr) {
+    // v20.8.1 (Phase 3c T1): as the hub forms do since B-04 (hubLockBusyV20_8_),
+    // a skills submission that could not get the lock leaves a durable trace
+    // instead of vanishing. Rethrown, so the execution still shows as failed.
+    if (/^Could not obtain the script lock for "onSkillsGridSubmitV20"/.test(String(lockErr && lockErr.message))) {
+      skillsLockBusyV20_8_(key, formId, responseId, formTitle, lockErr);
+    }
+    throw lockErr;
+  }
+}
+
+/** v20.8.1 (Phase 3c T1). A skills submission whose handler could not get the
+ *  script lock in 30 s: nothing was expanded, nothing was written to
+ *  19 SKILL EVIDENCE LOG and no follow-up ran. Leaves the same trace the hub
+ *  forms leave (hubLockBusyV20_8_), without taking the lock:
+ *    - a ledger row in state FAILED naming the form and the response ID
+ *      (appendRow, one atomic append; a row already there for this key is
+ *      left as it is),
+ *    - an ERROR 'FORM NOT PROCESSED : LOCK BUSY' in 18 SYSTEM LOG,
+ *    - the ACTION REQUIRED mail to the Division Chief of Training (sendMail_,
+ *      so TEST mode routes it to the test inbox), naming the replay call.
+ *  Nothing is replayed here. Every step is best-effort and independent. */
+function skillsLockBusyV20_8_(key, formId, responseId, formTitle, err) {
+  var existing = 0, existingState = '';
+  try {
+    existing = ledgerFindV20_1_(key);
+    if (existing) {
+      var lt = readTableV20_1_(TAB.LEDGER, 4);
+      existingState = String(lt.sheet.getRange(existing, lt.col['STATE'] + 1).getValue() || '');
+    }
+  } catch (e1) {}
+  if (existing && /^(PROCESSED|RECONCILED|SKIPPED_DUPLICATE|SKIPPED_OWNED)$/.test(existingState)) {
+    // A repeat delivery of a response that was already handled. Nothing lost.
+    systemLog_('WARN', 'DUPLICATE FORM EVENT : LOCK BUSY', key + ' already ' + existingState);
+    return;
+  }
+  var replay = 'replayResponseV20_1("' + formId + '","' + responseId + '")';
+  var detail = 'LOCK BUSY : not processed. Nothing was written to ' + TAB.SKILL_EVIDENCE +
+    ' and no follow-up ran. Reprocess with ' + replay + '.';
+  // The same accepted race as hubLockBusyV20_8_: this append is not under the
+  // lock. If it is lost, the ERROR and the mail below still record the loss,
+  // and the response stays listed as NOT IN LEDGER by reconcileIngestionV20_1,
+  // ingestionExceptionReportV20_1 and the health check.
+  try {
+    if (!existing) {
+      var t = readTableV20_1_(TAB.LEDGER, 4);
+      if (t.ok) {
+        var obj = { 'LEDGER KEY': key, 'FORM ID': formId || '', 'RESPONSE ID': responseId || '',
+          'FORM TITLE': formTitle || '', 'KIND': 'skills', 'RECEIVED AT': new Date(), 'STATE': 'FAILED',
+          'DETAIL': detail, 'EVENTS WRITTEN': '', 'PROCESSED AT': new Date(), 'WRITER VERSION': SCEMS_WRITER_VERSION };
+        t.sheet.appendRow(t.headers.map(function (h) {
+          var k = String(h || '').toUpperCase();
+          return obj[k] === undefined ? '' : sanitizeCellV20_1_(obj[k]);
+        }));
+      }
+    }
+  } catch (e2) { Logger.log('ledger write failed: ' + e2); }
+  systemLog_('ERROR', 'FORM NOT PROCESSED : LOCK BUSY', 'skills | "' + (formTitle || '(unknown form)') +
+    '" response ' + (responseId || '?') + ' | ' + key + ' | ' + err);
+  try {
+    sendMail_(CONFIG.TCO_EMAIL,
+      'ACTION REQUIRED : Form Submission Not Processed : ' + (formTitle || 'skills'),
+      'A form submission arrived while the tracker was busy, and it could not be processed.\n\n' +
+      'Form        : ' + (formTitle || '(unknown)') + '  [skills]\n' +
+      'Response ID : ' + (responseId || '(unknown)') + '\n' +
+      'Ledger key  : ' + key + '  (state FAILED on 91 INGESTION LEDGER)\n\n' +
+      'Nothing was written to ' + TAB.SKILL_EVIDENCE + ' and no follow-up ran: no rejection notice ' +
+      'and no unsafe-outcome alert was sent for it. Reprocessing it sends any of those then.\n\n' +
+      'To reprocess it, run from the script editor:\n   ' + replay + '\n' +
+      'It writes nothing when the evidence for this response is already on ' + TAB.SKILL_EVIDENCE + '.');
+  } catch (e3) { systemLog_('ERROR', 'LOCK-BUSY NOTICE NOT SENT', String(e3)); }
 }
 
 /** Legacy single-skill handler name, retained because old references may

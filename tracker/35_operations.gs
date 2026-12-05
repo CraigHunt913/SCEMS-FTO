@@ -2474,6 +2474,15 @@ function dailyChecks(e) {
   // the governed, owner-approved step.) Round 8b (F4): one 18 SYSTEM LOG row
   // per run and a health-check line; no mail.
   try { skillMatrixDriftCheckV20_8_(); } catch (eM) { systemLog_('WARN', 'SKILL MATRIX DRIFT CHECK FAILED', String(eM)); }
+  // v20.8.1 (Phase 3c T1): one WARN with the count of skills form responses
+  // that have no ledger row (never processed). Read-only: this job never
+  // re-ingests; a person replays each with replayResponseV20_1.
+  try {
+    var lostSk = skillsResponsesNotInLedgerV20_8_();
+    if (lostSk.total) systemLog_('WARN', 'SKILLS RESPONSES NOT PROCESSED', lostSk.total +
+      ' skills form response(s) have no row on ' + TAB.LEDGER + ', so their evidence is not on ' + TAB.SKILL_EVIDENCE +
+      '. Nothing was replayed. ingestionExceptionReportV20_1 lists them with the replay call for each.');
+  } catch (eL) { systemLog_('WARN', 'SKILLS LEDGER CHECK FAILED', String(eL)); }
   // v20.1: keep the trust surfaces current after the daily pass
   try { refreshAnalyticsV20_1_(); } catch (eA) { systemLog_('WARN', 'DAILY ANALYTICS REFRESH FAILED', String(eA)); }
   // v20.8 (Phase 3b TR1): the completion row the liveness check reads. Written
